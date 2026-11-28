@@ -6,6 +6,7 @@
 
 pub mod atmosphere;
 pub mod descent;
+pub mod flight_path;
 pub mod free_flight;
 pub mod overlay_snapshot;
 pub mod stream_bench;
@@ -28,6 +29,7 @@ use planetary_terrain::{
 };
 
 pub use descent::DescentScript;
+pub use flight_path::{FlightPath, PathHeader, PathSample, Replay, SunMode};
 pub use free_flight::{DEFAULT_ROLL_RATE, FlightMode, FreeFlight};
 pub use telemetry::{
     ALTITUDE_BANDS, Clock, FrameSample, PerfSettings, PerfSummary, SimClock, Telemetry, WallClock,
@@ -200,6 +202,11 @@ pub struct AppSettings {
     /// Sun-tinted sky colour and the opaque limb ring (default on, ADR-0019). Needs `haze`; off
     /// keeps exactly the plain haze behaviour.
     pub atmosphere: bool,
+    /// Write the flown camera path here on exit (`--record-path`); `None` records nothing.
+    pub record_path: Option<std::path::PathBuf>,
+    /// Drive the camera from a recorded path at a fixed step per frame (`--replay-path`).
+    /// Takes priority over the script and the interactive camera.
+    pub replay: Option<Replay>,
 }
 
 impl AppSettings {
@@ -262,6 +269,8 @@ impl Default for AppSettings {
             diagnostics: false,
             haze: true,
             atmosphere: true,
+            record_path: None,
+            replay: None,
         }
     }
 }
@@ -435,6 +444,10 @@ pub struct PlanetaryApp {
     relief_scale: f64,
     prev_pos: Option<DVec3>,
     pose_override: Option<(DVec3, engine_sdk::DQuat)>,
+    /// Camera samples collected for `--record-path`.
+    recorder: Option<(std::path::PathBuf, Vec<PathSample>)>,
+    /// Active replay and the number of replay frames applied so far.
+    replay: Option<(Replay, u64)>,
     /// F3 toggles the read-only debug overlay (hidden at start).
     #[cfg(feature = "debug-overlay")]
     overlay_visible: bool,
@@ -511,7 +524,25 @@ impl PlanetaryApp {
             atmosphere: settings.atmosphere,
             ring_radius: radius + settings.terrain.terrain.max_relief(),
             ring_mesh: None,
-            light: relief_light(sun_target(settings.script.as_ref(), radius)),
+            light: {
+                let mut l = relief_light(sun_target(settings.script.as_ref(), radius));
+                if let Some(Replay {
+                    path:
+                        FlightPath {
+                            header:
+                                PathHeader {
+                                    sun: SunMode::Fixed(d),
+                                    ..
+                                },
+                            ..
+                        },
+                    ..
+                }) = &settings.replay
+                {
+                    l.direction = *d;
+                }
+                l
+            },
             generator_version: settings.terrain.terrain.generator_version,
             relief_scale: settings.terrain.terrain.relief_scale,
             script: settings.script,
@@ -526,6 +557,8 @@ impl PlanetaryApp {
             quit: false,
             prev_pos: None,
             pose_override: None,
+            recorder: settings.record_path.map(|p| (p, Vec::new())),
+            replay: settings.replay.map(|r| (r, 0)),
             #[cfg(feature = "debug-overlay")]
             overlay_visible: false,
         })
@@ -727,8 +760,44 @@ impl PlanetaryApp {
         self.terrain.wait_for_workers();
     }
 
+    /// Writes the recorded path (`--record-path`), if any samples were taken. Errors are
+    /// logged and printed, never fatal: the flight itself is already over.
+    fn write_recording(&self) {
+        let Some((path, samples)) = &self.recorder else {
+            return;
+        };
+        if samples.is_empty() {
+            return;
+        }
+        let fp = FlightPath {
+            header: PathHeader {
+                generator: self.generator_version,
+                relief: self.relief_scale,
+                topology: self.kind,
+                sun: if self.script.is_none() && self.pose_override.is_none() {
+                    SunMode::Follow
+                } else {
+                    SunMode::Fixed(self.light.direction)
+                },
+            },
+            samples: samples.clone(),
+        };
+        match std::fs::write(path, fp.to_text()) {
+            Ok(()) => println!(
+                "recorded {} samples to {}",
+                fp.samples.len(),
+                path.display()
+            ),
+            Err(e) => {
+                eprintln!("record path: cannot write {}: {e}", path.display());
+                tracing::warn!(error = %e, "record path write failed");
+            }
+        }
+    }
+
     /// Stops the terrain worker pool.
     pub fn shutdown(mut self) {
+        self.write_recording();
         self.telemetry.flush();
         self.terrain.shutdown();
     }
@@ -883,9 +952,20 @@ impl App for PlanetaryApp {
         if dt.is_finite() && dt > 0.0 {
             self.time += dt;
         }
+        let mut replay_done = false;
         if let Some((pos, rot)) = self.pose_override {
             self.camera.set_pose(pos, rot);
             self.free.set_pose(pos, rot);
+        } else if let Some((replay, n)) = &mut self.replay {
+            if let Some(((pos, rot), last)) = replay.frame_pose(*n) {
+                self.camera.set_pose(pos, rot);
+                self.free.set_pose(pos, rot);
+                replay_done = last;
+                if matches!(replay.path.header.sun, SunMode::Follow) {
+                    self.light.direction = sun_direction_for_target(pos);
+                }
+            }
+            *n += 1;
         } else if let Some(script) = self.script {
             let (pos, rot) = script.pose_at(self.time, &|d| self.terrain.surface_radius_at(d));
             self.camera.set_pose(pos, rot);
@@ -906,6 +986,13 @@ impl App for PlanetaryApp {
             // Headlight-style sun: fixed elevation over the camera (no day/night cycle).
             self.light.direction = sun_direction_for_target(self.camera.position());
         }
+        if let Some((_, samples)) = &mut self.recorder {
+            samples.push(PathSample {
+                t: self.time,
+                pos: self.camera.position(),
+                rot: self.camera.orientation(),
+            });
+        }
         self.apply_camera(scene);
         self.update_title(dt, scene);
         if let Some(view) = View::new(self.camera.position(), self.viewport_h, TAN_HALF_FOV_Y) {
@@ -925,7 +1012,8 @@ impl App for PlanetaryApp {
             self.telemetry.end_prepare();
         }
         let frames_done = self.exit_after_frames.is_some_and(|n| self.frames >= n);
-        if self.quit || self.camera.exit_requested() || frames_done {
+        if self.quit || self.camera.exit_requested() || frames_done || replay_done {
+            self.write_recording();
             AppControl::Exit
         } else {
             AppControl::Continue

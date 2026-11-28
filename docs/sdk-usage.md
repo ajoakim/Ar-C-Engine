@@ -59,6 +59,9 @@ cargo run --release -p planetary-app --example planetary_flight -- --bench-desce
 | `--frame-latency <1\|2\|3>` | Maximum frames in flight (default 2) |
 | `--generator <1\|2\|3>` | Terrain generator version (default 2; 3 adds hills and mountains, ADR-0020) |
 | `--relief <scale>` | Relief exaggeration for generator 3 (0.1 to 8, default 1.0; ignored below 3) |
+| `--record-path <file>` | Record the flown camera path (free flight or `--descent`/`--ascent`) and write it on exit |
+| `--replay-path <file>`, `--replay-step <s>` | Replay a recorded path at a fixed sim step per frame (default 1/30), windowed or with `--bench-stream`; header gives the default `--generator`/`--relief`/`--topology`, explicit flags override with a warning |
+| `--dump-frames <dir>`, `--dump-every <n>` | PNG dump of replayed frames (default every 30); prints the command of the offscreen `replay_dump` test, which does the rendering |
 | `--no-haze` | Turn the altitude haze and sky colour off |
 | `--no-atmosphere` | Keep the plain haze but drop the sun-tinted sky and the limb ring (ADR-0019) |
 | `--always-reselect` | Run the LOD selection every frame (same result, slower; for comparisons) |

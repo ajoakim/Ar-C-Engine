@@ -50,6 +50,10 @@ cargo run --release -p planetary-app --example planetary_flight
 # Scripted orbit-to-surface descent, with a per-frame CSV log
 cargo run --release -p planetary-app --example planetary_flight -- --descent --perf-log flight.csv
 
+# Record a flown path (Esc or close the window to save), then replay it deterministically
+cargo run --release -p planetary-app --example planetary_flight -- --generator 3 --record-path flight.path
+cargo run --release -p planetary-app --example planetary_flight -- --replay-path flight.path --perf-log replay.csv
+
 # Headless descent benchmark with per-altitude-band frame-time statistics
 cargo run --release -p planetary-app --example planetary_flight -- --bench-descent
 

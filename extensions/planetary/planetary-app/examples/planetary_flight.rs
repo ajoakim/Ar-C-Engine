@@ -13,7 +13,7 @@
 //! Recommended: `cargo run --release -p planetary-app --example planetary_flight -- --descent --perf-log flight.csv`
 //!
 //! Usage: `planetary_flight [--topology <hex|cube>] [--generator <1|2|3>] [--relief <scale>] [--debug-cells] [--headless <frames>] [--descent] [--ascent] [--frames <n>]
-//! [--perf-log <file.csv>] [--no-console] [--bench-descent] [--budget-ms <ms>] [--strict]`
+//! [--perf-log <file.csv>] [--record-path <file>] [--replay-path <file>] [--replay-step <s>] [--dump-frames <dir>] [--dump-every <n>] [--no-console] [--bench-descent] [--budget-ms <ms>] [--strict]`
 //!
 //! `--generator <1|2|3>` selects the terrain generator version (default: the app default, v2; 3 is demo_v3); any other
 //! value is a usage error.
@@ -58,6 +58,25 @@
 //! `--no-adaptive` keeps the fixed caps (ordering stays nearest-first). It prints lag at the camera, frames-to-detail and the
 //! upload-versus-demand throughput ratio.
 //!
+//! `--record-path <file>` records the flown camera path (one sample per frame: sim time, position,
+//! orientation, plus a header with the generator, relief, topology and sun) and writes it when the
+//! flight ends (Esc, window close or `--frames`). It works for free flight and for `--descent` /
+//! `--ascent`. `--replay-path <file>` replays that path deterministically: the camera follows the
+//! recorded poses at a fixed sim step per frame (`--replay-step <seconds>`, default 1/30, never the
+//! real frame time), windowed or with `--bench-stream` (workers paced by `--frame-ms`; frame count
+//! defaults to the path length), and combines with `--perf-log`. The header supplies the default
+//! `--generator`, `--relief` and `--topology`; an explicit flag overrides it with a printed
+//! warning. A windowed replay advances one step per rendered frame, so it plays at step times
+//! frames per second of sim speed; the camera sequence per frame is still identical on every run.
+//!
+//! `--dump-frames <dir>` (with `--dump-every <n>`, default 30) saves PNGs of replayed frames. The
+//! SDK-only example cannot own an offscreen GPU target, so the dump runs as the ignored test
+//! `replay_dump` (`ARC_REPLAY_PATH`, `ARC_DUMP_DIR`, `ARC_DUMP_EVERY`); passing `--dump-frames`
+//! here prints that exact command and exits.
+//!
+//! Record: `cargo run --release -p planetary-app --example planetary_flight -- --generator 3 --record-path flight.path`
+//! Replay: `cargo run --release -p planetary-app --example planetary_flight -- --replay-path flight.path --perf-log replay.csv`
+//!
 //! Use `cargo run --release -p planetary-app --example planetary_flight -- --descent` for
 //! flights; debug builds are several times slower.
 #![allow(clippy::result_large_err)]
@@ -66,13 +85,14 @@ use engine_sdk::{
     AppConfig, Engine, EngineConfig, FrameLatency, NullBackend, PresentConfig, PresentModeSetting,
     Runtime, SdkError, WindowConfig, run_app,
 };
+use planetary_app::flight_path::DEFAULT_REPLAY_STEP;
 use planetary_app::stream_bench::{analyze, csv, report_text, run_stream};
 use planetary_app::{
-    ALTITUDE_BANDS, AppSettings, DescentScript, PlanetaryApp, TopologyKind, WallClock, band_of,
-    spin_for_ms, summarize,
+    ALTITUDE_BANDS, AppSettings, DescentScript, FlightPath, PlanetaryApp, Replay, TopologyKind,
+    WallClock, band_of, spin_for_ms, summarize,
 };
 
-const USAGE: &str = "usage: planetary_flight [--topology <hex|cube>] [--debug-cells] [--headless <frames>] [--descent] [--ascent] [--frames <n>] [--perf-log <file.csv>] [--no-console] [--bench-descent] [--budget-ms <ms>] [--strict] [--bench-stream] [--fast] [--settle] [--no-adaptive] [--frame-ms <ms>] [--out <file.csv>] [--diagnostics] [--retain-frames <n>] [--present-mode <fifo|mailbox|immediate|auto>] [--frame-latency <1|2|3>] [--no-haze] [--no-atmosphere] [--always-reselect] [--generator <1|2|3>] [--relief <scale>]";
+const USAGE: &str = "usage: planetary_flight [--topology <hex|cube>] [--debug-cells] [--headless <frames>] [--descent] [--ascent] [--frames <n>] [--perf-log <file.csv>] [--record-path <file>] [--replay-path <file>] [--replay-step <s>] [--dump-frames <dir>] [--dump-every <n>] [--no-console] [--bench-descent] [--budget-ms <ms>] [--strict] [--bench-stream] [--fast] [--settle] [--no-adaptive] [--frame-ms <ms>] [--out <file.csv>] [--diagnostics] [--retain-frames <n>] [--present-mode <fifo|mailbox|immediate|auto>] [--frame-latency <1|2|3>] [--no-haze] [--no-atmosphere] [--always-reselect] [--generator <1|2|3>] [--relief <scale>]";
 
 #[derive(Default, Clone, Copy)]
 struct BandMax {
@@ -179,24 +199,34 @@ fn bench_stream(
     frames: Option<u64>,
     o: &StreamOpts,
 ) -> Result<(), SdkError> {
-    const DT: f64 = 1.0 / 30.0;
+    let replay = settings.replay.clone();
+    let dt = replay.as_ref().map_or(1.0 / 30.0, |r| r.step);
     let r = settings.terrain.terrain.radius;
     let script = if o.fast {
         DescentScript::fast_free_flight(r)
     } else {
         DescentScript::orbit_to_surface(r)
     };
-    settings.script = Some(script);
+    if replay.is_none() {
+        settings.script = Some(script);
+    }
     settings.terrain.settle_each_frame = o.settle;
     settings.perf.exit_after_frames = None;
     settings.perf.console_summary = false;
     settings.perf.csv_path = None;
-    let n = frames.unwrap_or_else(|| (script.descent_seconds / DT).ceil() as u64 + 300);
+    let n = frames.unwrap_or_else(|| match &replay {
+        Some(r) => r.path.frame_count(r.step),
+        None => (script.descent_seconds / dt).ceil() as u64 + 300,
+    });
     let pace_ms = o.frame_ms;
-    let mut run = run_stream(settings, Box::new(WallClock::new()), n, DT, &mut |_| {
+    let mut run = run_stream(settings, Box::new(WallClock::new()), n, dt, &mut |_| {
         spin_for_ms(pace_ms)
     })?;
-    run.descent_frames = (script.descent_seconds / DT).ceil() as usize;
+    run.descent_frames = if replay.is_some() {
+        n as usize
+    } else {
+        (script.descent_seconds / dt).ceil() as usize
+    };
     let m = analyze(&run);
     println!(
         "build: {}, topology: {}",
@@ -209,7 +239,9 @@ fn bench_stream(
     );
     let label = format!(
         "{} descent, {}, {} ms/frame paced, {} frames",
-        if o.fast {
+        if replay.is_some() {
+            "replayed path"
+        } else if o.fast {
             "fast free-flight"
         } else {
             "scripted"
@@ -255,6 +287,7 @@ fn main() -> Result<(), SdkError> {
     let mut bench_stream_flag = false;
     let mut adaptive = true;
     let mut topology = TopologyKind::Hex;
+    let mut topology_set = false;
     let mut debug_cells = false;
     let mut generator: Option<u32> = None;
     let mut relief: Option<f64> = None;
@@ -270,6 +303,11 @@ fn main() -> Result<(), SdkError> {
         frame_ms: 33.0,
         out: None,
     };
+    let mut record_path: Option<std::path::PathBuf> = None;
+    let mut replay_path: Option<std::path::PathBuf> = None;
+    let mut replay_step = DEFAULT_REPLAY_STEP;
+    let mut dump_frames: Option<std::path::PathBuf> = None;
+    let mut dump_every: u32 = 30;
     let usage = || SdkError::App(USAGE.into());
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -282,6 +320,7 @@ fn main() -> Result<(), SdkError> {
                 headless = Some(n);
             }
             "--topology" => {
+                topology_set = true;
                 topology = args
                     .next()
                     .and_then(|v| TopologyKind::parse(&v))
@@ -352,10 +391,91 @@ fn main() -> Result<(), SdkError> {
                     .filter(|v| v.is_finite() && *v >= 0.0)
                     .ok_or_else(usage)?;
             }
+            "--record-path" => record_path = Some(args.next().ok_or_else(usage)?.into()),
+            "--replay-path" => replay_path = Some(args.next().ok_or_else(usage)?.into()),
+            "--replay-step" => {
+                replay_step = args
+                    .next()
+                    .and_then(|v| v.parse::<f64>().ok())
+                    .filter(|v| v.is_finite() && *v > 0.0)
+                    .ok_or_else(usage)?;
+            }
+            "--dump-frames" => dump_frames = Some(args.next().ok_or_else(usage)?.into()),
+            "--dump-every" => {
+                dump_every = args
+                    .next()
+                    .and_then(|v| v.parse::<u32>().ok())
+                    .filter(|v| *v > 0)
+                    .ok_or_else(usage)?;
+            }
             "--out" => so.out = Some(args.next().ok_or_else(usage)?.into()),
             _ => return Err(usage()),
         }
     }
+
+    if let Some(dir) = &dump_frames {
+        let Some(file) = &replay_path else {
+            return Err(SdkError::App(
+                "--dump-frames needs --replay-path <file>".into(),
+            ));
+        };
+        println!(
+            "--dump-frames renders offscreen on the GPU, which the SDK-only example cannot own. Run:\n  ARC_REPLAY_PATH={} ARC_DUMP_DIR={} ARC_DUMP_EVERY={dump_every} cargo test --release -p planetary-app --test replay_dump -- --ignored --nocapture",
+            file.display(),
+            dir.display()
+        );
+        return Ok(());
+    }
+    let replay = match &replay_path {
+        Some(file) => {
+            if record_path.is_some() {
+                return Err(SdkError::App(
+                    "--record-path and --replay-path cannot be combined".into(),
+                ));
+            }
+            let text = std::fs::read_to_string(file)
+                .map_err(|e| SdkError::App(format!("read {}: {e}", file.display())))?;
+            let path = FlightPath::parse(&text)
+                .map_err(|e| SdkError::App(format!("{}: {e}", file.display())))?;
+            let h = path.header;
+            if let Some(g) = generator {
+                if g != h.generator {
+                    eprintln!(
+                        "warning: --generator {g} overrides the recorded generator {}",
+                        h.generator
+                    );
+                }
+            } else {
+                generator = Some(h.generator);
+            }
+            if let Some(r) = relief {
+                if r != h.relief {
+                    eprintln!(
+                        "warning: --relief {r} overrides the recorded relief {}",
+                        h.relief
+                    );
+                }
+            } else {
+                relief = Some(h.relief);
+            }
+            if topology_set {
+                if topology != h.topology {
+                    eprintln!(
+                        "warning: --topology {} overrides the recorded topology {}",
+                        topology.name(),
+                        h.topology.name()
+                    );
+                }
+            } else {
+                topology = h.topology;
+            }
+            Some(Replay {
+                path,
+                step: replay_step,
+            })
+        }
+        None => None,
+    };
 
     let mut settings = match topology {
         TopologyKind::Hex => AppSettings::default(),
@@ -381,6 +501,8 @@ fn main() -> Result<(), SdkError> {
     }
     settings.perf.exit_after_frames = frames;
     settings.perf.csv_path = perf_log;
+    settings.record_path = record_path;
+    settings.replay = replay;
     if descent {
         let r = settings.terrain.terrain.radius;
         settings.script = Some(if so.fast {
@@ -498,6 +620,11 @@ mod tests {
     #[test]
     fn usage_names_the_new_flags() {
         for f in [
+            "--record-path",
+            "--replay-path",
+            "--replay-step",
+            "--dump-frames",
+            "--dump-every",
             "--present-mode",
             "--frame-latency",
             "--no-haze",

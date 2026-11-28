@@ -42,6 +42,17 @@ In code: `AppSettings::set_relief_scale` (`TerrainParams::relief_scale`). The st
 `relief scale`. At 1.0 the output is bit-identical to the v3 before the setting existed.
 Supported range for the 8 ms descent gate: measured at 1, 2, 3 and 8 on hex and cube, the strict 8 ms p95 descent gate passes at all of them (worst band p95 3.3 to 4.2 ms), so the accepted range 0.1..=8.0 is supported; 1 to 3 is the intended range (ADR-0020).
 
+### Record and replay a flight
+
+Record: `cargo run --release -p planetary-app --example planetary_flight -- --generator 3 --record-path flight.path`
+(fly, then Esc or close the window). Replay with the same camera every run:
+`cargo run --release -p planetary-app --example planetary_flight -- --replay-path flight.path --perf-log replay.csv`
+or paced like a window with `--bench-stream --frame-ms 33`. `--replay-step <s>` sets the sim step per frame
+(default 1/30). The path header supplies the default `--generator`, `--relief` and `--topology`; explicit flags
+override with a printed warning. `--dump-frames <dir> [--dump-every <n>]` prints the command that renders the
+replay offscreen to PNGs (`ARC_REPLAY_PATH=flight.path ARC_DUMP_DIR=frames cargo test --release -p planetary-app
+--test replay_dump -- --ignored --nocapture`); it awaits workers every frame, so it is for visual review, not timing.
+
 ### Flight modes
 
 - default = free-flight: full 6DOF with quaternion orientation. Pitch, yaw and roll are all about
