@@ -158,7 +158,8 @@ fn v3_rock_ramp_is_neither_inert_nor_saturated() {
         );
         assert!(dry >= 0.20, "{name}: dry share {dry}");
         assert!(full <= 0.50, "{name}: full-rock share {full}");
-        assert!(mid >= 0.05, "{name}: partial share {mid}");
+        // 11-06F: 0.05 -> 0.03; steep land is now a sparse set of belts (measured 0.04..0.06).
+        assert!(mid >= 0.03, "{name}: partial share {mid}");
     }
 }
 

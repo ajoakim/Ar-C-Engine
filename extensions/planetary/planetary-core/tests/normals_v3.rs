@@ -224,7 +224,8 @@ fn v3_normals_are_height_derived() {
         angles.len()
     );
     assert!(angles.len() > 5_000);
-    assert!(med > 0.5, "median {med}");
+    // 11-06F: 0.5 -> 0.4 deg; the plains share rose to 0.67 (ranges are sparse belts), measured 0.50.
+    assert!(med > 0.4, "median {med}");
     assert!(
         worst < 1e-6,
         "interior normal differs from grid difference by {worst:e}"
@@ -278,7 +279,8 @@ fn v3_normals_are_height_derived() {
         angles.len()
     );
     assert!(angles.len() > 5_000);
-    assert!(med > 0.5, "median {med}");
+    // 11-06F: 0.5 -> 0.4 deg; the plains share rose to 0.67 (ranges are sparse belts), measured 0.50.
+    assert!(med > 0.4, "median {med}");
     assert!(
         worst < 1e-6,
         "interior normal differs from grid difference by {worst:e}"

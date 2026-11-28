@@ -8,8 +8,7 @@ use std::fmt;
 
 use engine_sdk::DVec3;
 use engine_sdk::procedural::{
-    Generator, LayerStack, Params, ProcError, StableId, fbm_3d, layer_seed, splitmix64,
-    value_noise_3d,
+    Generator, LayerStack, Params, ProcError, StableId, fbm_3d, layer_seed, splitmix64, unit_f64,
 };
 
 use crate::mapping::{is_valid_cells_per_edge, vertex_dir};
@@ -92,8 +91,8 @@ impl Default for TerrainParams {
             mountains_amplitude: 5600.0,
             mountains_frequency: 470.0,
             mountains_octaves: 9,
-            range_gate_lo: 0.42,
-            range_gate_hi: 0.72,
+            range_gate_lo: 0.30,
+            range_gate_hi: 0.60,
             relief_scale: 1.0,
         }
     }
@@ -111,8 +110,9 @@ impl TerrainParams {
     }
 
     /// Generator version 3: `demo_v2` plus hills and mountains layers. All v3 constants
-    /// (ridge 1800 m / 3 octaves, hills 600 m f200 x4, mountains 4700 m f470 x5 times the range-height multiplier, gate 0.42..0.72;
-    /// the v3 ridge and mountains shapes use the rounded crease, 11-06C)
+    /// (ridge 1000 m / 2 octaves, hills 550 m f200 x3, mountains 5600 m f470 x9 times the belt envelope and
+    /// the range-height multiplier, gate 0.30..0.60; the v3 ridge and mountains shapes use the
+    /// rounded crease, 11-06C)
     /// are calibrated by `tests/relief_v3.rs` at `relief_scale` 1.0 (the optional exaggeration).
     #[must_use]
     pub fn demo_v3() -> Self {
@@ -360,7 +360,7 @@ pub const RANGE_HEIGHT_GAIN: f64 = 1.5;
 /// Where the mean of the three fields (0.5) lands before the clamp. Above 0.5 puts more of the
 /// mountain region near full height, so the steepest slopes (slope p99) stay inside the band
 /// without raising the amplitude.
-pub const RANGE_HEIGHT_CENTER: f64 = 0.55;
+pub const RANGE_HEIGHT_CENTER: f64 = 0.75;
 
 /// Range-height multiplier in `[RANGE_HEIGHT_LO, 1]`: the mean of three independent one-octave
 /// value-noise fields (a sum of independent fields, so approximately normal by the central limit
@@ -372,7 +372,7 @@ pub fn range_height_at(seed: u64, d: DVec3) -> f64 {
     let mut sum = 0.0;
     for (i, f) in RANGE_HEIGHT_FREQS.iter().enumerate() {
         let sd = splitmix64(seed ^ (0x5241_4E47_0000_0000 + i as u64));
-        sum += fbm_3d(sd, d.x * f, d.y * f, d.z * f, 1);
+        sum += fast_noise_3d(sd, d.x * f, d.y * f, d.z * f);
     }
     let a = sum / RANGE_HEIGHT_FREQS.len() as f64;
     let t = (RANGE_HEIGHT_CENTER + RANGE_HEIGHT_GAIN * (a - 0.5)).clamp(0.0, 1.0);
@@ -383,14 +383,42 @@ pub fn range_height_at(seed: u64, d: DVec3) -> f64 {
 /// applies, in unit-sphere direction units (about 29 km), generator >= 3 mountains only.
 pub const WARP_FREQ: f64 = 24.0;
 pub const WARP_DISP: f64 = 0.0045;
-/// Range-spine field: `SPINE_OCTAVES` octaves of value noise at `SPINE_FREQ` (about 245 km); the
-/// crest lines of the ranges are where the field crosses 0.5.
-pub const SPINE_FREQ: f64 = 26.0;
-pub const SPINE_OCTAVES: u32 = 2;
-/// The spine ridge value `1 - round_abs(2 f - 1)` is mapped by `smoothstep(SPINE_LO, SPINE_HI, .)`
-/// into the range envelope: 0 in basins, 1 on the spine.
-pub const SPINE_LO: f64 = 0.84;
-pub const SPINE_HI: f64 = 0.98;
+/// Belt field (11-06F): jittered 3D cellular points at `BELT_FREQ` cells per unit direction
+/// (about 2100 km apart); a belt runs along every cell border, i.e. along the intersection of the
+/// sphere with the bisector plane of two neighbouring points (a long, nearly straight arc).
+pub const BELT_FREQ: f64 = 4.0;
+/// Cell points are jittered inside `[BELT_JITTER_LO, BELT_JITTER_LO + BELT_JITTER_SPAN)` of their
+/// cell, so every cell point at distance below `1 + BELT_JITTER_LO` (1.28) from a query lies in the
+/// 3 x 3 x 3 block, and the two nearest points are always in it (their distance is at most 1.25).
+/// The third distance is clamped at 1.28 (exact below it).
+pub const BELT_JITTER_LO: f64 = 0.28;
+pub const BELT_JITTER_SPAN: f64 = 0.44;
+/// Low-frequency domain warp of the cell coordinates (curved belts): frequency and displacement
+/// (unit-direction units, about 380 km).
+pub const BELT_WARP_FREQ: f64 = 4.0;
+pub const BELT_WARP_DISP: f64 = 0.08;
+/// Cross-belt profile widths in cell units (`x = (F2 - F1) / 2` is the distance to the border): a
+/// steep front (about 50 km) and a gentle back (about 340 km).
+pub const BELT_FRONT: f64 = 0.035;
+pub const BELT_BACK: f64 = 0.27;
+/// Half-width of the flat crest zone: the profile is 1 for `0 <= x <= BELT_CREST` on the back side
+/// (the front side reaches 1 at `x = 0`), so a belt has a crest zone and not a knife edge.
+pub const BELT_CREST: f64 = 0.07;
+/// Belts fade out where the third nearest point is within `BELT_TAPER` of the second (cell
+/// vertices), which also keeps the envelope continuous where the second and third points swap.
+pub const BELT_TAPER: f64 = 0.22;
+/// Back-side spur lobes: the back width is multiplied by `SPUR_LO + (1 - SPUR_LO) n` with `n` a
+/// one-octave value noise of frequency `BELT_SPUR_FREQ` (about 160 km features).
+pub const BELT_SPUR_FREQ: f64 = 40.0;
+pub const BELT_SPUR_LO: f64 = 0.3;
+/// Border strength `smoothstep(BELT_PS_LO, BELT_PS_HI, u)` of a uniform per-border hash `u`:
+/// borders with `u < BELT_PS_LO` carry no belt.
+pub const BELT_PS_LO: f64 = 0.25;
+pub const BELT_PS_HI: f64 = 0.5;
+/// Along-belt amplitude modulation `ALONG_LO + (1 - ALONG_LO) smoothstep(0.25, 0.65, n)` of a
+/// one-octave noise of frequency `BELT_ALONG_FREQ` (about 500 km): peaks and saddles.
+pub const BELT_ALONG_FREQ: f64 = 14.0;
+pub const BELT_ALONG_LO: f64 = 0.85;
 /// Ridged multifractal weight floor: octave `k > 0` is weighted `W0 + (1 - W0) u_{k-1}`.
 pub const RIDGED_W0: f64 = 0.4;
 /// Per-octave amplitude ratio of the ridged multifractal (`a_k = RIDGED_PERSISTENCE^k`).
@@ -402,32 +430,214 @@ pub fn warp_jacobian_bound() -> f64 {
     1.0 + 2.0 * WARP_DISP * WARP_FREQ * 4.5
 }
 
-/// Domain-warp displacement of direction `d` (three one-octave value-noise fields), each component
+/// Domain-warp displacement of direction `d` (three value-noise components from one lattice hash), each component
 /// in `[-WARP_DISP, WARP_DISP)`.
 #[must_use]
 pub fn mountain_warp(seed: u64, d: DVec3) -> DVec3 {
-    let mut c = [0.0f64; 3];
-    for (i, slot) in c.iter_mut().enumerate() {
-        let sd = splitmix64(seed ^ (0x5741_5250_0000_0000 + i as u64));
-        let n = value_noise_3d(sd, d.x * WARP_FREQ, d.y * WARP_FREQ, d.z * WARP_FREQ);
-        *slot = WARP_DISP * (2.0 * n - 1.0);
-    }
+    let c = vec_noise_warp(
+        splitmix64(seed ^ 0x5741_5250_0000_0000),
+        d,
+        WARP_FREQ,
+        WARP_DISP,
+    );
     DVec3::new(c[0], c[1], c[2])
 }
 
-/// Range envelope in `[0, 1]`: `smoothstep(SPINE_LO, SPINE_HI, 1 - round_abs(2 f - 1))` of the
-/// low-frequency spine field. Linear structure (crest lines), basins between ranges.
+/// Operator-norm bound of the Jacobian of the belt coordinate map `d -> BELT_FREQ (d + warp(d))`.
+#[must_use]
+pub fn belt_jacobian_bound() -> f64 {
+    BELT_FREQ * (1.0 + 2.0 * BELT_WARP_DISP * BELT_WARP_FREQ * 4.5)
+}
+
+/// Lipschitz constant (per unit of direction distance) of the belt envelope inside one region of
+/// constant border pair; see `LodModel::from_terrain`.
+#[must_use]
+pub fn belt_lipschitz() -> f64 {
+    let lx = (1.5 / BELT_FRONT).max(1.5 / (BELT_BACK * BELT_SPUR_LO));
+    let lw = 2.0 * 1.5 / BELT_TAPER;
+    (lx + lw) * belt_jacobian_bound()
+}
+
+/// Range envelope in `[0, 1]` (11-06F): plate-boundary belts. With `q = BELT_FREQ (d + warp)` and
+/// `F1 <= F2 <= F3` the distances to the three nearest jittered cell points, `x = (F2 - F1) / 2`
+/// signed positive on the side of the point with the larger hash (the back of the belt) and
+/// negative on the front, the envelope is
+/// `ps(pair) * smoothstep(0, TAPER, F3 - F2) * P(x) * along`, where `P` rises sharply over
+/// `BELT_FRONT` on the front side and falls gently over a spur-modulated width on the back side.
+/// All factors lie in `[0, 1]`.
 #[must_use]
 pub fn spine_envelope(seed: u64, d: DVec3) -> f64 {
-    let sd = splitmix64(seed ^ 0x5350_494E_4500_0000);
-    let f = fbm_3d(
-        sd,
-        d.x * SPINE_FREQ,
-        d.y * SPINE_FREQ,
-        d.z * SPINE_FREQ,
-        SPINE_OCTAVES,
+    let sd = splitmix64(seed ^ 0x4245_4C54_0000_0000);
+    let w = vec_noise_warp(splitmix64(sd ^ 0x57), d, BELT_WARP_FREQ, BELT_WARP_DISP);
+    let qx = (d.x + w[0]) * BELT_FREQ;
+    let qy = (d.y + w[1]) * BELT_FREQ;
+    let qz = (d.z + w[2]) * BELT_FREQ;
+    let (ix, iy, iz) = (qx.floor() as i64, qy.floor() as i64, qz.floor() as i64);
+    // Two nearest points as (squared distance, hash), ascending; the third slot starts at the cap
+    // `1 + BELT_JITTER_LO`: F1 and F2 are exact (always below 1.26, every point closer than 1.28
+    // is in the block) and F3 is `min(F3, 1.28)`, which is exact and continuous (a point entering
+    // the block at a face crossing is at least 1.28 away).
+    let f3_cap = 1.0 + BELT_JITTER_LO;
+    let mut best = [
+        (f64::INFINITY, 0u64),
+        (f64::INFINITY, 0u64),
+        (f3_cap * f3_cap, 0u64),
+    ];
+    // Centre slab first so that the bound below rejects most of the other cells unhashed.
+    // Per axis: (cell offset, gap to that cell's jitter box), centre first.
+    let axis = |i: i64, q: f64| -> [(i64, f64); 3] {
+        [0i64, -1, 1].map(|o| (o, box_gap((i + o) as f64 + BELT_JITTER_LO - q)))
+    };
+    for (dx, gx) in axis(ix, qx) {
+        if gx * gx >= best[2].0 {
+            continue;
+        }
+        for (dy, gy) in axis(iy, qy) {
+            let gxy = gx * gx + gy * gy;
+            if gxy >= best[2].0 {
+                continue;
+            }
+            for (dz, gz) in axis(iz, qz) {
+                if gxy + gz * gz >= best[2].0 {
+                    continue;
+                }
+                let (cx, cy, cz) = (ix + dx, iy + dy, iz + dz);
+                let h = lattice_hash(sd, cx, cy, cz);
+                let ux = (h & 0x1F_FFFF) as f64 / 2_097_152.0;
+                let uy = ((h >> 21) & 0x1F_FFFF) as f64 / 2_097_152.0;
+                let uz = ((h >> 42) & 0x1F_FFFF) as f64 / 2_097_152.0;
+                let px = cx as f64 + BELT_JITTER_LO + BELT_JITTER_SPAN * ux - qx;
+                let py = cy as f64 + BELT_JITTER_LO + BELT_JITTER_SPAN * uy - qy;
+                let pz = cz as f64 + BELT_JITTER_LO + BELT_JITTER_SPAN * uz - qz;
+                let d2 = px * px + py * py + pz * pz;
+                if d2 < best[2].0 {
+                    if d2 < best[1].0 {
+                        best[2] = best[1];
+                        if d2 < best[0].0 {
+                            best[1] = best[0];
+                            best[0] = (d2, h);
+                        } else {
+                            best[1] = (d2, h);
+                        }
+                    } else {
+                        best[2] = (d2, h);
+                    }
+                }
+            }
+        }
+    }
+    let (f1, f2, f3) = (best[0].0.sqrt(), best[1].0.sqrt(), best[2].0.sqrt());
+    let omega = smoothstep(0.0, BELT_TAPER, f3 - f2);
+    if omega <= 0.0 {
+        return 0.0;
+    }
+    let (h1, h2) = (best[0].1, best[1].1);
+    let ps = smoothstep(BELT_PS_LO, BELT_PS_HI, unit_f64(splitmix64(h1 ^ h2 ^ sd)));
+    if ps <= 0.0 {
+        return 0.0;
+    }
+    let xr = 0.5 * (f2 - f1);
+    // The profile is exactly 0 beyond its widest extent: skip the noises there.
+    let profile = if h1 > h2 {
+        if xr >= BELT_CREST + BELT_BACK {
+            return 0.0;
+        }
+        let nsd = splitmix64(sd ^ 0x5350_5552);
+        let n = fast_noise_3d(
+            nsd,
+            d.x * BELT_SPUR_FREQ,
+            d.y * BELT_SPUR_FREQ,
+            d.z * BELT_SPUR_FREQ,
+        );
+        let wb = BELT_BACK * (BELT_SPUR_LO + (1.0 - BELT_SPUR_LO) * n);
+        1.0 - smoothstep(BELT_CREST, BELT_CREST + wb, xr)
+    } else {
+        if xr >= BELT_FRONT {
+            return 0.0;
+        }
+        smoothstep(-BELT_FRONT, 0.0, -xr)
+    };
+    if profile <= 0.0 {
+        return 0.0;
+    }
+    let asd = splitmix64(sd ^ 0x414C_4F4E);
+    let na = fast_noise_3d(
+        asd,
+        d.x * BELT_ALONG_FREQ,
+        d.y * BELT_ALONG_FREQ,
+        d.z * BELT_ALONG_FREQ,
     );
-    smoothstep(SPINE_LO, SPINE_HI, 1.0 - round_abs(2.0 * f - 1.0))
+    let along = BELT_ALONG_LO + (1.0 - BELT_ALONG_LO) * smoothstep(0.25, 0.65, na);
+    ps * omega * profile * along
+}
+
+/// Cheap lattice hash for the belt cells and the vector warp: one splitmix64 finaliser over the
+/// seed xor three multiplicative mixes of the (wrapped) coordinates; exact integer operations.
+/// (The shared `hash3` nests four finalisers; the belt field hashes up to 35 lattice points per
+/// sample, so the single-round version is used where the cost matters.)
+#[inline]
+fn lattice_hash(sd: u64, ix: i64, iy: i64, iz: i64) -> u64 {
+    splitmix64(
+        sd ^ (ix as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+            ^ (iy as u64).wrapping_mul(0xC2B2_AE3D_27D4_EB4F)
+            ^ (iz as u64).wrapping_mul(0x1656_67B1_9E37_79F9),
+    )
+}
+
+/// 3D value noise in `[0, 1)` on the [`lattice_hash`] lattice (same trilinear blend and fade as
+/// `value_noise_3d`, so the gradient bound `1.5 sqrt(3)` per unit coordinate is unchanged); used by
+/// the v3 mountains path only, where the shared (four-finaliser) lattice hash dominated the cost.
+#[must_use]
+fn fast_noise_3d(seed: u64, x: f64, y: f64, z: f64) -> f64 {
+    let (fx, fy, fz) = (x.floor(), y.floor(), z.floor());
+    let (ix, iy, iz) = (fx as i64, fy as i64, fz as i64);
+    let fade = |t: f64| t * t * (3.0 - 2.0 * t);
+    let (tx, ty, tz) = (fade(x - fx), fade(y - fy), fade(z - fz));
+    let c = |ox: i64, oy: i64, oz: i64| unit_f64(lattice_hash(seed, ix + ox, iy + oy, iz + oz));
+    let lerp = |a: f64, b: f64, t: f64| a + (b - a) * t;
+    let x00 = lerp(c(0, 0, 0), c(1, 0, 0), tx);
+    let x10 = lerp(c(0, 1, 0), c(1, 1, 0), tx);
+    let x01 = lerp(c(0, 0, 1), c(1, 0, 1), tx);
+    let x11 = lerp(c(0, 1, 1), c(1, 1, 1), tx);
+    lerp(lerp(x00, x10, ty), lerp(x01, x11, ty), tz)
+}
+
+/// Distance from 0 to the interval `[lo, lo + BELT_JITTER_SPAN]` (0 inside it).
+fn box_gap(lo: f64) -> f64 {
+    if lo > 0.0 {
+        lo
+    } else if lo + BELT_JITTER_SPAN < 0.0 {
+        -(lo + BELT_JITTER_SPAN)
+    } else {
+        0.0
+    }
+}
+
+/// Three-component value noise at `BELT_WARP_FREQ` scaled by `BELT_WARP_DISP`: one hash per
+/// lattice corner supplies all three components (21 bits each), each in `[-DISP, DISP)`. Same
+/// gradient bound per component as the plain value noise (fade slope 1.5, corner values in [0, 1)).
+fn vec_noise_warp(sd: u64, d: DVec3, freq: f64, disp: f64) -> [f64; 3] {
+    let (x, y, z) = (d.x * freq, d.y * freq, d.z * freq);
+    let (fx, fy, fz) = (x.floor(), y.floor(), z.floor());
+    let (ix, iy, iz) = (fx as i64, fy as i64, fz as i64);
+    let fade = |t: f64| t * t * (3.0 - 2.0 * t);
+    let (tx, ty, tz) = (fade(x - fx), fade(y - fy), fade(z - fz));
+    let mut acc = [0.0f64; 3];
+    for c in 0..8i64 {
+        let (ox, oy, oz) = (c & 1, (c >> 1) & 1, (c >> 2) & 1);
+        let h = lattice_hash(sd, ix + ox, iy + oy, iz + oz);
+        let wgt = (if ox == 1 { tx } else { 1.0 - tx })
+            * (if oy == 1 { ty } else { 1.0 - ty })
+            * (if oz == 1 { tz } else { 1.0 - tz });
+        acc[0] += wgt * ((h & 0x1F_FFFF) as f64 / 2_097_152.0);
+        acc[1] += wgt * (((h >> 21) & 0x1F_FFFF) as f64 / 2_097_152.0);
+        acc[2] += wgt * (((h >> 42) & 0x1F_FFFF) as f64 / 2_097_152.0);
+    }
+    [
+        disp * (2.0 * acc[0] - 1.0),
+        disp * (2.0 * acc[1] - 1.0),
+        disp * (2.0 * acc[2] - 1.0),
+    ]
 }
 
 /// Ridged multifractal of the warped coordinates in `[0, 1]`: octave `k` contributes
@@ -451,7 +661,7 @@ pub fn ridged_detail_eps(seed: u64, p: &TerrainParams, d: DVec3, warp: DVec3, ep
     let mut amp = 1.0;
     let mut prev = 1.0;
     for o in 0..p.mountains_octaves {
-        let n = value_noise_3d(
+        let n = fast_noise_3d(
             splitmix64(seed ^ u64::from(o)),
             x * freq,
             y * freq,

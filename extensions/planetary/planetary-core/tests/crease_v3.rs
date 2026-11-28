@@ -8,7 +8,9 @@
 
 use engine_sdk::DVec3;
 use engine_sdk::procedural::splitmix64;
-use planetary_core::terrain::{compose_v3, hills_at, mountains_shape_eps, smoothstep};
+use planetary_core::terrain::{
+    compose_v3, hills_at, mountains_shape_eps, smoothstep, spine_envelope,
+};
 use planetary_core::{PlanetTerrain, TerrainParams, base_at, detail_at, mask_at, ridge_at};
 
 const SEED: u64 = 0x0007_5EED_2026_0011;
@@ -46,7 +48,8 @@ fn scaled(scale: f64) -> TerrainParams {
     }
 }
 
-/// Mountain-mask sites: gate above 0.8 and above sea level (the mountains term is active).
+/// Mountain sites: gate above 0.8, above sea level and on a belt (envelope above 0.3, 11-06F), so
+/// the mountains term is active.
 fn sites(t: &PlanetTerrain) -> Vec<DVec3> {
     let p = t.params();
     let mut out = Vec::new();
@@ -56,7 +59,8 @@ fn sites(t: &PlanetTerrain) -> Vec<DVec3> {
         k += 1;
         let s = t.sample(d);
         let g = smoothstep(p.range_gate_lo, p.range_gate_hi, s.mask);
-        if g > 0.8 && s.height > p.sea_level + 50.0 {
+        if g > 0.8 && s.height > p.sea_level + 50.0 && spine_envelope(t.seeds().mountains, d) > 0.3
+        {
             out.push(d);
         }
         assert!(k < 200_000, "not enough mountain sites");

@@ -48,13 +48,14 @@ fn v3_fingerprint(p: TerrainParams) -> u64 {
     h.finish()
 }
 
-/// Recorded at relief 1.0 (`TerrainParams::demo_v3()`). Re-recorded by 11-06E (mountain hierarchy,
+/// Recorded at relief 1.0 (`TerrainParams::demo_v3()`). Re-recorded by 11-06F (belt envelope, range
+/// height centre 0.75, gate 0.30..0.60); the 11-06E value was 0x19dc_9248_780b_c01c. Re-recorded by 11-06E (mountain hierarchy,
 /// amplitudes ridge 1000 / hills 550 / mountains 5600 m, 7 octaves); the 11-06D value was
 /// 0x786b_bfbf_93f3_04fe. Earlier: re-recorded by 11-06D (range-height
 /// multiplier, mountains amplitude 3900 -> 4700 m, gate 0.44..0.74 -> 0.42..0.72); the 11-06C value was
 /// 0x6112_42bd_bf33_ae2a and the 11-06B value 0x1b54_f6eb_f399_a5d9.
 /// Guards that `relief_scale` 1.0 stays an exact no-op, not a v3 golden (v3 is still unflown).
-const V3_FINGERPRINT_BEFORE: u64 = 0x19dc_9248_780b_c01c;
+const V3_FINGERPRINT_BEFORE: u64 = 0x148b_1526_1af4_6e9b;
 
 fn scaled(scale: f64) -> TerrainParams {
     TerrainParams {
@@ -165,8 +166,8 @@ fn heights_and_slopes_grow_with_scale() {
         range3 / range1
     );
     // Base and detail are deliberately not scaled, so the land range grows by less than the
-    // scale itself (measured x1.73 at scale 2, x2.47 at scale 3).
-    assert!(range2 >= 1.7 * range1, "{range2} vs {range1}");
+    // scale itself (measured x1.70 at scale 2, x2.48 at scale 3 after 11-06F, whose relief-1 range is larger).
+    assert!(range2 >= 1.65 * range1, "{range2} vs {range1}");
     assert!(range3 >= 2.4 * range1, "{range3} vs {range1}");
     assert!(range3 > range2);
     let (g1, g2, g3) = (

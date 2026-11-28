@@ -25,9 +25,9 @@ See: .planning/PROJECT.md (updated 2026-11-27)
 ## Current Position
 
 Phase: 11 (Terrain Relief & Normals) - in progress (5/15 plans)
-Plan: 11-06E complete (gap fix: v3 mountain hierarchy - range spine envelope, domain warp, ridged multifractal, two-field range height; slope / looseness / crease bands recalibrated and documented in ADR-0020; app ambient 0.18); terrain.rs changed again, so the user must re-fly the 11-06 checkpoint (--generator 3 --relief 1, 2, 3)
+Plan: 11-06F complete (gap fix: v3 belt envelope - plate-boundary belts with asymmetric profile, gaps and plains instead of isotropic noise bands; LodModel dE re-proved with F3 clamp; bands recalibrated and documented in ADR-0020 item 11); terrain.rs changed again, so the user must re-fly the 11-06 checkpoint (--generator 3 --relief 1, 2, 3)
 Status: Executing Phase 11
-Last activity: 2026-11-27 - Completed 11-06E (v3 mountain hierarchy, render-verified at relief 1/2/3)
+Last activity: 2026-11-28 - Completed 11-06F (v3 belt envelope, render-verified at orbit scale 400 to 3000 km and 300 m to 200 km, relief 1/2/3, replay of flight.path)
 
 ## Performance Metrics
 
@@ -80,7 +80,7 @@ None yet.
 ## Session Continuity
 
 Last session: 2026-11-26T23:59:00.000Z
-Stopped at: Completed 11-06E-PLAN.md; awaiting user re-flight of 11-06
+Stopped at: Completed 11-06F-PLAN.md; awaiting user re-flight of 11-06
 Resume file: None
 
 ## Deferred Items

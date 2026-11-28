@@ -7,7 +7,7 @@ use engine_sdk::procedural::splitmix64;
 use planetary_core::hex::mapping::locate as hex_locate;
 use planetary_core::hex::mesh::{build_hex_cell, vertex_count_hex};
 use planetary_core::lod::{DEFAULT_KAPPA, LodModel};
-use planetary_core::terrain::smoothstep;
+use planetary_core::terrain::{smoothstep, spine_envelope};
 use planetary_core::{HexSphere, PlanetTerrain, TerrainParams, Topology, build_patch, locate};
 
 const SEED: u64 = 0x0007_5EED_2026_0011;
@@ -156,13 +156,17 @@ fn land_mask_samples(p: &TerrainParams) -> (Vec<f64>, usize, usize) {
     let mut land = 0usize;
     let mut mountain = 0usize;
     for k in 0..40_000u64 {
-        let s = t.sample(dir(k + 77));
+        let d = dir(k + 77);
+        let s = t.sample(d);
         if s.height <= p.sea_level + 1.0 {
             continue;
         }
         land += 1;
         masks.push(s.mask);
-        if smoothstep(p.range_gate_lo, p.range_gate_hi, s.mask) > 0.5 {
+        // 11-06F: land that carries a mountain belt (envelope above 0.3) inside the gate.
+        if smoothstep(p.range_gate_lo, p.range_gate_hi, s.mask) > 0.5
+            && spine_envelope(t.seeds().mountains, d) > 0.3
+        {
             mountain += 1;
         }
     }
@@ -185,11 +189,15 @@ fn v3_mountain_share_and_gate_width() {
         p.range_gate_lo,
         p.range_gate_hi
     );
+    // 11-06F: the belt envelope (not the mask gate) now places the ranges, so the gate was widened
+    // to 0.30..0.60 (it only keeps ranges off the lowest, wettest land) and the share is measured
+    // as land that carries a belt (envelope above 0.3, gate above 0.5) instead of by the gate alone
+    // (0.15..0.35 of land with g > 0.5 before; the gate alone is now 0.69 of land).
     let share = mountain as f64 / land as f64;
-    eprintln!("mountain share of land (g > 0.5): {share:.3} ({mountain}/{land})");
+    eprintln!("mountain share of land (belt > 0.3 and g > 0.5): {share:.3} ({mountain}/{land})");
     assert!(
-        (0.15..=0.35).contains(&share),
-        "mountain share {share:.3} outside 0.15..=0.35"
+        (0.06..=0.25).contains(&share),
+        "mountain share {share:.3} outside 0.06..=0.25"
     );
     assert!(
         p.range_gate_hi - p.range_gate_lo >= 0.3 - 1e-12,
@@ -238,10 +246,12 @@ fn v3_relief_exceeds_v2() {
 #[test]
 fn v3_is_not_pure_hills_everywhere() {
     let v = cube_slopes(TerrainParams::demo_v3(), 8);
+    // 11-06F: upper bound 0.60 -> 0.78. Ranges are now sparse linear belts with plains between
+    // them (the user's reference photos; Earth land is more than half low-slope), measured 0.72 on this seed (0.64..0.72 over the belt layouts tried).
     let plains = v.iter().filter(|a| **a < 1.0).count() as f64 / v.len() as f64;
     eprintln!("plains share (slope < 1 deg): {plains:.3}");
     assert!(
-        (0.20..=0.60).contains(&plains),
-        "plains share {plains:.3} outside 0.20..=0.60"
+        (0.20..=0.78).contains(&plains),
+        "plains share {plains:.3} outside 0.20..=0.78"
     );
 }
