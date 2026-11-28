@@ -133,10 +133,13 @@ fn v3_stack_equals_pure_function() {
                     ridge_at_v3(seeds.ridge, &p, d).to_bits()
                 );
                 assert_eq!(hills[k].to_bits(), hills_at(seeds.hills, &p, d).to_bits());
-                assert_eq!(
-                    mtn[k].to_bits(),
-                    mountains_at(seeds.mountains, &p, d).to_bits()
-                );
+                // 11-06E: the layer is written as 0 where the range gate is exactly 0.
+                let expected = if mask_at(seeds.mask, &p, d) <= p.range_gate_lo {
+                    0.0
+                } else {
+                    mountains_at(seeds.mountains, &p, d)
+                };
+                assert_eq!(mtn[k].to_bits(), expected.to_bits());
                 assert_eq!(samples[k].height.to_bits(), t.height_at_dir(d).to_bits());
                 assert_eq!(samples[k].height.to_bits(), t.sample(d).height.to_bits());
             }

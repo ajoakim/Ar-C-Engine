@@ -6,7 +6,9 @@ use engine_sdk::DVec3;
 
 use crate::lod::cull::HeightRange;
 use crate::terrain::{
-    MOUNTAIN_SHAPE_SLOPE, PlanetTerrain, RANGE_HEIGHT_FREQS, RANGE_HEIGHT_GAIN, RANGE_HEIGHT_LO,
+    PlanetTerrain, RANGE_HEIGHT_FREQS, RANGE_HEIGHT_GAIN, RANGE_HEIGHT_LO, RIDGED_PERSISTENCE,
+    RIDGED_SHAPE_SLOPE, RIDGED_W0, SPINE_FREQ, SPINE_HI, SPINE_LO, SPINE_OCTAVES,
+    warp_jacobian_bound,
 };
 
 /// Default fraction of the cell size used as the geometric error.
@@ -70,6 +72,32 @@ fn fbm_variation(freq: f64, octaves: u32, s: f64) -> f64 {
     sum / norm
 }
 
+/// Upper bound of the change of the 11-06E ridged multifractal between two unit directions at
+/// angular distance `s`. `L_k = min(1, G f J 2^k s)` bounds the change of octave noise `k`
+/// (`J` the warp Jacobian bound); `u_k = r_k^2` is `4 c`-Lipschitz in the noise value and
+/// `w_k = W0 + (1 - W0) u_{k-1}`, both in `[0, 1]`, so `a_k u_k w_k` changes by at most
+/// `a_k min(1, 4 c (L_k + (1 - W0) L_{k-1}))` with `a_k = RIDGED_PERSISTENCE^k`; the sum is
+/// normalised by `sum a_k`.
+fn ridged_variation(freq: f64, octaves: u32, s: f64) -> f64 {
+    let g = noise_gradient_bound();
+    let mut norm = 0.0;
+    let mut sum = 0.0;
+    let mut w = 1.0;
+    let mut scale = freq * warp_jacobian_bound();
+    let mut prev = 0.0;
+    for _ in 0..octaves {
+        let step = g * scale * s;
+        let l = if step < 1.0 { step } else { 1.0 };
+        let t = 4.0 * RIDGED_SHAPE_SLOPE * (l + (1.0 - RIDGED_W0) * prev);
+        sum += w * if t < 1.0 { t } else { 1.0 };
+        norm += w;
+        prev = l;
+        w *= RIDGED_PERSISTENCE;
+        scale *= 2.0;
+    }
+    if norm > 0.0 { sum / norm } else { 0.0 }
+}
+
 impl LodModel {
     /// Builds the model from the terrain.
     ///
@@ -90,17 +118,23 @@ impl LodModel {
     /// - Hills `h = A_h (2 f - 1)`: `|h| <= A_h`, `|dh| <= 2 A_h V_h`. The factor `1 - 0.6 g`
     ///   lies in `[0.4, 1]` and changes by `0.6 |dg|`. The product changes by at most
     ///   `A_h (2 V_h + 0.6 |dg|)`.
-    /// - Mountains `m = A_m M r * r` (11-06D), `r = 1 - round_abs(2 f - 1)` in `[0, 1]`,
-    ///   `M = range_height_at` in `[lo, 1]`. With `u = round_abs(x)`, `u' = x / sqrt(x^2 + e^2)`
-    ///   in `[-1, 1]`: `d(r r)/df = -4 r u'`, so `r r` is `4 c`-Lipschitz in `f` with
-    ///   `c = max (1 - u) u' = MOUNTAIN_SHAPE_SLOPE` (0.785 rounded up to 0.8; the generic bound
-    ///   would be 4). `r r` is `C1` and flat where `r = 0`, so the mean value theorem applies.
-    ///   `M` is a clamped affine map of the mean of three one-octave fields, so
-    ///   `|dM| <= (1 - lo) G mean(V_i)` with `G` the range-height gain.
-    ///   `d(M r r) = M d(r r) + r r dM`, `M <= 1`, `r r <= 1`, so `|dm| <= A_m (4 c V_m' +
-    ///   (1 - lo) G mean(V_i))`; also `m` lies in `[0, A_m]` (since `M <= 1`), so the change is at
-    ///   most `A_m min(4 c V_m' + (1 - lo) G mean(V_i), 1)`. With the gate factor in `[0, 1]`,
-    ///   `|d(m g)| <= A_m (min(..., 1) + |dg|)`.
+    /// - Mountains `m = A_m E M T'` (11-06E): `E = smoothstep(lo, hi, 1 - round_abs(2 f_s - 1))`
+    ///   the range envelope of the 2-octave spine field, `M` the range-height multiplier, `T' =
+    ///   g(T)` the soft gain of the ridged multifractal `T`; all three factors lie in `[0, 1]`
+    ///   (`E`, `M in [lo, 1]`, `T in [0, 1]`), so the
+    ///   product lies in `[0, 1]`, `m in [0, A_m]` and `|d(E M T')| <= |dE| + |dM| + |dT'|`.
+    ///   `|dE| <= 3 / (hi - lo) V_s` (smoothstep slope `1.5 / (hi - lo)`, `1 - round_abs` is 2-
+    ///   Lipschitz in `f_s`). `|dM| <= (1 - lo) G mean(V_i)` as in 11-06D. `|dT'| = |dT|`
+    ///   and `T = sum a_k u_k w_k / sum a_k` with `u_k = r_k^2`, `r_k = 1 - round_abs_eps(2 n_k -
+    ///   1, e)`, so `u_k` is `4 c`-Lipschitz in the octave noise value `n_k`
+    ///   (`c = RIDGED_SHAPE_SLOPE`, 0.74 rounded up from 0.7362 at `e = 0.15`), and `w_k = W0 +
+    ///   (1 - W0) u_{k-1}` (`w_0 = 1`), both in `[0, 1]`: `|d(u_k w_k)| <= 4 c (L_k + (1 - W0)
+    ///   L_{k-1})` where `L_k = min(1, G J f 2^k s)` bounds the change of `n_k`. The domain warp
+    ///   enters through `J`, the operator-norm bound of the Jacobian of `d -> d + warp(d)`
+    ///   (`1 + 2 WARP_DISP WARP_FREQ sqrt(3) G`; `G` is the value-noise gradient bound), so the
+    ///   coordinate step is at most `J` times the direction step. Each term is also capped at 1
+    ///   (`u_k w_k` lies in `[0, 1]`). With the gate factor in `[0, 1]`,
+    ///   `|d(m g)| <= A_m (min(|dE| + |dM| + |dT'|, 1) + |dg|)`.
     /// - Span: both heights lie in `[sea, top]`, so no change exceeds `top - sea`; the v3
     ///   residual is capped there (v1/v2 are left as they were).
     #[must_use]
@@ -155,7 +189,9 @@ impl LodModel {
                 let lip = 1.5 / (p.range_gate_hi - p.range_gate_lo);
                 let dg = (lip * vm).min(1.0);
                 let vh = fbm_variation(p.hills_frequency, p.hills_octaves, s);
-                let vmt = fbm_variation(p.mountains_frequency, p.mountains_octaves, s);
+                let vmt = ridged_variation(p.mountains_frequency, p.mountains_octaves, s);
+                let vsp = fbm_variation(SPINE_FREQ, SPINE_OCTAVES, s);
+                let de = 3.0 / (SPINE_HI - SPINE_LO) * vsp;
                 let hills = p.hills_amplitude * rs * (2.0 * vh + 0.6 * dg);
                 // Range height M in [LO, 1] is (1 - LO) * GAIN-Lipschitz in the mean of three
                 // one-octave fields, so |dM| <= (1 - LO) * GAIN * mean(V_i).
@@ -163,11 +199,10 @@ impl LodModel {
                     .iter()
                     .map(|f| fbm_variation(*f, 1, s))
                     .sum::<f64>()
-                    / 3.0;
+                    / RANGE_HEIGHT_FREQS.len() as f64;
                 let dm = (1.0 - RANGE_HEIGHT_LO) * RANGE_HEIGHT_GAIN * vrange;
-                let mountains =
-                    p.mountains_amplitude * rs * (4.0 * MOUNTAIN_SHAPE_SLOPE * vmt + dm).min(1.0)
-                        + p.mountains_amplitude * rs * dg;
+                let mountains = p.mountains_amplitude * rs * (de.min(1.0) + dm + vmt).min(1.0)
+                    + p.mountains_amplitude * rs * dg;
                 model.residual[level] += hills + mountains;
                 let span = model.height.max - model.height.min;
                 if model.residual[level] > span {

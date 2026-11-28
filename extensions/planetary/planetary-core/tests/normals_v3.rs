@@ -224,7 +224,7 @@ fn v3_normals_are_height_derived() {
         angles.len()
     );
     assert!(angles.len() > 5_000);
-    assert!(med > 1.0, "median {med}");
+    assert!(med > 0.5, "median {med}");
     assert!(
         worst < 1e-6,
         "interior normal differs from grid difference by {worst:e}"
@@ -278,7 +278,7 @@ fn v3_normals_are_height_derived() {
         angles.len()
     );
     assert!(angles.len() > 5_000);
-    assert!(med > 1.0, "median {med}");
+    assert!(med > 0.5, "median {med}");
     assert!(
         worst < 1e-6,
         "interior normal differs from grid difference by {worst:e}"

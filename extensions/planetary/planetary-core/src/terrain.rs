@@ -9,6 +9,7 @@ use std::fmt;
 use engine_sdk::DVec3;
 use engine_sdk::procedural::{
     Generator, LayerStack, Params, ProcError, StableId, fbm_3d, layer_seed, splitmix64,
+    value_noise_3d,
 };
 
 use crate::mapping::{is_valid_cells_per_edge, vertex_dir};
@@ -85,12 +86,12 @@ impl Default for TerrainParams {
             ridge_amplitude: 2500.0,
             ridge_frequency: 12.0,
             ridge_octaves: 5,
-            hills_amplitude: 600.0,
+            hills_amplitude: 550.0,
             hills_frequency: 200.0,
-            hills_octaves: 4,
-            mountains_amplitude: 4700.0,
+            hills_octaves: 3,
+            mountains_amplitude: 5600.0,
             mountains_frequency: 470.0,
-            mountains_octaves: 5,
+            mountains_octaves: 9,
             range_gate_lo: 0.42,
             range_gate_hi: 0.72,
             relief_scale: 1.0,
@@ -117,8 +118,9 @@ impl TerrainParams {
     pub fn demo_v3() -> Self {
         Self {
             generator_version: 3,
-            ridge_amplitude: 1800.0,
-            ridge_octaves: 3,
+            ridge_amplitude: 1000.0,
+            ridge_octaves: 2,
+            detail_octaves: 8,
             ..Self::demo_v2()
         }
     }
@@ -346,20 +348,15 @@ pub fn hills_at(seed: u64, p: &TerrainParams, d: DVec3) -> f64 {
     p.hills_amplitude * (2.0 * v - 1.0)
 }
 
-/// `max over x in [-1, 1] of (1 - round_abs(x)) * round_abs'(x)`, rounded up (0.785 at about
-/// `|x| = 0.2`; `tests/height_dist_v3.rs` checks it on a fine grid). `d(r * r)/df = -4 r round_abs'`
-/// with `r = 1 - round_abs(2 f - 1)`, so `r * r` is `4 * MOUNTAIN_SHAPE_SLOPE`-Lipschitz in the fbm
-/// value `f`, tighter than the generic 4 (ADR-0020 item 9).
-pub const MOUNTAIN_SHAPE_SLOPE: f64 = 0.8;
-/// Frequencies of the three independent range-height fields (one octave each): about 160 km,
-/// 55 km and 20 km features, so heights vary between ranges, within a range and between
+/// Frequencies of the two independent range-height fields (one octave each): about 130 km and
+/// 32 km features, so heights vary between ranges, within a range and between
 /// neighbouring crests.
-pub const RANGE_HEIGHT_FREQS: [f64; 3] = [40.0, 120.0, 320.0];
+pub const RANGE_HEIGHT_FREQS: [f64; 2] = [50.0, 200.0];
 /// Lower bound of the range-height multiplier; the upper bound is 1.
 pub const RANGE_HEIGHT_LO: f64 = 0.35;
 /// Slope of the range-height transform before the clamp
 /// (`RANGE_HEIGHT_CENTER + gain * (avg - 0.5)`).
-pub const RANGE_HEIGHT_GAIN: f64 = 1.8;
+pub const RANGE_HEIGHT_GAIN: f64 = 1.5;
 /// Where the mean of the three fields (0.5) lands before the clamp. Above 0.5 puts more of the
 /// mountain region near full height, so the steepest slopes (slope p99) stay inside the band
 /// without raising the amplitude.
@@ -377,19 +374,122 @@ pub fn range_height_at(seed: u64, d: DVec3) -> f64 {
         let sd = splitmix64(seed ^ (0x5241_4E47_0000_0000 + i as u64));
         sum += fbm_3d(sd, d.x * f, d.y * f, d.z * f, 1);
     }
-    let a = sum / 3.0;
+    let a = sum / RANGE_HEIGHT_FREQS.len() as f64;
     let t = (RANGE_HEIGHT_CENTER + RANGE_HEIGHT_GAIN * (a - 0.5)).clamp(0.0, 1.0);
     RANGE_HEIGHT_LO + (1.0 - RANGE_HEIGHT_LO) * t
 }
 
-/// Mountains shape in `[0, 1]` before the amplitude: `r * r` with `r = 1 - round_abs(2 f - 1)`
-/// (as in 11-06C), times [`range_height_at`].
+/// Frequency of the domain-warp noise (about 265 km features) and the largest displacement it
+/// applies, in unit-sphere direction units (about 29 km), generator >= 3 mountains only.
+pub const WARP_FREQ: f64 = 24.0;
+pub const WARP_DISP: f64 = 0.0045;
+/// Range-spine field: `SPINE_OCTAVES` octaves of value noise at `SPINE_FREQ` (about 245 km); the
+/// crest lines of the ranges are where the field crosses 0.5.
+pub const SPINE_FREQ: f64 = 26.0;
+pub const SPINE_OCTAVES: u32 = 2;
+/// The spine ridge value `1 - round_abs(2 f - 1)` is mapped by `smoothstep(SPINE_LO, SPINE_HI, .)`
+/// into the range envelope: 0 in basins, 1 on the spine.
+pub const SPINE_LO: f64 = 0.84;
+pub const SPINE_HI: f64 = 0.98;
+/// Ridged multifractal weight floor: octave `k > 0` is weighted `W0 + (1 - W0) u_{k-1}`.
+pub const RIDGED_W0: f64 = 0.4;
+/// Per-octave amplitude ratio of the ridged multifractal (`a_k = RIDGED_PERSISTENCE^k`).
+pub const RIDGED_PERSISTENCE: f64 = 0.5;
+/// Operator-norm bound of the Jacobian of `d -> d + warp(d)`: `1 + 2 WARP_DISP WARP_FREQ sqrt(3) G`
+/// with `G = 1.5 sqrt(3)` the value-noise gradient bound (so `sqrt(3) G = 4.5`).
+#[must_use]
+pub fn warp_jacobian_bound() -> f64 {
+    1.0 + 2.0 * WARP_DISP * WARP_FREQ * 4.5
+}
+
+/// Domain-warp displacement of direction `d` (three one-octave value-noise fields), each component
+/// in `[-WARP_DISP, WARP_DISP)`.
+#[must_use]
+pub fn mountain_warp(seed: u64, d: DVec3) -> DVec3 {
+    let mut c = [0.0f64; 3];
+    for (i, slot) in c.iter_mut().enumerate() {
+        let sd = splitmix64(seed ^ (0x5741_5250_0000_0000 + i as u64));
+        let n = value_noise_3d(sd, d.x * WARP_FREQ, d.y * WARP_FREQ, d.z * WARP_FREQ);
+        *slot = WARP_DISP * (2.0 * n - 1.0);
+    }
+    DVec3::new(c[0], c[1], c[2])
+}
+
+/// Range envelope in `[0, 1]`: `smoothstep(SPINE_LO, SPINE_HI, 1 - round_abs(2 f - 1))` of the
+/// low-frequency spine field. Linear structure (crest lines), basins between ranges.
+#[must_use]
+pub fn spine_envelope(seed: u64, d: DVec3) -> f64 {
+    let sd = splitmix64(seed ^ 0x5350_494E_4500_0000);
+    let f = fbm_3d(
+        sd,
+        d.x * SPINE_FREQ,
+        d.y * SPINE_FREQ,
+        d.z * SPINE_FREQ,
+        SPINE_OCTAVES,
+    );
+    smoothstep(SPINE_LO, SPINE_HI, 1.0 - round_abs(2.0 * f - 1.0))
+}
+
+/// Ridged multifractal of the warped coordinates in `[0, 1]`: octave `k` contributes
+/// `a_k u_k w_k` with `u_k = (1 - round_abs(2 n_k - 1))^2`, `w_0 = 1`,
+/// `w_k = RIDGED_W0 + (1 - RIDGED_W0) u_{k-1}` (fine detail only where the coarser octave is on
+/// a ridge) and `a_k = RIDGED_PERSISTENCE^k`, normalised by `sum a_k`.
+#[must_use]
+pub fn ridged_detail(seed: u64, p: &TerrainParams, d: DVec3, warp: DVec3) -> f64 {
+    ridged_detail_eps(seed, p, d, warp, MTN_CREASE_EPS)
+}
+
+/// [`ridged_detail`] with an explicit crease rounding width (the crease test builds an almost
+/// sharp twin of the same terrain with a tiny `eps`).
+#[must_use]
+pub fn ridged_detail_eps(seed: u64, p: &TerrainParams, d: DVec3, warp: DVec3, eps: f64) -> f64 {
+    let f = p.mountains_frequency;
+    let (x, y, z) = ((d.x + warp.x) * f, (d.y + warp.y) * f, (d.z + warp.z) * f);
+    let mut sum = 0.0;
+    let mut norm = 0.0;
+    let mut freq = 1.0;
+    let mut amp = 1.0;
+    let mut prev = 1.0;
+    for o in 0..p.mountains_octaves {
+        let n = value_noise_3d(
+            splitmix64(seed ^ u64::from(o)),
+            x * freq,
+            y * freq,
+            z * freq,
+        );
+        let r = 1.0 - round_abs_eps(2.0 * n - 1.0, eps);
+        let u = r * r;
+        let w = if o == 0 {
+            1.0
+        } else {
+            RIDGED_W0 + (1.0 - RIDGED_W0) * prev
+        };
+        sum += amp * u * w;
+        norm += amp;
+        prev = u;
+        freq *= 2.0;
+        amp *= RIDGED_PERSISTENCE;
+    }
+    if norm > 0.0 { sum / norm } else { 0.0 }
+}
+
+/// Mountains shape in `[0, 1]` before the amplitude: range envelope times range-height
+/// multiplier times the clamped, gained ridged multifractal of the warped coordinates (11-06E).
 #[must_use]
 pub fn mountains_shape(seed: u64, p: &TerrainParams, d: DVec3) -> f64 {
-    let f = p.mountains_frequency;
-    let v = fbm_3d(seed, d.x * f, d.y * f, d.z * f, p.mountains_octaves);
-    let r = 1.0 - round_abs(2.0 * v - 1.0);
-    r * r * range_height_at(seed, d)
+    mountains_shape_eps(seed, p, d, MTN_CREASE_EPS)
+}
+
+/// [`mountains_shape`] with an explicit ridged crease rounding width.
+#[must_use]
+pub fn mountains_shape_eps(seed: u64, p: &TerrainParams, d: DVec3, eps: f64) -> f64 {
+    let e = spine_envelope(seed, d);
+    if e <= 0.0 {
+        return 0.0;
+    }
+    let warp = mountain_warp(seed, d);
+    let t = ridged_detail_eps(seed, p, d, warp, eps);
+    e * range_height_at(seed, d) * t
 }
 
 /// `mountains_amplitude * mountains_shape`; gated in [`compose_v3`].
@@ -406,8 +506,21 @@ pub const CREASE_EPS: f64 = 0.1;
 /// operations (`*`, `+`, `-`, `sqrt`), so it is bit-identical across platforms.
 #[must_use]
 pub fn round_abs(x: f64) -> f64 {
-    (x * x + CREASE_EPS * CREASE_EPS).sqrt() - CREASE_EPS
+    round_abs_eps(x, CREASE_EPS)
 }
+
+/// [`round_abs`] with an explicit rounding width `eps > 0`.
+#[must_use]
+pub fn round_abs_eps(x: f64, eps: f64) -> f64 {
+    (x * x + eps * eps).sqrt() - eps
+}
+
+/// Rounding width of the ridged mountain octaves (11-06E): wider than [`CREASE_EPS`] because the
+/// weighted fine octaves and the domain warp sharpen the crests.
+pub const MTN_CREASE_EPS: f64 = 0.15;
+/// `max (1 - u) u'` for `u = round_abs_eps(x, MTN_CREASE_EPS)` (0.7362 on a fine grid), rounded up:
+/// `u_k = r_k^2` is `4 * RIDGED_SHAPE_SLOPE`-Lipschitz in the octave noise value.
+pub const RIDGED_SHAPE_SLOPE: f64 = 0.74;
 
 /// Generator v3 ridge shape: [`ridge_shape`] with the `|x|` crease rounded by [`round_abs`].
 /// [`ridge_shape`] itself stays untouched for generator v2.
@@ -470,7 +583,11 @@ impl PlanetTerrain {
         let height = if p.generator_version >= 3 {
             let ridge = ridge_at_v3(self.seeds.ridge, p, d);
             let hills = hills_at(self.seeds.hills, p, d);
-            let mtn = mountains_at(self.seeds.mountains, p, d);
+            let mtn = if mask <= p.range_gate_lo {
+                0.0
+            } else {
+                mountains_at(self.seeds.mountains, p, d)
+            };
             compose_v3(p, base, detail, mask, ridge, hills, mtn)
         } else if p.generator_version >= 2 {
             let ridge = ridge_at(self.seeds.ridge, p, d);
@@ -653,6 +770,10 @@ impl Generator for HillsLayer {
 pub struct MountainsLayer {
     pub params: TerrainParams,
     pub cells_per_edge: u32,
+    /// Seed of the mask layer: the mountains term is multiplied by the range gate, which is
+    /// exactly 0 where the mask is at or below `range_gate_lo`, so the (expensive) term is
+    /// skipped there and written as 0 (11-06E; the composed height is bit-identical).
+    pub mask_seed: u64,
 }
 
 impl Generator for MountainsLayer {
@@ -667,8 +788,13 @@ impl Generator for MountainsLayer {
     }
     fn generate(&self, id: StableId, seed: u64, _params: &Params, out: &mut [f64]) {
         let p = self.params;
+        let mask_seed = self.mask_seed;
         fill_patch(id.0, self.cells_per_edge, out, |d| {
-            mountains_at(seed, &p, d)
+            if mask_at(mask_seed, &p, d) <= p.range_gate_lo {
+                0.0
+            } else {
+                mountains_at(seed, &p, d)
+            }
         });
     }
 }
@@ -721,6 +847,7 @@ impl PlanetTerrain {
                 .with_layer(Box::new(MountainsLayer {
                     params,
                     cells_per_edge,
+                    mask_seed: layer_seed(world_seed, MASK_LAYER, LAYER_VERSION),
                 }))?;
         }
         let seeds = LayerSeeds {

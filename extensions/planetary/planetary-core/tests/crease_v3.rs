@@ -1,14 +1,14 @@
 //! Crease guard (11-06C, ADR-0020): the v3 mountains and ridge shapes must not carry a C0 crease.
 //! Linear interpolation between mesh vertices cuts a crest by about `slope_jump * step`, which shows
 //! as a regular tooth row that grows with `relief_scale`. The test interpolates true heights at
-//! the vertex step along lines through mountain-mask sites and bounds the interpolation error
-//! divided by the step. The negative control rebuilds the pre-11-06C `|x|` shape (kept only here)
-//! and must exceed the same bound.
+//! the vertex step along lines through mountain-mask sites and compares the interpolation error
+//! divided by the step with the same terrain built with an almost sharp crease (the twin; 11-06E
+//! replaced the absolute bound, see below). The negative control checks that the twin is clearly
+//! worse, so the comparison can tell a rounded crease from a sharp one.
 
 use engine_sdk::DVec3;
-use engine_sdk::procedural::fbm_3d;
 use engine_sdk::procedural::splitmix64;
-use planetary_core::terrain::{compose_v3, hills_at, smoothstep};
+use planetary_core::terrain::{compose_v3, hills_at, mountains_shape_eps, smoothstep};
 use planetary_core::{PlanetTerrain, TerrainParams, base_at, detail_at, mask_at, ridge_at};
 
 const SEED: u64 = 0x0007_5EED_2026_0011;
@@ -64,9 +64,9 @@ fn sites(t: &PlanetTerrain) -> Vec<DVec3> {
     out
 }
 
-/// Height with the pre-11-06C shapes: `|x|` crease in the mountains term (rebuilt directly from
-/// the fbm; the 11-06D range-height and crest gain are not needed to expose the crease) and the
-/// unrounded v2 ridge shape.
+/// Height of the same terrain with an almost sharp mountains crease (`eps` 1e-4 instead of
+/// `MTN_CREASE_EPS`) and the unrounded v2 ridge shape: the pre-11-06C look, rebuilt on the 11-06E
+/// shape so that the control differs from the real terrain only by the crease rounding.
 fn old_height(t: &PlanetTerrain, d: DVec3) -> f64 {
     let p = t.params();
     let s = t.seeds();
@@ -75,10 +75,7 @@ fn old_height(t: &PlanetTerrain, d: DVec3) -> f64 {
     let mask = mask_at(s.mask, p, d);
     let ridge = ridge_at(s.ridge, p, d);
     let hills = hills_at(s.hills, p, d);
-    let f = p.mountains_frequency;
-    let v = fbm_3d(s.mountains, d.x * f, d.y * f, d.z * f, p.mountains_octaves);
-    let r_old = 1.0 - (2.0 * v - 1.0).abs();
-    let mtn = p.mountains_amplitude * (r_old * r_old);
+    let mtn = p.mountains_amplitude * mountains_shape_eps(s.mountains, p, d, 1e-4);
     compose_v3(p, base, detail, mask, ridge, hills, mtn)
 }
 
@@ -131,42 +128,60 @@ fn stats(
     (v[(v.len() - 1) * 9 / 10], v[v.len() - 1])
 }
 
-/// Pinned bounds on the worst (max over sites) error / step, per relief scale. The pre-fix
-/// shape measured about 0.5 / 1.0 / 1.5 (diagnosis), the rounded shape measures 0.005-0.067 (max over 320 sites, steps 17 and 67 m, relief 1-3).
-fn bound(scale: f64) -> f64 {
-    BOUND_PER_RELIEF * scale
-}
-const BOUND_PER_RELIEF: f64 = 0.05;
+/// The rounded crease must remove most of the interpolation error of its sharp twin (the same
+/// terrain with `eps` 1e-4): the regular tooth row of a C0 crease is exactly that excess. The error
+/// of rough fine octaves under-sampled by a long step is common to both and is not the sawtooth, so
+/// the bound is relative to the twin (11-06E; the pre-11-06E absolute bound of 0.05 per relief unit
+/// measured the roughness of the finest octave at the 67 m step, which the 11-06E octaves raise).
+const MAX_RATIO_TO_SHARP_TWIN: f64 = 0.8;
+/// At the 67 m step the 11-06E fine octaves (105 m and 53 m wavelengths) are under-sampled, so the
+/// roughness they add is common to the rounded terrain and its twin; the bound there is only that
+/// rounding does not make it worse.
+const MAX_RATIO_UNDERSAMPLED: f64 = 0.95;
 
 #[test]
 fn rounded_crease_keeps_interpolation_error_small_at_relief_1_2_3() {
+    let mut bad = Vec::new();
     for scale in [1.0, 2.0, 3.0] {
         let t = PlanetTerrain::new(SEED, scaled(scale), 32).expect("terrain");
         let s = sites(&t);
         for step in STEPS {
             let (p90, max) = stats(&t, &s, step, &|d| t.height_at_dir(d));
-            eprintln!("relief {scale} step {step}: new p90 {p90:.4} max {max:.4}");
-            assert!(
-                max <= bound(scale),
-                "relief {scale} step {step}: crease error/step {max:.4} > {:.3}",
-                bound(scale)
+            let (op90, omax) = stats(&t, &s, step, &|d| old_height(&t, d));
+            eprintln!(
+                "relief {scale} step {step}: rounded p90 {p90:.4} max {max:.4} | sharp twin p90 {op90:.4} max {omax:.4} | ratio p90 {:.3} max {:.3}",
+                p90 / op90,
+                max / omax
             );
+            let lim = if step < 30.0 {
+                MAX_RATIO_TO_SHARP_TWIN
+            } else {
+                MAX_RATIO_UNDERSAMPLED
+            };
+            if p90 > lim * op90 || max > lim * omax {
+                bad.push(format!("relief {scale} step {step}"));
+            }
         }
     }
+    assert!(
+        bad.is_empty(),
+        "rounding does not beat the sharp twin: {bad:?}"
+    );
 }
 
+/// Negative control: the sharp twin has a clearly larger error than the rounded terrain at the
+/// short step (so the comparison above can tell a rounded crease from a sharp one),.
 #[test]
-fn negative_control_old_abs_shape_violates_the_bound() {
+fn negative_control_sharp_twin_violates_the_bound() {
     for scale in [1.0, 2.0, 3.0] {
         let t = PlanetTerrain::new(SEED, scaled(scale), 32).expect("terrain");
         let s = sites(&t);
         let step = STEPS[0];
-        let (p90, max) = stats(&t, &s, step, &|d| old_height(&t, d));
-        eprintln!("relief {scale} step {step}: old p90 {p90:.4} max {max:.4}");
+        let (_, max) = stats(&t, &s, step, &|d| t.height_at_dir(d));
+        let (_, omax) = stats(&t, &s, step, &|d| old_height(&t, d));
         assert!(
-            max > bound(scale),
-            "relief {scale}: old shape max {max:.4} did not exceed {:.3}",
-            bound(scale)
+            omax > 1.25 * max,
+            "relief {scale}: sharp {omax:.4} vs rounded {max:.4}"
         );
     }
 }

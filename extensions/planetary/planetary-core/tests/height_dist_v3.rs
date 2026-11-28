@@ -9,8 +9,8 @@
 use engine_sdk::DVec3;
 use engine_sdk::procedural::{fbm_3d, splitmix64};
 use planetary_core::terrain::{
-    CREASE_EPS, MOUNTAIN_SHAPE_SLOPE, compose_v3, hills_at, mountains_at, ridge_at_v3, round_abs,
-    smoothstep,
+    MTN_CREASE_EPS, RIDGED_SHAPE_SLOPE, compose_v3, hills_at, mountains_at, ridge_at_v3, round_abs,
+    round_abs_eps, smoothstep, spine_envelope,
 };
 use planetary_core::{PlanetTerrain, TerrainParams, base_at, detail_at, mask_at};
 
@@ -167,6 +167,10 @@ fn climb_peaks(t: &PlanetTerrain, f: &dyn Fn(DVec3) -> f64) -> Vec<f64> {
         k += 1;
         let s = t.sample(d);
         if smoothstep(p.range_gate_lo, p.range_gate_hi, s.mask) <= 0.9 || s.height <= p.sea_level {
+            continue;
+        }
+        // 11-06E: crests are searched on the range spines only (envelope above 0.5).
+        if spine_envelope(t.seeds().mountains, d) <= 0.5 {
             continue;
         }
         tried += 1;
@@ -347,26 +351,23 @@ fn old_shape_fails_peaks_not_all_equal() {
     assert!(bad.contains(&"peak p99/p50"), "{bad:?}");
 }
 
-/// `MOUNTAIN_SHAPE_SLOPE` must bound `max (1 - round_abs(x)) * round_abs'(x)` (the LodModel proof
+/// `RIDGED_SHAPE_SLOPE` must bound `max (1 - u) u'` with `u = round_abs_eps(x, MTN_CREASE_EPS)` (the LodModel proof
 /// uses it): checked on a 2e6-point grid of `[0, 1]` (the function is smooth, its slope is below
 /// 10, so the grid error is below 1e-5).
 #[test]
 fn shape_slope_constant_bounds_the_true_maximum() {
-    let e = CREASE_EPS;
+    let e = MTN_CREASE_EPS;
     let mut best = 0.0f64;
     for i in 0..=2_000_000u32 {
         let x = f64::from(i) / 2_000_000.0;
-        let u = round_abs(x);
+        let u = round_abs_eps(x, e);
         let du = x / (x * x + e * e).sqrt();
         best = best.max((1.0 - u) * du);
     }
     eprintln!("max (1 - u) u' = {best:.5}");
+    assert!(best <= RIDGED_SHAPE_SLOPE, "{best} > {RIDGED_SHAPE_SLOPE}");
     assert!(
-        best <= MOUNTAIN_SHAPE_SLOPE,
-        "{best} > {MOUNTAIN_SHAPE_SLOPE}"
-    );
-    assert!(
-        best >= MOUNTAIN_SHAPE_SLOPE - 0.03,
-        "constant {MOUNTAIN_SHAPE_SLOPE} is not tight against {best}"
+        best >= RIDGED_SHAPE_SLOPE - 0.03,
+        "constant {RIDGED_SHAPE_SLOPE} is not tight against {best}"
     );
 }
