@@ -78,7 +78,7 @@ None yet.
 |------|------|--------|-------|
 | 2026-11-27 | 261127-upl record and replay flight paths | cdf5cbd | `--record-path` / `--replay-path` in planetary_flight |
 | 2026-11-27 | smooth free-flight speed | 7c7d2a2 | altitude smoothing, boost ramp |
-| 2026-11-28 | 20261128-streaming-lookahead | see git log | velocity lookahead prefetch (low priority) and per-frame upload byte cap; replay `drawn != wanted` 30% to 6% (GPU) |
+| 2026-11-28 | 20261128-streaming-lookahead | e8370ac | velocity lookahead prefetch (low priority) and per-frame upload byte cap; replay `drawn != wanted` 30% to 6% (GPU) |
 
 ### Blockers/Concerns
 
