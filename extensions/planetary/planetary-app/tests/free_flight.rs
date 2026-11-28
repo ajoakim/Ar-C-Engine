@@ -161,7 +161,16 @@ fn roll_reversibility_and_known_angle() {
 
 /// Scripted run through both controllers; returns the pair for comparison.
 fn run_parity(alt: f64) -> (PlanetaryCamera, FreeFlight) {
-    let params = CameraParams::default();
+    // FreeFlight smooths the altitude behind its speed law and ramps the boost, PlanetaryCamera
+    // does not, so bit-exact parity is only defined for a speed law both evaluate identically:
+    // constant speed, no boost multiplier. Everything else (transport, clamps, thrust axes) is
+    // still compared exactly; the smoothing itself is covered by its own tests.
+    let params = CameraParams {
+        min_speed: 3.0e3,
+        max_speed: 3.0e3,
+        boost: 1.0,
+        ..CameraParams::default()
+    };
     let pos = DVec3::new(0.0, 0.0, R + alt);
     let mut cam = PlanetaryCamera::new(pos, params).unwrap();
     let mut ff = FreeFlight::new(pos, cam.orientation(), params).unwrap();
@@ -347,4 +356,129 @@ fn non_finite_inputs_never_corrupt_pose() {
     f.update(DT, &flat, 0.0);
     assert_eq!(f.position(), p);
     assert_orthonormal(f.orientation());
+}
+
+/// Ridge terrain along the flight track: sharp 5 km ridges every 12 km (angle measured from
+/// the start direction), the profile that made the recorded flight lurch.
+fn ridge_surface(start_up: DVec3) -> impl Fn(DVec3) -> f64 {
+    move |up: DVec3| {
+        let x = R * start_up.dot(up).clamp(-1.0, 1.0).acos();
+        let phase = (x % 12_000.0 - 6_000.0) / 700.0;
+        R + 5_000.0 * (-phase * phase).exp()
+    }
+}
+
+/// Largest speed change ratio (>= 1) between samples 0.5 s apart.
+fn max_ratio_per_half_second(speeds: &[f64]) -> f64 {
+    let n = (0.5 / DT).round() as usize;
+    speeds
+        .windows(n + 1)
+        .map(|w| (w[n] / w[0]).max(w[0] / w[n]))
+        .fold(1.0, f64::max)
+}
+
+fn ridge_run(smoothed: bool) -> Vec<f64> {
+    let params = CameraParams {
+        min_clearance: 0.0,
+        ..CameraParams::default()
+    };
+    let start = DVec3::new(0.0, 0.0, R + 9_000.0);
+    let tangent = DQuat::from_axis_angle(DVec3::Y, FRAC_PI_2);
+    let surf = ridge_surface(DVec3::Z);
+    let mut f = FreeFlight::new(start, tangent, params).unwrap();
+    press(&mut f, KeyCode::W);
+    let mut out = Vec::new();
+    for _ in 0..(20.0 / DT) as usize {
+        let up = f.position().normalize();
+        let alt = f.position().length() - surf(up);
+        // Previous behaviour: speed straight from the instantaneous altitude.
+        let old = (alt * params.speed_per_altitude).clamp(params.min_speed, params.max_speed);
+        f.update(DT, &surf, 0.0);
+        out.push(if smoothed { f.speed() } else { old });
+    }
+    out
+}
+
+#[test]
+fn speed_over_ridges_is_smooth_and_deterministic() {
+    let before = max_ratio_per_half_second(&ridge_run(false));
+    let after_run = ridge_run(true);
+    let after = max_ratio_per_half_second(&after_run);
+    eprintln!("max speed ratio per 0.5 s over ridges: before {before:.3}, after {after:.3}");
+    assert!(
+        before > 1.8,
+        "synthetic ridge must reproduce the lurch: {before}"
+    );
+    assert!(after < 1.6, "smoothed speed ratio {after}");
+    assert!(after < before);
+    assert_eq!(after_run, ridge_run(true));
+}
+
+#[test]
+fn smoothing_never_exceeds_lag_cap_over_true_altitude() {
+    // Cruise high, then the ground rises to 100 m below the camera: speed must collapse to
+    // the capped law within the very first step, not lag at the old cruise speed.
+    let params = CameraParams {
+        min_clearance: 0.0,
+        ..CameraParams::default()
+    };
+    let tangent = DQuat::from_axis_angle(DVec3::Y, FRAC_PI_2);
+    let mut f = FreeFlight::new(DVec3::new(0.0, 0.0, R + 1.0e4), tangent, params).unwrap();
+    press(&mut f, KeyCode::W);
+    f.update(DT, &flat, 0.0);
+    assert!((f.speed() - 5.0e3).abs() < 1e-6);
+    let high_ground = |_: DVec3| R + 1.0e4 - 100.0;
+    f.update(DT, &high_ground, 0.0);
+    assert!(
+        f.speed() <= 3.0 * 0.5 * 100.0 * (1.0 + 1e-4),
+        "speed {}",
+        f.speed()
+    );
+}
+
+#[test]
+fn boost_ramps_monotonically_in_and_out() {
+    let mut f = FreeFlight::new(start_pos(), pose(), CameraParams::default()).unwrap();
+    f.update(DT, &flat, 0.0);
+    let base = f.speed();
+    press(&mut f, KeyCode::ShiftLeft);
+    let mut prev = base;
+    for _ in 0..(2.0 / DT) as usize {
+        f.update(DT, &flat, 0.0);
+        assert!(f.speed() >= prev - 1e-9);
+        // No step jump: far below the 4x switch of the old behaviour.
+        assert!(f.speed() / prev < 1.2, "{} -> {}", prev, f.speed());
+        prev = f.speed();
+    }
+    assert!(prev > 3.5 * base && prev < 4.0 * base + 1e-6);
+    release(&mut f, KeyCode::ShiftLeft);
+    for _ in 0..(2.0 / DT) as usize {
+        f.update(DT, &flat, 0.0);
+        assert!(f.speed() <= prev + 1e-9);
+        assert!(prev / f.speed() < 1.2);
+        prev = f.speed();
+    }
+    assert!(prev < 1.05 * base);
+}
+
+#[test]
+fn set_pose_and_mode_change_reseed_smoothing() {
+    let mut f = FreeFlight::new(start_pos(), pose(), CameraParams::default()).unwrap();
+    for _ in 0..10 {
+        f.update(DT, &flat, 0.0);
+    }
+    assert!((f.speed() - 5.0e3).abs() < 1e-6);
+    assert!(f.set_pose(DVec3::new(0.0, 0.0, R + 100.0), pose()));
+    f.update(DT, &flat, 0.0);
+    assert!(
+        (f.speed() - 50.0).abs() < 1e-6,
+        "teleport snaps: {}",
+        f.speed()
+    );
+    f.toggle_mode();
+    f.update(DT, &|_| R - 1.0e4, 0.0);
+    assert!(
+        (f.speed() - 0.5 * (100.0 + 1.0e4)).abs() < 1e-3,
+        "mode change snaps"
+    );
 }

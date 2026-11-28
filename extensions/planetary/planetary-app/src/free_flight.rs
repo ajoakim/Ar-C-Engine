@@ -8,6 +8,23 @@ use planetary_terrain::CameraParams;
 /// Default roll rate in radians per second while a roll key is held.
 pub const DEFAULT_ROLL_RATE: f64 = 1.2;
 
+/// Time constant (s) of the exponential smoothing applied to the altitude that drives the
+/// speed law. Without it, crossing a ridge changes the altitude above the surface by large
+/// factors within a fraction of a second and the speed jumps with it.
+pub const ALTITUDE_SMOOTHING_TAU: f64 = 1.5;
+
+/// Time constant (s) of the boost ramp (Shift press and release).
+pub const BOOST_RAMP_TAU: f64 = 0.3;
+
+/// The smoothed altitude never exceeds this multiple of the true altitude. Smoothing is
+/// symmetric (it only slows changes), so when terrain rises toward the camera the smoothed
+/// value would otherwise lag far above the true altitude and the camera would keep its high
+/// speed into the ground. With this cap a rapidly shrinking true altitude still slows the
+/// camera to at most `ALTITUDE_LAG_CAP * speed_per_altitude * true_alt` m/s, so the
+/// time-to-impact stays at least `1 / (ALTITUDE_LAG_CAP * speed_per_altitude)` seconds
+/// (0.67 s at the default 0.5 1/s), and the ground-clearance clamp below still applies.
+pub const ALTITUDE_LAG_CAP: f64 = 3.0;
+
 /// Applies body-axis increments to `q` and returns a normalised quaternion.
 ///
 /// Yaw is about the local Y (camera up) axis, pitch about local X (camera right) and roll about
@@ -83,6 +100,11 @@ fn key_bit(key: KeyCode) -> u16 {
     }
 }
 
+/// Exponential smoothing weight for a step of `dt` with time constant `tau`.
+fn blend(dt: f64, tau: f64) -> f64 {
+    1.0 - (-dt / tau).exp()
+}
+
 fn finite3(v: DVec3) -> bool {
     v.x.is_finite() && v.y.is_finite() && v.z.is_finite()
 }
@@ -112,6 +134,12 @@ pub struct FreeFlight {
     params: CameraParams,
     roll_rate: f64,
     mode: FlightMode,
+    /// Smoothed altitude above the surface (m); `None` until seeded by the next update.
+    smooth_alt: Option<f64>,
+    /// Boost blend in `[0, 1]`: 0 = no boost, 1 = full `params.boost`.
+    boost_blend: f64,
+    /// Speed (m/s) used by the most recent update; 0 before the first one.
+    speed: f64,
 }
 
 impl FreeFlight {
@@ -135,7 +163,16 @@ impl FreeFlight {
             params,
             roll_rate: DEFAULT_ROLL_RATE,
             mode: FlightMode::Free,
+            smooth_alt: None,
+            boost_blend: 0.0,
+            speed: 0.0,
         })
+    }
+
+    /// Speed (m/s) applied by the most recent [`update`](Self::update), after altitude
+    /// smoothing and the boost ramp.
+    pub fn speed(&self) -> f64 {
+        self.speed
     }
 
     /// Authoritative position (planet-centered metres).
@@ -165,12 +202,16 @@ impl FreeFlight {
 
     /// Sets the mode without touching the pose.
     pub fn set_mode(&mut self, mode: FlightMode) {
+        if mode != self.mode {
+            self.smooth_alt = None;
+        }
         self.mode = mode;
     }
 
     /// Toggles the mode and returns the new one. Entering planet-aligned levels the horizon
     /// (view direction kept); leaving it changes nothing.
     pub fn toggle_mode(&mut self) -> FlightMode {
+        self.smooth_alt = None;
         match self.mode {
             FlightMode::Free => {
                 self.mode = FlightMode::PlanetAligned;
@@ -194,6 +235,7 @@ impl FreeFlight {
         }
         self.pos = pos;
         self.orient = orient.normalize();
+        self.smooth_alt = None;
         true
     }
 
@@ -263,11 +305,25 @@ impl FreeFlight {
         }
         let up_old = self.pos / len;
         let alt = len - surface_radius_at(up_old);
-        let mut v = (alt * self.params.speed_per_altitude)
+        let boost_target = if self.keys & K_BOOST != 0 { 1.0 } else { 0.0 };
+        let smooth = match self.smooth_alt {
+            // First update after construction, teleport or mode change: seed, no lag, and
+            // take the boost state as is.
+            None => {
+                self.boost_blend = boost_target;
+                alt
+            }
+            Some(prev) => {
+                self.boost_blend += (boost_target - self.boost_blend) * blend(dt, BOOST_RAMP_TAU);
+                prev + (alt - prev) * blend(dt, ALTITUDE_SMOOTHING_TAU)
+            }
+        };
+        let smooth = smooth.min(alt.max(0.0) * ALTITUDE_LAG_CAP);
+        self.smooth_alt = Some(smooth);
+        let mut v = (smooth * self.params.speed_per_altitude)
             .clamp(self.params.min_speed, self.params.max_speed);
-        if self.keys & K_BOOST != 0 {
-            v *= self.params.boost;
-        }
+        v *= 1.0 + (self.params.boost - 1.0) * self.boost_blend;
+        self.speed = v;
         let fwd = self.orient * DVec3::NEG_Z;
         let right = self.orient * DVec3::X;
         let thrust_up = match self.mode {
