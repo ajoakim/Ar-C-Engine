@@ -65,6 +65,8 @@ cargo run --release -p planetary-app --example planetary_flight -- --bench-desce
 | `--no-haze` | Turn the altitude haze and sky colour off |
 | `--no-atmosphere` | Keep the plain haze but drop the sun-tinted sky and the limb ring (ADR-0019) |
 | `--always-reselect` | Run the LOD selection every frame (same result, slower; for comparisons) |
+| `--lookahead <seconds>` | Longest horizon of the velocity lookahead (default 3; 0 turns it off; off for `--bench-descent` and `--headless`): the terrain also selects for the camera pose predicted that far ahead and requests the cells only that pose needs at the lowest priority |
+| `--upload-kb <kib>` | Cap on bytes uploaded to the GPU per frame (default 384 for flights, 0 = unlimited; unlimited for `--bench-descent` and `--headless`); finished cells beyond it wait for the next frame, current-view cells first |
 
 Controls are the same as `basic_scene`. Immediate is a diagnostic present mode and can tear. A windowed run prints one startup line (adapter, requested and active present mode, supported modes, frame latency, monitor refresh) and shows `alt ... | ... km/s | hex L14` in the window title (ADR-0016).
 

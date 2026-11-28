@@ -10,7 +10,7 @@ use engine_sdk::streaming::{
 };
 use engine_sdk::{
     CancelToken, DVec3, IndexBufferHandle, JobSystem, MAX_DRAWS_PER_FRAME, Material, MaterialId,
-    RenderItem, Resources, SceneState, SdkError, WorldPos,
+    Priority, RenderItem, Resources, SceneState, SdkError, WorldPos,
 };
 use planetary_core::lod::{
     DEFAULT_KAPPA, LodModel, LodParams, SelectStats, View, cell_bound, cell_distance, eye_in_cone,
@@ -140,6 +140,20 @@ pub struct TerrainConfig {
     /// (07.1-27). Off by default: a selection is reused only when `SelectSlack::allows` the view
     /// change and no other input changed; the result is identical either way (tested).
     pub always_reselect: bool,
+    /// Cap on the bytes of detail cells (levels above `base_levels`) uploaded to the GPU per frame
+    /// (0 = unlimited). The first upload of a frame is always admitted, the rest wait for the next
+    /// frame in request order, so a burst of finished cells is spread over several frames. Base
+    /// levels (the coverage fallback) are never held back.
+    pub upload_bytes_per_frame: u64,
+    /// Lookahead (predicted view, see [`TerrainSystem::set_lookahead`]): most requests issued
+    /// per frame for predicted-only cells.
+    pub predict_max_requests: u32,
+    /// Lookahead: most predicted-only requests outstanding at once.
+    pub predict_max_pending: u32,
+    /// Lookahead: frames a predicted-only request survives after the prediction dropped it.
+    pub predict_grace_frames: u32,
+    /// Lookahead: the predicted selection runs every this many frames (>= 1).
+    pub predict_stride: u32,
 }
 
 /// Hard maxima and target of the adaptive per-frame streaming budget.
@@ -170,6 +184,12 @@ impl Default for BudgetLimits {
         }
     }
 }
+
+/// Recommended `TerrainConfig::upload_bytes_per_frame` for a flight (the library default is 0,
+/// unlimited, so headless tests that settle every frame keep their burst behaviour): about six cells of the default hex planet
+/// (58 KB each); about eight times the mean upload rate of a fast flight (47 KB/frame), so it
+/// only binds on the top few percent of burst frames.
+pub const DEFAULT_UPLOAD_BYTES_PER_FRAME: u64 = 384 * 1024;
 
 /// Requests in flight (started, not yet uploaded) allowed per upload slot.
 const IN_FLIGHT_PER_UPLOAD: usize = 3;
@@ -255,22 +275,51 @@ impl StreamBudget {
 
 /// Uploader wrapper that refuses uploads beyond a per-frame count. A refused upload stays
 /// `CpuReady` and is retried next frame (it is not rejected or evicted).
-struct Budgeted<U> {
+struct Budgeted<U, F> {
     inner: U,
+    /// Cells of the base levels (the coverage fallback): never held back by the byte cap.
+    is_base: F,
     left: u32,
     /// Uploads that succeeded this frame (each may have inserted or replaced a held mesh).
     done: u32,
+    /// Payload bytes still admitted this frame (`u64::MAX`: no byte cap).
+    bytes_left: u64,
+    /// Set once an upload was refused by the byte cap: every later one waits too, so the upload
+    /// order of the manager (priority, then request order) is never overtaken by a smaller cell.
+    capped: bool,
+    /// Uploads refused by the byte cap this frame.
+    deferred: u32,
 }
 
-impl<K, U: Uploader<K>> Uploader<K> for Budgeted<U> {
+impl<K, U: Uploader<K>, F: Fn(&K) -> bool> Uploader<K> for Budgeted<U, F> {
     fn upload(&mut self, key: &K, data: &[u8]) -> bool {
         if self.left == 0 {
+            return false;
+        }
+        if (self.is_base)(key) {
+            let ok = self.inner.upload(key, data);
+            if ok {
+                self.left -= 1;
+                self.done += 1;
+            }
+            return ok;
+        }
+        if self.capped {
+            return false;
+        }
+        let len = data.len() as u64;
+        // The first upload of a frame is always admitted so a cell larger than the cap still
+        // makes progress.
+        if self.done > 0 && len > self.bytes_left {
+            self.capped = true;
+            self.deferred += 1;
             return false;
         }
         let ok = self.inner.upload(key, data);
         if ok {
             self.left -= 1;
             self.done += 1;
+            self.bytes_left = self.bytes_left.saturating_sub(len);
         }
         ok
     }
@@ -322,6 +371,11 @@ impl Default for TerrainConfig {
             morph_end_scale: 1.25,
             morph_frames: 8,
             always_reselect: false,
+            upload_bytes_per_frame: 0,
+            predict_max_requests: 4,
+            predict_max_pending: 24,
+            predict_grace_frames: 8,
+            predict_stride: 2,
         }
     }
 }
@@ -385,6 +439,19 @@ pub struct TerrainReport {
     /// Resident-range probes the selection made this frame (0 when it was reused): a
     /// deterministic proxy for the held-table lookups of `select_cells` (07.1-27).
     pub range_lookups: u32,
+    /// Leaves of the predicted selection (0 without a lookahead view; lookahead only).
+    pub pred_wanted_leaves: usize,
+    /// Requests issued this frame for predicted-only cells (low priority).
+    pub pred_requests_issued: u32,
+    /// Predicted-only requests outstanding (still at low priority).
+    pub pred_pending: usize,
+    /// Predicted requests that became needed by the current view and were raised to the normal
+    /// priority this frame.
+    pub pred_promoted: u32,
+    /// Predicted-only requests cancelled this frame (the prediction went stale).
+    pub pred_cancelled: u32,
+    /// Finished cells left for a later frame by the upload byte cap this frame.
+    pub upload_deferred: u32,
 }
 
 /// Streams, uploads and draws the terrain of any [`Topology`].
@@ -440,6 +507,17 @@ pub struct TerrainSystem<T: Topology> {
     settled: bool,
     /// The last selection that may be reused while the view stays inside its slack.
     reusable: Option<Reusable<T::Cell>>,
+    /// Predicted view for the next `prepare` (see [`TerrainSystem::set_lookahead`]).
+    predicted: Option<View>,
+    /// Split set of the predicted selection (its own hysteresis state, like `prev_split`).
+    pred_split: BTreeSet<T::Cell>,
+    /// Pieces of the predicted selection with the urgency score each had when it was selected.
+    pred_scored: Vec<(T::Cell, f64)>,
+    /// Predicted pieces plus their ancestors.
+    pred_closure: BTreeSet<T::Cell>,
+    /// Requested cells still at the low predicted priority, with frames since the prediction last
+    /// needed them.
+    pred_requested: BTreeMap<T::Cell, u32>,
 }
 
 /// A selection that a later frame may reuse instead of running `select_cells` again.
@@ -496,6 +574,9 @@ impl<T: Topology> TerrainSystem<T> {
                 "lod.max_leaves must be in 6..={}",
                 MAX_DRAWS_PER_FRAME - DRAW_MARGIN
             )));
+        }
+        if cfg.predict_stride < 1 {
+            return Err(SdkError::App("predict_stride must be >= 1".into()));
         }
         if cfg.workers < 1 {
             return Err(SdkError::App("workers must be >= 1".into()));
@@ -605,6 +686,11 @@ impl<T: Topology> TerrainSystem<T> {
             held_version: 0,
             settled: false,
             reusable: None,
+            predicted: None,
+            pred_split: BTreeSet::new(),
+            pred_scored: Vec::new(),
+            pred_closure: BTreeSet::new(),
+            pred_requested: BTreeMap::new(),
             cfg,
             terrain,
             topo,
@@ -726,6 +812,61 @@ impl<T: Topology> TerrainSystem<T> {
             }
         }
         first.map_or(Ok(()), Err)
+    }
+
+    /// Sets the predicted view (the camera some horizon ahead) used by the next `prepare`, or
+    /// `None` to drop the prediction. Cells only the predicted view needs are requested at the
+    /// lowest priority with leftover capacity, are kept resident (touched) while predicted, and
+    /// never change which cells are drawn beyond what is already resident. The terrain reads no
+    /// clock: the caller owns the prediction and must feed it deterministically.
+    pub fn set_lookahead(&mut self, view: Option<View>) {
+        self.predicted = view;
+    }
+
+    /// Reruns the predicted selection (every `predict_stride` frames) and rebuilds its scored
+    /// pieces and ancestor closure; clears them when there is no predicted view.
+    fn refresh_prediction(&mut self) {
+        let Some(pv) = self.predicted else {
+            self.pred_split.clear();
+            self.pred_scored.clear();
+            self.pred_closure.clear();
+            return;
+        };
+        let stride = u64::from(self.cfg.predict_stride.max(1));
+        if !self.pred_scored.is_empty() && !self.frame.is_multiple_of(stride) {
+            return;
+        }
+        let held = &self.held;
+        let sel = select_cells_with(
+            &*self.topo,
+            &self.model,
+            &self.cfg.lod,
+            &pv,
+            &self.pred_split,
+            &|id| held.get(&id).map(|h| h.range),
+            false,
+        );
+        self.pred_scored = sel
+            .pieces
+            .iter()
+            .map(|p| {
+                let score = if self.held.contains_key(&p.cell) {
+                    0.0
+                } else {
+                    request_score(
+                        &self.model,
+                        &pv,
+                        &self.topo.footprint(p.cell),
+                        self.model.height,
+                        self.topo.level(p.cell),
+                    )
+                };
+                (p.cell, score)
+            })
+            .collect();
+        self.pred_split = sel.split;
+        let cells: Vec<T::Cell> = sel.pieces.iter().map(|p| p.cell).collect();
+        self.pred_closure = wanted_closure(&*self.topo, &cells);
     }
 
     /// `App::update` step: select (with hysteresis), cancel stale requests, issue capped requests.
@@ -917,12 +1058,57 @@ impl<T: Topology> TerrainSystem<T> {
         });
 
         let closure = wanted_closure(&*self.topo, &self.wanted);
-        let ids: BTreeSet<T::Cell> = self.requested.keys().copied().collect();
+        self.refresh_prediction();
+        rep.pred_wanted_leaves = self.pred_scored.len();
+        // Predicted requests that finished are no longer outstanding; those the current view now
+        // needs are raised to the normal priority (they keep their place in the queue).
+        {
+            let requested = &self.requested;
+            self.pred_requested.retain(|c, _| requested.contains_key(c));
+        }
+        let promote: Vec<T::Cell> = self
+            .pred_requested
+            .keys()
+            .filter(|c| closure.contains(c))
+            .copied()
+            .collect();
+        for c in promote {
+            if let Some((key, _)) = self.requested.get(&c) {
+                self.manager
+                    .set_priority(key, priority_for_level(self.topo.level(c)));
+            }
+            self.pred_requested.remove(&c);
+            rep.pred_promoted += 1;
+        }
+        for (c, age) in &mut self.pred_requested {
+            if self.pred_closure.contains(c) {
+                *age = 0;
+            } else {
+                *age += 1;
+            }
+        }
+        // A request is kept while the current view or the prediction needs it, and a
+        // predicted-only one for a few more frames (grace) so a prediction that wobbles at its
+        // edge does not cancel and re-issue the same cell.
+        let grace = self.cfg.predict_grace_frames;
+        let ids: BTreeSet<T::Cell> = self
+            .requested
+            .keys()
+            .copied()
+            .filter(|c| {
+                !self.pred_closure.contains(c)
+                    && self.pred_requested.get(c).is_none_or(|a| *a > grace)
+            })
+            .collect();
         for id in stale_requests(&ids, &closure) {
             if let Some((key, token)) = self.requested.remove(&id) {
                 token.cancel();
                 let _ = self.manager.cancel(&key);
-                rep.requests_cancelled += 1;
+                if self.pred_requested.remove(&id).is_some() {
+                    rep.pred_cancelled += 1;
+                } else {
+                    rep.requests_cancelled += 1;
+                }
             }
         }
 
@@ -974,6 +1160,60 @@ impl<T: Topology> TerrainSystem<T> {
                 Err(_) => rep.request_errors += 1,
             }
         }
+        // Lookahead: leftover capacity goes to cells only the predicted view needs, at the lowest
+        // priority, bounded by their own outstanding cap and by the free start slots, so they never
+        // delay or queue ahead of the work the camera is waiting for.
+        if self.predicted.is_some() {
+            let issued_now = rep.requests_issued as usize;
+            let spare_starts = (self.budget.starts as usize).saturating_sub(queued + issued_now);
+            let room = issue
+                .saturating_sub(issued_now)
+                .min(self.cfg.predict_max_requests as usize)
+                .min(
+                    (self.cfg.predict_max_pending as usize)
+                        .saturating_sub(self.pred_requested.len()),
+                )
+                .min(spare_starts);
+            if room > 0 {
+                let planned = {
+                    let held = &self.held;
+                    let requested = &self.requested;
+                    plan_requests_scored(
+                        &*self.topo,
+                        &self.pred_scored,
+                        &|id| held.contains_key(&id),
+                        &|id| requested.contains_key(&id),
+                        room,
+                    )
+                };
+                for id in planned {
+                    let Ok(key) = CellKey::new(&self.topo, self.cfg.planet, id) else {
+                        rep.request_errors += 1;
+                        continue;
+                    };
+                    let token = CancelToken::new();
+                    let class = if self.topo.level(id) <= self.cfg.base_levels {
+                        BASE_CLASS
+                    } else {
+                        DETAIL_CLASS
+                    };
+                    let req = StreamRequest::new(key.clone(), Priority::Low, class)
+                        .with_cancel(token.clone());
+                    match self.manager.request(req) {
+                        Ok(()) => {
+                            self.requested.insert(id, (key, token));
+                            self.pred_requested.insert(id, 0);
+                            rep.pred_requests_issued += 1;
+                        }
+                        Err(StreamError::Duplicate(_) | StreamError::QueueFull { .. }) => {
+                            rep.requests_backpressure += 1;
+                        }
+                        Err(_) => rep.request_errors += 1,
+                    }
+                }
+            }
+        }
+        rep.pred_pending = self.pred_requested.len();
         rep.pending_requests = self.requested.len();
         probe.end(Scope::Requests);
         self.report = rep;
@@ -992,7 +1232,10 @@ impl<T: Topology> TerrainSystem<T> {
         scene: &mut SceneState,
     ) -> Result<(), SdkError> {
         self.frame += 1;
+        let topo = &self.topo;
+        let base_levels = self.cfg.base_levels;
         let mut uploader = Budgeted {
+            is_base: |k: &CellKey<T>| topo.level(k.cell) <= base_levels,
             inner: GpuUploader {
                 resources: &mut *resources,
                 held: &mut self.held,
@@ -1007,6 +1250,13 @@ impl<T: Topology> TerrainSystem<T> {
                 self.cfg.uploads_per_frame
             },
             done: 0,
+            bytes_left: if self.cfg.upload_bytes_per_frame == 0 {
+                u64::MAX
+            } else {
+                self.cfg.upload_bytes_per_frame
+            },
+            capped: false,
+            deferred: 0,
         };
         let stream = self
             .manager
@@ -1015,6 +1265,7 @@ impl<T: Topology> TerrainSystem<T> {
         if uploader.done > 0 {
             self.held_version += 1;
         }
+        self.report.upload_deferred = uploader.deferred;
         let rejected = std::mem::take(&mut uploader.inner.rejected);
         if self.cfg.settle_each_frame {
             // Test-only determinism: production never blocks on workers.
@@ -1053,6 +1304,12 @@ impl<T: Topology> TerrainSystem<T> {
         // Keep every wanted piece and its ancestors fresh in the residency LRU: an ancestor of a
         // drawn leaf is not drawn itself, so without this it would be the first eviction victim
         // and the fallback chain under the camera would be lost (holes back to the base level).
+        // Predicted cells go first so the current ones are the most recently used.
+        for id in &self.pred_closure {
+            if let Some(h) = self.held.get(id) {
+                let _ = self.manager.resolve(&h.key);
+            }
+        }
         let mut closure_resident = 0usize;
         for id in &self.closure {
             if let Some(h) = self.held.get(id) {
@@ -1280,6 +1537,22 @@ impl<T: Topology> TerrainSystem<T> {
     #[must_use]
     pub fn report(&self) -> &TerrainReport {
         &self.report
+    }
+
+    /// Cells queued and not yet started, in the order they will start (diagnostics and tests).
+    #[must_use]
+    pub fn queue_order(&self) -> Vec<T::Cell> {
+        self.manager
+            .pending_keys()
+            .into_iter()
+            .map(|k| k.cell)
+            .collect()
+    }
+
+    /// Requested cells still at the low predicted priority, ascending (diagnostics and tests).
+    #[must_use]
+    pub fn predicted_requests(&self) -> Vec<T::Cell> {
+        self.pred_requested.keys().copied().collect()
     }
 
     /// Leaves drawn in the last `gpu_frame`, ascending.

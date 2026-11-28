@@ -64,6 +64,13 @@ pub struct StreamFrame {
     pub unsplit: [u32; 6],
     /// Culled-by-selection cells that the draw pass drew visibly (selection/draw cull mismatch).
     pub unsplit_culled_drawn_visible: u32,
+    /// Bytes uploaded to the GPU this frame.
+    pub uploaded_bytes: u64,
+    /// Lookahead: requests issued for predicted-only cells, predicted-only requests outstanding,
+    /// predicted requests raised to normal priority, predicted requests cancelled.
+    pub pred: [u32; 4],
+    /// Finished cells left for a later frame by the upload byte cap.
+    pub upload_deferred: u32,
 }
 
 /// A whole run.
@@ -181,6 +188,14 @@ pub fn run_stream(
             ],
             unsplit: rep.unsplit,
             unsplit_culled_drawn_visible: rep.unsplit_culled_drawn_visible,
+            uploaded_bytes: rep.stream.uploaded_bytes,
+            pred: [
+                rep.pred_requests_issued,
+                u32::try_from(rep.pred_pending).unwrap_or(u32::MAX),
+                rep.pred_promoted,
+                rep.pred_cancelled,
+            ],
+            upload_deferred: rep.upload_deferred,
         });
         pace(&mut app);
     }
@@ -239,6 +254,24 @@ pub struct StreamMetrics {
     pub frames_to_converge: Option<usize>,
     /// Level of the drawn leaf at the look-at point on the last frame (-1 if none).
     pub final_look_drawn_level: i32,
+    /// Fraction of frames (after warm-up) whose drawn level at the camera (nadir or look-at) is
+    /// below the wanted level there.
+    pub frac_coarser_at_camera: f64,
+    /// Fraction of frames (after warm-up) where the drawn set is not the wanted set (some wanted
+    /// cell is shown by a coarser ancestor or missing, anywhere in view).
+    pub frac_not_converged: f64,
+    /// Largest and 99th percentile bytes uploaded in one frame.
+    pub max_upload_bytes: u64,
+    pub p99_upload_bytes: u64,
+    pub total_upload_bytes: u64,
+    /// Requests issued over the run, and how many were predicted-only (lookahead).
+    pub total_requests: u64,
+    pub total_pred_requests: u64,
+    pub total_pred_promoted: u64,
+    pub total_pred_cancelled: u64,
+    /// Mean and 99th percentile measured prepare plus gpu_frame cost (ms) over the run.
+    pub mean_cost_ms: f64,
+    pub p99_cost_ms: f64,
 }
 
 fn percentile95(v: &mut [i32]) -> i32 {
@@ -271,8 +304,19 @@ pub fn analyze(run: &StreamRun) -> StreamMetrics {
     let mut by_band: Vec<Vec<i32>> = vec![Vec::new(); ALTITUDE_BANDS.len()];
     let mut over1 = 0usize;
     let mut counted = 0usize;
+    let mut coarser = 0usize;
+    let mut unconv = 0usize;
+    let mut bytes: Vec<u64> = Vec::new();
+    let mut costs: Vec<f64> = Vec::new();
     for (i, r) in f.iter().enumerate() {
         m.total_uploads += u64::from(r.uploads);
+        m.total_upload_bytes += r.uploaded_bytes;
+        m.total_requests += u64::from(r.requests_issued);
+        m.total_pred_requests += u64::from(r.pred[0]);
+        m.total_pred_promoted += u64::from(r.pred[2]);
+        m.total_pred_cancelled += u64::from(r.pred[3]);
+        bytes.push(r.uploaded_bytes);
+        costs.push(r.cost_ms);
         m.total_cancelled += u64::from(r.cancelled);
         m.total_evicted += u64::from(r.evicted);
         m.max_held = m.max_held.max(r.held_meshes);
@@ -293,6 +337,12 @@ pub fn analyze(run: &StreamRun) -> StreamMetrics {
             counted += 1;
             if r.drawn_level < r.wanted_level - 1 {
                 over1 += 1;
+            }
+            if r.drawn_level < r.wanted_level || r.look_drawn_level < r.look_wanted_level {
+                coarser += 1;
+            }
+            if !r.converged {
+                unconv += 1;
             }
         }
     }
@@ -325,6 +375,20 @@ pub fn analyze(run: &StreamRun) -> StreamMetrics {
     } else {
         0.0
     };
+    if counted > 0 {
+        m.frac_coarser_at_camera = coarser as f64 / counted as f64;
+        m.frac_not_converged = unconv as f64 / counted as f64;
+    }
+    bytes.sort_unstable();
+    m.max_upload_bytes = bytes.last().copied().unwrap_or(0);
+    if !bytes.is_empty() {
+        m.p99_upload_bytes = bytes[((bytes.len() * 99).div_ceil(100).max(1)) - 1];
+    }
+    costs.sort_by(f64::total_cmp);
+    if !costs.is_empty() {
+        m.mean_cost_ms = costs.iter().sum::<f64>() / costs.len() as f64;
+        m.p99_cost_ms = costs[((costs.len() * 99).div_ceil(100).max(1)) - 1];
+    }
     let top = f.iter().map(|r| r.wanted_level).max().unwrap_or(-1);
     for l in 1..=top {
         let Some(fw) = f.iter().position(|r| r.wanted_level >= l) else {
@@ -360,7 +424,7 @@ pub fn analyze(run: &StreamRun) -> StreamMetrics {
 }
 
 /// CSV header of [`csv`].
-pub const CSV_HEADER: &str = "frame,sim_time_s,altitude_m,wanted_leaves,drawn_leaves,wanted_level,drawn_level,look_wanted_level,look_drawn_level,held,pending_requests,queued,started,uploads,in_flight,awaiting_upload,evicted,cancelled,requests_issued,closure_cells,closure_resident,draws,partition,cost_ms,cap_uploads,cap_starts,cap_requests,converged,level_changes,drawn_appeared,drawn_disappeared,cull_toggles,overlap_pairs,flipflops,flipflops_unexplained,trimmed_splits,node_budget_hit,leaf_budget_hit,coarsened,destroyed,retained_culled,retain_rejected,retain_expired,unsplit_total,unsplit_frustum,unsplit_horizon,unsplit_below_band,unsplit_in_band_or_above,unsplit_cascade,unsplit_culled_drawn_visible";
+pub const CSV_HEADER: &str = "frame,sim_time_s,altitude_m,wanted_leaves,drawn_leaves,wanted_level,drawn_level,look_wanted_level,look_drawn_level,held,pending_requests,queued,started,uploads,in_flight,awaiting_upload,evicted,cancelled,requests_issued,closure_cells,closure_resident,draws,partition,cost_ms,cap_uploads,cap_starts,cap_requests,converged,level_changes,drawn_appeared,drawn_disappeared,cull_toggles,overlap_pairs,flipflops,flipflops_unexplained,trimmed_splits,node_budget_hit,leaf_budget_hit,coarsened,destroyed,retained_culled,retain_rejected,retain_expired,unsplit_total,unsplit_frustum,unsplit_horizon,unsplit_below_band,unsplit_in_band_or_above,unsplit_cascade,unsplit_culled_drawn_visible,uploaded_bytes,pred_issued,pred_pending,pred_promoted,pred_cancelled,upload_deferred";
 
 /// CSV text of a run (header plus one row per frame).
 #[must_use]
@@ -405,6 +469,9 @@ pub fn csv(run: &StreamRun) -> String {
         .chain(r.retained.iter().map(ToString::to_string))
         .chain(r.unsplit.iter().map(ToString::to_string))
         .chain(std::iter::once(r.unsplit_culled_drawn_visible.to_string()))
+        .chain(std::iter::once(r.uploaded_bytes.to_string()))
+        .chain(r.pred.iter().map(ToString::to_string))
+        .chain(std::iter::once(r.upload_deferred.to_string()))
         .collect();
         s.push_str(&cols.join(","));
         s.push('\n');
@@ -427,6 +494,20 @@ pub fn report_text(label: &str, m: &StreamMetrics) -> String {
     s.push_str(&format!(
         "uploads {} in {:.1} sim s = {:.1}/s; distinct wanted leaves/s {:.1}; throughput ratio {:.2}\n",
         m.total_uploads, m.sim_seconds, m.uploads_per_s, m.wanted_per_s, m.throughput_ratio
+    ));
+    s.push_str(&format!(
+        "frames with a coarser-than-wanted cell at the camera: {:.1}%; drawn != wanted anywhere: {:.1}%; upload bytes/frame max {} p99 {}; requests {} (predicted {}, promoted {}, cancelled {}); cost ms mean {:.2} p99 {:.2}
+",
+        m.frac_coarser_at_camera * 100.0,
+        m.frac_not_converged * 100.0,
+        m.max_upload_bytes,
+        m.p99_upload_bytes,
+        m.total_requests,
+        m.total_pred_requests,
+        m.total_pred_promoted,
+        m.total_pred_cancelled,
+        m.mean_cost_ms,
+        m.p99_cost_ms
     ));
     s.push_str(&format!(
         "max held {} pending_requests {} queued {} awaiting_upload {} started/frame {} uploads/frame {}; cancelled {} evicted {}; partition every frame after bootstrap ({} frames): {}; max draws {}; max wanted {}\n",

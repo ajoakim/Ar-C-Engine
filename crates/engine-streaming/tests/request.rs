@@ -198,3 +198,34 @@ fn request_over_budget_waits() {
     m.settle();
     j.shutdown();
 }
+
+#[test]
+fn set_priority_reorders_queue_and_reports_unknown_keys() {
+    let j = jobs(true);
+    let mut m = StreamManager::new(
+        cfg(16, 1, 8),
+        residency(1000, 1000, 1000),
+        Arc::new(GatedSource::new(10)),
+    )
+    .expect("mgr");
+    let (a, b, c, z) = (
+        TestKey::new(0, 1),
+        TestKey::new(0, 2),
+        TestKey::new(0, 3),
+        TestKey::new(0, 9),
+    );
+    m.request(req(a, Priority::Low)).unwrap();
+    m.request(req(b, Priority::Normal)).unwrap();
+    m.request(req(c, Priority::Low)).unwrap();
+    assert_eq!(m.pending_keys(), vec![b, a, c]);
+    assert!(m.set_priority(&c, Priority::High));
+    assert_eq!(m.pending_keys(), vec![c, b, a]);
+    assert!(!m.set_priority(&z, Priority::High));
+    let mut up = RecordingUploader::default();
+    m.update(&j, 1, &mut up).unwrap();
+    // `c` started: now in flight, its priority can still change.
+    assert!(m.set_priority(&c, Priority::Low));
+    j.resume();
+    m.settle();
+    j.shutdown();
+}

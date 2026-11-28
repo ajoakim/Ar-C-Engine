@@ -376,6 +376,26 @@ impl<K: StreamKey, S: StreamSource<K>> StreamManager<K, S> {
         self.pending.values().map(|r| r.key.clone()).collect()
     }
 
+    /// Changes the priority of a queued or in-flight key (the queue sequence among equals is
+    /// kept; an in-flight key changes its upload order). Returns whether the key was found.
+    pub fn set_priority(&mut self, key: &K, priority: Priority) -> bool {
+        let id = key.asset_id();
+        if let Some(qk) = self.pending_index.get(&id).copied()
+            && let Some(mut req) = self.pending.remove(&qk)
+        {
+            req.priority = priority;
+            let nk = (Reverse(priority), qk.1);
+            self.pending_index.insert(id, nk);
+            self.pending.insert(nk, req);
+            return true;
+        }
+        if let Some(f) = self.in_flight.get_mut(&id) {
+            f.priority = priority;
+            return true;
+        }
+        false
+    }
+
     /// Whether `key` is queued and not started.
     pub fn is_pending(&self, key: &K) -> bool {
         self.pending_index.contains_key(&key.asset_id())

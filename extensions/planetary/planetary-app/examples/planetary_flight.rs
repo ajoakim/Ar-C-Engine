@@ -43,6 +43,12 @@
 //! `--retain-frames <n>` sets how many frames a split cell that is culled stays split (default 8,
 //! 0 switches the retention off to compare).
 //!
+//! `--lookahead <seconds>` sets the longest horizon (default 3, 0 turns it off; off by default for
+//! `--bench-descent` and `--headless`) of the velocity lookahead: the terrain also selects for the
+//! camera pose predicted that far ahead (horizon from speed and acceleration) and requests the
+//! cells only that pose needs at the lowest priority. `--upload-kb <kib>` caps the bytes uploaded
+//! to the GPU per frame (default 384 for flights, 0 unlimited) so bursts of finished cells spread over frames.
+//!
 //! `--headless` runs on the null backend with `settle_each_frame` enabled so the smoke run
 //! is deterministic (workers are awaited every frame); the windowed run never blocks.
 //! `--frames <n>` exits after n frames; `--perf-log` writes one CSV row per frame;
@@ -86,13 +92,17 @@ use engine_sdk::{
     Runtime, SdkError, WindowConfig, run_app,
 };
 use planetary_app::flight_path::DEFAULT_REPLAY_STEP;
+use planetary_app::lookahead::LookaheadParams;
 use planetary_app::stream_bench::{analyze, csv, report_text, run_stream};
 use planetary_app::{
     ALTITUDE_BANDS, AppSettings, DescentScript, FlightPath, PlanetaryApp, Replay, TopologyKind,
     WallClock, band_of, spin_for_ms, summarize,
 };
 
-const USAGE: &str = "usage: planetary_flight [--topology <hex|cube>] [--debug-cells] [--headless <frames>] [--descent] [--ascent] [--frames <n>] [--perf-log <file.csv>] [--record-path <file>] [--replay-path <file>] [--replay-step <s>] [--dump-frames <dir>] [--dump-every <n>] [--no-console] [--bench-descent] [--budget-ms <ms>] [--strict] [--bench-stream] [--fast] [--settle] [--no-adaptive] [--frame-ms <ms>] [--out <file.csv>] [--diagnostics] [--retain-frames <n>] [--present-mode <fifo|mailbox|immediate|auto>] [--frame-latency <1|2|3>] [--no-haze] [--no-atmosphere] [--always-reselect] [--generator <1|2|3>] [--relief <scale>]";
+/// Default `--upload-kb` of a flight: about six cells of the default hex planet.
+const DEFAULT_UPLOAD_KB: u64 = 384;
+
+const USAGE: &str = "usage: planetary_flight [--topology <hex|cube>] [--debug-cells] [--headless <frames>] [--descent] [--ascent] [--frames <n>] [--perf-log <file.csv>] [--record-path <file>] [--replay-path <file>] [--replay-step <s>] [--dump-frames <dir>] [--dump-every <n>] [--no-console] [--bench-descent] [--budget-ms <ms>] [--strict] [--bench-stream] [--fast] [--settle] [--no-adaptive] [--frame-ms <ms>] [--out <file.csv>] [--diagnostics] [--retain-frames <n>] [--present-mode <fifo|mailbox|immediate|auto>] [--frame-latency <1|2|3>] [--no-haze] [--no-atmosphere] [--always-reselect] [--generator <1|2|3>] [--relief <scale>] [--lookahead <seconds>] [--upload-kb <kib>]";
 
 #[derive(Default, Clone, Copy)]
 struct BandMax {
@@ -295,6 +305,8 @@ fn main() -> Result<(), SdkError> {
     let mut haze = true;
     let mut atmosphere = true;
     let mut always_reselect = false;
+    let mut lookahead: Option<f64> = None;
+    let mut upload_kb: Option<u64> = None;
     let mut diagnostics = false;
     let mut retain_frames: Option<u32> = None;
     let mut so = StreamOpts {
@@ -350,6 +362,21 @@ fn main() -> Result<(), SdkError> {
             "--no-haze" => haze = false,
             "--no-atmosphere" => atmosphere = false,
             "--always-reselect" => always_reselect = true,
+            "--lookahead" => {
+                lookahead = Some(
+                    args.next()
+                        .and_then(|v| v.parse::<f64>().ok())
+                        .filter(|v| v.is_finite() && (0.0..=10.0).contains(v))
+                        .ok_or_else(usage)?,
+                );
+            }
+            "--upload-kb" => {
+                upload_kb = Some(
+                    args.next()
+                        .and_then(|v| v.parse::<u64>().ok())
+                        .ok_or_else(usage)?,
+                );
+            }
             "--debug-cells" => debug_cells = true,
             "--diagnostics" => diagnostics = true,
             "--retain-frames" => {
@@ -496,6 +523,29 @@ fn main() -> Result<(), SdkError> {
     settings.haze = haze;
     settings.atmosphere = atmosphere;
     settings.terrain.always_reselect = always_reselect;
+    // Lookahead is on for flights (windowed and --bench-stream); the descent gate and the headless
+    // smoke run keep the plain behaviour unless `--lookahead` is given. 0 turns it off.
+    let horizon = lookahead.unwrap_or(if bench_descent || headless.is_some() {
+        0.0
+    } else {
+        3.0
+    });
+    settings.lookahead = if horizon > 0.0 {
+        LookaheadParams {
+            max_horizon_s: horizon,
+            base_horizon_s: 0.5 * horizon,
+            ..LookaheadParams::default()
+        }
+    } else {
+        LookaheadParams::off()
+    };
+    // The upload byte cap follows the same rule (the library default is unlimited).
+    let kb = upload_kb.unwrap_or(if bench_descent || headless.is_some() {
+        0
+    } else {
+        DEFAULT_UPLOAD_KB
+    });
+    settings.terrain.upload_bytes_per_frame = kb * 1024;
     if let Some(n) = retain_frames {
         settings.terrain.retain_frames = n;
     }

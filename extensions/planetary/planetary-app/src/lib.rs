@@ -8,6 +8,7 @@ pub mod atmosphere;
 pub mod descent;
 pub mod flight_path;
 pub mod free_flight;
+pub mod lookahead;
 pub mod overlay_snapshot;
 pub mod stream_bench;
 pub mod telemetry;
@@ -207,6 +208,8 @@ pub struct AppSettings {
     /// Drive the camera from a recorded path at a fixed step per frame (`--replay-path`).
     /// Takes priority over the script and the interactive camera.
     pub replay: Option<Replay>,
+    /// Velocity lookahead for streaming (default off; the flight example turns it on).
+    pub lookahead: lookahead::LookaheadParams,
 }
 
 impl AppSettings {
@@ -271,6 +274,7 @@ impl Default for AppSettings {
             atmosphere: true,
             record_path: None,
             replay: None,
+            lookahead: lookahead::LookaheadParams::off(),
         }
     }
 }
@@ -350,6 +354,9 @@ impl AnyTerrain {
     }
     fn set_frame_cost(&mut self, ms: f64) {
         each!(self, t => t.set_frame_cost(ms));
+    }
+    fn set_lookahead(&mut self, v: Option<View>) {
+        each!(self, t => t.set_lookahead(v));
     }
     fn wait_for_workers(&mut self) {
         each!(self, t => t.wait_for_workers());
@@ -448,6 +455,9 @@ pub struct PlanetaryApp {
     recorder: Option<(std::path::PathBuf, Vec<PathSample>)>,
     /// Active replay and the number of replay frames applied so far.
     replay: Option<(Replay, u64)>,
+    /// Camera motion history and settings of the streaming lookahead.
+    motion: lookahead::MotionTracker,
+    lookahead: lookahead::LookaheadParams,
     /// F3 toggles the read-only debug overlay (hidden at start).
     #[cfg(feature = "debug-overlay")]
     overlay_visible: bool,
@@ -559,6 +569,8 @@ impl PlanetaryApp {
             pose_override: None,
             recorder: settings.record_path.map(|p| (p, Vec::new())),
             replay: settings.replay.map(|r| (r, 0)),
+            motion: lookahead::MotionTracker::default(),
+            lookahead: settings.lookahead,
             #[cfg(feature = "debug-overlay")]
             overlay_visible: false,
         })
@@ -829,6 +841,40 @@ impl PlanetaryApp {
         ));
     }
 
+    /// The selection view for the camera pose a short horizon ahead (see [`lookahead`]), or `None`
+    /// when the lookahead is off, the camera is slow or not yet tracked. The tracker advances by
+    /// the replay step when replaying (so the prediction follows the path's own time, not the
+    /// wall-clock frame time) and by `dt` otherwise; a pose override resets it.
+    fn predicted_view(&mut self, dt: f64) -> Option<View> {
+        if !self.lookahead.enabled() {
+            return None;
+        }
+        if self.pose_override.is_some() {
+            self.motion.reset();
+            return None;
+        }
+        let step = self.replay.as_ref().map_or(dt, |(r, _)| r.step);
+        self.motion
+            .update(step, self.camera.position(), self.camera.orientation());
+        let pred = self.motion.predict(&self.lookahead)?;
+        let alt = self.camera.altitude(&|d| self.terrain.surface_radius_at(d));
+        let pos = lookahead::clamp_predicted_altitude(
+            pred.pos,
+            alt,
+            self.lookahead.altitude_floor_frac,
+            &|d| self.terrain.surface_radius_at(d),
+        );
+        let view = View::new(pos, self.viewport_h, TAN_HALF_FOV_Y)?;
+        if !self.frustum_culling {
+            return Some(view);
+        }
+        let mut cam = self.camera.clone();
+        cam.set_pose(pos, pred.rot);
+        let aspect = (f64::from(self.viewport_w) / f64::from(self.viewport_h)).max(16.0 / 9.0);
+        let near = f64::from(PlanetaryCamera::near_plane(alt));
+        Some(view.with_frustum(cam.frustum_planes(aspect, near)))
+    }
+
     /// Replaces last frame's limb-ring mesh with this frame's ring item (after the terrain has
     /// rewritten `scene.items`). Failures are logged and skip the ring; the flight goes on.
     fn update_ring(
@@ -1006,6 +1052,8 @@ impl App for PlanetaryApp {
                 view
             });
         }
+        let predicted = self.predicted_view(dt);
+        self.terrain.set_lookahead(predicted);
         if let Some(view) = self.last_view {
             self.telemetry.begin_phase();
             self.terrain.prepare_with(&view, &mut self.telemetry);
