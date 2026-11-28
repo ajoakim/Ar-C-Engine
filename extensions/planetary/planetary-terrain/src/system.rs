@@ -26,7 +26,7 @@ use crate::effective::effective_cut;
 use crate::key::CellKey;
 use crate::palette::{
     DEBUG_PALETTE_H, PALETTE_H, PALETTE_H_V2, PALETTE_W, debug_palette_rgba8, palette_rgba8,
-    palette_rgba8_v2,
+    palette_rgba8_v2, palette_rgba8_v3,
 };
 use crate::requests::{
     plan_requests_scored, priority_for_level, request_score, stale_requests, wanted_closure,
@@ -288,6 +288,8 @@ pub(crate) fn palette_for(
             DEBUG_PALETTE_H,
             debug_palette_rgba8(),
         )
+    } else if terrain.generator_version >= 3 {
+        ("planet-palette-v3", PALETTE_H_V2, palette_rgba8_v3())
     } else if terrain.generator_version >= 2 {
         ("planet-palette-v2", PALETTE_H_V2, palette_rgba8_v2())
     } else {

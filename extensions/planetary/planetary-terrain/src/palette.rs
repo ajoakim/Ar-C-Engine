@@ -126,6 +126,95 @@ pub fn palette_rgba8_v2() -> Vec<u8> {
     out
 }
 
+/// Effective altitude (m) of generator-v3 palette column `x` (land columns start at 2; see
+/// `planetary_core::mesh::climate_column`): `u = x / 64 = 0.03 + 0.97 e / 8000`.
+fn v3_altitude_m(x: u32) -> i32 {
+    ((x as i32) * 15_625 - 30_000).max(0) * 8 / 970
+}
+
+/// Generator-v3 land-cover anchors: effective altitude (m), colour at wet rows and at dry rows.
+/// Warm lowlands run from desert (dry) to forest (wet), cooling through steppe and conifer to
+/// tundra, bare rock and snow; the effective altitude includes a latitude term, so the same
+/// ramp gives boreal forest, tundra and ice caps toward the poles.
+const V3_ANCHORS: [(i32, [i32; 3], [i32; 3]); 9] = [
+    (0, [70, 100, 54], [156, 136, 92]),
+    (300, [62, 96, 50], [148, 130, 88]),
+    (1000, [58, 90, 48], [136, 122, 82]),
+    (2200, [52, 80, 50], [120, 110, 82]),
+    (3300, [100, 102, 82], [116, 108, 92]),
+    (3900, [112, 106, 98], [112, 106, 98]),
+    (4700, [148, 146, 146], [148, 146, 146]),
+    (5900, [220, 224, 234], [220, 224, 234]),
+    (8000, [236, 240, 246], [236, 240, 246]),
+];
+
+/// Water colour of column 0 (shallow tint).
+const V3_WATER: [i32; 3] = [36, 84, 118];
+
+fn v3_land(e: i32, dry_num: i32) -> [i32; 3] {
+    let mut i = 0;
+    while i + 2 < V3_ANCHORS.len() && e >= V3_ANCHORS[i + 1].0 {
+        i += 1;
+    }
+    let (e0, w0, d0) = V3_ANCHORS[i];
+    let (e1, w1, d1) = V3_ANCHORS[i + 1];
+    let t = (e - e0).clamp(0, e1 - e0);
+    let span = e1 - e0;
+    let mut out = [0i32; 3];
+    for k in 0..3 {
+        // dry_num in 0..=3 (rows 0 wet to 3 dry).
+        let a = w0[k] + (d0[k] - w0[k]) * dry_num / 3;
+        let b = w1[k] + (d1[k] - w1[k]) * dry_num / 3;
+        out[k] = a + (b - a) * t / span;
+    }
+    out
+}
+
+/// Generator-v3 RGBA8 palette, `PALETTE_W * PALETTE_H_V2 * 4` bytes. Columns are the effective
+/// altitude (altitude plus a latitude term; column 0 is water, land starts at column 2), rows the
+/// ramp value `q = r / 7`: rows 0..=3 go from wet to dry (the moisture proxy), rows 3..=7 blend
+/// toward bare rock on steep slopes with weight `(5 r - 14) / 21`, kept at half strength on snow
+/// so steep faces show rock through the snow. All land albedos are low enough that the lit colour
+/// does not clip. Integer-only.
+#[must_use]
+pub fn palette_rgba8_v3() -> Vec<u8> {
+    let mut out = Vec::with_capacity((PALETTE_W * PALETTE_H_V2 * 4) as usize);
+    for y in 0..PALETTE_H_V2 {
+        let ry = y as i32;
+        let dry = ry.min(3);
+        let w = (5 * ry - 14).max(0);
+        for x in 0..PALETTE_W {
+            let c = if x == 0 {
+                V3_WATER
+            } else if x == 1 {
+                // Water to land: shallow tint blends into the lowland colour.
+                let land = v3_land(0, dry);
+                [
+                    (V3_WATER[0] + land[0]) / 2,
+                    (V3_WATER[1] + land[1]) / 2,
+                    (V3_WATER[2] + land[2]) / 2,
+                ]
+            } else {
+                let e = v3_altitude_m(x);
+                let land = v3_land(e, dry);
+                let snow = ((e - 4700) * 8 / 900).clamp(0, 8);
+                let mix = w * (16 - snow) / 16;
+                let mut v = [0i32; 3];
+                for k in 0..3 {
+                    let rock = [112, 106, 100][k] + e * 30 / 8000;
+                    v[k] = (land[k] * (21 - mix) + rock * mix) / 21;
+                }
+                v
+            };
+            for v in c {
+                out.push(u8::try_from(v.clamp(0, 255)).unwrap_or(255));
+            }
+            out.push(255);
+        }
+    }
+    out
+}
+
 /// Integer hue ramp (6 sectors of 256 steps) to RGB at full saturation, value `v` (0..=255).
 fn hue_rgb(h: u32, v: u32) -> [u32; 3] {
     let sector = (h / 256) % 6;
@@ -274,6 +363,58 @@ mod tests {
         for row in 0..PALETTE_H_V2 - 1 {
             let d = dist(px(&p, row, 20), px(&p, row + 1, 20));
             assert!(d >= 8, "rows {row}/{}: {d}", row + 1);
+        }
+    }
+
+    #[test]
+    fn v3_length_opaque_and_no_edge_wrap_white() {
+        let p = palette_rgba8_v3();
+        assert_eq!(p.len(), (PALETTE_W * PALETTE_H_V2 * 4) as usize);
+        assert!(p.chunks(4).all(|c| c[3] == 255));
+        // The sampler repeats: the water column must not sit next to white (the 11-06F flats were
+        // water blended with snow across the texture edge); column 0 is a water blue, column 63 snow.
+        for row in 0..PALETTE_H_V2 {
+            let w = px(&p, row, 0);
+            assert!(w[2] > w[0] + 40, "water column row {row}: {w:?}");
+        }
+    }
+
+    #[test]
+    fn v3_land_never_clips_under_the_relief_light() {
+        // Relief light: ambient 0.18 + intensity 1.8 at the most favourable normal (about 2.0);
+        // only the snow columns may exceed 1.0 there. Everything below the snow line keeps every
+        // channel below 0.62 of full scale so the lit colour is not a cream or white wash.
+        let p = palette_rgba8_v3();
+        for row in 0..PALETTE_H_V2 {
+            for x in 1..38u32 {
+                let c = px(&p, row, x);
+                assert!(c.iter().all(|v| *v <= 158), "row {row} column {x}: {c:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn v3_ramp_runs_from_land_cover_to_rock_to_snow() {
+        let p = palette_rgba8_v3();
+        // Dry lowland is tan, wet lowland green, snow white, steep rock grey.
+        let dry = px(&p, 3, 4);
+        let wet = px(&p, 0, 4);
+        assert!(
+            dry[0] > dry[2] + 40 && wet[1] > wet[0] + 15,
+            "{dry:?} {wet:?}"
+        );
+        let snow = px(&p, 0, 62);
+        assert!(snow.iter().all(|c| *c >= 215), "{snow:?}");
+        let rock = px(&p, 7, 10);
+        assert!((rock[0] - rock[2]).abs() <= 30, "{rock:?}");
+        // Neighbouring columns never jump by more than a soft transition.
+        for row in 0..PALETTE_H_V2 {
+            for x in 2..PALETTE_W - 1 {
+                assert!(
+                    dist(px(&p, row, x), px(&p, row, x + 1)) <= 60,
+                    "row {row} column {x}"
+                );
+            }
         }
     }
 }

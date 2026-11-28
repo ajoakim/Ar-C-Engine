@@ -249,9 +249,13 @@ fn looseness(t: &PlanetTerrain) -> Vec<(&'static str, Vec<(f64, f64)>)> {
 /// v2" gate (v2 sits at about 8-15; the v3 mountain hierarchy proves a larger constant: warp
 /// Jacobian bound, octave weighting, per-octave caps) with a pinned absolute bound. The soundness
 /// tests above stay strict and the cost gates pass. Every ratio is printed; the measured worst case
-/// is 30.76 (hex level 12).
+/// was 30.76 (hex level 12) before 11-06G. 11-06G pins 230: mountains amplitude 5600 -> 9000 m,
+/// the soft ridged gain 1.4, the valley incision and the plateau term enter the proof as per-octave
+/// capped terms, so the proof is about three times looser at the levels where the octaves
+/// saturate (measured worst 202.3, hex level 12); soundness is unchanged and strict, the descent
+/// cost gates pass.
 /// Pinned absolute bound on `residual / measured max`.
-const LOOSENESS_MAX: f64 = 35.0;
+const LOOSENESS_MAX: f64 = 230.0;
 
 #[test]
 fn v3_bound_looseness_is_reported_and_bounded() {

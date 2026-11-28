@@ -261,14 +261,83 @@ pub fn ramp_row(q: f64) -> f64 {
 /// Surface attribute v2: keeps `uv.x` (normalised height) and replaces `uv.y` (the mask in v1)
 /// by the dry-to-rock ramp row. `uv` is the v1 attribute of the vertex.
 #[must_use]
-pub(crate) fn uv_v2(uv: [f32; 2], normal: DVec3, dir: DVec3, generator_version: u32) -> [f32; 2] {
+pub(crate) fn uv_v2(
+    uv: [f32; 2],
+    normal: DVec3,
+    dir: DVec3,
+    p: &crate::terrain::TerrainParams,
+) -> [f32; 2] {
     let mask = f64::from(uv[1]);
-    let q = if generator_version >= 3 {
-        ramp_value_v3(mask, normal, dir)
-    } else {
-        ramp_value(mask, normal, dir)
-    };
+    if p.generator_version >= 3 {
+        // Coasts: the height clamp at sea level makes the first land vertices look steep; rock
+        // fades in with altitude (slope scaled by `min(1, h / COAST_ROCK_FADE_M)`, exact for the
+        // `slope = 1 - n . d` of `ramp_value_v3` since `n' = (1 - k) d + k n`).
+        let h = f64::from(uv[0]) * (p.max_relief() - p.sea_level);
+        let k = (h / COAST_ROCK_FADE_M).clamp(0.0, 1.0);
+        let n = DVec3::new(
+            dir.x * (1.0 - k) + normal.x * k,
+            dir.y * (1.0 - k) + normal.y * k,
+            dir.z * (1.0 - k) + normal.z * k,
+        );
+        let q = ramp_value_v3(climate_moisture(mask, dir), n, dir);
+        return [
+            climate_column(f64::from(uv[0]), p, dir) as f32,
+            ramp_row(q) as f32,
+        ];
+    }
+    let q = ramp_value(mask, normal, dir);
     [uv[0], ramp_row(q) as f32]
+}
+
+/// Height (m) above sea level over which the slope-driven rock fades in at the coast.
+pub const COAST_ROCK_FADE_M: f64 = 80.0;
+
+/// Polar axis of the climate model (the engine's Y axis).
+fn polar_sin(dir: DVec3) -> f64 {
+    dir.y
+}
+
+/// Moisture proxy of generator v3 in `[0, 1]`: the mask (the continental dryness field) lowered in
+/// the subtropical belts (about 15 to 40 degrees) and raised slightly at the equator, so deserts
+/// sit where they do on Earth. `+ - *` only.
+#[must_use]
+pub fn climate_moisture(mask: f64, dir: DVec3) -> f64 {
+    let s = polar_sin(dir).abs();
+    // Subtropical dry belt centred at sin(lat) = 0.47 (28 degrees), half-width 0.25.
+    let belt = (1.0 - (s - 0.47).abs() / 0.25).clamp(0.0, 1.0);
+    // Equatorial wet bonus within sin(lat) < 0.2.
+    let wet = (1.0 - s / 0.2).clamp(0.0, 1.0);
+    (0.58 + 2.2 * (mask - 0.5) - 0.3 * belt + 0.12 * wet).clamp(0.0, 1.0)
+}
+
+/// Metres added to the altitude per unit of `sin(lat)^6`: effective altitude
+/// `h + COLD_M sin^6(lat)`, so the snow line falls from about 5 km at the equator to sea level
+/// near the poles (tundra at about 66 degrees, ice above 75).
+pub const COLD_M: f64 = 6000.0;
+/// Effective altitude spanned by the palette columns (m).
+pub const CLIMATE_SPAN_M: f64 = 8000.0;
+/// First land column position: water is column 0, land starts at `LAND_X0` so the shoreline blends
+/// over a short distance.
+pub const LAND_X0: f64 = 0.03;
+/// Texel centres of the first and last palette columns. The palette sampler repeats, so a
+/// coordinate on the texture edge would blend column 0 with column 63 (water with snow, the
+/// near-white flats of 11-06F); water and the highest land are kept half a texel inside.
+pub const WATER_X: f64 = 0.5 / 64.0;
+pub const LAND_X1: f64 = 63.5 / 64.0;
+
+/// Palette column coordinate of generator v3: `WATER_X` for water (height at or below sea level), else
+/// `LAND_X0 + (1 - LAND_X0) (h + COLD_M sin^6 lat) / CLIMATE_SPAN_M` clamped to 1. `uv_x` is the
+/// normalised height `(h - sea) / (max_relief - sea)` of the v1 attribute.
+#[must_use]
+pub fn climate_column(uv_x: f64, p: &crate::terrain::TerrainParams, dir: DVec3) -> f64 {
+    let h = uv_x * (p.max_relief() - p.sea_level);
+    if h <= 0.5 {
+        return WATER_X;
+    }
+    let s2 = polar_sin(dir) * polar_sin(dir);
+    let s6 = s2 * s2 * s2;
+    let e = h + COLD_M * s6;
+    (LAND_X0 + (1.0 - LAND_X0) * e / CLIMATE_SPAN_M).min(LAND_X1)
 }
 
 /// Interior grid normal at row-major index `k` of a `(n + 1)^2` grid with row length `w`, from the
@@ -291,7 +360,7 @@ pub(crate) fn apply_surface_v2(
         return;
     }
     for ((uv, n), d) in uvs.iter_mut().zip(normals).zip(dirs) {
-        *uv = uv_v2(*uv, *n, *d, terrain.params().generator_version);
+        *uv = uv_v2(*uv, *n, *d, terrain.params());
     }
 }
 
@@ -304,14 +373,35 @@ pub(crate) fn uv_sampled(
     dir: DVec3,
     angle0: f64,
 ) -> [f32; 2] {
-    uv_at_level(terrain, uv_of(terrain, s), level, dir, angle0)
+    uv_at_level_from(terrain, uv_of(terrain, s), false, level, dir, angle0)
 }
 
-/// The v1 attribute (`uv.y` = mask) of the vertex at `dir`, given its built attribute `uv` (whose
-/// `uv.x` is the normalised height). Needs only the 3-octave mask, not a full terrain sample.
-fn v1_uv(terrain: &PlanetTerrain, uv: [f32; 2], dir: DVec3) -> [f32; 2] {
-    let m = mask_at(terrain.seeds().mask, terrain.params(), dir);
-    [uv[0], m.clamp(0.0, 1.0) as f32]
+/// Inverse of [`climate_column`]: the normalised height `uv.x` of generator v1 that a built
+/// generator-v3 attribute `x` came from (0 for water; heights above the palette span, where the
+/// column saturates, map to a lower height with the same column).
+fn climate_height_norm(x: f64, p: &crate::terrain::TerrainParams, dir: DVec3) -> f64 {
+    if x <= WATER_X + 1e-9 {
+        return 0.0;
+    }
+    let s2 = polar_sin(dir) * polar_sin(dir);
+    let s6 = s2 * s2 * s2;
+    let e = (x - LAND_X0) / (1.0 - LAND_X0) * CLIMATE_SPAN_M;
+    ((e - COLD_M * s6).max(0.5 + 1e-6) / (p.max_relief() - p.sea_level)).clamp(0.0, 1.0)
+}
+
+/// The v1 attribute (`uv.y` = mask, `uv.x` the normalised height) of the vertex at `dir`, given
+/// `uv` whose `uv.x` is the normalised height (`built` false) or, for generator v3, the built
+/// climate column of [`climate_column`] (`built` true). Needs only the 3-octave mask, not a full
+/// terrain sample.
+fn v1_uv(terrain: &PlanetTerrain, uv: [f32; 2], built: bool, dir: DVec3) -> [f32; 2] {
+    let p = terrain.params();
+    let m = mask_at(terrain.seeds().mask, p, dir);
+    let x = if built && p.generator_version >= 3 {
+        climate_height_norm(f64::from(uv[0]), p, dir) as f32
+    } else {
+        uv[0]
+    };
+    [x, m.clamp(0.0, 1.0) as f32]
 }
 
 /// Re-expresses the built attribute `uv` of the vertex at `dir` at the slope of a level-`level`
@@ -324,14 +414,25 @@ pub(crate) fn uv_at_level(
     dir: DVec3,
     angle0: f64,
 ) -> [f32; 2] {
+    uv_at_level_from(terrain, uv, true, level, dir, angle0)
+}
+
+fn uv_at_level_from(
+    terrain: &PlanetTerrain,
+    uv: [f32; 2],
+    built: bool,
+    level: u8,
+    dir: DVec3,
+    angle0: f64,
+) -> [f32; 2] {
     if terrain.params().generator_version < 2 {
         return uv;
     }
     uv_v2(
-        v1_uv(terrain, uv, dir),
+        v1_uv(terrain, uv, built, dir),
         border_normal_at(terrain, level, dir, angle0),
         dir,
-        terrain.params().generator_version,
+        terrain.params(),
     )
 }
 
@@ -342,12 +443,7 @@ pub(crate) fn uv_with_normal(
     normal: DVec3,
     dir: DVec3,
 ) -> [f32; 2] {
-    uv_v2(
-        v1_uv(terrain, uv, dir),
-        normal,
-        dir,
-        terrain.params().generator_version,
-    )
+    uv_v2(v1_uv(terrain, uv, true, dir), normal, dir, terrain.params())
 }
 
 /// Builds the mesh of `id`; identical to `build_patch_cancellable` that is never cancelled.

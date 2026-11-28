@@ -25,9 +25,9 @@ See: .planning/PROJECT.md (updated 2026-11-27)
 ## Current Position
 
 Phase: 11 (Terrain Relief & Normals) - in progress (5/15 plans)
-Plan: 11-06F complete (gap fix: v3 belt envelope - plate-boundary belts with asymmetric profile, gaps and plains instead of isotropic noise bands; LodModel dE re-proved with F3 clamp; bands recalibrated and documented in ADR-0020 item 11); terrain.rs changed again, so the user must re-fly the 11-06 checkpoint (--generator 3 --relief 1, 2, 3)
+Plan: 11-06G complete (gap fix: irregular clustered belts, continents, plateaus, drainage valleys and a v3 land-cover palette; realism measured against published Earth statistics; LodModel re-proved; bands recalibrated and documented in ADR-0020 item 12; remaining gaps recorded for 11-06H); terrain.rs changed again, so the user must re-fly the 11-06 checkpoint (--generator 3 --relief 1, 2, 3)
 Status: Executing Phase 11
-Last activity: 2026-11-28 - Completed 11-06F (v3 belt envelope, render-verified at orbit scale 400 to 3000 km and 300 m to 200 km, relief 1/2/3, replay of flight.path)
+Last activity: 2026-11-28 - Completed 11-06G (v3 irregular belts, continents, colour; render-reviewed at 5000 km to 0.3 km, relief 1/2/3, hex and cube)
 
 ## Performance Metrics
 
@@ -80,7 +80,7 @@ None yet.
 ## Session Continuity
 
 Last session: 2026-11-26T23:59:00.000Z
-Stopped at: Completed 11-06F-PLAN.md; awaiting user re-flight of 11-06
+Stopped at: Completed 11-06G-PLAN.md; awaiting user re-flight of 11-06
 Resume file: None
 
 ## Deferred Items

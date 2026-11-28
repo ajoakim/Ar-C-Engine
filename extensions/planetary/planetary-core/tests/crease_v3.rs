@@ -9,7 +9,7 @@
 use engine_sdk::DVec3;
 use engine_sdk::procedural::splitmix64;
 use planetary_core::terrain::{
-    compose_v3, hills_at, mountains_shape_eps, smoothstep, spine_envelope,
+    compose_v3, continent_pref, hills_at, mountains_shape_c, smoothstep, spine_envelope,
 };
 use planetary_core::{PlanetTerrain, TerrainParams, base_at, detail_at, mask_at, ridge_at};
 
@@ -79,7 +79,9 @@ fn old_height(t: &PlanetTerrain, d: DVec3) -> f64 {
     let mask = mask_at(s.mask, p, d);
     let ridge = ridge_at(s.ridge, p, d);
     let hills = hills_at(s.hills, p, d);
-    let mtn = p.mountains_amplitude * mountains_shape_eps(s.mountains, p, d, 1e-4);
+    // 11-06G: same continental preference as the real height, only the crease width differs.
+    let mtn =
+        p.mountains_amplitude * mountains_shape_c(s.mountains, p, d, 1e-4, continent_pref(p, base));
     compose_v3(p, base, detail, mask, ridge, hills, mtn)
 }
 

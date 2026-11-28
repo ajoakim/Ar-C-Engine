@@ -4,7 +4,10 @@
 
 use engine_sdk::DVec3;
 use engine_sdk::procedural::{Fnv1a64, Params, StableId, canonical_bits, layer_seed};
-use planetary_core::terrain::{HILLS_LAYER, MOUNTAINS_LAYER, hills_at, mountains_at, ridge_at_v3};
+use planetary_core::terrain::{
+    HILLS_LAYER, MOUNTAINS_LAYER, V3_CONTINENT_SHIFT, continent_factor, continent_pref, hills_at,
+    mountains_at_c, ridge_at_v3,
+};
 use planetary_core::{
     Face, PatchId, PlanetTerrain, RIDGE_LAYER, TerrainError, TerrainParams, base_at, compose_v2,
     detail_at, mask_at, vertex_dir,
@@ -72,7 +75,10 @@ fn v3_without_new_layers_equals_v2() {
             mask_at(seeds.mask, &p, d),
         );
         let ridge = ridge_at_v3(seeds.ridge, &p, d);
-        (compose_v2(&p, base, detail, mask, ridge), mask)
+        (
+            compose_v2(&p, base - V3_CONTINENT_SHIFT, detail, mask, ridge),
+            mask,
+        )
     };
     for id in patches() {
         let b = v3.patch_samples(id);
@@ -134,10 +140,14 @@ fn v3_stack_equals_pure_function() {
                 );
                 assert_eq!(hills[k].to_bits(), hills_at(seeds.hills, &p, d).to_bits());
                 // 11-06E: the layer is written as 0 where the range gate is exactly 0.
-                let expected = if mask_at(seeds.mask, &p, d) <= p.range_gate_lo {
+                // 11-06G: also where the continent factor of the base is exactly 0.
+                let base = base_at(seeds.base, &p, d);
+                let expected = if mask_at(seeds.mask, &p, d) <= p.range_gate_lo
+                    || continent_factor(&p, base) <= 0.0
+                {
                     0.0
                 } else {
-                    mountains_at(seeds.mountains, &p, d)
+                    mountains_at_c(seeds.mountains, &p, d, continent_pref(&p, base))
                 };
                 assert_eq!(mtn[k].to_bits(), expected.to_bits());
                 assert_eq!(samples[k].height.to_bits(), t.height_at_dir(d).to_bits());
@@ -173,7 +183,7 @@ fn v3_adds_relief_over_v2() {
     let sea = TerrainParams::demo_v2().sea_level;
     let (mut lo2, mut hi2, mut lo3, mut hi3) = (f64::MAX, f64::MIN, f64::MAX, f64::MIN);
     let (mut land, mut differing) = (0usize, 0usize);
-    for d in directions(2000) {
+    for d in directions(30_000) {
         let a = v2.sample(d).height;
         let b = v3.sample(d).height;
         if a > sea {

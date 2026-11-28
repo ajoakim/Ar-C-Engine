@@ -6,9 +6,10 @@ use engine_sdk::DVec3;
 
 use crate::lod::cull::HeightRange;
 use crate::terrain::{
-    BELT_ALONG_FREQ, BELT_ALONG_LO, BELT_SPUR_FREQ, BELT_SPUR_LO, PlanetTerrain,
-    RANGE_HEIGHT_FREQS, RANGE_HEIGHT_GAIN, RANGE_HEIGHT_LO, RIDGED_PERSISTENCE, RIDGED_SHAPE_SLOPE,
-    RIDGED_W0, belt_lipschitz, warp_jacobian_bound,
+    BELT_CONT_BIAS, BELT_DENS_MINOR, BELT_DENS_WIN, CONT_PREF_WIN, PlanetTerrain,
+    RANGE_HEIGHT_FREQS, RANGE_HEIGHT_GAIN, RANGE_HEIGHT_LO, RIDGED_GAIN, RIDGED_PERSISTENCE,
+    RIDGED_SHAPE_SLOPE, RIDGED_W0, V3_CONT_WIN, VALLEY_DEPTH, VALLEY_FREQS, belt_lipschitz,
+    plateau_lipschitz, warp_jacobian_bound,
 };
 
 /// Default fraction of the cell size used as the geometric error.
@@ -122,33 +123,37 @@ impl LodModel {
     ///   envelope, `M` the range-height multiplier, `T' = g(T)` the soft gain of the ridged
     ///   multifractal `T`; all three factors lie in `[0, 1]` (`E`, `M in [lo, 1]`, `T in [0, 1]`),
     ///   so the product lies in `[0, 1]`, `m in [0, A_m]` and `|d(E M T')| <= |dE| + |dM| + |dT'|`.
-    ///   `E = ps omega P along` with `F1 <= F2 <= F3` the distances to the three nearest jittered
-    ///   cell points of `q = BELT_FREQ (d + warp(d))`; every factor lies in `[0, 1]`, so
-    ///   `|dE| <= |d omega| + |dP| + |d along|` (`ps` is constant while the nearest pair is fixed).
-    ///   `q` moves by at most `belt_jacobian_bound() s` (`s` the angle, chord <= arc; `J` of the
-    ///   coarse warp as for `warp_jacobian_bound`), `F_i` are 1-Lipschitz in `q`, so
-    ///   `x = (F2 - F1) / 2` is 1-Lipschitz and `F3 - F2` 2-Lipschitz: `omega = smoothstep(0, TAPER,
-    ///   F3 - F2)` changes by at most `2 * 1.5 / TAPER`. The profile `P` is `smoothstep(-FRONT, 0, x)`
-    ///   on the front (slope `1.5 / FRONT`) and `1 - smoothstep(CREST, CREST + w, x)` on the back with
-    ///   `w = BACK (SPUR_LO + (1 - SPUR_LO) n)`, slope in `x` at most `1.5 / (BACK SPUR_LO)` and in the
-    ///   spur noise `n` at most `1.5 (1 - SPUR_LO) / SPUR_LO` (`|dt| <= t |dw| / w`, `t <= 1`);
-    ///   `along = ALONG_LO + (1 - ALONG_LO) smoothstep(0.25, 0.65, n_a)` changes by at most
-    ///   `(1 - ALONG_LO) 1.5 / 0.4` per unit of the noise `n_a`. Where the nearest pair changes the
-    ///   envelope is continuous: swapping `F1` and `F2` flips the sign of `x` (the profile is 1 at 0
-    ///   on both sides and `ps` is symmetric in the pair) and swapping `F2` and `F3` happens at
-    ///   `omega = 0`, where `E = 0`; along any path the envelope is therefore piecewise Lipschitz
-    ///   with the constant above and `E = 0` at the junctions, so the constant holds globally. The
-    ///   cell lattice jitter (0.28..0.72) guarantees that the 3 x 3 x 3 block contains every point
-    ///   closer than 1.28 and the two nearest points (both within 1.25), so `F1` and `F2` are exact;
-    ///   `F3` is clamped at 1.28 (`min(F3, 1.28)` is exact and continuous: any point entering the
-    ///   block at a face crossing is at least 1.28 away) and a clamp is 1-Lipschitz. `T'`
-    ///   is bounded by the 11-06E argument: `|dT'| = |dT|` and `T = sum a_k u_k w_k / sum a_k`
+    ///   `E` (11-06G) is the maximum of three families (major, minor, hot-spot chain), each a product
+    ///   of factors in `[0, 1]` of smooth functions (smoothsteps of value noises of the warped
+    ///   coordinate `q = d + warp(d)`, `|dq| <= J |dd|`, `J = belt_jacobian_bound()`). A product of
+    ///   `[0, 1]` factors changes by at most the sum of the factor changes; a smoothstep over a
+    ///   window of width `w` has slope `1.5 / w`; the cross-belt profile `1 - smoothstep(CREST, hw,
+    ///   |x|)` is continuous across `x = 0` (value 1 on both sides), so it is piecewise Lipschitz
+    ///   with the smaller of the two half-width slopes; a value-noise mix `sum w_i n(q f_i)` changes by
+    ///   at most `G sum w_i f_i |dq|` (`G = 1.5 sqrt 3`). A maximum of Lipschitz functions is Lipschitz
+    ///   with the largest constant, so `|dE| <= belt_lipschitz() s` (the constant sums the factor slopes
+    ///   per family exactly as the code of `belt_lipschitz` lists them; no clamp or cell structure
+    ///   is involved, hence no pair-swap or block-truncation arguments are needed). The drainage-valley
+    ///   factor `1 - VALLEY_DEPTH V`, `V = (r1^3 + 0.5 r2^3 (0.35 + 0.65 r1)) / 1.5` with
+    ///   `r_k = 1 - round_abs_eps(2 n_k - 1)` in `[0, 1]`, is bounded using that `r_k` is 2-Lipschitz in
+    ///   the octave noise and `r^3` has slope at most `3 r^2 <= 3`, so `|dV| <= (6.65 L_1 + 3 L_2) / 1.5`
+    ///   with `L_i = min(1, G f_i J_m s)` (`J_m = warp_jacobian_bound()`) and the factor changes by at
+    ///   most `VALLEY_DEPTH |dV|` (the other factors are in `[0, 1]`). The belt density also depends on
+    ///   the base layer through the continental preference (a smoothstep of the shifted base, added to
+    ///   `dE` as `dens_slope BELT_CONT_BIAS dpref`) and the whole mountains term is multiplied by the
+    ///   continent factor `cf` in `[0, 1]` (slope `1.5 / 900` per metre of base), so
+    ///   `|d(m g cf)| <= A_m (min(.., 1) + |dg| + |dcf|)`; the plateau uplift `pl (0.55 + 0.45 T')` is
+    ///   combined with the belt part by a maximum and its change is covered by `plateau_lipschitz`
+    ///   plus the ridged term `T'` already counted, and the smooth backbone `0.2 + 0.8 T'` and the soft
+    ///   gain `t (G - (G - 1) t)` (slope at most `G`) are Lipschitz in `T` with constants at most 1 and
+    ///   `G = RIDGED_GAIN` (the code multiplies `vmt` by `RIDGED_GAIN`). `T'` is
+    ///   bounded by the 11-06E argument: `|dT'| = |dT|` and `T = sum a_k u_k w_k / sum a_k`
     ///   with `u_k = r_k^2`, `r_k = 1 - round_abs_eps(2 n_k - 1, e)`, so `u_k` is `4 c`-Lipschitz in the
     ///   octave noise value (`c = RIDGED_SHAPE_SLOPE`, 0.74 rounded up from 0.7362 at `e = 0.15`),
     ///   and `w_k = W0 + (1 - W0) u_{k-1}`, both in `[0, 1]`: `|d(u_k w_k)| <= 4 c (L_k + (1 - W0)
     ///   L_{k-1})` with `L_k = min(1, G J f 2^k s)`; the domain warp enters through `J`
     ///   (`warp_jacobian_bound`). `|dM| <= (1 - lo) G mean(V_i)` as in 11-06D. With the gate factor
-    ///   in `[0, 1]`, `|d(m g)| <= A_m (min(|dE| + |dM| + |dT'|, 1) + |dg|)`.
+    ///   in `[0, 1]`, `|d(m g)| <= A_m (min(|dE| + |dM| + |dT'| + |dV'|, 1) + |dg|)`.
     /// - Span: both heights lie in `[sea, top]`, so no change exceeds `top - sea`; the v3
     ///   residual is capped there (v1/v2 are left as they were).
     #[must_use]
@@ -204,14 +209,26 @@ impl LodModel {
                 let dg = (lip * vm).min(1.0);
                 let vh = fbm_variation(p.hills_frequency, p.hills_octaves, s);
                 let vmt = ridged_variation(p.mountains_frequency, p.mountains_octaves, s);
-                // Belt envelope E (11-06F): Lipschitz in the cell coordinates, plus the spur-width
-                // and along-belt noises (one octave each, frequencies in direction units).
-                let vspur = fbm_variation(BELT_SPUR_FREQ, 1, s);
-                let valong = fbm_variation(BELT_ALONG_FREQ, 1, s);
-                let de = (belt_lipschitz() * s
-                    + 1.5 * (1.0 - BELT_SPUR_LO) / BELT_SPUR_LO * vspur
-                    + 1.5 * (1.0 - BELT_ALONG_LO) / 0.4 * valong)
-                    .min(1.0);
+                // Belt envelope E (11-06G): Lipschitz per radian (`belt_lipschitz`).
+                // The plateau uplift is combined with the belts by a maximum; its slope is added to the
+                // sum (a maximum of two bounded changes changes by at most the larger one).
+                let mut de = (belt_lipschitz() + plateau_lipschitz()) * s;
+                // Continental preference: the belt density noise is shifted by
+                // BELT_CONT_BIAS (pref - 0.5), pref a smoothstep of the base (slope 1.5 / window
+                // per metre), and the density windows have slope 1.5 / width. The base changes by
+                // at most `db` (the base term above).
+                let db = 2.0 * p.base_amplitude * vb;
+                let dens_slope = (1.5 / (BELT_DENS_WIN.1 - BELT_DENS_WIN.0))
+                    .max(1.5 / (BELT_DENS_MINOR.1 - BELT_DENS_MINOR.0));
+                let dpref = (1.5 / (CONT_PREF_WIN.1 - CONT_PREF_WIN.0) * db).min(1.0);
+                de += dens_slope * BELT_CONT_BIAS * dpref;
+                // Continent factor of the mountains term: smoothstep of the shifted base.
+                let dcf = (1.5 / (V3_CONT_WIN.1 - V3_CONT_WIN.0) * db).min(1.0);
+                let de = de.min(1.0);
+                // Valley incision factor `1 - VALLEY_DEPTH V`: see the v3 documentation.
+                let g = noise_gradient_bound();
+                let lv = |i: usize| (g * VALLEY_FREQS[i] * warp_jacobian_bound() * s).min(1.0);
+                let dv = VALLEY_DEPTH * ((6.65 * lv(0) + 3.0 * lv(1)) / 1.5).min(1.0);
                 let hills = p.hills_amplitude * rs * (2.0 * vh + 0.6 * dg);
                 // Range height M in [LO, 1] is (1 - LO) * GAIN-Lipschitz in the mean of three
                 // one-octave fields, so |dM| <= (1 - LO) * GAIN * mean(V_i).
@@ -221,8 +238,10 @@ impl LodModel {
                     .sum::<f64>()
                     / RANGE_HEIGHT_FREQS.len() as f64;
                 let dm = (1.0 - RANGE_HEIGHT_LO) * RANGE_HEIGHT_GAIN * vrange;
-                let mountains = p.mountains_amplitude * rs * (de.min(1.0) + dm + vmt).min(1.0)
-                    + p.mountains_amplitude * rs * dg;
+                let mountains = p.mountains_amplitude
+                    * rs
+                    * (de.min(1.0) + dm + RIDGED_GAIN * vmt + dv).min(1.0)
+                    + p.mountains_amplitude * rs * (dg + dcf);
                 model.residual[level] += hills + mountains;
                 let span = model.height.max - model.height.min;
                 if model.residual[level] > span {

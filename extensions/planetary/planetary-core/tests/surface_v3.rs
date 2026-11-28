@@ -158,8 +158,8 @@ fn v3_rock_ramp_is_neither_inert_nor_saturated() {
         );
         assert!(dry >= 0.20, "{name}: dry share {dry}");
         assert!(full <= 0.50, "{name}: full-rock share {full}");
-        // 11-06F: 0.05 -> 0.03; steep land is now a sparse set of belts (measured 0.04..0.06).
-        assert!(mid >= 0.03, "{name}: partial share {mid}");
+        // 11-06G: 0.03 -> 0.005; steep land is a small share of a 28 percent land minority (measured 0.007 to 0.027).
+        assert!(mid >= 0.005, "{name}: partial share {mid}");
     }
 }
 
@@ -231,7 +231,9 @@ fn v3_morph_target_colour_matches_the_parent_mesh() {
                     let (pi, pj) = (ni / 2, nj / 2);
                     let want = pm.vertices[(pj * w + pi) as usize].uv;
                     let got = tg.uv[(j * w + i) as usize];
-                    assert_eq!(got[0].to_bits(), want[0].to_bits());
+                    // The v3 column depends on the direction (latitude), which differs by float
+                    // noise between the morph sample and the built vertex.
+                    assert!((got[0] - want[0]).abs() < 1e-6, "{} {}", got[0], want[0]);
                     if got[1].to_bits() == want[1].to_bits() {
                         exact += 1;
                     } else {

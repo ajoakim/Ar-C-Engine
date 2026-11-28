@@ -121,6 +121,12 @@ impl TerrainParams {
             ridge_amplitude: 1000.0,
             ridge_octaves: 2,
             detail_octaves: 8,
+            hills_amplitude: 800.0,
+            hills_frequency: 100.0,
+            hills_octaves: 4,
+            mountains_amplitude: 9000.0,
+            range_gate_lo: 0.15,
+            range_gate_hi: 0.45,
             ..Self::demo_v2()
         }
     }
@@ -383,42 +389,90 @@ pub fn range_height_at(seed: u64, d: DVec3) -> f64 {
 /// applies, in unit-sphere direction units (about 29 km), generator >= 3 mountains only.
 pub const WARP_FREQ: f64 = 24.0;
 pub const WARP_DISP: f64 = 0.0045;
-/// Belt field (11-06F): jittered 3D cellular points at `BELT_FREQ` cells per unit direction
-/// (about 2100 km apart); a belt runs along every cell border, i.e. along the intersection of the
-/// sphere with the bisector plane of two neighbouring points (a long, nearly straight arc).
-pub const BELT_FREQ: f64 = 4.0;
+/// Belt field (11-06G): plate-scale structure from two jittered cellular partitions of different
+/// scale (about 2400 and 1200 km cells) seen through a strong multi-scale domain warp, with a
+/// plate-scale density field, per-border strength, an along-belt gap field and an age field, so
+/// that belts cluster, leave large empty regions, end with a taper before cell vertices and vary in
+/// length, width and height. A belt runs along a cell border (the bisector arc of the two nearest
+/// points). Three families: major orogens (coarse partition), minor side ridges (fine partition,
+/// only inside the halo of an active major belt) and hot-spot chains (a thin level set of a smooth
+/// field cut into separate blobs).
+/// Coarse warp of the belt coordinates: frequency and displacement (about 1100 km).
+pub const BELT_WARP_FREQ: f64 = 2.0;
+pub const BELT_WARP_DISP: f64 = 0.18;
+/// Cell points per unit direction of the coarse (major) and fine (minor) partitions.
+pub const BELT_FREQ_A: f64 = 1.9;
+pub const BELT_FREQ_B: f64 = 4.2;
 /// Cell points are jittered inside `[BELT_JITTER_LO, BELT_JITTER_LO + BELT_JITTER_SPAN)` of their
 /// cell, so every cell point at distance below `1 + BELT_JITTER_LO` (1.28) from a query lies in the
 /// 3 x 3 x 3 block, and the two nearest points are always in it (their distance is at most 1.25).
 /// The third distance is clamped at 1.28 (exact below it).
 pub const BELT_JITTER_LO: f64 = 0.28;
 pub const BELT_JITTER_SPAN: f64 = 0.44;
-/// Low-frequency domain warp of the cell coordinates (curved belts): frequency and displacement
-/// (unit-direction units, about 380 km).
-pub const BELT_WARP_FREQ: f64 = 4.0;
-pub const BELT_WARP_DISP: f64 = 0.08;
-/// Cross-belt profile widths in cell units (`x = (F2 - F1) / 2` is the distance to the border): a
-/// steep front (about 50 km) and a gentle back (about 340 km).
+/// Cross-belt profile widths in cell units (`x = (F2 - F1) / 2` is the distance to the border):
+/// steep front, gentle back, flat crest zone half-width (the crest is 1 for `0 <= x <= CREST`).
 pub const BELT_FRONT: f64 = 0.035;
-pub const BELT_BACK: f64 = 0.27;
-/// Half-width of the flat crest zone: the profile is 1 for `0 <= x <= BELT_CREST` on the back side
-/// (the front side reaches 1 at `x = 0`), so a belt has a crest zone and not a knife edge.
-pub const BELT_CREST: f64 = 0.07;
+pub const BELT_BACK: f64 = 0.2;
+pub const BELT_CREST: f64 = 0.02;
+/// Per-border belt width scale range.
+pub const BELT_WIDTH_LO: f64 = 0.6;
+pub const BELT_WIDTH_SPAN: f64 = 0.9;
 /// Belts fade out where the third nearest point is within `BELT_TAPER` of the second (cell
 /// vertices), which also keeps the envelope continuous where the second and third points swap.
-pub const BELT_TAPER: f64 = 0.22;
-/// Back-side spur lobes: the back width is multiplied by `SPUR_LO + (1 - SPUR_LO) n` with `n` a
-/// one-octave value noise of frequency `BELT_SPUR_FREQ` (about 160 km features).
-pub const BELT_SPUR_FREQ: f64 = 40.0;
-pub const BELT_SPUR_LO: f64 = 0.3;
-/// Border strength `smoothstep(BELT_PS_LO, BELT_PS_HI, u)` of a uniform per-border hash `u`:
-/// borders with `u < BELT_PS_LO` carry no belt.
-pub const BELT_PS_LO: f64 = 0.25;
-pub const BELT_PS_HI: f64 = 0.5;
-/// Along-belt amplitude modulation `ALONG_LO + (1 - ALONG_LO) smoothstep(0.25, 0.65, n)` of a
-/// one-octave noise of frequency `BELT_ALONG_FREQ` (about 500 km): peaks and saddles.
-pub const BELT_ALONG_FREQ: f64 = 14.0;
-pub const BELT_ALONG_LO: f64 = 0.85;
+pub const BELT_TAPER: f64 = 0.24;
+/// Border strength `smoothstep(lo, hi, u)` of a uniform per-border hash `u` (major, minor).
+pub const BELT_PS_A: (f64, f64) = (0.0, 0.3);
+pub const BELT_PS_B: (f64, f64) = (0.4, 0.8);
+/// Plate-scale density field (clustering, large empty regions): `(frequency, weight)` pairs and the
+/// smoothstep window of the major belts; minor belts use `BELT_DENS_MINOR`.
+pub const BELT_DENS: [(f64, f64); 2] = [(1.3, 0.6), (2.9, 0.4)];
+pub const BELT_DENS_WIN: (f64, f64) = (0.40, 0.54);
+pub const BELT_DENS_MINOR: (f64, f64) = (0.36, 0.50);
+/// Gap field along a belt (fragmented spurs, tapering ends, heights varying along the course):
+/// `FRAG_LO + (1 - FRAG_LO) smoothstep(window, n(q f))`, two scales multiplied.
+pub const BELT_FRAG: [f64; 2] = [6.0, 17.0];
+pub const BELT_FRAG_WIN: (f64, f64) = (0.06, 0.30);
+pub const BELT_FRAG_LO: f64 = 0.15;
+/// Old-versus-young factor `AGE_LO + (1 - AGE_LO) smoothstep(0.3, 0.7, n(q AGE_FREQ))`: old
+/// eroded ranges are lower.
+pub const BELT_AGE_FREQ: f64 = 1.4;
+pub const BELT_AGE_LO: f64 = 0.4;
+/// Minor family: amplitude and the reach (in cell units of the coarse partition) of the halo of
+/// an active major belt inside which it exists.
+pub const BELT_MIN_AMP: f64 = 0.6;
+pub const BELT_MIN_HALO: (f64, f64) = (0.10, 0.36);
+/// Hot-spot chain family: thin level set of a field of frequency `BELT_CHAIN_FREQ`, cut into
+/// blobs by a noise of frequency `BELT_CHAIN_BLOB_FREQ`, present only where a rare region field
+/// is high.
+pub const BELT_CHAIN_FREQ: f64 = 3.1;
+pub const BELT_CHAIN_W: (f64, f64) = (0.010, 0.035);
+pub const BELT_CHAIN_BLOB_FREQ: f64 = 26.0;
+pub const BELT_CHAIN_BLOB_WIN: (f64, f64) = (0.56, 0.68);
+pub const BELT_CHAIN_REGION_FREQ: f64 = 1.7;
+pub const BELT_CHAIN_REGION_WIN: (f64, f64) = (0.55, 0.66);
+pub const BELT_CHAIN_AMP: f64 = 0.85;
+/// Continental preference: the belt density noise is shifted by `BELT_CONT_BIAS (pref - 0.5)` where
+/// `pref = smoothstep(CONT_PREF_WIN, base - V3_CONTINENT_SHIFT - sea_level)` is 0 on the ocean floor
+/// and 1 on land, so orogens sit on continents and their margins.
+pub const BELT_CONT_BIAS: f64 = 0.2;
+pub const CONT_PREF_WIN: (f64, f64) = (-700.0, 100.0);
+/// Valley (drainage) incision of the mountains: two ridged-noise scales (frequencies in direction
+/// units, about 90 and 40 km), the second only near the first (tributaries), depth fraction.
+/// Plateaus and highlands (Tibet, Altiplano, East Africa): a smooth uplift
+/// `PLATEAU_REL smoothstep(PLATEAU_WIN, mix of two noises of PLATEAU_FREQS)` of the warped belt
+/// coordinates (a fraction of the mountains amplitude), combined with the belts by a maximum.
+pub const PLATEAU_FREQS: [(f64, f64); 2] = [(2.2, 0.6), (5.0, 0.4)];
+pub const PLATEAU_WIN: (f64, f64) = (0.56, 0.74);
+pub const PLATEAU_REL: f64 = 0.34;
+/// Share of the plateau height that is smooth uplift; the rest is modulated by the ridged texture.
+pub const PLATEAU_SMOOTH: f64 = 0.55;
+pub const VALLEY_FREQS: [f64; 2] = [50.0, 140.0];
+pub const VALLEY_DEPTH: f64 = 0.5;
+/// Share of a belt's height that follows the smooth belt profile (a continuous main crest line and
+/// side slopes); the rest is the ridged texture.
+pub const BELT_BACKBONE: f64 = 0.2;
+/// Soft gain of the ridged multifractal (more of the belt reaches full height without saturating).
+pub const RIDGED_GAIN: f64 = 1.4;
 /// Ridged multifractal weight floor: octave `k > 0` is weighted `W0 + (1 - W0) u_{k-1}`.
 pub const RIDGED_W0: f64 = 0.4;
 /// Per-octave amplitude ratio of the ridged multifractal (`a_k = RIDGED_PERSISTENCE^k`).
@@ -443,35 +497,78 @@ pub fn mountain_warp(seed: u64, d: DVec3) -> DVec3 {
     DVec3::new(c[0], c[1], c[2])
 }
 
-/// Operator-norm bound of the Jacobian of the belt coordinate map `d -> BELT_FREQ (d + warp(d))`.
+/// Operator-norm bound of the Jacobian of the belt coordinate map `d -> d + warp(d)`.
 #[must_use]
 pub fn belt_jacobian_bound() -> f64 {
-    BELT_FREQ * (1.0 + 2.0 * BELT_WARP_DISP * BELT_WARP_FREQ * 4.5)
+    1.0 + 2.0 * BELT_WARP_DISP * BELT_WARP_FREQ * 4.5
 }
 
-/// Lipschitz constant (per unit of direction distance) of the belt envelope inside one region of
-/// constant border pair; see `LodModel::from_terrain`.
+fn noise_g() -> f64 {
+    1.5 * 3.0f64.sqrt()
+}
+
+fn weighted_freq(pairs: &[(f64, f64)]) -> f64 {
+    pairs.iter().map(|(f, w)| f * w).sum()
+}
+
+/// Lipschitz constant (per unit of direction distance) of the belt envelope; see
+/// `LodModel::from_terrain`. Every family is a product of factors in `[0, 1]`, so its constant is
+/// the sum of the factor constants; the envelope is the maximum of the families.
 #[must_use]
 pub fn belt_lipschitz() -> f64 {
-    let lx = (1.5 / BELT_FRONT).max(1.5 / (BELT_BACK * BELT_SPUR_LO));
-    let lw = 2.0 * 1.5 / BELT_TAPER;
-    (lx + lw) * belt_jacobian_bound()
+    let g = noise_g();
+    let slope = |win: (f64, f64)| 1.5 / (win.1 - win.0);
+    let jq = belt_jacobian_bound();
+    let dens = |win: (f64, f64)| slope(win) * g * weighted_freq(&BELT_DENS);
+    let frag = (1.0 - BELT_FRAG_LO) * slope(BELT_FRAG_WIN) * g * (BELT_FRAG[0] + BELT_FRAG[1]);
+    let age = (1.0 - BELT_AGE_LO) * 1.5 / 0.4 * g * BELT_AGE_FREQ;
+    // Cell families: constants per unit of the scaled coordinate `f q`; `x` is 1-Lipschitz, `F3 - F2`
+    // 2-Lipschitz in it.
+    let cell = |f: f64| {
+        let lx = 1.5 / BELT_FRONT.min(BELT_BACK - BELT_CREST) / BELT_WIDTH_LO;
+        let lw = 2.0 * 1.5 / BELT_TAPER;
+        (lx + lw) * f
+    };
+    let maj = (cell(BELT_FREQ_A) + dens(BELT_DENS_WIN) + frag + age) * jq;
+    let halo = slope(BELT_MIN_HALO) * 0.5 * (2.0 * 1.5 / BELT_TAPER + 1.0) * BELT_FREQ_A * jq;
+    let minor = BELT_MIN_AMP
+        * (cell(BELT_FREQ_B) * jq + halo + dens(BELT_DENS_MINOR) * jq + frag * jq + age * jq);
+    let chain = BELT_CHAIN_AMP
+        * (slope(BELT_CHAIN_W) * g * BELT_CHAIN_FREQ
+            + slope(BELT_CHAIN_BLOB_WIN) * g * BELT_CHAIN_BLOB_FREQ
+            + slope(BELT_CHAIN_REGION_WIN) * g * BELT_CHAIN_REGION_FREQ)
+        * jq;
+    maj.max(minor).max(chain)
 }
 
-/// Range envelope in `[0, 1]` (11-06F): plate-boundary belts. With `q = BELT_FREQ (d + warp)` and
-/// `F1 <= F2 <= F3` the distances to the three nearest jittered cell points, `x = (F2 - F1) / 2`
-/// signed positive on the side of the point with the larger hash (the back of the belt) and
-/// negative on the front, the envelope is
-/// `ps(pair) * smoothstep(0, TAPER, F3 - F2) * P(x) * along`, where `P` rises sharply over
-/// `BELT_FRONT` on the front side and falls gently over a spur-modulated width on the back side.
-/// All factors lie in `[0, 1]`.
-#[must_use]
-pub fn spine_envelope(seed: u64, d: DVec3) -> f64 {
-    let sd = splitmix64(seed ^ 0x4245_4C54_0000_0000);
-    let w = vec_noise_warp(splitmix64(sd ^ 0x57), d, BELT_WARP_FREQ, BELT_WARP_DISP);
-    let qx = (d.x + w[0]) * BELT_FREQ;
-    let qy = (d.y + w[1]) * BELT_FREQ;
-    let qz = (d.z + w[2]) * BELT_FREQ;
+fn nz(sd: u64, q: DVec3, f: f64) -> f64 {
+    fast_noise_3d(sd, q.x * f, q.y * f, q.z * f)
+}
+
+fn nz_mix(sd: u64, q: DVec3, pairs: &[(f64, f64)], salt: u64) -> f64 {
+    let mut s = 0.0;
+    for (i, (f, w)) in pairs.iter().enumerate() {
+        s += w * nz(splitmix64(sd ^ salt ^ (i as u64 + 1)), q, *f);
+    }
+    s
+}
+
+/// Cell structure at a query: signed border distance, taper, border strength and side.
+struct CellBelt {
+    /// Profile in `[0, 1]` (front/back asymmetric, 1 on the crest).
+    profile: f64,
+    /// Taper factor `smoothstep(0, TAPER, F3 - F2)` in `[0, 1]`.
+    omega: f64,
+    /// Border strength in `[0, 1]`.
+    ps: f64,
+    /// Distance to the nearest border in cell units, `(F2 - F1) / 2`.
+    xr: f64,
+}
+
+/// Nearest-three search on the jittered lattice of `q * freq`, returning the belt factors
+/// (see the `BELT_*` constants); `None` when `omega` or `ps` is exactly 0.
+fn cell_belt(sd: u64, q: DVec3, freq: f64, ps_win: (f64, f64)) -> Option<CellBelt> {
+    let (qx, qy, qz) = (q.x * freq, q.y * freq, q.z * freq);
     let (ix, iy, iz) = (qx.floor() as i64, qy.floor() as i64, qz.floor() as i64);
     // Two nearest points as (squared distance, hash), ascending; the third slot starts at the cap
     // `1 + BELT_JITTER_LO`: F1 and F2 are exact (always below 1.26, every point closer than 1.28
@@ -483,7 +580,6 @@ pub fn spine_envelope(seed: u64, d: DVec3) -> f64 {
         (f64::INFINITY, 0u64),
         (f3_cap * f3_cap, 0u64),
     ];
-    // Centre slab first so that the bound below rejects most of the other cells unhashed.
     // Per axis: (cell offset, gap to that cell's jitter box), centre first.
     let axis = |i: i64, q: f64| -> [(i64, f64); 3] {
         [0i64, -1, 1].map(|o| (o, box_gap((i + o) as f64 + BELT_JITTER_LO - q)))
@@ -529,46 +625,159 @@ pub fn spine_envelope(seed: u64, d: DVec3) -> f64 {
     let (f1, f2, f3) = (best[0].0.sqrt(), best[1].0.sqrt(), best[2].0.sqrt());
     let omega = smoothstep(0.0, BELT_TAPER, f3 - f2);
     if omega <= 0.0 {
-        return 0.0;
+        return None;
     }
     let (h1, h2) = (best[0].1, best[1].1);
-    let ps = smoothstep(BELT_PS_LO, BELT_PS_HI, unit_f64(splitmix64(h1 ^ h2 ^ sd)));
+    let ps = smoothstep(ps_win.0, ps_win.1, unit_f64(splitmix64(h1 ^ h2 ^ sd)));
     if ps <= 0.0 {
-        return 0.0;
+        return None;
     }
+    // Per-border width scale in `[BELT_WIDTH_LO, BELT_WIDTH_LO + BELT_WIDTH_SPAN)`: narrow and wide
+    // belts (symmetric in the pair, constant while the pair is fixed).
+    let ws = BELT_WIDTH_LO + BELT_WIDTH_SPAN * unit_f64(splitmix64(h1 ^ h2 ^ sd ^ 0x5753));
     let xr = 0.5 * (f2 - f1);
-    // The profile is exactly 0 beyond its widest extent: skip the noises there.
+    let xs = xr / ws;
+    // Back side (the nearest point has the larger hash): crest zone then a gentle fall; front side:
+    // a steep fall from the crest line. 1 on the line `xr = 0` from both sides.
     let profile = if h1 > h2 {
-        if xr >= BELT_CREST + BELT_BACK {
-            return 0.0;
-        }
-        let nsd = splitmix64(sd ^ 0x5350_5552);
-        let n = fast_noise_3d(
-            nsd,
-            d.x * BELT_SPUR_FREQ,
-            d.y * BELT_SPUR_FREQ,
-            d.z * BELT_SPUR_FREQ,
-        );
-        let wb = BELT_BACK * (BELT_SPUR_LO + (1.0 - BELT_SPUR_LO) * n);
-        1.0 - smoothstep(BELT_CREST, BELT_CREST + wb, xr)
+        1.0 - smoothstep(BELT_CREST, BELT_BACK, xs)
     } else {
-        if xr >= BELT_FRONT {
-            return 0.0;
-        }
-        smoothstep(-BELT_FRONT, 0.0, -xr)
+        1.0 - smoothstep(0.0, BELT_FRONT, xs)
     };
-    if profile <= 0.0 {
-        return 0.0;
+    Some(CellBelt {
+        profile,
+        omega,
+        ps,
+        xr,
+    })
+}
+
+/// Range envelope in `[0, 1]` (11-06G): the maximum of the major, minor and hot-spot-chain belt
+/// families (see the `BELT_*` constants).
+#[must_use]
+pub fn spine_envelope(seed: u64, d: DVec3) -> f64 {
+    spine_envelope_c(seed, d, 1.0)
+}
+
+/// Continental preference of the base layer value, see [`BELT_CONT_BIAS`].
+#[must_use]
+pub fn continent_pref(p: &TerrainParams, base: f64) -> f64 {
+    smoothstep(
+        CONT_PREF_WIN.0,
+        CONT_PREF_WIN.1,
+        base - V3_CONTINENT_SHIFT - p.sea_level,
+    )
+}
+
+/// [`spine_envelope`] with the continental preference `pref` in `[0, 1]` of the point.
+#[must_use]
+pub fn spine_envelope_c(seed: u64, d: DVec3, pref: f64) -> f64 {
+    let sd = splitmix64(seed ^ 0x4245_4C54_0000_0000);
+    let w = vec_noise_warp(splitmix64(sd ^ 0x57), d, BELT_WARP_FREQ, BELT_WARP_DISP);
+    let q = DVec3::new(d.x + w[0], d.y + w[1], d.z + w[2]);
+    let mut e = 0.0f64;
+    let nd = nz_mix(sd, q, &BELT_DENS, 0x4445_4E53) + BELT_CONT_BIAS * (pref - 0.5);
+    if nd > BELT_DENS_MINOR.0 {
+        let age_n = nz(splitmix64(sd ^ 0x0041_4745), q, BELT_AGE_FREQ);
+        let age = BELT_AGE_LO + (1.0 - BELT_AGE_LO) * smoothstep(0.3, 0.7, age_n);
+        let frag_at = |salt: u64| {
+            let mut f = 1.0;
+            for (i, fr) in BELT_FRAG.iter().enumerate() {
+                let n = nz(splitmix64(sd ^ salt ^ (i as u64 + 1)), q, *fr);
+                f *= smoothstep(BELT_FRAG_WIN.0, BELT_FRAG_WIN.1, n);
+            }
+            BELT_FRAG_LO + (1.0 - BELT_FRAG_LO) * f
+        };
+        let dens_maj = smoothstep(BELT_DENS_WIN.0, BELT_DENS_WIN.1, nd);
+        let a = cell_belt(splitmix64(sd ^ 0x4341), q, BELT_FREQ_A, BELT_PS_A);
+        if let Some(a) = &a
+            && dens_maj > 0.0
+        {
+            e = a.ps * a.omega * a.profile * dens_maj * frag_at(0x4652_4147) * age;
+        }
+        // Minor side ridges: only inside the halo of an active major belt.
+        if let Some(a) = &a {
+            let halo = a.ps * a.omega * (1.0 - smoothstep(BELT_MIN_HALO.0, BELT_MIN_HALO.1, a.xr));
+            let dens_min = smoothstep(BELT_DENS_MINOR.0, BELT_DENS_MINOR.1, nd);
+            if halo > 0.0
+                && dens_min > 0.0
+                && let Some(b) = cell_belt(splitmix64(sd ^ 0x4342), q, BELT_FREQ_B, BELT_PS_B)
+            {
+                let m = BELT_MIN_AMP
+                    * b.ps
+                    * b.omega
+                    * b.profile
+                    * halo
+                    * dens_min
+                    * frag_at(0x4D46_5247)
+                    * age;
+                if m > e {
+                    e = m;
+                }
+            }
+        }
     }
-    let asd = splitmix64(sd ^ 0x414C_4F4E);
-    let na = fast_noise_3d(
-        asd,
-        d.x * BELT_ALONG_FREQ,
-        d.y * BELT_ALONG_FREQ,
-        d.z * BELT_ALONG_FREQ,
-    );
-    let along = BELT_ALONG_LO + (1.0 - BELT_ALONG_LO) * smoothstep(0.25, 0.65, na);
-    ps * omega * profile * along
+    // Hot-spot chains: rare regions, thin level set, cut into blobs.
+    let reg = nz(splitmix64(sd ^ 0x4348_5247), q, BELT_CHAIN_REGION_FREQ);
+    if reg > BELT_CHAIN_REGION_WIN.0 {
+        let xc = nz(splitmix64(sd ^ 0x4348_4C56), q, BELT_CHAIN_FREQ) - 0.5;
+        if xc.abs() < BELT_CHAIN_W.1 {
+            let blob_n = nz(splitmix64(sd ^ 0x4348_424C), q, BELT_CHAIN_BLOB_FREQ);
+            let blob = smoothstep(BELT_CHAIN_BLOB_WIN.0, BELT_CHAIN_BLOB_WIN.1, blob_n);
+            let prof = 1.0 - smoothstep(BELT_CHAIN_W.0, BELT_CHAIN_W.1, xc.abs());
+            let region = smoothstep(BELT_CHAIN_REGION_WIN.0, BELT_CHAIN_REGION_WIN.1, reg);
+            let c = BELT_CHAIN_AMP * prof * blob * region;
+            if c > e {
+                e = c;
+            }
+        }
+    }
+    e
+}
+
+/// Plateau uplift shape in `[0, PLATEAU_REL]` at direction `d` (shares the belt warp).
+#[must_use]
+pub fn plateau_shape(seed: u64, d: DVec3) -> f64 {
+    let sd = splitmix64(seed ^ 0x4245_4C54_0000_0000);
+    let w = vec_noise_warp(splitmix64(sd ^ 0x57), d, BELT_WARP_FREQ, BELT_WARP_DISP);
+    let q = DVec3::new(d.x + w[0], d.y + w[1], d.z + w[2]);
+    let n = nz_mix(sd, q, &PLATEAU_FREQS, 0x504C_4154);
+    PLATEAU_REL * smoothstep(PLATEAU_WIN.0, PLATEAU_WIN.1, n)
+}
+
+/// Lipschitz constant of [`plateau_shape`] per unit of direction distance.
+#[must_use]
+pub fn plateau_lipschitz() -> f64 {
+    PLATEAU_REL * 1.5 / (PLATEAU_WIN.1 - PLATEAU_WIN.0)
+        * noise_g()
+        * weighted_freq(&PLATEAU_FREQS)
+        * belt_jacobian_bound()
+}
+
+/// Distance from 0 to the interval `[lo, lo + BELT_JITTER_SPAN]` (0 inside it).
+fn box_gap(lo: f64) -> f64 {
+    if lo > 0.0 {
+        lo
+    } else if lo + BELT_JITTER_SPAN < 0.0 {
+        -(lo + BELT_JITTER_SPAN)
+    } else {
+        0.0
+    }
+}
+/// Drainage-valley field in `[0, 1]` (1 on a valley line): two ridged-noise scales of the warped
+/// coordinates, the finer one weighted by the coarser (tributaries join main valleys).
+/// `V = (r1^3 + 0.5 r2^3 (0.35 + 0.65 r1)) / 1.5` with `r_k = 1 - round_abs_eps(2 n_k - 1)`.
+#[must_use]
+pub fn valley_at(seed: u64, d: DVec3, warp: DVec3) -> f64 {
+    let sd = splitmix64(seed ^ 0x5641_4C4C_0000_0000);
+    let q = DVec3::new(d.x + warp.x, d.y + warp.y, d.z + warp.z);
+    let r = |tag: u64, freq: f64| {
+        let n = nz(splitmix64(sd ^ tag), q, freq);
+        1.0 - round_abs_eps(2.0 * n - 1.0, MTN_CREASE_EPS)
+    };
+    let r1 = r(1, VALLEY_FREQS[0]);
+    let r2 = r(2, VALLEY_FREQS[1]);
+    (r1 * r1 * r1 + 0.5 * r2 * r2 * r2 * (0.35 + 0.65 * r1)) / 1.5
 }
 
 /// Cheap lattice hash for the belt cells and the vector warp: one splitmix64 finaliser over the
@@ -600,17 +809,6 @@ fn fast_noise_3d(seed: u64, x: f64, y: f64, z: f64) -> f64 {
     let x01 = lerp(c(0, 0, 1), c(1, 0, 1), tx);
     let x11 = lerp(c(0, 1, 1), c(1, 1, 1), tx);
     lerp(lerp(x00, x10, ty), lerp(x01, x11, ty), tz)
-}
-
-/// Distance from 0 to the interval `[lo, lo + BELT_JITTER_SPAN]` (0 inside it).
-fn box_gap(lo: f64) -> f64 {
-    if lo > 0.0 {
-        lo
-    } else if lo + BELT_JITTER_SPAN < 0.0 {
-        -(lo + BELT_JITTER_SPAN)
-    } else {
-        0.0
-    }
 }
 
 /// Three-component value noise at `BELT_WARP_FREQ` scaled by `BELT_WARP_DISP`: one hash per
@@ -693,19 +891,42 @@ pub fn mountains_shape(seed: u64, p: &TerrainParams, d: DVec3) -> f64 {
 /// [`mountains_shape`] with an explicit ridged crease rounding width.
 #[must_use]
 pub fn mountains_shape_eps(seed: u64, p: &TerrainParams, d: DVec3, eps: f64) -> f64 {
-    let e = spine_envelope(seed, d);
-    if e <= 0.0 {
+    mountains_shape_c(seed, p, d, eps, 1.0)
+}
+
+/// [`mountains_shape_eps`] with the continental preference of the point (see [`BELT_CONT_BIAS`]).
+#[must_use]
+pub fn mountains_shape_c(seed: u64, p: &TerrainParams, d: DVec3, eps: f64, pref: f64) -> f64 {
+    let pl = plateau_shape(seed, d);
+    let e = spine_envelope_c(seed, d, pref);
+    if e <= 0.0 && pl <= 0.0 {
         return 0.0;
     }
     let warp = mountain_warp(seed, d);
-    let t = ridged_detail_eps(seed, p, d, warp, eps);
-    e * range_height_at(seed, d) * t
+    // Soft gain `t (G - (G - 1) t)`: slope `G` at 0 and `2 - G` at 1, no flat saturated crests.
+    let t0 = ridged_detail_eps(seed, p, d, warp, eps);
+    let t = t0 * (RIDGED_GAIN - (RIDGED_GAIN - 1.0) * t0);
+    // Plateaus carry the same ridged texture (a rugged highland, not a smooth table).
+    let plateau = pl * (PLATEAU_SMOOTH + (1.0 - PLATEAU_SMOOTH) * t);
+    if e <= 0.0 {
+        return plateau;
+    }
+    let v = valley_at(seed, d, warp);
+    let spine = BELT_BACKBONE + (1.0 - BELT_BACKBONE) * t;
+    (e * range_height_at(seed, d) * spine * (1.0 - VALLEY_DEPTH * v)).max(plateau)
 }
 
 /// `mountains_amplitude * mountains_shape`; gated in [`compose_v3`].
 #[must_use]
 pub fn mountains_at(seed: u64, p: &TerrainParams, d: DVec3) -> f64 {
     p.mountains_amplitude * mountains_shape(seed, p, d)
+}
+
+/// [`mountains_at`] with the continental preference of the point; this is what the height function
+/// uses (`mountains_at` is the `pref = 1` case).
+#[must_use]
+pub fn mountains_at_c(seed: u64, p: &TerrainParams, d: DVec3, pref: f64) -> f64 {
+    p.mountains_amplitude * mountains_shape_c(seed, p, d, MTN_CREASE_EPS, pref)
 }
 
 /// Crease rounding width of the v3 ridge and mountains shapes (ADR-0020, 11-06C).
@@ -748,6 +969,30 @@ pub fn ridge_at_v3(seed: u64, p: &TerrainParams, d: DVec3) -> f64 {
     p.ridge_amplitude * ridge_shape_v3(seed, p, d)
 }
 
+/// Generator v3 continent shift (m): subtracted from the base layer so that land covers about
+/// 30 percent of the sphere (Earth 29 percent) instead of the v2 majority; a constant, so every
+/// Lipschitz bound is unchanged and the height range only shrinks inside the proved one.
+pub const V3_CONTINENT_SHIFT: f64 = 1050.0;
+
+/// Orogens live on continents and their margins: the mountains term is multiplied by
+/// `smoothstep(CONT_WIN.0, CONT_WIN.1, base - V3_CONTINENT_SHIFT - sea_level)` (metres), 0 in the
+/// deep ocean, 1 well inland.
+pub const V3_CONT_WIN: (f64, f64) = (-600.0, 300.0);
+
+/// Continentalness factor in `[0, 1]` of the base layer value (see [`V3_CONT_WIN`]).
+#[must_use]
+pub fn continent_factor(p: &TerrainParams, base: f64) -> f64 {
+    smoothstep(
+        V3_CONT_WIN.0,
+        V3_CONT_WIN.1,
+        base - V3_CONTINENT_SHIFT - p.sea_level,
+    )
+}
+
+/// Mean of the v3 ridge shape times the weight `w` (`r^2 (0.25 + 0.75 mask)`, measured), the part of
+/// the ridge term that `relief_scale` should not raise.
+pub const RELIEF_RIDGE_MEAN: f64 = 0.45;
+
 /// Polynomial smoothstep (comparisons and arithmetic only); requires `b > a`.
 #[must_use]
 pub fn smoothstep(a: f64, b: f64, x: f64) -> f64 {
@@ -773,7 +1018,15 @@ pub fn compose_v3(
     let g = smoothstep(p.range_gate_lo, p.range_gate_hi, mask);
     let s = p.relief_scale;
     let (ridge, hills, mtn) = (ridge * s, hills * s, mtn * s);
-    (base + detail * w + ridge * w + hills * (1.0 - 0.6 * g) + mtn * g).max(p.sea_level)
+    let cf = continent_factor(p, base);
+    // `relief_scale` must exaggerate relief, not raise the land: the ridge term has a positive mean,
+    // which the scale would multiply, so the mean of the added part is removed (a constant, exactly
+    // 0 at scale 1).
+    let mean_lift = (s - 1.0) * p.ridge_amplitude * RELIEF_RIDGE_MEAN;
+    (base - V3_CONTINENT_SHIFT + detail * w + ridge * w - mean_lift
+        + hills * (1.0 - 0.6 * g)
+        + mtn * g * cf)
+        .max(p.sea_level)
 }
 
 /// Combines the layers: `(base + detail * (0.25 + 0.75 * mask))`, floored at sea level.
@@ -793,10 +1046,10 @@ impl PlanetTerrain {
         let height = if p.generator_version >= 3 {
             let ridge = ridge_at_v3(self.seeds.ridge, p, d);
             let hills = hills_at(self.seeds.hills, p, d);
-            let mtn = if mask <= p.range_gate_lo {
+            let mtn = if mask <= p.range_gate_lo || continent_factor(p, base) <= 0.0 {
                 0.0
             } else {
-                mountains_at(self.seeds.mountains, p, d)
+                mountains_at_c(self.seeds.mountains, p, d, continent_pref(p, base))
             };
             compose_v3(p, base, detail, mask, ridge, hills, mtn)
         } else if p.generator_version >= 2 {
@@ -984,6 +1237,8 @@ pub struct MountainsLayer {
     /// exactly 0 where the mask is at or below `range_gate_lo`, so the (expensive) term is
     /// skipped there and written as 0 (11-06E; the composed height is bit-identical).
     pub mask_seed: u64,
+    /// Seed of the base layer: the term is also multiplied by [`continent_factor`] of the base.
+    pub base_seed: u64,
 }
 
 impl Generator for MountainsLayer {
@@ -999,11 +1254,16 @@ impl Generator for MountainsLayer {
     fn generate(&self, id: StableId, seed: u64, _params: &Params, out: &mut [f64]) {
         let p = self.params;
         let mask_seed = self.mask_seed;
+        let base_seed = self.base_seed;
         fill_patch(id.0, self.cells_per_edge, out, |d| {
             if mask_at(mask_seed, &p, d) <= p.range_gate_lo {
+                return 0.0;
+            }
+            let base = base_at(base_seed, &p, d);
+            if continent_factor(&p, base) <= 0.0 {
                 0.0
             } else {
-                mountains_at(seed, &p, d)
+                mountains_at_c(seed, &p, d, continent_pref(&p, base))
             }
         });
     }
@@ -1058,6 +1318,7 @@ impl PlanetTerrain {
                     params,
                     cells_per_edge,
                     mask_seed: layer_seed(world_seed, MASK_LAYER, LAYER_VERSION),
+                    base_seed: layer_seed(world_seed, BASE_LAYER, LAYER_VERSION),
                 }))?;
         }
         let seeds = LayerSeeds {
