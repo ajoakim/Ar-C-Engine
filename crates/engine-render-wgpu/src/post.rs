@@ -87,7 +87,7 @@ impl PostUniform {
         let l = (s[0] * s[0] + s[1] * s[1] + s[2] * s[2]).sqrt().max(1.0e-9);
         self.a_sun = [s[0] / l, s[1] / l, s[2] / l, 0.0];
         let g = a.ground_albedo;
-        self.a_ground = [g[0], g[1], g[2], 0.0];
+        self.a_ground = [g[0], g[1], g[2], a.ocean_wind_mps];
     }
 }
 
@@ -130,6 +130,10 @@ pub(crate) fn bloom_levels(w: u32, h: u32) -> u32 {
 struct AtmoTables {
     trans: TexView,
     ms: TexView,
+    /// Sky irradiance table (plan 15-03).
+    irr: TexView,
+    /// Group of the irradiance pass: transmittance and multiple scattering, a dummy irradiance.
+    group_irr: wgpu::BindGroup,
     /// Group of the sky pass: both tables.
     group_sky: wgpu::BindGroup,
     /// Group of the sky pass when the atmosphere is off: two dummy texels.
@@ -171,6 +175,8 @@ pub(crate) struct PostChain {
     size: (u32, u32),
     hdr_a: TexView,
     hdr_b: TexView,
+    /// Shading normal (xyz) and material id (w) of the scene pass (plan 15-03).
+    gbuf: TexView,
     bloom: Vec<TexView>,
     uniform: wgpu::Buffer,
     layout: wgpu::BindGroupLayout,
@@ -180,6 +186,7 @@ pub(crate) struct PostChain {
     sky: wgpu::RenderPipeline,
     lut_trans: wgpu::RenderPipeline,
     lut_ms: wgpu::RenderPipeline,
+    lut_irr: wgpu::RenderPipeline,
     down_first: wgpu::RenderPipeline,
     down: wgpu::RenderPipeline,
     up: wgpu::RenderPipeline,
@@ -219,6 +226,7 @@ impl PostChain {
         let (w, h) = size;
         let hdr_a = make_target(device, "hdr-scene", w, h);
         let hdr_b = make_target(device, "hdr-composite", w, h);
+        let gbuf = make_target(device, "hdr-gbuffer", w, h);
         let n = bloom_levels(w, h);
         let bloom = (1..=n)
             .map(|k| make_target(device, "bloom", w >> k, h >> k))
@@ -272,6 +280,7 @@ impl PostChain {
                     },
                     count: None,
                 },
+                tex(5),
             ],
         });
         let layout_u = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -280,7 +289,7 @@ impl PostChain {
         });
         let layout_atmo = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("atmosphere-layout"),
-            entries: &[tex(0), tex(1), smp_entry(2)],
+            entries: &[tex(0), tex(1), smp_entry(2), tex(3)],
         });
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("post-sampler"),
@@ -312,6 +321,10 @@ impl PostChain {
         let pl_trans = pl("atmosphere-trans-layout", &[Some(&layout_u)]);
         let pl_ms = pl(
             "atmosphere-ms-layout",
+            &[Some(&layout_u), Some(&layout_atmo)],
+        );
+        let pl_irr = pl(
+            "atmosphere-irr-layout",
             &[Some(&layout_u), Some(&layout_atmo)],
         );
         let add = wgpu::BlendComponent {
@@ -410,6 +423,20 @@ impl PostChain {
             HDR_FORMAT,
             None,
         );
+        let lut_irr = make(
+            "atmosphere-irradiance",
+            &lut_module,
+            &pl_irr,
+            "fs_irr",
+            HDR_FORMAT,
+            None,
+        );
+        let irr = make_target(
+            device,
+            "atmosphere-irradiance",
+            MULTISCATTER_SIZE.0,
+            MULTISCATTER_SIZE.1,
+        );
         let trans = make_target(
             device,
             "atmosphere-transmittance",
@@ -423,7 +450,7 @@ impl PostChain {
             MULTISCATTER_SIZE.1,
         );
         let dummy = make_target(device, "atmosphere-dummy", 1, 1);
-        let atmo_group = |a: &wgpu::TextureView, b: &wgpu::TextureView| {
+        let atmo_group = |a: &wgpu::TextureView, b: &wgpu::TextureView, c: &wgpu::TextureView| {
             device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("atmosphere-group"),
                 layout: &layout_atmo,
@@ -440,15 +467,21 @@ impl PostChain {
                         binding: 2,
                         resource: wgpu::BindingResource::Sampler(&sampler),
                     },
+                    wgpu::BindGroupEntry {
+                        binding: 3,
+                        resource: wgpu::BindingResource::TextureView(c),
+                    },
                 ],
             })
         };
         let tables = AtmoTables {
-            group_sky: atmo_group(&trans.1, &ms.1),
-            group_dummy: atmo_group(&dummy.1, &dummy.1),
-            group_ms: atmo_group(&trans.1, &dummy.1),
+            group_sky: atmo_group(&trans.1, &ms.1, &irr.1),
+            group_dummy: atmo_group(&dummy.1, &dummy.1, &dummy.1),
+            group_ms: atmo_group(&trans.1, &dummy.1, &dummy.1),
+            group_irr: atmo_group(&trans.1, &ms.1, &dummy.1),
             trans,
             ms,
+            irr,
             key: None,
         };
         Self {
@@ -457,6 +490,7 @@ impl PostChain {
             size,
             hdr_a,
             hdr_b,
+            gbuf,
             bloom,
             uniform,
             layout,
@@ -466,6 +500,7 @@ impl PostChain {
             sky,
             lut_trans,
             lut_ms,
+            lut_irr,
             down_first,
             down,
             up,
@@ -480,6 +515,16 @@ impl PostChain {
     /// The target the scene passes render into.
     pub(crate) fn scene_view(&self) -> &wgpu::TextureView {
         &self.hdr_a.1
+    }
+
+    /// The second scene target: shading normal and material id.
+    pub(crate) fn gbuf_view(&self) -> &wgpu::TextureView {
+        &self.gbuf.1
+    }
+
+    /// The sky irradiance table (for tests).
+    pub(crate) fn irradiance_texture(&self) -> &wgpu::Texture {
+        &self.tables.irr.0
     }
 
     /// The transmittance and multiple-scattering tables (for tests).
@@ -517,6 +562,10 @@ impl PostChain {
                 wgpu::BindGroupEntry {
                     binding: 4,
                     resource: wgpu::BindingResource::TextureView(depth),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: wgpu::BindingResource::TextureView(&self.gbuf.1),
                 },
             ],
         })
@@ -611,6 +660,14 @@ impl PostChain {
             clear,
             &self.lut_ms,
             &[&ug, &self.tables.group_ms],
+        );
+        Self::pass(
+            encoder,
+            "atmosphere-irradiance",
+            &self.tables.irr.1,
+            clear,
+            &self.lut_irr,
+            &[&ug, &self.tables.group_irr],
         );
         self.tables.key = Some(key);
     }
@@ -790,6 +847,7 @@ mod tests {
             "fn vs_full",
             "fn fs_trans",
             "fn fs_ms",
+            "fn fs_irr",
             "fn fs_sky",
             "fn fs_down_first",
             "fn fs_down",

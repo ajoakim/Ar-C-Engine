@@ -31,10 +31,12 @@ pub(crate) struct FrameUniform {
 }
 
 impl FrameUniform {
-    pub(crate) fn from_frame(l: &DirectionalLight, fog: &DistanceFog) -> Self {
+    /// `deferred` marks that the HDR composite lights surfaces from the atmosphere (the lit
+    /// shader then writes unlit albedo and a normal instead of a lit colour).
+    pub(crate) fn from_frame(l: &DirectionalLight, fog: &DistanceFog, deferred: bool) -> Self {
         let d = l.direction.normalize_or_zero();
         Self {
-            light_dir: [d.x, d.y, d.z, 0.0],
+            light_dir: [d.x, d.y, d.z, if deferred { 1.0 } else { 0.0 }],
             light_color: [
                 l.color[0] * l.intensity,
                 l.color[1] * l.intensity,
@@ -251,10 +253,12 @@ pub(crate) fn vertex_entry_point(
 
 /// Fragment entry point for a layout: the colour layout has its own, every other layout keeps
 /// `fs_main` (so existing pipelines and renders are unchanged).
-pub(crate) fn fragment_entry_point(layout: VertexLayout) -> &'static str {
-    match layout {
-        VertexLayout::PosNormalUvMorphColor => "fs_color",
-        _ => "fs_main",
+pub(crate) fn fragment_entry_point(layout: VertexLayout, hdr: bool) -> &'static str {
+    match (layout, hdr) {
+        (VertexLayout::PosNormalUvMorphColor, false) => "fs_color",
+        (VertexLayout::PosNormalUvMorphColor, true) => "fs_color_hdr",
+        (_, false) => "fs_main",
+        (_, true) => "fs_main_hdr",
     }
 }
 
@@ -285,6 +289,14 @@ pub(crate) fn create_render_pipeline(
     } else {
         vec![Some(&layouts.frame), Some(&layouts.draw)]
     };
+    // The HDR scene pass has a second target (shading normal and material id, plan 15-03).
+    let hdr = color_format == crate::post::HDR_FORMAT;
+    let target = Some(wgpu::ColorTargetState {
+        format: color_format,
+        blend: Some(wgpu::BlendState::REPLACE),
+        write_mask: wgpu::ColorWrites::ALL,
+    });
+    let targets = [target.clone(), target];
     let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some(desc.label),
         bind_group_layouts: &group_layouts,
@@ -306,13 +318,9 @@ pub(crate) fn create_render_pipeline(
             },
             fragment: Some(wgpu::FragmentState {
                 module: &module,
-                entry_point: Some(fragment_entry_point(desc.vertex_layout)),
+                entry_point: Some(fragment_entry_point(desc.vertex_layout, hdr)),
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: color_format,
-                    blend: Some(wgpu::BlendState::REPLACE),
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
+                targets: if hdr { &targets[..] } else { &targets[..1] },
             }),
             primitive: wgpu::PrimitiveState {
                 topology: wgpu::PrimitiveTopology::TriangleList,
@@ -492,7 +500,7 @@ mod tests {
             color: [0.3, 0.4, 0.5],
             density: 0.25,
         };
-        let u = FrameUniform::from_frame(&l, &fog);
+        let u = FrameUniform::from_frame(&l, &fog, false);
         assert_eq!(u.fog, [0.3, 0.4, 0.5, 0.25]);
         assert_eq!(u.light_dir, [0.0, -1.0, 0.0, 0.0]);
         assert_eq!(&u.light_color[..3], &[2.0, 1.0, 0.5]);

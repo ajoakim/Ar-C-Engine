@@ -12,6 +12,7 @@
 @group(0) @binding(2) var aux: texture_2d<f32>;
 @group(0) @binding(3) var smp: sampler;
 @group(0) @binding(4) var depth_tex: texture_depth_2d;
+@group(0) @binding(5) var gbuf: texture_2d<f32>;
 
 fn pcg(v: u32) -> u32 {
   let s = v * 747796405u + 2891336453u;
@@ -171,6 +172,65 @@ fn atmosphere_ray(o: vec3<f32>, d: vec3<f32>, t_max: f32) -> Scat {
   return res;
 }
 
+// Light a surface pixel from the atmosphere (plan 15-03): the sun's irradiance at the point is
+// attenuated by the transmittance table along the sun direction (extinction and reddening, the
+// sun's angular size giving the penumbra at the terminator), the sky adds the irradiance table
+// (blue by day, dim at night but not zero in twilight), and a little ground bounce fills the
+// lower hemisphere. `albedo` is the unlit surface colour, `n` the shading normal, `pos` the
+// planet-centred position (km) and `d` the view ray. Water adds Fresnel reflection of the sky
+// radiance along the mirror ray and a sun glint from the Cox-Munk slope distribution (Cox and
+// Munk, "Measurement of the roughness of the sea surface from photographs of the sun's glitter",
+// 1954: isotropic Gaussian slopes with variance 0.003 + 0.00512 W for wind speed W).
+const LAND_SATURATION: f32 = 1.45;
+const LAND_GAIN: f32 = 0.82;
+fn light_surface(albedo: vec3<f32>, n_in: vec3<f32>, water: bool, pos: vec3<f32>, d: vec3<f32>) -> vec3<f32> {
+  let bot = bot_km();
+  let r = max(length(pos), bot);
+  let up = pos / max(length(pos), 1.0e-3);
+  let sun = post.a_sun.xyz;
+  let n = normalize(n_in);
+  let mu_s = dot(up, sun);
+  let e_sun = post.a_radii.w;
+  let t_sun = trans_lookup(r, mu_s) * sun_visibility(r, mu_s);
+  let ndl = max(dot(n, sun), 0.0);
+  let irr = irr_lookup(mu_s, r);
+  let hemi = 0.5 + 0.5 * dot(n, up);
+  let e_h = t_sun * max(mu_s, 0.0) + irr;
+  let incident = t_sun * ndl + irr * hemi + post.a_ground.xyz * e_h * (1.0 - hemi);
+  // Starlight and airglow floor so the night side is dark, not void.
+  let night = vec3<f32>(0.0010, 0.0014, 0.0026);
+  var alb = albedo;
+  if (!water) {
+    // Land: the dataset colours are a Blue Marble style composite (haze already baked in, pale
+    // desert); deepen and saturate a little so desert reads rust and vegetation green once the
+    // atmosphere has added its own haze on top.
+    let l = dot(alb, vec3<f32>(0.2126, 0.7152, 0.0722));
+    alb = max(vec3<f32>(l) + (alb - vec3<f32>(l)) * LAND_SATURATION, vec3<f32>(0.0)) * LAND_GAIN;
+  }
+  var col = alb * (incident * (e_sun / PI) + night);
+  if (water) {
+    let v = -d;
+    let nv = max(dot(n, v), 0.02);
+    let f0 = 0.02;
+    let fr = f0 + (1.0 - f0) * pow(1.0 - nv, 5.0);
+    var rd = reflect(d, n);
+    rd = normalize(rd + up * max(0.02 - dot(rd, up), 0.0));
+    let sky = atmosphere_ray(pos, rd, 1.0e9).l;
+    var glint = vec3<f32>(0.0);
+    if (ndl > 0.0) {
+      let h = normalize(sun + v);
+      let c = max(dot(n, h), 1.0e-3);
+      let t2 = (1.0 - c * c) / (c * c);
+      let s2 = 0.003 + 0.00512 * post.a_ground.w;
+      let dist = exp(-t2 / s2) / (PI * s2 * c * c * c * c);
+      let fh = f0 + (1.0 - f0) * pow(1.0 - max(dot(v, h), 0.0), 5.0);
+      glint = t_sun * (e_sun * fh * dist / (4.0 * nv)) * 0.5;
+    }
+    col = col * (1.0 - fr) + sky * fr + glint;
+  }
+  return col;
+}
+
 // Pass 1: sky, space and atmosphere composite. Where nothing was drawn (depth 0 under reverse-Z)
 // the ray shows the sky (or black space with stars and the sun disc); where geometry was drawn
 // its colour is attenuated by the atmosphere between it and the camera and the in-scattered
@@ -189,9 +249,15 @@ fn atmosphere_ray(o: vec3<f32>, d: vec3<f32>, t_max: f32) -> Scat {
     if (atmo_on) {
       let ndc = vec2<f32>(i.uv.x * 2.0 - 1.0, 1.0 - i.uv.y * 2.0);
       let wp = post.inv_view_proj * vec4<f32>(ndc, depth, 1.0);
-      let dist_km = length(wp.xyz / wp.w) * 0.001;
+      let pv = wp.xyz / wp.w;
+      let dist_km = length(pv) * 0.001;
+      var surf = scene.rgb;
+      let g = textureLoad(gbuf, ip, 0);
+      if (g.w > 0.5) {
+        surf = light_surface(scene.rgb, g.xyz, g.w > 1.5, o + pv * 0.001, d);
+      }
       let sc = atmosphere_ray(o, d, dist_km);
-      out = vec4<f32>(scene.rgb * sc.t + sc.l, scene.a);
+      out = vec4<f32>(surf * sc.t + sc.l, scene.a);
     }
   } else {
     var col = vec3<f32>(0.0);

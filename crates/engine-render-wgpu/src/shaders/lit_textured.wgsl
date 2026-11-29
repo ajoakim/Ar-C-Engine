@@ -27,7 +27,7 @@ struct VsOut { @builtin(position) clip: vec4<f32>, @location(0) nrm: vec3<f32>, 
   o.rel = (draw.model * vec4<f32>(p, 1.0)).xyz;
   return o;
 }
-@fragment fn fs_main(i: VsOut) -> @location(0) vec4<f32> {
+fn main_lit(i: VsOut) -> vec4<f32> {
   let n = normalize(i.nrm);
   let ndl = max(dot(n, -frame.light_dir.xyz), 0.0);
   let albedo = textureSample(base_tex, base_smp, i.uv) * draw.base_color;
@@ -39,6 +39,21 @@ struct VsOut { @builtin(position) clip: vec4<f32>, @location(0) nrm: vec3<f32>, 
     color = vec4<f32>(mix(color.rgb, frame.fog.rgb, f), color.a);
   }
   return color;
+}
+@fragment fn fs_main(i: VsOut) -> @location(0) vec4<f32> {
+  return main_lit(i);
+}
+
+// HDR scene pass (plan 15-03): a second colour target carries the shading normal (xyz) and a
+// material id (w): 0 = already lit (the composite passes it through), 1 = land and 2 = water,
+// both unlit albedo in the first target that the atmosphere composite lights. `frame.light_dir.w`
+// is 1 when the composite lights surfaces (the physical atmosphere is on).
+struct HdrOut { @location(0) color: vec4<f32>, @location(1) gbuf: vec4<f32> };
+@fragment fn fs_main_hdr(i: VsOut) -> HdrOut {
+  var o: HdrOut;
+  o.color = main_lit(i);
+  o.gbuf = vec4<f32>(0.0);
+  return o;
 }
 
 // Colour layout (plans 14-03 and 14-05): colour A (alpha = selector) and colour B per vertex
@@ -137,7 +152,34 @@ fn octave_gain(k: i32) -> f32 {
   return t[k];
 }
 
-@fragment fn fs_color(i: VsColorOut) -> @location(0) vec4<f32> {
+// Wave normal of the sea (plan 15-03): four octaves of the same periodic value noise, 4 to 256
+// m, each faded by how many pixels its wavelength spans like the land detail, so distant water
+// is the smooth mesh normal (the unresolved slope variance is the Cox-Munk glint width in the
+// composite) and near water shows resolved waves. Unrolled (software adapters).
+fn wave_octave(anch: vec3<f32>, cells: i32, salt: u32, px: f32) -> vec3<f32> {
+  let wave = PERIOD / f32(cells);
+  let w = smoothstep(1.5 * px, 6.0 * px, wave);
+  if (w <= 0.002) {
+    return vec3<f32>(0.0);
+  }
+  let r = vnoise(anch * (f32(cells) / PERIOD), cells, salt);
+  return r.yzw * (w * 0.075);
+}
+fn wave_normal(anch: vec3<f32>, n: vec3<f32>, px: f32) -> vec3<f32> {
+  var g = wave_octave(anch, 32768, 101u, px);
+  g = g + wave_octave(anch, 8192, 103u, px);
+  g = g + wave_octave(anch, 2048, 107u, px);
+  g = g + wave_octave(anch, 512, 109u, px);
+  var tg = g - n * dot(g, n);
+  let tl = length(tg);
+  if (tl > 0.7) {
+    tg = tg * (0.7 / tl);
+  }
+  return normalize(n - tg);
+}
+
+struct ColorCore { lit: vec4<f32>, alb: vec3<f32>, n: vec3<f32>, water: f32 };
+fn color_core(i: VsColorOut) -> ColorCore {
   // Derivatives first: they need uniform control flow.
   let px = max(length(dpdx(i.rel)), length(dpdy(i.rel)));
   var n = normalize(i.nrm);
@@ -212,6 +254,13 @@ fn octave_gain(k: i32) -> f32 {
     }
     n = normalize(n - tg);
   }
+  var water = 0.0;
+  if (i.sel >= 0.5) {
+    water = 1.0;
+    if (frame.light_dir.w > 0.5) {
+      n = wave_normal(i.anch, n, px);
+    }
+  }
   let ndl = max(dot(n, -frame.light_dir.xyz), 0.0);
   var lit = alb * (frame.ambient.xyz + frame.light_color.xyz * ndl);
   if (strength > 0.0) {
@@ -227,5 +276,25 @@ fn octave_gain(k: i32) -> f32 {
     let f = (d2 * k) / (1.0 + d2 * k);
     color = vec4<f32>(mix(color.rgb, frame.fog.rgb, f), color.a);
   }
-  return color;
+  var c: ColorCore;
+  c.lit = color;
+  c.alb = alb;
+  c.n = n;
+  c.water = water;
+  return c;
+}
+@fragment fn fs_color(i: VsColorOut) -> @location(0) vec4<f32> {
+  return color_core(i).lit;
+}
+@fragment fn fs_color_hdr(i: VsColorOut) -> HdrOut {
+  let c = color_core(i);
+  var o: HdrOut;
+  if (frame.light_dir.w > 0.5) {
+    o.color = vec4<f32>(c.alb, 1.0);
+    o.gbuf = vec4<f32>(c.n, 1.0 + c.water);
+  } else {
+    o.color = c.lit;
+    o.gbuf = vec4<f32>(0.0);
+  }
+  return o;
 }

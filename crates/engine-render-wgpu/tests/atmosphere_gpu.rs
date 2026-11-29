@@ -5,7 +5,8 @@
 use engine_render::{
     AtmosphereSettings, BufferDesc, BufferUsage, DirectionalLight, DistanceFog, DrawCommand,
     FramePacket, Mat3, Mat4, MeshHandle, PassPacket, PipelineDesc, PostSettings, RenderBackend,
-    ShaderId, TRANSMITTANCE_SIZE, TextureId, VertexLayout, VertexPosNormalUv, encode_indices,
+    ShaderId, TRANSMITTANCE_SIZE, TextureId, VertexLayout, VertexPosNormalUv,
+    VertexPosNormalUvMorphColor, encode_indices, encode_lit_morph_color_vertices,
     encode_lit_vertices, transmittance_params, transmittance_to_top,
 };
 use engine_render_wgpu::WgpuBackend;
@@ -466,4 +467,151 @@ fn zenith_sky_agrees_with_a_cpu_single_scattering_integral() {
         "zenith GPU {gpu:?} raw {raw:?}  CPU single {:?}",
         l.map(|v| v * std::f32::consts::PI)
     );
+}
+
+#[test]
+#[ignore = "requires a GPU adapter; run with cargo test -p engine-render-wgpu -- --ignored --nocapture"]
+fn sky_irradiance_table_is_finite_monotone_and_blue_by_day() {
+    let mut b = backend();
+    let centre = glam::Vec3::new(0.0, 0.0, -2.0 * R_M);
+    let pk = packet(vec![planet(&mut b, centre)], glam::Vec3::X);
+    render(&mut b, &pk, &post(centre, glam::Vec3::X, 0.0));
+    let irr = b.read_irradiance_table().expect("irradiance table");
+    assert_eq!(irr.len(), 32 * 32);
+    assert!(
+        irr.iter()
+            .all(|v| v[..3].iter().all(|c| c.is_finite() && *c >= 0.0))
+    );
+    // Row 0 is the ground; column x is sun zenith cosine -1 .. 1.
+    let at = |x: usize, y: usize| irr[y * 32 + x];
+    // Monotone in the sun's elevation (non-decreasing from below the horizon to the zenith,
+    // a little slack for the table's bilinear smoothing).
+    let mut last = [0.0f32; 3];
+    for x in 0..32 {
+        let v = at(x, 0);
+        for k in 0..3 {
+            assert!(
+                v[k] + 0.002 >= last[k],
+                "x {x} channel {k}: {v:?} < {last:?}"
+            );
+        }
+        last = [v[0], v[1], v[2]];
+    }
+    let noon = at(31, 0);
+    let night = at(0, 0);
+    println!("sky irradiance per unit sun irradiance: noon {noon:?}, night {night:?}");
+    // Skylight is blue, a plausible fraction of the sun's irradiance (about 0.1 to 0.3 of a
+    // horizontal plane's direct light at noon), and negligible with the sun far below.
+    assert!(noon[2] > noon[1] && noon[1] > noon[0], "{noon:?}");
+    assert!(noon[2] > 0.03 && noon[2] < 0.6, "{noon:?}");
+    assert!(night[2] < 0.01 * noon[2], "{night:?} vs {noon:?}");
+}
+
+/// A planet-sized colour-layout sphere (the dataset terrain's layout) with one colour; `water`
+/// sets the selector, so the surface is lit by the atmosphere in the composite pass.
+fn colour_planet(
+    b: &mut WgpuBackend,
+    centre: glam::Vec3,
+    rgb: [u8; 3],
+    water: bool,
+) -> DrawCommand {
+    let (nu, nv) = (96u32, 48u32);
+    let sel = if water { 255 } else { 0 };
+    let mut verts = Vec::new();
+    for j in 0..=nv {
+        let th = std::f32::consts::PI * j as f32 / nv as f32;
+        for i in 0..=nu {
+            let ph = std::f32::consts::TAU * i as f32 / nu as f32;
+            let n = glam::Vec3::new(th.sin() * ph.cos(), th.cos(), th.sin() * ph.sin());
+            let c = [rgb[0], rgb[1], rgb[2], sel];
+            verts.push(VertexPosNormalUvMorphColor {
+                position: (n * R_M).into(),
+                normal: n.into(),
+                morph_position: (n * R_M).into(),
+                color_a: c,
+                color_b: c,
+                morph_color_a: c,
+                morph_color_b: c,
+                ..Default::default()
+            });
+        }
+    }
+    let mut idx = Vec::new();
+    for j in 0..nv {
+        for i in 0..nu {
+            let a = j * (nu + 1) + i;
+            let c = a + nu + 1;
+            idx.extend_from_slice(&[a, a + 1, c, a + 1, c + 1, c]);
+        }
+    }
+    let pipe = b
+        .create_pipeline(&PipelineDesc {
+            label: "colour",
+            shader: ShaderId::LitTextured,
+            vertex_layout: VertexLayout::PosNormalUvMorphColor,
+        })
+        .expect("pipeline");
+    let vb = b
+        .create_buffer(
+            &BufferDesc {
+                label: "cvb",
+                usage: BufferUsage::Vertex,
+            },
+            &encode_lit_morph_color_vertices(&verts),
+        )
+        .expect("vb");
+    let ib = b
+        .create_buffer(
+            &BufferDesc {
+                label: "cib",
+                usage: BufferUsage::Index,
+            },
+            &encode_indices(&idx),
+        )
+        .expect("ib");
+    let model = Mat4::from_translation(centre);
+    DrawCommand {
+        pipeline: pipe,
+        mesh: MeshHandle::new(VertexLayout::PosNormalUvMorphColor, vb, verts.len() as u32)
+            .with_indices(ib, idx.len() as u32),
+        mvp: proj() * model,
+        model,
+        normal: Mat3::IDENTITY,
+        base_color: [1.0; 4],
+        texture: None,
+        morph: 0.0,
+    }
+}
+
+/// Deferred surface lighting (plan 15-03): the composite lights the unlit albedo from the
+/// atmosphere, so land is bright with the sun overhead, dim but not void with the sun far below
+/// (starlight floor), twilight sits between, and the sea is bluer than the sand.
+#[test]
+#[ignore = "requires a GPU adapter; run with cargo test -p engine-render-wgpu -- --ignored --nocapture"]
+fn surface_lighting_follows_the_sun_and_the_sea_differs_from_land() {
+    let mut b = backend();
+    let centre = glam::Vec3::new(0.0, 0.0, -2.0 * R_M);
+    // The camera is R above the surface; the visible cap is the sphere's near pole (+z side).
+    // Sun toward the camera (day cap), perpendicular (the cap is at the terminator) and away.
+    let sand = [200u8, 160, 100];
+    let land = colour_planet(&mut b, centre, sand, false);
+    let sea = colour_planet(&mut b, centre, [20, 60, 140], true);
+    let mut shot = |d: &DrawCommand, sun: glam::Vec3| {
+        let pk = packet(vec![d.clone()], sun);
+        let buf = render(&mut b, &pk, &post(centre, sun, 0.0));
+        px(&buf, W / 2, H / 2)
+    };
+    let day = shot(&land, glam::Vec3::Z);
+    let dusk = shot(&land, glam::Vec3::X);
+    let night = shot(&land, -glam::Vec3::Z);
+    println!("land day {day:?} dusk {dusk:?} night {night:?}");
+    assert!(luma(day) > 60.0 && day[0] > day[2], "day {day:?}");
+    assert!(luma(dusk) < luma(day), "dusk {dusk:?}");
+    assert!(
+        luma(night) < luma(dusk) + 1.0 && luma(night) < 40.0,
+        "night {night:?}"
+    );
+    let sea_day = shot(&sea, glam::Vec3::Z);
+    println!("sea day {sea_day:?}");
+    assert!(sea_day[2] > sea_day[0], "sea is blue: {sea_day:?}");
 }

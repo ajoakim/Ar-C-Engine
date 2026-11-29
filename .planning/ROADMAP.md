@@ -160,9 +160,9 @@ Plans:
 **Plans**: 5 plans
 
 Plans:
-- [ ] 15-01-PLAN.md - HDR pipeline (Rgba16Float scene target, depth-aware composite pass), exposure, filmic tone mapping, bloom, black space and stars, sun-mode flag, offscreen review harness; no-HDR path and all goldens unchanged
-- [ ] 15-02-PLAN.md - Physically based atmosphere: transmittance and multiple-scattering LUTs, per-pixel sky and aerial perspective from any altitude, limb glow, terminator softening; ring and haze kept as a cheap fallback
-- [ ] 15-03-PLAN.md - Lighting and ocean: sun extinction and sky ambient in the lit shaders, dark night side, ocean Fresnel, glint and depth colour, night lights if a licensed dataset is available
+- [x] 15-01-PLAN.md - HDR pipeline (Rgba16Float scene target, depth-aware composite pass), exposure, filmic tone mapping, bloom, black space and stars, sun-mode flag, offscreen review harness; no-HDR path and all goldens unchanged
+- [x] 15-02-PLAN.md - Physically based atmosphere: transmittance and multiple-scattering LUTs, per-pixel sky and aerial perspective from any altitude, limb glow, terminator softening; ring and haze kept as a cheap fallback
+- [x] 15-03-PLAN.md - Lighting and ocean: sun extinction and sky ambient in the lit shaders, dark night side, ocean Fresnel, glint and depth colour, night lights if a licensed dataset is available
 - [ ] 15-04-PLAN.md - Clouds: procedural global cloud cover with weather structure, shell compositing, soft surface shadows, optional real cloud image
 - [ ] 15-05-PLAN.md - Polish and comparison: grading, limb darkening, sun disc and flare, regression sheets
 

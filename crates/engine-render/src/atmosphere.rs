@@ -13,12 +13,128 @@
 //! functions below work in kilometres like the shader (f32 keeps full precision at planet scale
 //! that way).
 
+use std::sync::Arc;
+
 use crate::error::RenderError;
 
 /// Number of table texels (width, height) of the transmittance table.
 pub const TRANSMITTANCE_SIZE: (u32, u32) = (256, 64);
 /// Number of table texels of the multiple-scattering table.
 pub const MULTISCATTER_SIZE: (u32, u32) = (32, 32);
+
+/// Cloud march quality: the base number of steps per ray segment (grazing rays get more).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CloudQuality {
+    /// 8 steps.
+    Low,
+    /// 14 steps.
+    #[default]
+    Medium,
+    /// 24 steps.
+    High,
+}
+
+impl CloudQuality {
+    /// Base steps per ray segment.
+    pub fn steps(self) -> f32 {
+        match self {
+            Self::Low => 8.0,
+            Self::Medium => 14.0,
+            Self::High => 24.0,
+        }
+    }
+}
+
+/// A real or authored cloud cover map: equirectangular (longitude from -180 to 180 left to
+/// right, latitude from 90 to -90 top to bottom), one byte of cover per texel.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CloudMap {
+    /// Width in texels.
+    pub width: u32,
+    /// Height in texels.
+    pub height: u32,
+    /// `width * height` cover bytes (0 clear, 255 overcast), row 0 at the north pole.
+    pub data: Vec<u8>,
+}
+
+impl CloudMap {
+    /// Check the dimensions match the data and are in a sane range.
+    pub fn validate(&self) -> Result<(), RenderError> {
+        let ok = (16..=8192).contains(&self.width)
+            && (8..=4096).contains(&self.height)
+            && self.data.len() == self.width as usize * self.height as usize;
+        if ok {
+            Ok(())
+        } else {
+            Err(RenderError::InvalidLight("cloud map size out of range"))
+        }
+    }
+}
+
+/// A global cloud layer in the atmosphere (plan 15-04): a shell between `base_m` and `top_m`
+/// above the ground, cover from a map (procedural on the GPU unless `map` is given), shaded per
+/// pixel and casting shadows on the surface.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CloudSettings {
+    /// Height of the layer's base above the ground in metres.
+    pub base_m: f32,
+    /// Height of the layer's top above the ground in metres.
+    pub top_m: f32,
+    /// Multiplier on the map's cover (1 keeps it).
+    pub coverage: f32,
+    /// Extinction at full density per kilometre.
+    pub extinction_per_km: f32,
+    /// Brightness multiplier of the cloud shading (multiple scattering energy not modelled by
+    /// the octave approximation).
+    pub gain: f32,
+    /// March quality.
+    pub quality: CloudQuality,
+    /// Animation time in seconds; the cover drifts about the polar axis with it.
+    pub time_s: f32,
+    /// Drift of the layer in radians per second about the polar axis.
+    pub drift_rad_per_s: f32,
+    /// Uploaded cover map; `None` generates one procedurally.
+    pub map: Option<Arc<CloudMap>>,
+}
+
+impl CloudSettings {
+    /// Earth-like cumulus and stratus layer: 1.5 to 6.5 km.
+    pub fn earth_like() -> Self {
+        Self {
+            base_m: 1_500.0,
+            top_m: 6_500.0,
+            coverage: 1.0,
+            extinction_per_km: 28.0,
+            gain: 2.4,
+            quality: CloudQuality::Medium,
+            time_s: 0.0,
+            drift_rad_per_s: 2.0e-6,
+            map: None,
+        }
+    }
+
+    /// Check every value is finite and in range.
+    pub fn validate(&self) -> Result<(), RenderError> {
+        let ok = self.base_m.is_finite()
+            && self.top_m.is_finite()
+            && self.base_m >= 0.0
+            && self.top_m > self.base_m + 100.0
+            && self.coverage.is_finite()
+            && (0.0..=2.0).contains(&self.coverage)
+            && self.extinction_per_km.is_finite()
+            && (0.1..=500.0).contains(&self.extinction_per_km)
+            && self.gain.is_finite()
+            && (0.0..=16.0).contains(&self.gain)
+            && self.time_s.is_finite()
+            && self.drift_rad_per_s.is_finite()
+            && self.map.as_ref().is_none_or(|m| m.validate().is_ok());
+        if ok {
+            Ok(())
+        } else {
+            Err(RenderError::InvalidLight("cloud setting out of range"))
+        }
+    }
+}
 
 /// A planet atmosphere and where the sun and the planet are for one frame.
 #[derive(Debug, Clone, PartialEq)]
@@ -57,6 +173,11 @@ pub struct AtmosphereSettings {
     /// Planet centre relative to the camera in the camera-relative world frame (metres); the app
     /// refreshes it every frame.
     pub planet_center: [f32; 3],
+    /// Wind speed over the sea in metres per second; sets the width of the sun glint (Cox and
+    /// Munk slope variance `0.003 + 0.00512 W`).
+    pub ocean_wind_mps: f32,
+    /// Cloud layer (plan 15-04); `None` draws a clear sky.
+    pub clouds: Option<CloudSettings>,
 }
 
 impl AtmosphereSettings {
@@ -81,6 +202,8 @@ impl AtmosphereSettings {
             sun_irradiance: std::f32::consts::PI,
             sun_angular_radius: 0.004_65,
             planet_center: [0.0, -6_371_000.0, 0.0],
+            ocean_wind_mps: 3.0,
+            clouds: None,
         }
     }
 
@@ -108,7 +231,10 @@ impl AtmosphereSettings {
             && self.sun_irradiance <= 1.0e3
             && pos(self.sun_angular_radius)
             && self.sun_angular_radius < 0.2
-            && self.planet_center.iter().all(|v| v.is_finite());
+            && self.planet_center.iter().all(|v| v.is_finite())
+            && nonneg(self.ocean_wind_mps)
+            && self.ocean_wind_mps <= 60.0
+            && self.clouds.as_ref().is_none_or(|c| c.validate().is_ok());
         if ok {
             Ok(())
         } else {

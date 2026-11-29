@@ -86,3 +86,51 @@
   let psi = l2 / (vec3<f32>(1.0) - min(fms, vec3<f32>(0.99)));
   return vec4<f32>(psi, 1.0);
 }
+
+// Sky irradiance on a horizontal plane (plan 15-03): for a point at radius r and a sun at zenith
+// cosine mu_s, the cosine-weighted integral over the upper hemisphere of the sky radiance (single
+// scattering with both phase functions plus the multiple-scattering term), per unit sun
+// irradiance. Cosine-weighted directions (z = sqrt(u)) make the integral pi times the mean.
+@fragment fn fs_irr(i: FsIn) -> @location(0) vec4<f32> {
+  let bot = bot_km();
+  let top = top_km();
+  let mu_s = clamp(sub_to_unit(i.pos.x / MS_SIZE, MS_SIZE) * 2.0 - 1.0, -1.0, 1.0);
+  let r = bot + clamp(sub_to_unit(i.pos.y / MS_SIZE, MS_SIZE), 0.0, 1.0) * (top - bot);
+  let sun = vec3<f32>(sqrt(max(1.0 - mu_s * mu_s, 0.0)), mu_s, 0.0);
+  let p0 = vec3<f32>(0.0, r, 0.0);
+  var acc = vec3<f32>(0.0);
+  for (var a = 0.0; a < 8.0; a = a + 1.0) {
+    for (var b = 0.0; b < 8.0; b = b + 1.0) {
+      let cz = sqrt((a + 0.5) / 8.0);
+      let sz = sqrt(max(1.0 - cz * cz, 0.0));
+      let ph = 2.0 * PI * (b + 0.5) / 8.0;
+      let dir = vec3<f32>(sz * cos(ph), cz, sz * sin(ph));
+      let len = dist_to_top(r, cz);
+      let cos_vs = dot(dir, sun);
+      let ph_r = rayleigh_phase(cos_vs);
+      let ph_m = mie_phase(cos_vs, post.a_mie.w);
+      var thr = vec3<f32>(1.0);
+      var ls = vec3<f32>(0.0);
+      for (var s = 0.0; s < 16.0; s = s + 1.0) {
+        let y0 = s / 16.0;
+        let y1 = (s + 1.0) / 16.0;
+        let ta = len * y0 * y0;
+        let tb = len * y1 * y1;
+        let ds = tb - ta;
+        let p = p0 + dir * (0.5 * (ta + tb));
+        let rs = length(p);
+        let m = sample_medium(rs - bot);
+        let step_t = exp(-m.ext * ds);
+        let mus = dot(p, sun) / rs;
+        let tsun = trans_lookup(rs, mus) * sun_visibility(rs, mus);
+        let ms = ms_lookup(mus, rs);
+        let sc = tsun * (m.sr * ph_r + vec3<f32>(m.sm * ph_m)) + ms * (m.sr + vec3<f32>(m.sm));
+        let integ = (vec3<f32>(1.0) - step_t) / max(m.ext, vec3<f32>(1.0e-9));
+        ls = ls + thr * sc * integ;
+        thr = thr * step_t;
+      }
+      acc = acc + ls;
+    }
+  }
+  return vec4<f32>(acc * (PI / 64.0), 1.0);
+}

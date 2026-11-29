@@ -444,9 +444,30 @@ impl WgpuBackend {
         Some((self.read_rgba16f(t)?, self.read_rgba16f(m)?))
     }
 
+    /// Read back the sky irradiance table (32x32 texels, rgb per unit sun irradiance), for tests.
+    pub fn read_irradiance_table(&self) -> Option<Vec<[f32; 4]>> {
+        let chain = self.post_chain.as_ref()?;
+        self.read_rgba16f(chain.irradiance_texture())
+    }
+
     fn read_rgba16f(&self, texture: &wgpu::Texture) -> Option<Vec<[f32; 4]>> {
+        let raw = self.read_texture_raw(texture, 8)?;
+        Some(
+            raw.as_chunks::<8>()
+                .0
+                .iter()
+                .map(|px| {
+                    let c = |i: usize| f16_to_f32(u16::from_le_bytes([px[2 * i], px[2 * i + 1]]));
+                    [c(0), c(1), c(2), c(3)]
+                })
+                .collect(),
+        )
+    }
+
+    /// Tightly packed texel bytes of a texture, row 0 first.
+    fn read_texture_raw(&self, texture: &wgpu::Texture, bytes_per_texel: u32) -> Option<Vec<u8>> {
         let (w, h) = (texture.width(), texture.height());
-        let unpadded = 8 * w;
+        let unpadded = bytes_per_texel * w;
         let align = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
         let padded = unpadded.div_ceil(align) * align;
         let staging = self.device.create_buffer(&wgpu::BufferDescriptor {
@@ -488,14 +509,11 @@ impl WgpuBackend {
             })
             .ok()?;
         rx.recv().ok()?.ok()?;
-        let mut out = Vec::with_capacity((w * h) as usize);
+        let mut out = Vec::with_capacity((unpadded * h) as usize);
         {
             let view = staging.slice(..).get_mapped_range().ok()?;
             for row in view.chunks(padded as usize).take(h as usize) {
-                for px in row[..unpadded as usize].as_chunks::<8>().0 {
-                    let c = |i: usize| f16_to_f32(u16::from_le_bytes([px[2 * i], px[2 * i + 1]]));
-                    out.push([c(0), c(1), c(2), c(3)]);
-                }
+                out.extend_from_slice(&row[..unpadded as usize]);
             }
         }
         staging.unmap();
@@ -683,7 +701,11 @@ impl WgpuBackend {
         self.queue.write_buffer(
             &self.frame_buffer,
             0,
-            bytemuck::bytes_of(&FrameUniform::from_frame(&packet.light, &packet.fog)),
+            bytemuck::bytes_of(&FrameUniform::from_frame(
+                &packet.light,
+                &packet.fog,
+                hdr && self.post.as_ref().is_some_and(|p| p.atmosphere.is_some()),
+            )),
         );
         // Upload all per-draw uniforms first (bounded by validate_packet).
         for pass in &packet.passes {
@@ -720,22 +742,35 @@ impl WgpuBackend {
                 (Some(chain), true) => chain.scene_view(),
                 _ => color_view,
             };
+            let color_op = wgpu::Operations {
+                load: wgpu::LoadOp::Clear(wgpu::Color {
+                    r: f64::from(r),
+                    g: f64::from(g),
+                    b: f64::from(b),
+                    a: f64::from(a),
+                }),
+                store: wgpu::StoreOp::Store,
+            };
+            let attach = |view| wgpu::RenderPassColorAttachment {
+                view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: color_op,
+            };
+            let first = Some(attach(scene_view));
+            // The HDR scene pass has a second target: shading normal and material id.
+            let second = match (&self.post_chain, hdr) {
+                (Some(chain), true) => Some(attach(chain.gbuf_view())),
+                _ => None,
+            };
+            let attachments = [first, second];
             let mut rp = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some(&pass.name),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: scene_view,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color {
-                            r: f64::from(r),
-                            g: f64::from(g),
-                            b: f64::from(b),
-                            a: f64::from(a),
-                        }),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
+                color_attachments: if hdr {
+                    &attachments[..]
+                } else {
+                    &attachments[..1]
+                },
                 depth_stencil_attachment: depth_view.map(|view| {
                     wgpu::RenderPassDepthStencilAttachment {
                         view,

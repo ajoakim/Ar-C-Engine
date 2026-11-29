@@ -21,12 +21,13 @@ struct Post {
   a_ozone: vec4<f32>, // rgb absorption per km, w peak height km
   a_ozone2: vec4<f32>, // x half width km
   a_sun: vec4<f32>, // xyz unit vector towards the sun
-  a_ground: vec4<f32>, // rgb ground albedo
+  a_ground: vec4<f32>, // rgb ground albedo, w sea-surface wind speed (m/s)
 };
 @group(0) @binding(0) var<uniform> post: Post;
 @group(1) @binding(0) var trans_lut: texture_2d<f32>;
 @group(1) @binding(1) var ms_lut: texture_2d<f32>;
 @group(1) @binding(2) var lut_smp: sampler;
+@group(1) @binding(3) var irr_lut: texture_2d<f32>;
 
 struct FsIn { @builtin(position) pos: vec4<f32>, @location(0) uv: vec2<f32> };
 
@@ -126,6 +127,18 @@ fn ms_lookup(mu_s: f32, r_in: f32) -> vec3<f32> {
     unit_to_sub(clamp(mu_s * 0.5 + 0.5, 0.0, 1.0), MS_SIZE),
     unit_to_sub(clamp((r - bot) / (top - bot), 0.0, 1.0), MS_SIZE));
   return textureSampleLevel(ms_lut, lut_smp, uv, 0.0).rgb;
+}
+
+// Sky irradiance on a horizontal plane per unit sun irradiance (plan 15-03), by sun zenith cosine
+// and radius.
+fn irr_lookup(mu_s: f32, r_in: f32) -> vec3<f32> {
+  let bot = bot_km();
+  let top = top_km();
+  let r = clamp(r_in, bot, top);
+  let uv = vec2<f32>(
+    unit_to_sub(clamp(mu_s * 0.5 + 0.5, 0.0, 1.0), MS_SIZE),
+    unit_to_sub(clamp((r - bot) / (top - bot), 0.0, 1.0), MS_SIZE));
+  return textureSampleLevel(irr_lut, lut_smp, uv, 0.0).rgb;
 }
 
 // Fraction of the sun's disc above the horizon seen from radius r with the sun at zenith cosine

@@ -16,8 +16,9 @@ mod resources;
 mod scene;
 
 pub use atmosphere::{
-    AtmosphereSettings, MULTISCATTER_SIZE, TRANSMITTANCE_SIZE, distance_to_top, medium,
-    transmittance_params, transmittance_to_top, transmittance_uv,
+    AtmosphereSettings, CloudMap, CloudQuality, CloudSettings, MULTISCATTER_SIZE,
+    TRANSMITTANCE_SIZE, distance_to_top, medium, transmittance_params, transmittance_to_top,
+    transmittance_uv,
 };
 pub use backend::{
     BufferDesc, BufferUsage, DrawCommand, FramePacket, MAX_BUFFER_BYTES, MAX_DRAWS_PER_FRAME,
