@@ -49,3 +49,11 @@ pub mod prelude {
         VertexPosColor, VertexPosNormalUv, WorldPos, run_app,
     };
 }
+
+/// Current UTC time as Unix seconds (0 for a clock before 1970). The one wall-clock read an app
+/// needs for a real-time sky; kept here so the planetary crates themselves stay clock-free.
+pub fn unix_time_seconds() -> f64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0.0, |d| d.as_secs_f64())
+}

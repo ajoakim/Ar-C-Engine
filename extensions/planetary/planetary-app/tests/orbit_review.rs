@@ -14,8 +14,7 @@
 //! - `ARC_ORBIT_POSE`: `lat,lon,alt_km,azimuth,pitch` replacing the pose's place and heading
 //! - `ARC_ORBIT_RESIZE`: comma-separated `WxH` list; render at `ARC_ORBIT_SIZE`, resize the live
 //!   backend to each in turn and render again before the image is taken
-//! - `ARC_ORBIT_TIME`: `1` also prints the mean wall time per frame of 60 settled frames, including
-//!   a final readback that waits for the GPU (a rough frame cost, only meaningful before and after)
+//! - `ARC_ORBIT_TIME`: `1` also prints the GPU timestamp timings of the post passes after 60 settled frames
 //! - `ARC_ORBIT_SUFFIX`: text appended to each output file name
 //!
 //! Each pose builds a fresh app on the dataset Earth, holds the pose with `set_pose_override`
@@ -351,15 +350,15 @@ fn orbit_review() {
             }
         }
         if std::env::var("ARC_ORBIT_TIME").is_ok_and(|v| v == "1") {
-            let t0 = std::time::Instant::now();
             for _ in 0..60 {
                 rt.frame(&mut app, 1.0 / 30.0).expect("frame");
             }
             let _ = rt.backend().read_offscreen_rgba8().expect("sync readback");
+            // GPU timestamps of the post passes (no wall clock in tests).
             println!(
-                "{}: {:.2} ms per frame at {w}x{h}",
+                "{}: post GPU timings at {w}x{h}: {:?}",
                 p.name,
-                t0.elapsed().as_secs_f64() * 1000.0 / 60.0
+                rt.backend_mut().post_timings()
             );
         }
         dump_map(&rt, "after");

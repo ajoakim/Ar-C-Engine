@@ -308,12 +308,9 @@ fn parse_frame_latency(v: Option<String>) -> Option<FrameLatency> {
 /// Runtime controls line printed at startup.
 const CONTROLS: &str = "Controls: WASD/arrows move (A/D strafe), E/Space up, Q/Ctrl down (along the camera up axis in free mode), Z/X roll left/right, F toggles free-flight / planet-aligned, Shift boost, right mouse look, Esc exit";
 
-/// Current UTC time as Unix seconds: the only wall-clock read of the app (the start instant of the
-/// real-time sky, ADR-0027). The library never reads a clock; a clock before 1970 gives 0.
+/// Current UTC time as Unix seconds: the start instant of the real-time sky (ADR-0027), read through the SDK. The planetary crates never read a clock; a clock before 1970 gives 0.
 fn system_unix_seconds() -> f64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0.0, |d| d.as_secs_f64())
+    engine_sdk::unix_time_seconds()
 }
 
 fn main() -> Result<(), SdkError> {
