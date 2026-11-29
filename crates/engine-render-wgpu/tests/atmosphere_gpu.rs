@@ -870,3 +870,115 @@ fn clouds_render_from_orbit_and_from_the_ground_and_report_their_cost() {
         );
     }
 }
+
+/// Number of pixels of `img` (`w` wide) whose every channel is at least `level`, as the radius in
+/// pixels of a disc of that area.
+fn bright_radius(img: &[u8], level: u8) -> f32 {
+    let n = img
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .filter(|c| c[0] >= level && c[1] >= level && c[2] >= level)
+        .count();
+    (n as f32 / std::f32::consts::PI).sqrt()
+}
+
+/// Sun glare (quick task 19): with the glare on the bright region around a low sun is clearly
+/// wider than the true 0.53 degree disc; with the glare off, with the sun behind the camera or
+/// below the horizon the image is identical to the one without glare (the passes are skipped or
+/// find no source). Reports the GPU time of the glare passes at 1080p.
+#[test]
+#[ignore = "requires a GPU adapter; run with cargo test -p engine-render-wgpu -- --ignored --nocapture"]
+fn sun_glare_widens_the_bright_region_and_is_absent_without_a_visible_sun() {
+    let (w, h) = (1920u32, 1080u32);
+    let mut b = if std::env::var("ARC_SOFTWARE").is_ok_and(|v| v == "1") {
+        WgpuBackend::new_offscreen_software(w, h)
+    } else {
+        WgpuBackend::new_offscreen(w, h)
+    }
+    .expect("backend");
+    println!("adapter: {}", b.adapter_summary());
+    let proj = glam::camera::rh::proj::directx::perspective_infinite_reverse(
+        60f32.to_radians(),
+        w as f32 / h as f32,
+        1.0,
+    );
+    let centre = glam::Vec3::new(0.0, -R_M - 2.0, 0.0);
+    let settings = |sun: glam::Vec3, glare: f32| {
+        let mut a = AtmosphereSettings::earth_like();
+        a.sun_direction = sun.normalize().into();
+        a.planet_center = centre.into();
+        PostSettings {
+            exposure_ev: 0.0,
+            bloom_strength: 0.06,
+            inv_view_proj: proj.inverse(),
+            z_near: 1.0,
+            atmosphere: Some(a),
+            sun_glare: glare,
+            ..PostSettings::default()
+        }
+    };
+    // The camera looks along -Z; the sun is 3 degrees above the horizon straight ahead, seen
+    // 3 degrees above the centre of the frame.
+    let el = 3.0_f32.to_radians();
+    let sun = glam::Vec3::new(0.0, el.sin(), -el.cos());
+    let pk = packet(vec![], sun);
+    let off = render(&mut b, &pk, &settings(sun, 0.0));
+    let on = render(&mut b, &pk, &settings(sun, 1.0));
+    let r_off = bright_radius(&off, 235);
+    let r_on = bright_radius(&on, 235);
+    println!("bright radius (every channel >= 235): off {r_off:.1} px, on {r_on:.1} px");
+    assert!(r_off > 2.0, "the disc itself is visible: {r_off}");
+    assert!(r_on > 1.5 * r_off, "glare widens it: {r_off} -> {r_on}");
+    // The glare must not flood the frame either.
+    assert!(r_on < 0.25 * h as f32, "not over-bloomed: {r_on}");
+    // GPU cost of the glare passes (newest timings, waits for the frames in flight).
+    // Best of six frames, so another process on the GPU does not decide the result.
+    let mut best: Option<engine_render_wgpu::PostTimings> = None;
+    for _ in 0..6 {
+        let _ = render(&mut b, &pk, &settings(sun, 1.0));
+        if let Some(t) = b.post_timings()
+            && best.is_none_or(|p| t.glare_ms < p.glare_ms)
+        {
+            best = Some(t);
+        }
+    }
+    if let Some(t) = best {
+        println!(
+            "GPU ms at 1080p (best of 6): glare {:.3}, sky {:.3}, bloom {:.3}, composite {:.3}",
+            t.glare_ms, t.sky_ms, t.bloom_ms, t.composite_ms
+        );
+        if std::env::var("ARC_SOFTWARE").is_err() {
+            // 0.3 ms is the budget on a quiet GPU (measured 0.18 ms); GPU clocks vary a lot with
+            // other load, so the assertion is relative to the sky pass (measured ratio 0.24).
+            assert!(
+                t.glare_ms < 0.35 * t.sky_ms,
+                "glare budget: {} ms against sky {} ms",
+                t.glare_ms,
+                t.sky_ms
+            );
+        }
+    }
+    // Sun behind the camera: the passes are skipped, the image is the same.
+    let behind = -sun;
+    let pk_b = packet(vec![], behind);
+    assert_eq!(
+        render(&mut b, &pk_b, &settings(behind, 0.0)),
+        render(&mut b, &pk_b, &settings(behind, 1.0)),
+        "no glare for a sun behind the camera"
+    );
+    // Night: the sun is below the horizon, nothing feeds the glare.
+    let night = glam::Vec3::new(0.0, -0.3, -1.0);
+    let pk_n = packet(vec![], night);
+    assert_eq!(
+        render(&mut b, &pk_n, &settings(night, 0.0)),
+        render(&mut b, &pk_n, &settings(night, 1.0)),
+        "no glare at night"
+    );
+    // The sun size multiplier widens the disc itself.
+    let mut big = settings(sun, 0.0);
+    big.sun_size = 4.0;
+    let r_big = bright_radius(&render(&mut b, &pk, &big), 235);
+    println!("sun size x4: radius {r_big:.1} px");
+    assert!(r_big > 2.0 * r_off, "{r_off} -> {r_big}");
+}

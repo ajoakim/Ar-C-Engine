@@ -389,6 +389,13 @@ pub struct AppSettings {
     /// Automatic exposure adaptation on top of `exposure_ev` (plan 15-05; default on: dark
     /// terminator and night views are brought up within a clamped range, bright discs down).
     pub auto_exposure: bool,
+    /// Scale of the veiling glare around the sun in the post chain (default 1; 0 disables it).
+    pub sun_glare: f32,
+    /// Artistic multiplier of the sun disc's angular size (default 1, the true size of about
+    /// 0.53 degrees; values above 1 are an artistic choice, the disc keeps its radiance).
+    pub sun_size: f32,
+    /// Faint lens streaks and ghosts driven by the sun (default off).
+    pub sun_streaks: bool,
     /// Finer terrain refinement from orbit on dataset planets (plan 15-05; default on): the
     /// screen-space error threshold falls smoothly to [`ORBIT_TAU_SCALE`] of its configured
     /// value between 500 and 3000 km altitude, so coasts and colour at orbital distance are
@@ -506,6 +513,9 @@ impl Default for AppSettings {
             post: false,
             exposure_ev: -0.7,
             auto_exposure: true,
+            sun_glare: 1.0,
+            sun_size: 1.0,
+            sun_streaks: false,
             orbit_detail: true,
             sun: SunSetting::Auto,
             utc_start: None,
@@ -841,6 +851,9 @@ impl PlanetaryApp {
             post: settings.post.then(|| engine_sdk::PostSettings {
                 exposure_ev: settings.exposure_ev,
                 saturation: 1.2,
+                sun_glare: settings.sun_glare,
+                sun_size: settings.sun_size,
+                sun_streaks: settings.sun_streaks,
                 auto_exposure: settings
                     .auto_exposure
                     .then(engine_sdk::AutoExposure::earth_like),

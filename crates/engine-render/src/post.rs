@@ -60,6 +60,98 @@ pub struct PostSettings {
     pub atmosphere: Option<AtmosphereSettings>,
     /// Automatic exposure adaptation (plan 15-05): `None` keeps the fixed `exposure_ev`.
     pub auto_exposure: Option<AutoExposure>,
+    /// Scale of the veiling glare around the sun (0 disables the glare passes, 1 is the default
+    /// strength). Needs an atmosphere (the sun direction); see [`GlarePsf`].
+    pub sun_glare: f32,
+    /// Artistic multiplier of the sun disc's angular size (1 is the true size; the disc keeps its
+    /// radiance, so larger values only make it wider). The sun's light on surfaces is unchanged.
+    pub sun_size: f32,
+    /// Faint lens streaks and ghosts driven by the sun (default off).
+    pub sun_streaks: bool,
+}
+
+/// Veiling glare of a bright point source (here the sun) as a sum of blur levels of the HDR scene.
+///
+/// The point-spread function of a lens or an eye has a sharp core and a wide soft halo whose
+/// radial density falls roughly as a power law `theta^-p` with `p` about 3 (Spencer, Shirley,
+/// Zimmerman and Greenberg, "Physically-based glare effects for digital images", SIGGRAPH 1995).
+/// A pyramid of blurs, each half the resolution of the previous, carries the energy of an annulus
+/// `[r, 2r]` of such a PSF in level `k` with weight `2^((2 - p) k)`, so with `p = 3` every level
+/// holds half the energy of the one before it. The weights are normalised so that together the
+/// levels hold `total` of the glare source level (the rest is the sharp core, drawn by the scene
+/// itself). The source level saturates logarithmically with the exposed luminance (see
+/// `fs_glare_src` in `post.wgsl`), so it is a perceptual, not a radiometric, quantity.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GlarePsf {
+    /// Exponent `p` of the power-law tail.
+    pub tail: f32,
+    /// Fraction of the source energy that goes into the glare (before the user's scale).
+    pub total: f32,
+}
+
+impl GlarePsf {
+    /// Most levels of the glare pyramid.
+    pub const MAX_LEVELS: usize = 6;
+
+    /// Default shape: tail exponent 2.5 (a little flatter than the measured 3, which makes the halo
+    /// wide enough to read at screen sizes), 0.18 of the source level in the glare.
+    pub fn standard() -> Self {
+        Self {
+            tail: 2.5,
+            total: 0.18,
+        }
+    }
+
+    /// Energy weight of each of `levels` (1 to [`Self::MAX_LEVELS`]) pyramid levels, scaled by
+    /// `scale`; unused entries are 0. Strictly decreasing, summing to `total * scale`.
+    pub fn level_weights(&self, levels: usize, scale: f32) -> [f32; Self::MAX_LEVELS] {
+        let n = levels.clamp(1, Self::MAX_LEVELS);
+        let mut w = [0.0_f32; Self::MAX_LEVELS];
+        let mut sum = 0.0;
+        for (k, v) in w.iter_mut().enumerate().take(n) {
+            *v = ((2.0 - self.tail) * k as f32).exp2();
+            sum += *v;
+        }
+        let norm = self.total * scale.max(0.0) / sum;
+        for v in &mut w {
+            *v *= norm;
+        }
+        w
+    }
+}
+
+impl Default for GlarePsf {
+    fn default() -> Self {
+        Self::standard()
+    }
+}
+
+/// Mean luminance of the auto exposure metering grid as the shader computes it (CPU mirror of
+/// `fs_lum`): each sample's luminance is clamped to 4 so a very bright pixel such as the sun disc
+/// cannot pull the exposure down, black samples are ignored and the centre counts more. Returns
+/// `None` when too little of the frame is lit. `samples` is a row-major `n x n` grid of
+/// luminances.
+pub fn metered_luminance(samples: &[f32], n: usize) -> Option<f32> {
+    if n == 0 || samples.len() != n * n {
+        return None;
+    }
+    let smooth = |a: f32, b: f32, x: f32| {
+        let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    };
+    let (mut sum, mut wsum) = (0.0_f32, 0.0_f32);
+    for y in 0..n {
+        for x in 0..n {
+            let l = samples[y * n + x].clamp(0.0, 4.0);
+            let u = (x as f32 + 0.5) / n as f32 - 0.5;
+            let v = (y as f32 + 0.5) / n as f32 - 0.5;
+            let r = (u * u + v * v).sqrt();
+            let w = smooth(2.0e-4, 2.0e-3, l) * (1.0 - 0.6 * smooth(0.0, 0.7, r));
+            sum += w * (l + 1.0e-4).log2();
+            wsum += w;
+        }
+    }
+    (wsum > 0.2).then(|| (sum / wsum).exp2())
 }
 
 /// Automatic exposure (plan 15-05). The post chain measures the mean log luminance of the lit
@@ -135,6 +227,9 @@ impl Default for PostSettings {
             z_near: 0.1,
             atmosphere: None,
             auto_exposure: None,
+            sun_glare: 0.0,
+            sun_size: 1.0,
+            sun_streaks: false,
         }
     }
 }
@@ -149,6 +244,7 @@ impl PostSettings {
             saturation: 1.05,
             contrast: 1.0,
             stars: 1.0,
+            sun_glare: 1.0,
             ..Self::default()
         }
     }
@@ -167,6 +263,10 @@ impl PostSettings {
             && (0.0..=16.0).contains(&self.stars)
             && self.z_near.is_finite()
             && self.z_near > 0.0
+            && self.sun_glare.is_finite()
+            && (0.0..=8.0).contains(&self.sun_glare)
+            && self.sun_size.is_finite()
+            && (0.1..=16.0).contains(&self.sun_size)
             && self.auto_exposure.is_none_or(|a| a.validate())
             && self
                 .atmosphere
@@ -314,6 +414,71 @@ mod tests {
             }
             .validate()
         );
+    }
+
+    #[test]
+    fn glare_weights_decrease_and_are_energy_normalised() {
+        let psf = GlarePsf::standard();
+        for n in 1..=GlarePsf::MAX_LEVELS {
+            for scale in [0.5_f32, 1.0, 3.0] {
+                let w = psf.level_weights(n, scale);
+                let sum: f32 = w.iter().sum();
+                assert!(
+                    (sum - psf.total * scale).abs() < 1e-6,
+                    "energy {sum} for {n} levels"
+                );
+                for k in 1..n {
+                    assert!(w[k] < w[k - 1], "monotone at {k} of {n}");
+                }
+                assert!(w[n..].iter().all(|v| *v == 0.0));
+            }
+        }
+        // Each octave carries 2^(2 - p) of the energy of the one inside it.
+        let w = psf.level_weights(6, 1.0);
+        let ratio = (2.0 - psf.tail).exp2();
+        for k in 1..6 {
+            assert!((w[k] / w[k - 1] - ratio).abs() < 1e-5);
+        }
+        // A steeper tail concentrates the energy in the inner levels.
+        let steep = GlarePsf { tail: 3.0, ..psf }.level_weights(6, 1.0);
+        assert!(steep[0] > w[0] && steep[5] < w[5]);
+        assert!(psf.level_weights(4, 0.0).iter().all(|v| *v == 0.0));
+    }
+
+    #[test]
+    fn metering_is_not_dominated_by_a_very_bright_pixel() {
+        let n = 16;
+        let mut g = vec![0.2_f32; n * n];
+        let base = metered_luminance(&g, n).unwrap();
+        // The sun disc: a few pixels of tens of thousands of units.
+        for i in [n * 8 + 8, n * 8 + 9] {
+            g[i] = 46_000.0;
+        }
+        let with_sun = metered_luminance(&g, n).unwrap();
+        // The disc counts at most as the clamp (4): the mean moves by well under one stop.
+        assert!(with_sun / base < 1.5, "{base} -> {with_sun}");
+        // Black space is ignored rather than dragging the mean down.
+        let mut half = vec![0.0_f32; n * n];
+        for v in half.iter_mut().take(n * n / 2) {
+            *v = 0.2;
+        }
+        let lit = metered_luminance(&half, n).unwrap();
+        assert!((lit / 0.2 - 1.0).abs() < 0.01, "{lit}");
+        assert!(metered_luminance(&vec![0.0; n * n], n).is_none());
+    }
+
+    #[test]
+    fn sun_glare_and_size_are_validated() {
+        let mut p = PostSettings::photographic();
+        assert_eq!(p.sun_glare, 1.0);
+        assert!(p.validate().is_ok());
+        p.sun_glare = -1.0;
+        assert!(p.validate().is_err());
+        p = PostSettings::photographic();
+        p.sun_size = 0.0;
+        assert!(p.validate().is_err());
+        p.sun_size = 3.0;
+        assert!(p.validate().is_ok());
     }
 
     #[test]

@@ -5,6 +5,8 @@
 //! - `ARC_ORBIT_PACK`: dataset pack directory (default `target/earth/gebco-l6s`)
 //! - `ARC_ORBIT_ONLY`: comma-separated pose names to render (default all)
 //! - `ARC_ORBIT_POST`: `0` renders without the HDR chain (default `1`)
+//! - `ARC_ORBIT_GLARE`, `ARC_ORBIT_SUNSIZE`: `--sun-glare` and `--sun-size` values; `ARC_ORBIT_STREAKS`: `1` adds
+//!   the lens streaks
 //! - `ARC_ORBIT_SOFTWARE`: `1` renders on the software adapter
 //! - `ARC_ORBIT_CLOUDS`: `0` renders without clouds (default `1`)
 //! - `ARC_ORBIT_QUALITY`: cloud quality `low`, `medium` (default) or `high`
@@ -107,6 +109,10 @@ const POSES: &[Pose] = &[
     Pose { name: "sun17_full_moon_night", lat: -6.0, lon: 80.0, alt_km: 2.0, aim: Aim::Heading(90.0, 72.0), sun: "utc:2025-09-07T18:11:00Z", frames: 60, square: false },
     Pose { name: "sun17_crescent_dusk", lat: 10.0, lon: 0.0, alt_km: 0.5, aim: Aim::Heading(293.0, 30.0), sun: "utc:2024-04-11T18:20:00Z", frames: 60, square: false },
     Pose { name: "sun17_reykjavik_sunrise", lat: 64.15, lon: -21.9, alt_km: 0.6, aim: Aim::Heading(15.0, 3.0), sun: "utc:2026-06-21T03:05:00Z", frames: 60, square: false },
+    Pose { name: "sun19_limb_sunrise", lat: 30.0, lon: 12.0, alt_km: 400.0, aim: Aim::Heading(55.0, -17.5), sun: "local:-19.4,55", frames: 40, square: false },
+    Pose { name: "sun19_limb_behind", lat: 30.0, lon: 12.0, alt_km: 400.0, aim: Aim::Heading(55.0, -17.5), sun: "local:-21.0,55", frames: 40, square: false },
+    Pose { name: "sun19_ground_high", lat: 12.0, lon: -40.0, alt_km: 0.05, aim: Aim::Heading(268.0, 18.0), sun: "local:38,268", frames: 80, square: false },
+    Pose { name: "sun19_ground_night", lat: 12.0, lon: -40.0, alt_km: 0.05, aim: Aim::Heading(268.0, 18.0), sun: "local:-40,268", frames: 80, square: false },
     Pose { name: "sun17_reykjavik_0500", lat: 64.15, lon: -21.9, alt_km: 0.6, aim: Aim::Heading(60.0, 6.0), sun: "utc:2026-06-21T05:00:00Z", frames: 60, square: false },
 ];
 
@@ -268,6 +274,19 @@ fn orbit_review() {
         s.viewport_width = w;
         s.viewport_height = h;
         s.post = post;
+        if let Some(v) = std::env::var("ARC_ORBIT_GLARE")
+            .ok()
+            .and_then(|v| v.parse().ok())
+        {
+            s.sun_glare = v;
+        }
+        if let Some(v) = std::env::var("ARC_ORBIT_SUNSIZE")
+            .ok()
+            .and_then(|v| v.parse().ok())
+        {
+            s.sun_size = v;
+        }
+        s.sun_streaks = std::env::var("ARC_ORBIT_STREAKS").is_ok_and(|v| v == "1");
         s.clouds = std::env::var("ARC_ORBIT_CLOUDS").map_or(true, |v| v != "0");
         s.cloud_quality = match std::env::var("ARC_ORBIT_QUALITY").as_deref() {
             Ok("low") => engine_sdk::CloudQuality::Low,

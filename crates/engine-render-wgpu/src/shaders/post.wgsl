@@ -371,9 +371,9 @@ fn apply_clouds_half(base: vec3<f32>, uv: vec2<f32>) -> vec3<f32> {
       col = sc.l;
       tr = sc.t;
       let ca = dot(d, post.a_sun.xyz);
-      if (!hits_planet && ca > cos(post.a_radii.z * 3.0)) {
+      if (!hits_planet && ca > cos(post.a_radii.z * post.p1.w * 3.0)) {
         let ang = acos(clamp(ca, -1.0, 1.0));
-        let edge = 1.0 - smoothstep(post.a_radii.z - 0.5 * ang_px, post.a_radii.z + 0.5 * ang_px, ang);
+        let edge = 1.0 - smoothstep(post.a_radii.z * post.p1.w - 0.5 * ang_px, post.a_radii.z * post.p1.w + 0.5 * ang_px, ang);
         // Sun radiance: irradiance over the solid angle of the disc.
         let l_sun = post.a_radii.w / (PI * post.a_radii.z * post.a_radii.z);
         col = col + tr * (l_sun * edge);
@@ -481,6 +481,116 @@ fn down13(uv: vec2<f32>, t: vec2<f32>, first: bool) -> vec3<f32> {
   c = c + 2.0 * textureSampleLevel(src, smp, i.uv + t * vec2<f32>(0.0, 1.0), 0.0).rgb;
   c = c + textureSampleLevel(src, smp, i.uv + t * vec2<f32>(1.0, 1.0), 0.0).rgb;
   return vec4<f32>(c * (1.0 / 16.0) * 0.55, 1.0);
+}
+
+// Sun glare (veiling glare around the sun, see `GlarePsf` in engine-render). The energy of the
+// scene above the source luminance (the sun disc, never diffuse surfaces or sky) is blurred down
+// a pyramid of levels (level 0 is a quarter of the screen size, each next one half). Every level
+// holds its energy weight times the blur of the source: with a tail exponent of 3 each octave of
+// the point-spread function carries half the energy of the one inside it. The levels are summed
+// back up with a tent filter and added to the scene. Uniform: g0 = (w0, r1, r2, r3),
+// g1 = (r4, r5, source luminance, -), g2 = (sun uv, streaks, level count), where `rk` is the
+// ratio of the weights of levels k and k-1.
+fn glare_ratio(k: i32) -> f32 {
+  if (k == 1) { return post.g0.y; }
+  if (k == 2) { return post.g0.z; }
+  if (k == 3) { return post.g0.w; }
+  if (k == 4) { return post.g1.x; }
+  return post.g1.y;
+}
+
+@fragment fn fs_glare_src(i: FsIn) -> @location(0) vec4<f32> {
+  let dim = vec2<f32>(textureDimensions(src));
+  let t = 1.0 / dim;
+  var expo = post.p0.x;
+  if (post.x0.x > 0.5) {
+    expo = expo * exp2(textureLoad(gbuf, vec2<i32>(0, 0), 0).x);
+  }
+  var acc = vec3<f32>(0.0);
+  for (var k = 0; k < 4; k = k + 1) {
+    let o = vec2<f32>(select(-1.0, 1.0, (k & 1) == 1), select(-1.0, 1.0, (k & 2) == 2));
+    let c = min(textureSampleLevel(src, smp, i.uv + t * o, 0.0).rgb, vec3<f32>(60000.0));
+    // The threshold is on the exposed luminance: what saturates the display feeds the glare.
+    let l = max(luma(c) * expo, 1.0e-3);
+    // The strength follows the logarithm of the exposed luminance between the threshold and
+    // 2^14 times it, a saturating response as in an eye or a sensor: a disc many thousand times
+    // the display white blows out about as much as one a few hundred times, while a disc that
+    // is only partly visible (a sun at the limb) still grows with the visible part.
+    let eff = post.g1.w * clamp(log2(l / post.g1.z) / 11.0, 0.0, 1.0);
+    acc = acc + c * (eff / l);
+  }
+  return vec4<f32>(acc * (0.25 * post.g0.x), 1.0);
+}
+
+@fragment fn fs_glare_down(i: FsIn) -> @location(0) vec4<f32> {
+  let dim = vec2<f32>(textureDimensions(src));
+  // The source is glare level j; this pass writes level j + 1.
+  let j = i32(round(log2(post.screen.x / dim.x))) - 2;
+  return vec4<f32>(down13(i.uv, 1.0 / dim, false) * glare_ratio(j + 1), 1.0);
+}
+
+// Round upsample filter: the centre and a hexagon of six bilinear taps (a separable tent leaves
+// square contours once the result is clipped by the display).
+fn tent3(uv: vec2<f32>, t: vec2<f32>) -> vec3<f32> {
+  var c = 0.25 * textureSampleLevel(src, smp, uv, 0.0).rgb;
+  c = c + 0.125 * textureSampleLevel(src, smp, uv + t * vec2<f32>(1.35, 0.0), 0.0).rgb;
+  c = c + 0.125 * textureSampleLevel(src, smp, uv + t * vec2<f32>(0.675, 1.169), 0.0).rgb;
+  c = c + 0.125 * textureSampleLevel(src, smp, uv + t * vec2<f32>(-0.675, 1.169), 0.0).rgb;
+  c = c + 0.125 * textureSampleLevel(src, smp, uv + t * vec2<f32>(-1.35, 0.0), 0.0).rgb;
+  c = c + 0.125 * textureSampleLevel(src, smp, uv + t * vec2<f32>(-0.675, -1.169), 0.0).rgb;
+  c = c + 0.125 * textureSampleLevel(src, smp, uv + t * vec2<f32>(0.675, -1.169), 0.0).rgb;
+  return c;
+}
+
+@fragment fn fs_glare_up(i: FsIn) -> @location(0) vec4<f32> {
+  return vec4<f32>(tent3(i.uv, 1.0 / vec2<f32>(textureDimensions(src))), 1.0);
+}
+
+// Optional lens streaks and ghosts (default off), driven by the flux the coarsest level holds at
+// the sun's position: three diffraction spikes (a six-bladed aperture) and a few faint ghosts of
+// the aperture on the line through the screen centre.
+fn glare_lens(uv: vec2<f32>) -> vec3<f32> {
+  let n = i32(post.g2.w);
+  var w = post.g0.x;
+  for (var k = 1; k < n; k = k + 1) {
+    w = w * glare_ratio(k);
+  }
+  let texel = 4.0 * exp2(f32(n - 1));
+  let s = post.g2.xy;
+  let flux = textureSampleLevel(aux, smp, s, 0.0).rgb / max(w, 1.0e-9) * (texel * texel);
+  let px = (uv - s) * post.screen.xy;
+  let r = length(px);
+  let h = post.screen.y;
+  var streak = 0.0;
+  for (var a = 0; a < 3; a = a + 1) {
+    let ang = 0.2618 + 1.0472 * f32(a);
+    let nrm = vec2<f32>(-sin(ang), cos(ang));
+    let d = dot(px, nrm);
+    let wd = 0.0025 * h + 0.01 * r;
+    streak = streak + exp(-d * d / (wd * wd));
+  }
+  streak = streak * 1.0 / (1.0 + r / (0.03 * h)) / (1.0 + r / (0.03 * h));
+  var col = flux * (streak * 3.0e-8 * h);
+  let c = vec2<f32>(0.5);
+  var ghosts = vec3<f32>(0.0);
+  for (var g = 0; g < 3; g = g + 1) {
+    let k = -0.3 - 0.55 * f32(g);
+    let gp = c + (s - c) * k;
+    let rad = (0.035 + 0.02 * f32(g)) * h;
+    let gd = length((uv - gp) * post.screen.xy) / rad;
+    let tint = select(select(vec3<f32>(0.6, 1.0, 0.8), vec3<f32>(1.0, 0.7, 0.5), g == 1), vec3<f32>(0.6, 0.7, 1.0), g == 0);
+    ghosts = ghosts + tint * (smoothstep(1.0, 0.7, gd) * (0.4 + 0.6 * gd));
+  }
+  col = col + flux * ghosts * (1.5e-9 * h);
+  return col;
+}
+
+@fragment fn fs_glare_final(i: FsIn) -> @location(0) vec4<f32> {
+  var c = tent3(i.uv, 1.0 / vec2<f32>(textureDimensions(src)));
+  if (post.g2.z > 0.5) {
+    c = c + glare_lens(i.uv);
+  }
+  return vec4<f32>(c, 0.0);
 }
 
 fn aces(x: vec3<f32>) -> vec3<f32> {

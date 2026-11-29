@@ -12,7 +12,7 @@
 struct Post {
   inv_view_proj: mat4x4<f32>,
   p0: vec4<f32>, // exposure scale, bloom strength, star brightness, tonemap id
-  p1: vec4<f32>, // saturation, contrast, z_near, unused
+  p1: vec4<f32>, // saturation, contrast, z_near, sun disc size scale
   screen: vec4<f32>, // width, height, 1/width, 1/height
   a_planet: vec4<f32>, // xyz planet centre relative to the camera (km), w: 1 when the atmosphere is on
   a_radii: vec4<f32>, // x ground radius, y top radius (km), z sun angular radius, w sun irradiance
@@ -28,6 +28,9 @@ struct Post {
   x1: vec4<f32>, // auto exposure: adaptation per frame
   m0: vec4<f32>, // moon: xyz unit vector towards it, w angular radius (0: no moon)
   m1: vec4<f32>, // moon: albedo, moonlight strength, sidereal angle of the star field
+  g0: vec4<f32>, // sun glare: level 0 weight, weight ratios of levels 1 to 3
+  g1: vec4<f32>, // sun glare: ratios of levels 4 and 5, source luminance
+  g2: vec4<f32>, // sun glare: sun uv, streaks on, level count
 };
 @group(0) @binding(0) var<uniform> post: Post;
 @group(1) @binding(0) var trans_lut: texture_2d<f32>;

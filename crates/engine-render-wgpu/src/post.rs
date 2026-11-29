@@ -7,7 +7,9 @@
 //! adapters included).
 
 use crate::gpu_timing::{TsRing, ticks_ms};
-use engine_render::{AtmosphereSettings, MULTISCATTER_SIZE, PostSettings, TRANSMITTANCE_SIZE};
+use engine_render::{
+    AtmosphereSettings, GlarePsf, MULTISCATTER_SIZE, PostSettings, TRANSMITTANCE_SIZE,
+};
 
 pub(crate) const HDR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 const SHADER_ATMOSPHERE: &str = include_str!("shaders/atmosphere.wgsl");
@@ -47,6 +49,13 @@ pub(crate) struct PostUniform {
     pub m0: [f32; 4],
     /// Moon: albedo, moonlight strength, sidereal angle of the star field.
     pub m1: [f32; 4],
+    /// Sun glare: energy weight of level 0, ratios of the weights of levels 1 to 3.
+    pub g0: [f32; 4],
+    /// Sun glare: ratios of levels 4 and 5, source threshold (luminance where the glare source
+    /// starts and where it is full).
+    pub g1: [f32; 4],
+    /// Sun glare: sun position in uv, streaks on (1), level count.
+    pub g2: [f32; 4],
 }
 
 impl PostUniform {
@@ -60,7 +69,7 @@ impl PostUniform {
                 p.stars,
                 p.tonemap.id() as f32,
             ],
-            p1: [p.saturation, p.contrast, p.z_near, 0.0],
+            p1: [p.saturation, p.contrast, p.z_near, p.sun_size],
             screen: [w, h, 1.0 / w, 1.0 / h],
             ..bytemuck::Zeroable::zeroed()
         };
@@ -71,7 +80,61 @@ impl PostUniform {
             u.x0 = [1.0, e.min_ev, e.max_ev, e.key];
             u.x1 = [e.adapt, 0.0, 0.0, 0.0];
         }
+        u.set_glare(p, size);
         u
+    }
+
+    /// Sun glare block: the pyramid weights and the sun's position on screen. Left zero (the
+    /// glare passes are skipped) without an atmosphere (no sun), with the glare off, or when the
+    /// sun is behind the camera or well outside the frame.
+    fn set_glare(&mut self, p: &PostSettings, size: (u32, u32)) {
+        let Some(a) = &p.atmosphere else {
+            return;
+        };
+        let levels = glare_levels(size.0, size.1);
+        if p.sun_glare <= 0.0 || levels == 0 {
+            return;
+        }
+        let s = a.sun_direction;
+        let l = (s[0] * s[0] + s[1] * s[1] + s[2] * s[2]).sqrt().max(1.0e-9);
+        let m = p.inv_view_proj.inverse().to_cols_array();
+        let (x, y, z) = (s[0] / l, s[1] / l, s[2] / l);
+        // Clip-space position of the direction at infinity (w = 0): the first three columns.
+        let at = |r: usize| m[r] * x + m[4 + r] * y + m[8 + r] * z;
+        let clip = (at(0), at(1), at(3));
+        if clip.2.is_nan() || clip.2 <= 1.0e-6 {
+            return;
+        }
+        let ndc = (clip.0 / clip.2, clip.1 / clip.2);
+        if ndc.0.is_nan()
+            || ndc.1.is_nan()
+            || ndc.0.abs() >= GLARE_FRAME_MARGIN
+            || ndc.1.abs() >= GLARE_FRAME_MARGIN
+        {
+            return;
+        }
+        let w = GlarePsf::standard().level_weights(levels, p.sun_glare);
+        // Each level stores its own weight times the blur of the source, so the down pass
+        // multiplies by the ratio of the weights of two neighbouring levels.
+        let ratio = |k: usize| if w[k - 1] > 0.0 { w[k] / w[k - 1] } else { 0.0 };
+        self.g0 = [w[0], ratio(1), ratio(2), ratio(3)];
+        self.g1 = [
+            ratio(4),
+            ratio(5),
+            GLARE_SOURCE_LUMINANCE,
+            GLARE_SOURCE_LEVEL,
+        ];
+        self.g2 = [
+            0.5 * ndc.0 + 0.5,
+            0.5 - 0.5 * ndc.1,
+            f32::from(p.sun_streaks),
+            levels as f32,
+        ];
+    }
+
+    /// Whether the glare passes have anything to do this frame.
+    pub(crate) fn glare_levels(&self) -> usize {
+        self.g2[3] as usize
     }
 
     /// Atmosphere block of the uniform (lengths in km, coefficients per km).
@@ -197,6 +260,28 @@ pub(crate) fn bloom_levels(w: u32, h: u32) -> u32 {
     n.max(1)
 }
 
+/// Number of glare levels for a target size: level 0 is a quarter of the size, each next one half
+/// of the previous, while both sides stay at least 4 texels (at most [`GlarePsf::MAX_LEVELS`]).
+pub(crate) fn glare_levels(w: u32, h: u32) -> usize {
+    let (mut a, mut b) = (w / 4, h / 4);
+    let mut n = 0;
+    while n < GlarePsf::MAX_LEVELS && a >= 4 && b >= 4 {
+        n += 1;
+        a /= 2;
+        b /= 2;
+    }
+    n
+}
+
+/// The glare runs while the sun is inside the frame grown by this factor in clip units.
+const GLARE_FRAME_MARGIN: f32 = 1.5;
+/// Exposed luminance (display white is about 1) where a pixel starts to feed the glare; the
+/// strength rises with its logarithm over eleven octaves, so diffuse surfaces, clouds and the sky
+/// never feed it and a sun disc does.
+const GLARE_SOURCE_LUMINANCE: f32 = 8.0;
+/// Exposed luminance the glare source reaches when it is saturated (see `fs_glare_src`).
+const GLARE_SOURCE_LEVEL: f32 = 1500.0;
+
 /// Precomputed atmosphere tables and the groups that bind them.
 struct AtmoTables {
     trans: TexView,
@@ -221,7 +306,7 @@ struct AtmoTables {
 }
 
 /// Indices into the timestamp set: sky pass begin/end, bloom begin/end, composite begin/end.
-const TS_COUNT: u32 = 8;
+const TS_COUNT: u32 = 10;
 
 /// GPU time of the post passes in milliseconds.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -234,20 +319,24 @@ pub struct PostTimings {
     pub composite_ms: f64,
     /// Half-resolution cloud pass (0 when clouds are off).
     pub clouds_ms: f64,
+    /// Sun glare passes (0 when the glare is off or the sun is out of view).
+    pub glare_ms: f64,
 }
 
 pub(crate) struct PostChain {
     timing: Option<TsRing>,
-    /// Timestamp slot recorded this frame, waiting for its submit.
-    pending_slot: Option<usize>,
     /// Whether the last recorded frame ran the bloom chain.
     bloom_on: bool,
+    /// Timestamp slot recorded this frame, waiting for its submit.
+    pending_slot: Option<usize>,
     size: (u32, u32),
     hdr_a: TexView,
     hdr_b: TexView,
     /// Shading normal (xyz) and material id (w) of the scene pass (plan 15-03).
     gbuf: TexView,
     bloom: Vec<TexView>,
+    /// Sun glare pyramid: level 0 is a quarter of the size, each next one half of the previous.
+    glare: Vec<TexView>,
     uniform: wgpu::Buffer,
     layout: wgpu::BindGroupLayout,
     layout_u: wgpu::BindGroupLayout,
@@ -269,6 +358,10 @@ pub(crate) struct PostChain {
     down_first: wgpu::RenderPipeline,
     down: wgpu::RenderPipeline,
     up: wgpu::RenderPipeline,
+    glare_src: wgpu::RenderPipeline,
+    glare_down: wgpu::RenderPipeline,
+    glare_up: wgpu::RenderPipeline,
+    glare_final: wgpu::RenderPipeline,
     composite: wgpu::RenderPipeline,
 }
 
@@ -287,6 +380,9 @@ impl PostChain {
         let n = bloom_levels(w, h);
         let bloom = (1..=n)
             .map(|k| make_target(device, "bloom", w >> k, h >> k))
+            .collect();
+        let glare = (0..glare_levels(w, h))
+            .map(|k| make_target(device, "glare", w >> (k + 2), h >> (k + 2)))
             .collect();
         let uniform = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("post-uniform"),
@@ -478,6 +574,44 @@ impl PostChain {
                 alpha: add,
             }),
         );
+        let glare_src = make(
+            "post-glare-source",
+            &post_module,
+            &pl_plain,
+            "fs_glare_src",
+            HDR_FORMAT,
+            None,
+        );
+        let glare_down = make(
+            "post-glare-down",
+            &post_module,
+            &pl_plain,
+            "fs_glare_down",
+            HDR_FORMAT,
+            None,
+        );
+        let glare_up = make(
+            "post-glare-up",
+            &post_module,
+            &pl_plain,
+            "fs_glare_up",
+            HDR_FORMAT,
+            Some(wgpu::BlendState {
+                color: add,
+                alpha: add,
+            }),
+        );
+        let glare_final = make(
+            "post-glare-final",
+            &post_module,
+            &pl_plain,
+            "fs_glare_final",
+            HDR_FORMAT,
+            Some(wgpu::BlendState {
+                color: add,
+                alpha: add,
+            }),
+        );
         let composite = make(
             "post-composite",
             &post_module,
@@ -610,6 +744,7 @@ impl PostChain {
             hdr_b,
             gbuf,
             bloom,
+            glare,
             uniform,
             layout,
             layout_u,
@@ -630,6 +765,10 @@ impl PostChain {
             down_first,
             down,
             up,
+            glare_src,
+            glare_down,
+            glare_up,
+            glare_final,
             composite,
         }
     }
@@ -894,11 +1033,9 @@ impl PostChain {
         depth: &wgpu::TextureView,
         out: &wgpu::TextureView,
     ) {
-        queue.write_buffer(
-            &self.uniform,
-            0,
-            bytemuck::bytes_of(&PostUniform::from_settings(post, self.size)),
-        );
+        let pu = PostUniform::from_settings(post, self.size);
+        let glare_n = pu.glare_levels().min(self.glare.len());
+        queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&pu));
         if let Some(a) = &post.atmosphere {
             self.ensure_tables(device, encoder, a);
             if let Some(c) = &a.clouds {
@@ -961,6 +1098,61 @@ impl PostChain {
             );
             self.exposure_flip = !self.exposure_flip;
         }
+        // 1c. sun glare: the energy above the source threshold of hdr_b is blurred down the glare
+        // pyramid (each level stores its energy weight times its blur, see `GlarePsf`), summed
+        // back up with a tent filter and added to hdr_b, before the bloom reads it.
+        if glare_n > 0 {
+            let n = glare_n;
+            let g = self.group5(
+                device,
+                &self.hdr_b.1,
+                &self.hdr_a.1,
+                depth,
+                &self.exposure[cur].1,
+            );
+            Self::pass_timed(
+                encoder,
+                "post-glare-source",
+                &self.glare[0].1,
+                clear,
+                &self.glare_src,
+                &[&g],
+                ts.map(|set| (set, Some(8), None)),
+            );
+            for k in 1..n {
+                let g = self.group(device, &self.glare[k - 1].1, &self.hdr_a.1, depth);
+                Self::pass(
+                    encoder,
+                    "post-glare-down",
+                    &self.glare[k].1,
+                    clear,
+                    &self.glare_down,
+                    &[&g],
+                );
+            }
+            for k in (1..n).rev() {
+                let g = self.group(device, &self.glare[k].1, &self.hdr_a.1, depth);
+                Self::pass(
+                    encoder,
+                    "post-glare-up",
+                    &self.glare[k - 1].1,
+                    wgpu::LoadOp::Load,
+                    &self.glare_up,
+                    &[&g],
+                );
+            }
+            // The streaks read the coarsest level for the visible flux of the sun.
+            let g = self.group(device, &self.glare[0].1, &self.glare[n - 1].1, depth);
+            Self::pass_timed(
+                encoder,
+                "post-glare-final",
+                &self.hdr_b.1,
+                wgpu::LoadOp::Load,
+                &self.glare_final,
+                &[&g],
+                ts.map(|set| (set, None, Some(9))),
+            );
+        }
         // 2. bloom: hdr_b -> level 0 -> ... -> last, then back up with a tent filter.
         if post.bloom_strength > 0.0 {
             let n = self.bloom.len();
@@ -1018,7 +1210,9 @@ impl PostChain {
             ts.map(|set| (set, Some(4), Some(5))),
         );
         if let (Some(t), Some(i)) = (self.timing.as_mut(), slot) {
-            let tag = u32::from(self.bloom_on) | (u32::from(self.clouds_on) << 1);
+            let tag = u32::from(self.bloom_on)
+                | (u32::from(self.clouds_on) << 1)
+                | (u32::from(glare_n > 0) << 2);
             t.finish(i, tag, encoder);
             self.pending_slot = Some(i);
         }
@@ -1043,6 +1237,7 @@ impl PostChain {
             bloom_ms: if r.tag & 1 != 0 { ms(2, 3) } else { 0.0 },
             composite_ms: ms(4, 5),
             clouds_ms: if r.tag & 2 != 0 { ms(6, 7) } else { 0.0 },
+            glare_ms: if r.tag & 4 != 0 { ms(8, 9) } else { 0.0 },
         })
     }
 
@@ -1076,12 +1271,77 @@ mod tests {
 
     #[test]
     fn post_uniform_size_is_a_multiple_of_16() {
-        assert_eq!(std::mem::size_of::<PostUniform>(), 336);
+        assert_eq!(std::mem::size_of::<PostUniform>(), 384);
         let u = PostUniform::from_settings(&PostSettings::photographic(), (100, 50));
         assert_eq!(u.screen, [100.0, 50.0, 0.01, 0.02]);
         assert_eq!(u.p0[0], 1.0);
         assert_eq!(u.p0[3], 0.0);
         assert_eq!(u.a_planet[3], 0.0, "no atmosphere unless set");
+    }
+
+    #[test]
+    fn glare_levels_follow_the_size() {
+        assert_eq!(glare_levels(1920, 1080), 6);
+        assert_eq!(glare_levels(1280, 720), 6);
+        assert_eq!(glare_levels(256, 128), 4);
+        assert_eq!(glare_levels(100, 50), 2);
+        assert_eq!(glare_levels(8, 8), 0);
+    }
+
+    #[test]
+    fn glare_uniform_is_set_only_for_a_visible_sun() {
+        let proj =
+            glam::camera::rh::proj::directx::perspective_infinite_reverse(1.0, 16.0 / 9.0, 0.1);
+        let mut p = PostSettings::photographic();
+        p.inv_view_proj = proj.inverse();
+        let mut a = AtmosphereSettings::earth_like();
+        // Straight ahead (-Z): at the centre of the frame.
+        a.sun_direction = [0.0, 0.0, -1.0];
+        p.atmosphere = Some(a.clone());
+        let u = PostUniform::from_settings(&p, (1920, 1080));
+        assert_eq!(u.glare_levels(), 6);
+        assert!(
+            (u.g2[0] - 0.5).abs() < 1e-4 && (u.g2[1] - 0.5).abs() < 1e-4,
+            "{:?}",
+            u.g2
+        );
+        // Energy weights: level 0 weight times the running ratios sums to total * scale.
+        let mut w = u.g0[0];
+        let mut sum = w;
+        for r in [u.g0[1], u.g0[2], u.g0[3], u.g1[0], u.g1[1]] {
+            w *= r;
+            sum += w;
+        }
+        assert!((sum - GlarePsf::standard().total).abs() < 1e-5, "{sum}");
+        // Behind the camera, far off to the side, glare off, no atmosphere: nothing to do.
+        a.sun_direction = [0.0, 0.0, 1.0];
+        p.atmosphere = Some(a.clone());
+        assert_eq!(
+            PostUniform::from_settings(&p, (1920, 1080)).glare_levels(),
+            0
+        );
+        a.sun_direction = [1.0, 0.0, -0.1];
+        p.atmosphere = Some(a.clone());
+        assert_eq!(
+            PostUniform::from_settings(&p, (1920, 1080)).glare_levels(),
+            0
+        );
+        a.sun_direction = [0.0, 0.0, -1.0];
+        p.atmosphere = Some(a);
+        p.sun_glare = 0.0;
+        assert_eq!(
+            PostUniform::from_settings(&p, (1920, 1080)).glare_levels(),
+            0
+        );
+        p.sun_glare = 1.0;
+        p.atmosphere = None;
+        assert_eq!(
+            PostUniform::from_settings(&p, (1920, 1080)).glare_levels(),
+            0
+        );
+        // The disc size scale reaches the shader.
+        p.sun_size = 2.5;
+        assert_eq!(PostUniform::from_settings(&p, (10, 10)).p1[3], 2.5);
     }
 
     #[test]
@@ -1113,6 +1373,10 @@ mod tests {
             "fn fs_composite",
             "fn fs_lum",
             "fn fs_clouds",
+            "fn fs_glare_src",
+            "fn fs_glare_down",
+            "fn fs_glare_up",
+            "fn fs_glare_final",
         ] {
             assert!(src.contains(e), "{e}");
         }
