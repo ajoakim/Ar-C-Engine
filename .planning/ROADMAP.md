@@ -181,14 +181,14 @@ Plans:
 | 13. Validation & CI Debt Closure | v1.1 | 0/TBD | Not started | - |
 | 14. Real Earth: dataset-backed planet (user-prioritised next) | v1.1 | 4/8 | In progress | - |
 | 15. Atmosphere, lighting and post (user-prioritised) | v1.1 | 0/5 | In progress | - |
-| 16. GPU offload (user-prioritised) | v1.1 | 2/3 | In progress | - |
+| 16. GPU offload (user-prioritised) | v1.1 | 3/3 | In progress | - |
 
 ### Phase 16: GPU offload (USER-PRIORITISED)
 **Goal**: Move CPU work to the GPU where measurement says it pays, behind a capability negotiation with a CPU fallback, with the CPU function remaining the single source of truth for collision and gameplay (roadmap pillar GC).
 **Plans**: 3 plans
 - [x] 16-01-PLAN.md - G-01 profile first: runtime, backend and GPU-timestamp telemetry, per-tile stage bench, `.planning/research/gpu-offload-profile.md` with the ranked table
 - [x] 16-02-PLAN.md - G-02 compute framework (capabilities, pipelines, storage buffers, async readback, CPU-fallback trait, timestamps in telemetry) and the first workload (GPU cull to indirect draws, `--gpu-cull`), ADR-0028
-- [ ] 16-03-PLAN.md - G-03 GPU cell generation spike (dataset arm first), benchmark against the CPU path, verdict and limits
+- [x] 16-03-PLAN.md - G-03 GPU cell generation spike (dataset arm first), benchmark against the CPU path, verdict and limits
 
 ## Backlog
 
