@@ -5,7 +5,7 @@ A general-purpose 3D engine in Rust with a strictly layered core and pluggable e
 - **Conventional 3D** (`extensions/conventional-3d`): lit meshes, materials, glTF, fly camera. Builds and runs with every planetary crate removed (enforced in CI).
 - **Planetary** (`extensions/planetary`): a streamed planet you can fly down to from orbit, with level-of-detail terrain on a hex-grid or cube-sphere topology. The planet is either procedurally generated or a real Earth baked from open datasets. The planetary work is the engine's stress test: it was chosen because it is hard, and every capability it needs lives in the core or a general extension, never in planetary-only code.
 
-> **Status: early development.** The v1.0 milestone (Phases 1-8, including the hex-grid planet, descent performance and hardening) is complete; its audit found all 45 requirements satisfied, with remaining tech debt in `.planning/v1.0-MILESTONE-AUDIT.md`. Milestone v1.1 (visual fidelity and flight) is in progress: Phases 9 (overlay, CI and test hygiene) and 10 (6DOF camera) are complete, Phase 11 (generator v3 terrain relief) is paused awaiting a flight verdict, and the real-Earth dataset planet (Phase 14, plans 14-01 to 14-03, 14-05 and 14-05b) and the HDR atmosphere, lighting and cloud chain (Phase 15, plans 15-01 to 15-05) are built and under visual review. Streaming and the tile cache (14-04), the LOD detail transition (Phase 12) and validation cleanup (Phase 13) are still to do. A long-term roadmap of advanced engine capabilities (GPU-driven rendering, a surface mesh pipeline, shadows, animation, tooling) is in [.planning/research/advanced-engine-roadmap.md](.planning/research/advanced-engine-roadmap.md). APIs will change. Hosted CI for Linux, macOS and Windows is configured, but local verification has been Windows-first. See [.planning/ROADMAP.md](.planning/ROADMAP.md).
+> **Status: early development.** The v1.0 milestone (Phases 1-8, including the hex-grid planet, descent performance and hardening) is complete; its audit found all 45 requirements satisfied, with remaining tech debt in `.planning/v1.0-MILESTONE-AUDIT.md`. Milestone v1.1 (visual fidelity and flight) is in progress: Phases 9 (overlay, CI and test hygiene) and 10 (6DOF camera) are complete, Phase 11 (generator v3 terrain relief) is paused awaiting a flight verdict, and the real-Earth dataset planet (Phase 14, plans 14-01 to 14-03, 14-05 and 14-05b) the HDR atmosphere, lighting and cloud chain (Phase 15, plans 15-01 to 15-05) and a real-time sun and moon (ephemeris-driven, quick task 17) are built and under visual review. GPU offload of CPU work (Phase 16) and an experimental, feature-gated ray-tracing spike (Phase 17) are in progress. Streaming and the tile cache (14-04), the LOD detail transition (Phase 12) and validation cleanup (Phase 13) are still to do. A long-term roadmap of advanced engine capabilities (GPU-driven rendering, a surface mesh pipeline, shadows, animation, tooling) is in [.planning/research/advanced-engine-roadmap.md](.planning/research/advanced-engine-roadmap.md). APIs will change. Hosted CI for Linux, macOS and Windows is configured, but local verification has been Windows-first. See [.planning/ROADMAP.md](.planning/ROADMAP.md).
 
 ## Highlights
 
@@ -23,9 +23,32 @@ A general-purpose 3D engine in Rust with a strictly layered core and pluggable e
 - Terrain relief (in progress): generator v3 adds continents, mountain belts, plateaus, drainage valleys and a land-cover palette, selectable with `--generator 3` (v2 stays the default until the v3 flight approval; ADR-0020 is a draft).
 - Real Earth (`--dataset <dir>`): a tile pyramid baked from open elevation, bathymetry and satellite colour data streams through the same LOD path as generated terrain. A separate bake tool (`planetary-bake`) downloads the source data from its publishers with resume and checksum checks, and reprojects it to the cube-face pyramid. Heights come from GEBCO, colour from NASA Blue Marble, with a water-class layer so land below sea level stays land and lakes sit flat in their basins; detail below the data resolution is synthesised and amplitude-capped. Baked packs are never committed, and the attribution for each source is written into the pack (ADR-0021).
 - Photographic orbit look: an HDR render chain with ACES tone mapping, bloom and automatic exposure; a physically based atmosphere (Rayleigh, Mie and ozone, with precomputed tables) that is continuous from the ground to deep space, with aerial perspective and limb glow; surfaces lit through the atmosphere with sun extinction, sky ambient, ocean Fresnel reflection and sun glint; and a global cloud shell with weather structure and shadows. Each effect has a flag: `--no-post`, `--no-atmosphere`, `--no-clouds`, `--cloud-quality`, `--exposure`, `--sun` (ADR-0022 to ADR-0025).
+- Real sun and moon: the default sky for the real Earth follows the system's current UTC (`--sun utc`, `--utc <ISO time>`, `--time-scale <x>`). The Sun's and Moon's positions, the Moon's phase and Earth's rotation angle come from published low-precision ephemeris formulas (about 0.01 degrees for the Sun, 0.1 to 0.3 degrees for the Moon), the Moon is drawn at its true direction and apparent size with phase shading, and the stars rotate with sidereal time. `--sun cycle:<minutes>` gives a day and night loop, and `--sun follow` keeps the old headlight sun, which is continuous over the poles (ADR-0027, ADR-0026 for the smooth shoreline field and cloud depth texel fix).
 - Streaming that anticipates: a velocity lookahead selects and prefetches the cells the camera will need, at lower priority than the current view, and per-frame GPU uploads are capped by bytes (`--lookahead`, `--upload-kb`). Free-flight speed is smoothed so crossing ridges does not make it lurch.
 - Regression and performance tests: image-diff goldens rendered on software adapters in CI, and criterion benches (non-blocking CI job).
 - Telemetry: frame time, altitude, selection and streaming stats, per-scope prepare timings, morph and handover statistics, CSV log, and headless descent and streaming benchmarks.
+
+## Gallery
+
+Renders from the offscreen review harness on the real-Earth pack (GEBCO heights, NASA Blue Marble colour), with the physical atmosphere, clouds and the real-time sun. Work in progress: coastlines and ground detail are still coarse in places.
+
+![Sunset over the ocean, flat water reflecting the low sun](docs/images/sunset-over-ocean.jpg)
+*Sunset at sea level: atmosphere-lit sky, ocean Fresnel reflection and sun glint.*
+
+![Sunrise over a coast at 03:05 UTC on the June solstice](docs/images/sunrise-over-coast.jpg)
+*Sunrise over a coast near Reykjavik at 2026-06-21T03:05Z, with the sun placed from the ephemeris.*
+
+![The horizon from orbit with a sun glint on the sea and clouds](docs/images/limb-with-sun-glint.jpg)
+*The limb at 400 km: thin atmosphere band against black space, sun glint, cloud layer.*
+
+![The Red Sea and desert from 400 km, with the curved horizon](docs/images/horizon-red-sea.jpg)
+*The Red Sea from 400 km, with the horizon and shelf-water turquoise.*
+
+![The Himalaya region from 120 km, clouds and haze toward the horizon](docs/images/horizon-himalaya.jpg)
+*The Himalaya region from 120 km, with aerial perspective toward the horizon.*
+
+![Antarctica at the terminator, from 7000 km](docs/images/terminator-antarctica.jpg)
+*Antarctica at the day/night terminator from 7000 km, lit by the real sun.*
 
 ## Building
 
@@ -52,6 +75,9 @@ cargo run --release -p planetary-app --example planetary_flight
 
 # Real Earth from a baked pack (see "Baking the real Earth" below); --target picks a start, --sun places the sun
 cargo run --release -p planetary-app --example planetary_flight -- --dataset target/earth/gebco-l6s --target 46.5,10 --sun subsolar:10,-5
+
+# The sky at a chosen UTC instant, with time running an hour per second
+cargo run --release -p planetary-app --example planetary_flight -- --dataset target/earth/gebco-l6s --utc 2026-06-21T05:00:00Z --time-scale 3600
 
 # Scripted orbit-to-surface descent, with a per-frame CSV log
 cargo run --release -p planetary-app --example planetary_flight -- --descent --perf-log flight.csv
@@ -104,7 +130,7 @@ A level-5 height pack (about 1.2 km) is about 750 MB; level 6 (about 0.6 km, spa
 ## Architecture
 
 - [Dependency direction](docs/architecture/dependency-direction.md)
-- [Architecture Decision Records](docs/architecture/adr/README.md), including hex topology (ADR-0011), terrain LOD selection (ADR-0012), index-range draws (ADR-0013), vertex-morph geomorphing (ADR-0014), scale, contrast and haze (ADR-0015), present mode and window readout (ADR-0016), generator v3 relief (ADR-0020), dataset-backed planets (ADR-0021), the HDR post chain and physical atmosphere (ADR-0022), deferred surface lighting and ocean shading (ADR-0023), the cloud shell (ADR-0024) and cloud weather, the half-resolution pass and auto exposure (ADR-0025)
+- [Architecture Decision Records](docs/architecture/adr/README.md), including hex topology (ADR-0011), terrain LOD selection (ADR-0012), index-range draws (ADR-0013), vertex-morph geomorphing (ADR-0014), scale, contrast and haze (ADR-0015), present mode and window readout (ADR-0016), generator v3 relief (ADR-0020), dataset-backed planets (ADR-0021), the HDR post chain and physical atmosphere (ADR-0022), deferred surface lighting and ocean shading (ADR-0023), the cloud shell (ADR-0024) cloud weather, the half-resolution pass and auto exposure (ADR-0025), the shoreline field and cloud depth texel (ADR-0026) and the real-time sun and moon ephemeris (ADR-0027)
 
 The workspace is split into coarse crates (`crates/engine-*`) and extensions. The engine core never depends on an extension, and `wgpu` and `winit` are confined to their own crates, both checked by `cargo xtask check-deps` and `cargo deny`.
 
