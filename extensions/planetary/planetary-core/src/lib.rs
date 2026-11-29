@@ -38,8 +38,8 @@ pub use topology::{CellMesh, IndexVariant, Piece, Topology, cube::CubeSphere};
 pub mod heights;
 pub use heights::{
     CUBIC_DEVIATION, DETAIL_DEFAULT_CAP_M, DatasetHeights, DatasetSource, DetailConfig,
-    HeightProvider, IMAGE_DEEP_FILL, LocalBound, VertexColour, depth_tint, level_offset,
-    ocean_ramp, water_colour,
+    HeightProvider, IMAGE_DEEP_FILL, LocalBound, SurfaceClass, SurfaceSample, VertexColour,
+    WaterBound, depth_tint, level_offset, ocean_ramp, water_colour,
 };
 pub mod terrain;
 pub use terrain::{

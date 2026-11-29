@@ -1401,6 +1401,14 @@ impl PlanetTerrain {
         self.dataset.as_ref()
     }
 
+    /// Lowest possible surface height of a dataset planet (metres, at most zero): land below sea
+    /// level and inland water below it, detail cap included. Zero for a procedural planet and
+    /// for a dataset without a water class layer.
+    #[must_use]
+    pub fn min_surface_height(&self) -> f64 {
+        self.dataset.as_ref().map_or(0.0, DatasetArm::min_height_m)
+    }
+
     /// Height and tint at `d` as seen by a mesh of cell level `level` on a topology whose level-0
     /// sample spacing is `sample_angle0` (`Topology::sample_angle0`). A procedural terrain
     /// ignores the level (identical to [`PlanetTerrain::sample`]); a dataset terrain reads the

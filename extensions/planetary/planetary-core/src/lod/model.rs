@@ -168,7 +168,7 @@ impl LodModel {
         let p = t.params();
         let top = p.max_relief();
         let height = HeightRange {
-            min: p.sea_level,
+            min: p.sea_level.min(t.min_surface_height()),
             max: if top > p.sea_level { top } else { p.sea_level },
         };
         let mut model = LodModel {

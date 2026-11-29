@@ -178,23 +178,36 @@ fn cube_vertices_are_the_pyramid_nodes_and_water_is_flat() {
                         c.ds.height_at_dir(d, k).expect("sample")
                     };
                     let h = t.sample_lv(d, level, topo.sample_angle0()).height;
+                    // With a water class layer (plan 14-05b) a vertex is the sea (flat at 0), an
+                    // inland body (flat at its level) or land (the node height, real below sea
+                    // level too, clamped to its tile's land range); without one every height at
+                    // or below zero is the sea.
+                    let (expect, is_water) = match c.ds.surface_at_dir(d, want) {
+                        Some(s) => match s.class {
+                            planetary_core::SurfaceClass::Ocean => (0.0, true),
+                            planetary_core::SurfaceClass::Lake(l) => (l, true),
+                            planetary_core::SurfaceClass::Land => {
+                                (want.clamp(s.land_lo, s.land_hi), false)
+                            }
+                        },
+                        None => (want.max(0.0), want <= 0.0),
+                    };
                     assert!(
-                        (h - want.max(0.0)).abs() < 1e-6,
+                        (h - expect).abs() < 1e-6,
                         "{} level {level} ({i},{j}): {h} vs {want}",
                         c.name
                     );
                     let r = abs_pos(&m, vi);
                     let radial = (r.x * r.x + r.y * r.y + r.z * r.z).sqrt() - 6_371_000.0;
                     assert!((radial - h).abs() < 0.5, "{}: {radial} vs {h}", c.name);
-                    if want <= 0.0 {
+                    if is_water {
                         water += 1;
-                        assert_eq!(h, 0.0);
                     } else {
                         land += 1;
                     }
                 }
             }
-            assert!(m.height_min >= 0.0);
+            assert!(m.height_min >= t.min_surface_height());
         }
         eprintln!("{}: {land} land and {water} water vertices", c.name);
         assert!(land > 0 && water > 0, "{} needs both", c.name);
@@ -526,8 +539,14 @@ fn bounds_are_local_index_derived_and_tight_over_water() {
         let topo = CubeSphere::new(c.n);
         let model = model_for(&t, &topo);
         let (_, hi) = c.ds.height_extent();
-        // The global range is the data extent (water floors at 0) and no global residual exists.
-        assert_eq!(model.height.min, 0.0);
+        // The global range is the data extent (water floors at 0, or at the lowest land and lake
+        // when the pack has a water class layer) and no global residual exists.
+        assert_eq!(model.height.min, t.min_surface_height());
+        if c.ds.has_water_class() {
+            assert!(model.height.min <= c.ds.land_min_m());
+        } else {
+            assert_eq!(model.height.min, 0.0);
+        }
         assert!(model.height.max >= hi.max(0.0) && model.height.max < hi.max(0.0) + 1.0);
         assert!((0..25u8).all(|l| model.residual(l) == 0.0), "{}", c.name);
         // A cell over open ocean carries a range of exactly sea level (the tile extremes cut the
@@ -544,8 +563,12 @@ fn bounds_are_local_index_derived_and_tight_over_water() {
                 ocean_cells += 1;
                 assert_eq!(m.height_min, 0.0);
             }
-            // Land cells never carry a negative minimum, and the range is a real range.
-            assert!(m.height_min >= 0.0 && m.height_min <= m.height_max);
+            // Without a class layer land cells never carry a negative minimum; with one the
+            // minimum is at most the lowest land. The range is a real range either way.
+            assert!(m.height_min >= model.height.min && m.height_min <= m.height_max);
+            if !c.ds.has_water_class() {
+                assert!(m.height_min >= 0.0);
+            }
         }
         eprintln!(
             "{}: {ocean_cells} of 400 cells are pure ocean ranges",

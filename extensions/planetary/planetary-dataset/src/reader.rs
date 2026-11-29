@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex};
 
 use engine_sdk::DVec3;
 use planetary_core::{Face, PatchId, equal_angle_t, face_of_dir, locate};
-pub use planetary_core::{HeightProvider, LocalBound};
+pub use planetary_core::{HeightProvider, LocalBound, SurfaceClass, SurfaceSample, WaterBound};
 
 use crate::cache::{CacheStats, DEFAULT_CACHE_BYTES, TileCache};
 use crate::codec::{FLAG_ABSENT, decode_tile};
@@ -25,6 +25,7 @@ use crate::error::DatasetError;
 use crate::index::Index;
 use crate::interp::{CUBIC_DEVIATION, bicubic, stencil};
 use crate::tile::Tile;
+use crate::water::{Class, WATER_INDEX_FILE, WaterLayer};
 use crate::{INDEX_FILE, PACK_FILE};
 
 /// Random-access byte source of the pack file.
@@ -88,6 +89,8 @@ pub struct Dataset {
     colour: Option<ColourLayer>,
     /// Optional water colour layer (falls back to `colour`).
     water_colour: Option<ColourLayer>,
+    /// Optional water class sidecar (plan 14-05b).
+    water: Option<WaterLayer>,
 }
 
 /// `|f - 0.5|` of the tangent-space interpolation fraction of a level-`j` midpoint node inside
@@ -212,7 +215,39 @@ impl Dataset {
                 )?)?;
             }
         }
+        // A pack without the class sidecar keeps the old rule (water is every point at or below
+        // sea level).
+        if with_colour && dir.join(WATER_INDEX_FILE).exists() {
+            ds.set_water(WaterLayer::open(dir)?)?;
+        }
         Ok(ds)
+    }
+
+    /// Attaches the water class layer; its tile lattice must match the heights'.
+    pub fn set_water(&mut self, layer: WaterLayer) -> Result<(), DatasetError> {
+        let (wt, ht) = (
+            layer.index().header().tile_intervals,
+            self.index.header().tile_intervals,
+        );
+        if wt != ht {
+            return Err(DatasetError::BadIndex(format!(
+                "water tiles have {wt} intervals but the height tiles have {ht}"
+            )));
+        }
+        if layer.index().header().finest_level != self.index.header().finest_level {
+            return Err(DatasetError::BadIndex(format!(
+                "water class finest level {} differs from the heights' {}",
+                layer.index().header().finest_level,
+                self.index.header().finest_level
+            )));
+        }
+        self.water = Some(layer);
+        Ok(())
+    }
+
+    /// The water class layer, when the pack has one.
+    pub fn water(&self) -> Option<&WaterLayer> {
+        self.water.as_ref()
     }
 
     /// Attaches a colour layer; its tile lattice must match the heights'.
@@ -276,6 +311,7 @@ impl Dataset {
             bounds,
             colour: None,
             water_colour: None,
+            water: None,
         })
     }
 
@@ -485,5 +521,40 @@ impl HeightProvider for Dataset {
             Some(w) => w.colour_at_dir(d, sample_level),
             None => self.colour_at_dir(d, sample_level),
         }
+    }
+
+    fn has_water_class(&self) -> bool {
+        self.water.is_some()
+    }
+
+    fn surface_at_dir(&self, d: DVec3, raw: f64) -> Option<SurfaceSample> {
+        let s = self.water.as_ref()?.surface_at(d, raw)?;
+        Some(SurfaceSample {
+            class: match s.class {
+                Class::Land => SurfaceClass::Land,
+                Class::Ocean => SurfaceClass::Ocean,
+                Class::Lake(l) => SurfaceClass::Lake(l),
+            },
+            land_lo: s.land_lo,
+            land_hi: s.land_hi,
+            water_frac: s.water_frac,
+        })
+    }
+
+    fn water_bound(&self, d: DVec3, tile_level: u8) -> Option<WaterBound> {
+        let a = self.water.as_ref()?.agg_at_dir(d, tile_level)?;
+        Some(WaterBound {
+            land: a
+                .has_land
+                .then(|| (f64::from(a.land_lo), f64::from(a.land_hi))),
+            ocean: a.has_ocean,
+            lake: a
+                .has_lake
+                .then(|| (f64::from(a.lake_lo), f64::from(a.lake_hi))),
+        })
+    }
+
+    fn land_min_m(&self) -> f64 {
+        self.water.as_ref().map_or(0.0, WaterLayer::land_min)
     }
 }

@@ -26,6 +26,7 @@ pub mod interp;
 pub mod reader;
 pub mod sparse;
 pub mod tile;
+pub mod water;
 
 pub use build::{BuildConfig, TileSource, build_pyramid, tile_from_fn, write_pyramid_dir};
 pub use codec::{decode_tile, encode_tile};
@@ -38,6 +39,7 @@ pub use error::DatasetError;
 pub use index::{Index, IndexEntry, IndexHeader};
 pub use reader::{ByteSource, Dataset, HeightProvider};
 pub use tile::{DEFAULT_TILE_INTERVALS, Tile};
+pub use water::{WATER_INDEX_FILE, WATER_PACK_FILE, WaterLayer};
 
 /// Index file name inside a dataset directory.
 pub const INDEX_FILE: &str = "index.bin";

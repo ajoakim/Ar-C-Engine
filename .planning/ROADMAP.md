@@ -199,6 +199,7 @@ Milestone C (real Earth, dataset-backed planet) has been promoted out of this ba
 Detail: `.planning/todos/pending/2026-11-28-multi-scale-universe-and-strategy-versatility.md`
 
 - [x] 14-05-PLAN.md - Credible close-up surface: GEBCO level 6 (sparse in the open ocean), bicubic sampling, data-driven fine detail on by default, 500 m Blue Marble colour via a streaming bake, colour morph, fragment albedo and bump detail; reviewed on hex and cube from 100 km to 100 m (flat water, rounded peaks and the 43 minute colour bake remain)
+- [x] 14-05b-PLAN.md - Water class sidecar and detail by distance (user review of 14-05): `planetary-bake bake-water` classifies every finest node as ocean (below-sea-level region connected to the global ocean, exact 4-connected labelling joined across the cube edges), inland water (found by colour, opened, levelled at its shallowest nodes) or land; land below sea level that the sea does not reach keeps its real negative heights (the Qattara depression, Death Valley), lakes are flat at their own level (Victoria, the Great Lakes, the Caspian, the Dead Sea), LOD bounds re-proved for negative land and both topologies, depth tint read one level coarser; fragment and geometry detail fade with distance and follow relief and cover (no pebble texture at 100 km), warped, drifting octave weights; a pack without the sidecar loads as before
 
 ### Phase 999.3: Compute framework, capability negotiation and GPU profiler (GPU foundation) (BACKLOG)
 
