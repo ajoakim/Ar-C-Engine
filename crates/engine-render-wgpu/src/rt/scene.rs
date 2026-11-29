@@ -55,7 +55,7 @@ pub(crate) struct RtScene {
 }
 
 /// Row-major 3x4 transform of a column-major `Mat4`.
-fn transform_3x4(m: &Mat4) -> [f32; 12] {
+pub(crate) fn transform_3x4(m: &Mat4) -> [f32; 12] {
     let c = m.to_cols_array_2d();
     let mut out = [0.0f32; 12];
     for r in 0..3 {

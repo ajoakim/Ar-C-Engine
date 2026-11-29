@@ -12,6 +12,8 @@ mod caps;
 mod optin;
 mod scene;
 mod trace;
+#[cfg(test)]
+mod gpu_tests;
 
 pub use caps::{AdapterRtReport, probe_adapters, rt_features};
 pub use scene::RtStats;

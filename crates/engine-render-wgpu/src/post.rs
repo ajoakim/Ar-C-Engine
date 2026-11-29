@@ -56,7 +56,7 @@ pub(crate) struct PostUniform {
 }
 
 impl PostUniform {
-    pub(crate) fn from_settings(p: &PostSettings, size: (u32, u32)) -> Self {
+    pub(crate) fn from_settings(p: &PostSettings, size: (u32, u32), rt_active: bool) -> Self {
         let (w, h) = (size.0.max(1) as f32, size.1.max(1) as f32);
         let mut u = Self {
             inv_view_proj: p.inv_view_proj.to_cols_array_2d(),
@@ -73,7 +73,7 @@ impl PostUniform {
         if let Some(a) = &p.atmosphere {
             u.set_atmosphere(a);
         }
-        if let Some(r) = p.ray_tracing.filter(|r| r.any()) {
+        if let Some(r) = p.ray_tracing.filter(|r| rt_active && r.any()) {
             u.r0 = [
                 f32::from(u8::from(r.shadows)),
                 f32::from(u8::from(r.ambient_occlusion)),
@@ -995,7 +995,7 @@ impl PostChain {
         queue.write_buffer(
             &self.uniform,
             0,
-            bytemuck::bytes_of(&PostUniform::from_settings(post, self.size)),
+            bytemuck::bytes_of(&PostUniform::from_settings(post, self.size, rt.is_some())),
         );
         if let Some(a) = &post.atmosphere {
             self.ensure_tables(device, encoder, a);
@@ -1212,7 +1212,7 @@ mod tests {
     #[test]
     fn post_uniform_size_is_a_multiple_of_16() {
         assert_eq!(std::mem::size_of::<PostUniform>(), 336);
-        let u = PostUniform::from_settings(&PostSettings::photographic(), (100, 50));
+        let u = PostUniform::from_settings(&PostSettings::photographic(), (100, 50), false);
         assert_eq!(u.screen, [100.0, 50.0, 0.01, 0.02]);
         assert_eq!(u.p0[0], 1.0);
         assert_eq!(u.p0[3], 0.0);
@@ -1223,7 +1223,7 @@ mod tests {
     fn atmosphere_uniform_is_in_kilometres() {
         let mut p = PostSettings::photographic();
         p.atmosphere = Some(AtmosphereSettings::earth_like());
-        let u = PostUniform::from_settings(&p, (10, 10));
+        let u = PostUniform::from_settings(&p, (10, 10), false);
         assert_eq!(u.a_planet[3], 1.0);
         assert!((u.a_planet[1] + 6371.0).abs() < 1e-3);
         assert!((u.a_radii[0] - 6371.0).abs() < 1e-3 && (u.a_radii[1] - 6471.0).abs() < 1e-3);
