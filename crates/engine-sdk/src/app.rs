@@ -36,6 +36,26 @@ pub struct StartupInfo {
     pub monitor_refresh_mhz: Option<u32>,
 }
 
+/// CPU time per stage of the previous frame (milliseconds) plus the backend's own stage timings
+/// and GPU pass times. Written by the runtime after each frame; read by apps for telemetry.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct FrameTimings {
+    /// `App::update` (simulation, camera, terrain prepare).
+    pub update_ms: f64,
+    /// `Engine::tick`.
+    pub tick_ms: f64,
+    /// `App::gpu_frame` (resource uploads, draw list).
+    pub gpu_frame_ms: f64,
+    /// Scene extraction (culling, matrices per item).
+    pub extract_ms: f64,
+    /// Frame packet build from the render graph.
+    pub packet_ms: f64,
+    /// `RenderBackend::submit` including present.
+    pub submit_ms: f64,
+    /// Backend stage timings and newest GPU pass timings.
+    pub backend: engine_render::BackendTimings,
+}
+
 /// Mutable scene owned by the runtime and edited by the app.
 #[derive(Debug, Clone)]
 pub struct SceneState {
@@ -60,6 +80,8 @@ pub struct SceneState {
     pub startup: StartupInfo,
     /// Window title requested by the app; the host applies it after the frame and clears it.
     pub window_title: Option<String>,
+    /// Stage timings of the previous frame (zero before the first frame completes).
+    pub timings: FrameTimings,
 }
 
 impl SceneState {
@@ -79,6 +101,7 @@ impl SceneState {
             post: None,
             startup: StartupInfo::default(),
             window_title: None,
+            timings: FrameTimings::default(),
         }
     }
 

@@ -7,7 +7,7 @@ use engine_render::{
     VertexLayout, extract,
 };
 
-use crate::app::{App, AppControl, Resources, SceneState, StartupInfo};
+use crate::app::{App, AppControl, FrameTimings, Resources, SceneState, StartupInfo};
 use crate::error::SdkError;
 
 /// Owns the engine, backend and scene and runs the per-frame path.
@@ -115,17 +115,24 @@ impl<B: RenderBackend> Runtime<B> {
         dt: f64,
         before_submit: impl FnOnce(&mut B, &mut dyn App),
     ) -> Result<AppControl, SdkError> {
+        let ms = |t: std::time::Instant| t.elapsed().as_secs_f64() * 1.0e3;
+        let t = std::time::Instant::now();
         let control = app.update(dt, &mut self.scene);
+        let update_ms = ms(t);
         if control == AppControl::Exit {
             return Ok(AppControl::Exit);
         }
+        let t = std::time::Instant::now();
         self.engine.tick(dt)?;
+        let tick_ms = ms(t);
+        let t = std::time::Instant::now();
         app.gpu_frame(
             &mut Resources {
                 backend: &mut self.backend,
             },
             &mut self.scene,
         )?;
+        let gpu_frame_ms = ms(t);
         let (w, h) = self.backend.size();
         if w == 0 || h == 0 {
             return Ok(AppControl::Continue);
@@ -133,6 +140,7 @@ impl<B: RenderBackend> Runtime<B> {
         let span = engine_diagnostics::tracing::info_span!("render_frame");
         let _guard = span.enter();
         self.scene.fog.validate()?;
+        let t = std::time::Instant::now();
         let mut scene = extract(
             &self.scene.frames,
             &self.scene.camera,
@@ -143,6 +151,8 @@ impl<B: RenderBackend> Runtime<B> {
             &self.scene.light,
         )?;
         scene.fog = self.scene.fog;
+        let extract_ms = ms(t);
+        let t = std::time::Instant::now();
         let packet =
             self.compiled
                 .build_frame_packet(&scene, &self.pipelines, self.scene.clear_color)?;
@@ -156,9 +166,21 @@ impl<B: RenderBackend> Runtime<B> {
             }
             None => None,
         };
+        let packet_ms = ms(t);
         self.backend.set_post(post.as_ref());
         before_submit(&mut self.backend, app);
+        let t = std::time::Instant::now();
         self.backend.submit(&packet)?;
+        let submit_ms = ms(t);
+        self.scene.timings = FrameTimings {
+            update_ms,
+            tick_ms,
+            gpu_frame_ms,
+            extract_ms,
+            packet_ms,
+            submit_ms,
+            backend: self.backend.timings(),
+        };
         self.frame_index += 1;
         Ok(AppControl::Continue)
     }

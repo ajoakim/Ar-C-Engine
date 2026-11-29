@@ -408,10 +408,10 @@ fn orbit_review() {
         if want_rt && let Some(st) = rt.backend().rt_stats() {
             // Minimum over 15 frames of each pass: other GPU clients on the machine inflate single
             // readings.
-            let mut t = rt.backend().post_timings();
+            let mut t = rt.backend_mut().post_timings();
             for _ in 0..15 {
                 rt.frame(&mut app, 1.0 / 30.0).expect("frame");
-                if let (Some(a), Some(b)) = (t.as_mut(), rt.backend().post_timings()) {
+                if let (Some(a), Some(b)) = (t.as_mut(), rt.backend_mut().post_timings()) {
                     a.sky_ms = a.sky_ms.min(b.sky_ms);
                     a.clouds_ms = a.clouds_ms.min(b.clouds_ms);
                     a.rt_ms = a.rt_ms.min(b.rt_ms);

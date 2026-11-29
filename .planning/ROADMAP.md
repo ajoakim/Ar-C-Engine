@@ -6,6 +6,7 @@
 - 🚧 **v1.1 Visual Fidelity & Flight** — Phases 9-13 (in progress)
 - ⭐ **Phase 14 Real Earth: dataset-backed planet** — user-prioritised next (decided 2026-11-28); see below
 - ⭐ **Phase 15 Atmosphere, lighting and post (photographic orbit look)** - user-prioritised (decided 2026-11-28, after the user could not see a credible orbit view); see below
+- ⭐ **Phase 16 GPU offload (profile, compute framework, GPU-driven draw, GPU tile generation spike)** - user-prioritised (decided 2026-11-29: "focus on offloading work to the GPU from the CPU"); see below
 
 ## Phases
 
@@ -27,6 +28,8 @@ Phases 1-8 plus inserted Phase 7.1, 90 plans, 45/45 requirements. Full details: 
 - [ ] **Phase 13: Validation & CI Debt Closure** - 03-VALIDATION, Nyquist for phases 1-5, macOS goldens decision, bench job decision
 - [ ] **Phase 14: Real Earth: dataset-backed planet** - USER-PRIORITISED NEXT: real elevation, bathymetry and colour baked into a cube-face tile pyramid and streamed through the existing LOD path
 - [ ] **Phase 15: Atmosphere, lighting and post (photographic orbit look)** - USER-PRIORITISED: HDR pipeline with filmic tone mapping and bloom, physically based atmosphere (LUTs, aerial perspective, limb glow), sun and ocean shading, clouds, grading
+
+- [ ] **Phase 16: GPU offload** - USER-PRIORITISED: profile first (G-01), compute framework and GPU culling behind `--gpu-cull` (G-02), GPU cell generation spike (G-03); the CPU function stays the truth for collision and gameplay, every GPU path is off by default until a benchmark shows a win
 
 ## Phase Details
 
@@ -178,6 +181,14 @@ Plans:
 | 13. Validation & CI Debt Closure | v1.1 | 0/TBD | Not started | - |
 | 14. Real Earth: dataset-backed planet (user-prioritised next) | v1.1 | 4/8 | In progress | - |
 | 15. Atmosphere, lighting and post (user-prioritised) | v1.1 | 0/5 | In progress | - |
+| 16. GPU offload (user-prioritised) | v1.1 | 1/3 | In progress | - |
+
+### Phase 16: GPU offload (USER-PRIORITISED)
+**Goal**: Move CPU work to the GPU where measurement says it pays, behind a capability negotiation with a CPU fallback, with the CPU function remaining the single source of truth for collision and gameplay (roadmap pillar GC).
+**Plans**: 3 plans
+- [x] 16-01-PLAN.md - G-01 profile first: runtime, backend and GPU-timestamp telemetry, per-tile stage bench, `.planning/research/gpu-offload-profile.md` with the ranked table
+- [ ] 16-02-PLAN.md - G-02 compute framework (capabilities, pipelines, storage buffers, async readback, CPU-fallback trait, timestamps in telemetry) and the first workload (GPU cull to indirect draws, `--gpu-cull`), ADR-0028
+- [ ] 16-03-PLAN.md - G-03 GPU cell generation spike (dataset arm first), benchmark against the CPU path, verdict and limits
 
 ## Backlog
 

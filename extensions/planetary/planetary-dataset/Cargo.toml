@@ -15,3 +15,7 @@ thiserror.workspace = true
 
 [lints]
 workspace = true
+
+[[bench]]
+name = "tile_stages"
+harness = false

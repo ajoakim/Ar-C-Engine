@@ -4,11 +4,13 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use engine_render::{
-    BufferDesc, BufferId, BufferUsage, FramePacket, PipelineDesc, PipelineId, PostSettings,
-    RenderBackend, RenderError, RenderTarget, ResourceTable, TextureDesc, TextureId,
+    BackendTimings, BufferDesc, BufferId, BufferUsage, FramePacket, GpuPassTimings, PipelineDesc,
+    PipelineId, PostSettings, RenderBackend, RenderError, RenderTarget, ResourceTable, TextureDesc,
+    TextureId,
 };
 use wgpu::util::DeviceExt;
 
+use crate::gpu_timing::{TsRing, ticks_ms};
 use crate::pipeline::{
     BindGroupLayouts, DEPTH_FORMAT, DRAW_UNIFORM_BYTES, DRAW_UNIFORM_STRIDE, DrawUniform,
     FRAME_UNIFORM_BYTES, FrameUniform, create_bind_group_layouts, create_render_pipeline,
@@ -134,6 +136,10 @@ struct RtState {
     trace: Option<crate::rt::RtTrace>,
 }
 
+fn ms_since(t: std::time::Instant) -> f64 {
+    t.elapsed().as_secs_f64() * 1.0e3
+}
+
 /// wgpu-backed renderer. Its public API exposes no wgpu types.
 pub struct WgpuBackend {
     instance: wgpu::Instance,
@@ -164,6 +170,10 @@ pub struct WgpuBackend {
     default_texture: GpuTexture,
     gpu_error: ErrorSlot,
     present_info: PresentInfo,
+    /// GPU timestamps around the scene pass (begin, end); `None` without timestamp queries.
+    scene_ts: Option<TsRing>,
+    /// CPU time per stage of the last submit.
+    cpu_timings: BackendTimings,
     #[cfg(feature = "egui-overlay")]
     overlay: crate::overlay::OverlayState,
 }
@@ -480,6 +490,7 @@ impl WgpuBackend {
             1,
             &[255, 255, 255, 255],
         );
+        let scene_ts = TsRing::new(&device, &queue, "scene", 2);
         Ok(Self {
             instance,
             target,
@@ -511,6 +522,8 @@ impl WgpuBackend {
             default_texture,
             gpu_error,
             present_info: PresentInfo::offscreen(&PresentConfig::default()),
+            scene_ts,
+            cpu_timings: BackendTimings::default(),
             #[cfg(feature = "egui-overlay")]
             overlay: crate::overlay::OverlayState::default(),
         })
@@ -523,8 +536,8 @@ impl WgpuBackend {
 
     /// GPU time of the post passes of the last frame rendered with post; `None` when the device
     /// has no timestamp queries or no such frame exists yet.
-    pub fn post_timings(&self) -> Option<crate::post::PostTimings> {
-        self.post_chain.as_ref()?.read_timings(&self.device)
+    pub fn post_timings(&mut self) -> Option<crate::post::PostTimings> {
+        self.post_chain.as_mut()?.read_timings(&self.device)
     }
 
     /// Read the atmosphere tables back (transmittance then multiple scattering, rgba f32 per
@@ -796,9 +809,13 @@ impl WgpuBackend {
         color_view: &wgpu::TextureView,
     ) -> Result<(), RenderError> {
         let hdr = self.post.is_some();
+        let mut timings = BackendTimings::default();
         if hdr {
+            let t = std::time::Instant::now();
             self.prepare_post(packet)?;
+            timings.hdr_compile_ms = ms_since(t);
         }
+        let t_uniforms = std::time::Instant::now();
         let mut draw_index = 0usize;
         self.queue.write_buffer(
             &self.frame_buffer,
@@ -820,13 +837,17 @@ impl WgpuBackend {
                 draw_index += 1;
             }
         }
+        timings.uniforms_ms = ms_since(t_uniforms);
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("frame"),
             });
+        let t_scene = std::time::Instant::now();
+        let scene_slot = self.scene_ts.as_mut().and_then(TsRing::begin_frame);
+        let last_pass = packet.passes.len().saturating_sub(1);
         let mut index = 0usize;
-        for pass in &packet.passes {
+        for (pass_no, pass) in packet.passes.iter().enumerate() {
             let depth_view = if pass.depth_target.is_some() {
                 Some(
                     &self
@@ -883,7 +904,13 @@ impl WgpuBackend {
                         stencil_ops: None,
                     }
                 }),
-                timestamp_writes: None,
+                timestamp_writes: self.scene_ts.as_ref().zip(scene_slot).map(|(t, i)| {
+                    wgpu::RenderPassTimestampWrites {
+                        query_set: t.set(i),
+                        beginning_of_pass_write_index: (pass_no == 0).then_some(0),
+                        end_of_pass_write_index: (pass_no == last_pass).then_some(1),
+                    }
+                }),
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
@@ -938,6 +965,8 @@ impl WgpuBackend {
                 index += 1;
             }
         }
+        timings.scene_encode_ms = ms_since(t_scene);
+        let t_post = std::time::Instant::now();
         if let (Some(chain), Some(post)) = (&mut self.post_chain, &self.post)
             && hdr
         {
@@ -969,6 +998,13 @@ impl WgpuBackend {
                 rt_inputs,
             );
         }
+        timings.post_encode_ms = ms_since(t_post);
+        if let (Some(t), Some(i)) = (self.scene_ts.as_mut(), scene_slot)
+            && !packet.passes.is_empty()
+        {
+            t.finish(i, 0, &mut encoder);
+        }
+        let t_submit = std::time::Instant::now();
         #[cfg(feature = "egui-overlay")]
         {
             let extra = self.overlay.record(
@@ -984,6 +1020,18 @@ impl WgpuBackend {
         }
         #[cfg(not(feature = "egui-overlay"))]
         self.queue.submit(Some(encoder.finish()));
+        timings.queue_submit_ms = ms_since(t_submit);
+        if let (Some(t), Some(i)) = (self.scene_ts.as_mut(), scene_slot)
+            && !packet.passes.is_empty()
+        {
+            t.after_submit(i);
+        }
+        if let Some(chain) = &mut self.post_chain {
+            chain.after_submit();
+        }
+        let acquire_present_ms = self.cpu_timings.acquire_present_ms;
+        self.cpu_timings = timings;
+        self.cpu_timings.acquire_present_ms = acquire_present_ms;
         Ok(())
     }
 }
@@ -1107,9 +1155,35 @@ impl RenderBackend for WgpuBackend {
 
     fn submit(&mut self, packet: &FramePacket) -> Result<(), RenderError> {
         self.take_gpu_error()?;
+        self.cpu_timings = BackendTimings::default();
         let result = self.submit_inner(packet);
         self.take_gpu_error()?;
         result
+    }
+
+    fn timings(&mut self) -> BackendTimings {
+        // Collect finished timestamp readbacks without waiting.
+        let _ = self.device.poll(wgpu::PollType::Poll);
+        let mut out = self.cpu_timings;
+        let scene = self.scene_ts.as_mut().and_then(|t| {
+            let (r, period) = t.collect()?;
+            Some(ticks_ms(&r.ticks, 0, 1, period))
+        });
+        let post = self.post_chain.as_mut().and_then(PostChain::poll_timings);
+        out.gpu = match (scene, post) {
+            (None, None) => None,
+            (s, p) => {
+                let p = p.unwrap_or_default();
+                Some(GpuPassTimings {
+                    scene_ms: s.unwrap_or(0.0),
+                    sky_ms: p.sky_ms,
+                    bloom_ms: p.bloom_ms,
+                    composite_ms: p.composite_ms,
+                    clouds_ms: p.clouds_ms,
+                })
+            }
+        };
+        out
     }
 }
 
@@ -1126,17 +1200,21 @@ impl WgpuBackend {
             };
             return self.render(packet, &view);
         }
+        let t_acquire = std::time::Instant::now();
         let acquired = match &self.surface {
             Some(surface) => surface.get_current_texture(),
             None => return Ok(()),
         };
+        self.cpu_timings.acquire_present_ms = ms_since(t_acquire);
         match acquired {
             wgpu::CurrentSurfaceTexture::Success(frame) => {
                 let view = frame
                     .texture
                     .create_view(&wgpu::TextureViewDescriptor::default());
                 self.render(packet, &view)?;
+                let t = std::time::Instant::now();
                 self.queue.present(frame);
+                self.cpu_timings.acquire_present_ms += ms_since(t);
                 Ok(())
             }
             wgpu::CurrentSurfaceTexture::Suboptimal(frame) => {

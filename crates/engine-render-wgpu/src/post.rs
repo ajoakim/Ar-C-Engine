@@ -6,6 +6,7 @@
 //! All passes are full-screen triangles so the chain runs on any adapter that renders (software
 //! adapters included).
 
+use crate::gpu_timing::{TsRing, ticks_ms};
 use engine_render::{AtmosphereSettings, MULTISCATTER_SIZE, PostSettings, TRANSMITTANCE_SIZE};
 
 pub(crate) const HDR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
@@ -245,15 +246,6 @@ struct AtmoTables {
     cloud_key: Option<usize>,
 }
 
-/// GPU timestamps around the post passes (present when the device supports timestamp queries).
-struct Timing {
-    set: wgpu::QuerySet,
-    resolve: wgpu::Buffer,
-    read: wgpu::Buffer,
-    /// Nanoseconds per timestamp tick.
-    period: f32,
-}
-
 /// Indices into the timestamp set: sky pass begin/end, bloom begin/end, composite begin/end.
 const TS_COUNT: u32 = 10;
 
@@ -273,7 +265,9 @@ pub struct PostTimings {
 }
 
 pub(crate) struct PostChain {
-    timing: Option<Timing>,
+    timing: Option<TsRing>,
+    /// Timestamp slot recorded this frame, waiting for its submit.
+    pending_slot: Option<usize>,
     /// Whether the last recorded frame ran the bloom chain.
     bloom_on: bool,
     size: (u32, u32),
@@ -319,29 +313,7 @@ impl PostChain {
         size: (u32, u32),
         out_format: wgpu::TextureFormat,
     ) -> Self {
-        let timing = device
-            .features()
-            .contains(wgpu::Features::TIMESTAMP_QUERY)
-            .then(|| Timing {
-                set: device.create_query_set(&wgpu::QuerySetDescriptor {
-                    label: Some("post-timestamps"),
-                    ty: wgpu::QueryType::Timestamp,
-                    count: TS_COUNT,
-                }),
-                resolve: device.create_buffer(&wgpu::BufferDescriptor {
-                    label: Some("post-timestamps-resolve"),
-                    size: u64::from(TS_COUNT) * 8,
-                    usage: wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC,
-                    mapped_at_creation: false,
-                }),
-                read: device.create_buffer(&wgpu::BufferDescriptor {
-                    label: Some("post-timestamps-read"),
-                    size: u64::from(TS_COUNT) * 8,
-                    usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-                    mapped_at_creation: false,
-                }),
-                period: queue.get_timestamp_period(),
-            });
+        let timing = TsRing::new(device, queue, "post", TS_COUNT);
         let (w, h) = size;
         let hdr_a = make_target(device, "hdr-scene", w, h);
         let hdr_b = make_target(device, "hdr-composite", w, h);
@@ -698,6 +670,7 @@ impl PostChain {
         };
         Self {
             timing,
+            pending_slot: None,
             bloom_on: false,
             size,
             hdr_a,
@@ -1005,10 +978,12 @@ impl PostChain {
             }
         }
         self.bloom_on = post.bloom_strength > 0.0;
+        let slot = self.timing.as_mut().and_then(TsRing::begin_frame);
         let clear = wgpu::LoadOp::Clear(wgpu::Color::BLACK);
         // 0. clouds at half resolution into bloom level 0 (premultiplied: rgb added over the
         // attenuated scene, a = transmittance); the sky pass upsamples it bilinearly.
         self.clouds_on = post.atmosphere.as_ref().is_some_and(|a| a.clouds.is_some());
+        let ts = self.timing.as_ref().zip(slot).map(|(t, i)| t.set(i));
         if self.clouds_on {
             let gc = self.group(device, &self.hdr_a.1, &self.hdr_b.1, depth);
             Self::pass_timed(
@@ -1018,17 +993,13 @@ impl PostChain {
                 clear,
                 &self.clouds,
                 &[&gc, &self.tables.group_sky, &self.rt_dummy],
-                self.timing.as_ref().map(|t| (&t.set, Some(6), Some(7))),
+                ts.map(|set| (set, Some(6), Some(7))),
             );
         }
         // 0b. ray-traced visibility (ADR-0029): shadows, sky visibility and mirror-ray hits from
         // the depth and g-buffer, read by the sky pass below.
-        let rt_group = match (
-            rt,
-            post.ray_tracing.is_some_and(|r| r.any()),
-            self.timing.as_ref(),
-        ) {
-            (Some((trace, tlas)), true, timing) => {
+        let rt_group = match (rt, post.ray_tracing.is_some_and(|r| r.any())) {
+            (Some((trace, tlas)), true) => {
                 trace.record(
                     device,
                     encoder,
@@ -1036,7 +1007,7 @@ impl PostChain {
                     depth,
                     &self.gbuf.1,
                     tlas,
-                    timing.map(|t| (&t.set, 8, 9)),
+                    ts.map(|set| (set, 8, 9)),
                 );
                 let (vis, refl) = trace.views();
                 Some(device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -1071,7 +1042,7 @@ impl PostChain {
             clear,
             &self.sky,
             &[&g, atmo, rt_group.as_ref().unwrap_or(&self.rt_dummy)],
-            self.timing.as_ref().map(|t| (&t.set, Some(0), Some(1))),
+            ts.map(|set| (set, Some(0), Some(1))),
         );
         // 1b. auto exposure: mean log luminance of hdr_b and the adapted exposure (1x1 states).
         let auto_ev = post.auto_exposure.is_some();
@@ -1115,10 +1086,8 @@ impl PostChain {
                     clear,
                     pipe,
                     &[&g],
-                    self.timing
-                        .as_ref()
-                        .filter(|_| begin.is_some() || end.is_some())
-                        .map(|t| (&t.set, begin, end)),
+                    ts.filter(|_| begin.is_some() || end.is_some())
+                        .map(|set| (set, begin, end)),
                 );
             }
             for k in (1..n).rev() {
@@ -1131,10 +1100,7 @@ impl PostChain {
                     wgpu::LoadOp::Load,
                     &self.up,
                     &[&g],
-                    self.timing
-                        .as_ref()
-                        .filter(|_| end.is_some())
-                        .map(|t| (&t.set, None, end)),
+                    ts.filter(|_| end.is_some()).map(|set| (set, None, end)),
                 );
             }
         }
@@ -1153,48 +1119,53 @@ impl PostChain {
             clear,
             &self.composite,
             &[&g],
-            self.timing.as_ref().map(|t| (&t.set, Some(4), Some(5))),
+            ts.map(|set| (set, Some(4), Some(5))),
         );
-        if let Some(t) = &self.timing {
-            encoder.resolve_query_set(&t.set, 0..TS_COUNT, &t.resolve, 0);
-            encoder.copy_buffer_to_buffer(&t.resolve, 0, &t.read, 0, u64::from(TS_COUNT) * 8);
+        if let (Some(t), Some(i)) = (self.timing.as_mut(), slot) {
+            let tag = u32::from(self.bloom_on)
+                | (u32::from(self.clouds_on) << 1)
+                | (u32::from(self.rt_on) << 2);
+            t.finish(i, tag, encoder);
+            self.pending_slot = Some(i);
         }
     }
 
-    /// GPU time of the post passes of the last recorded frame; `None` without timestamp
-    /// support. Blocks until the GPU is done.
-    pub(crate) fn read_timings(&self, device: &wgpu::Device) -> Option<PostTimings> {
-        let t = self.timing.as_ref()?;
-        let (tx, rx) = std::sync::mpsc::channel();
-        t.read.slice(..).map_async(wgpu::MapMode::Read, move |r| {
-            let _ = tx.send(r);
-        });
-        device
-            .poll(wgpu::PollType::Wait {
-                submission_index: None,
-                timeout: Some(std::time::Duration::from_secs(10)),
-            })
-            .ok()?;
-        rx.recv().ok()?.ok()?;
-        let ticks: Vec<u64> = {
-            let view = t.read.slice(..).get_mapped_range().ok()?;
-            view.as_chunks::<8>()
-                .0
-                .iter()
-                .map(|c| u64::from_le_bytes(*c))
-                .collect()
-        };
-        t.read.unmap();
-        let ms = |a: usize, b: usize| {
-            ticks[b].saturating_sub(ticks[a]) as f64 * f64::from(t.period) * 1.0e-6
-        };
+    /// Start the readback of this frame's timestamps; call after the encoder was submitted.
+    pub(crate) fn after_submit(&mut self) {
+        if let (Some(t), Some(i)) = (self.timing.as_mut(), self.pending_slot.take()) {
+            t.after_submit(i);
+        }
+    }
+
+    /// Newest GPU time of the post passes that finished reading back (a few frames old); `None`
+    /// without timestamp support or before the first result. Never blocks: the caller polls the
+    /// device.
+    pub(crate) fn poll_timings(&mut self) -> Option<PostTimings> {
+        let t = self.timing.as_mut()?;
+        let (r, period) = t.collect()?;
+        let ms = |a: usize, b: usize| ticks_ms(&r.ticks, a, b, period);
         Some(PostTimings {
             sky_ms: ms(0, 1),
-            bloom_ms: if self.bloom_on { ms(2, 3) } else { 0.0 },
+            bloom_ms: if r.tag & 1 != 0 { ms(2, 3) } else { 0.0 },
             composite_ms: ms(4, 5),
-            clouds_ms: if self.clouds_on { ms(6, 7) } else { 0.0 },
-            rt_ms: if self.rt_on { ms(8, 9) } else { 0.0 },
+            clouds_ms: if r.tag & 2 != 0 { ms(6, 7) } else { 0.0 },
+            rt_ms: if r.tag & 4 != 0 { ms(8, 9) } else { 0.0 },
         })
+    }
+
+    /// Like [`PostChain::poll_timings`] but waits for the frames in flight (tests only).
+    pub(crate) fn read_timings(&mut self, device: &wgpu::Device) -> Option<PostTimings> {
+        for _ in 0..200 {
+            let _ = device.poll(wgpu::PollType::Wait {
+                submission_index: None,
+                timeout: Some(std::time::Duration::from_millis(50)),
+            });
+            if !self.timing.as_ref()?.any_pending() {
+                break;
+            }
+            let _ = self.poll_timings();
+        }
+        self.poll_timings()
     }
 }
 

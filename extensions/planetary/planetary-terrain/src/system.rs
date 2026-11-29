@@ -50,6 +50,14 @@ pub enum Scope {
     SetBuild,
     /// Request planning and issuing.
     Requests,
+    /// `gpu_frame`: the stream update (completions decoded and uploaded as GPU meshes).
+    Upload,
+    /// `gpu_frame`: destroying stale meshes, `effective_cut` and the residency touches.
+    Effective,
+    /// `gpu_frame`: the per-piece loop (morph factor, horizon and frustum test, draw item).
+    Draws,
+    /// `gpu_frame`: handover and morph bookkeeping and the churn diagnostics.
+    Bookkeeping,
 }
 
 impl Scope {
@@ -63,7 +71,18 @@ impl Scope {
         Scope::Requests,
     ];
 
-    /// Dense index into [`Scope::ALL`].
+    /// The `gpu_frame` scopes, in the order `gpu_frame_with` runs them.
+    pub const GPU_FRAME: [Scope; 4] = [
+        Scope::Upload,
+        Scope::Effective,
+        Scope::Draws,
+        Scope::Bookkeeping,
+    ];
+
+    /// Number of distinct scopes (prepare and `gpu_frame`).
+    pub const COUNT: usize = 10;
+
+    /// Dense index (prepare scopes 0..6 in [`Scope::ALL`] order, then the `gpu_frame` scopes).
     #[must_use]
     pub fn index(self) -> usize {
         match self {
@@ -73,6 +92,10 @@ impl Scope {
             Scope::Cull => 3,
             Scope::SetBuild => 4,
             Scope::Requests => 5,
+            Scope::Upload => 6,
+            Scope::Effective => 7,
+            Scope::Draws => 8,
+            Scope::Bookkeeping => 9,
         }
     }
 }
@@ -1262,7 +1285,21 @@ impl<T: Topology> TerrainSystem<T> {
         resources: &mut Resources<'_>,
         scene: &mut SceneState,
     ) -> Result<(), SdkError> {
+        self.gpu_frame_with(resources, scene, &mut NoProbe)
+    }
+
+    /// Like [`TerrainSystem::gpu_frame`], reporting the `gpu_frame` scopes to `probe`.
+    ///
+    /// # Errors
+    /// Resource errors, a draw budget overrun or a missing shared index buffer.
+    pub fn gpu_frame_with(
+        &mut self,
+        resources: &mut Resources<'_>,
+        scene: &mut SceneState,
+        probe: &mut dyn ScopeProbe,
+    ) -> Result<(), SdkError> {
         self.frame += 1;
+        probe.begin(Scope::Upload);
         let topo = &self.topo;
         let base_levels = self.cfg.base_levels;
         let mut uploader = Budgeted {
@@ -1297,6 +1334,8 @@ impl<T: Topology> TerrainSystem<T> {
             self.held_version += 1;
         }
         self.report.upload_deferred = uploader.deferred;
+        probe.end(Scope::Upload);
+        probe.begin(Scope::Effective);
         let rejected = std::mem::take(&mut uploader.inner.rejected);
         if self.cfg.settle_each_frame {
             // Test-only determinism: production never blocks on workers.
@@ -1348,6 +1387,8 @@ impl<T: Topology> TerrainSystem<T> {
                 closure_resident += 1;
             }
         }
+        probe.end(Scope::Effective);
+        probe.begin(Scope::Draws);
         scene.items.clear();
         self.drawn.clear();
         self.drawn_set.clear();
@@ -1451,6 +1492,8 @@ impl<T: Topology> TerrainSystem<T> {
             record(&mut self.drawn, &mut self.drawn_set);
         }
 
+        probe.end(Scope::Draws);
+        probe.begin(Scope::Bookkeeping);
         // Morph bookkeeping: counters, then roll the per-frame state.
         let defects = refine_cells
             .iter()
@@ -1562,6 +1605,7 @@ impl<T: Topology> TerrainSystem<T> {
         self.report.culled_draws = culled;
         self.report.closure_cells = self.closure.len();
         self.report.closure_resident = closure_resident;
+        probe.end(Scope::Bookkeeping);
         Ok(())
     }
 

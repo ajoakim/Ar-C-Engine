@@ -323,6 +323,51 @@ pub struct FramePacket {
     pub passes: Vec<PassPacket>,
 }
 
+/// GPU time of the passes of one frame in milliseconds, measured with timestamp queries and read
+/// back a few frames late (never blocking). A pass that did not run reads 0.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct GpuPassTimings {
+    /// The scene (geometry) pass.
+    pub scene_ms: f64,
+    /// Sky, space and atmosphere composite pass.
+    pub sky_ms: f64,
+    /// Bloom chain.
+    pub bloom_ms: f64,
+    /// Tone map and grade pass.
+    pub composite_ms: f64,
+    /// Half-resolution cloud pass.
+    pub clouds_ms: f64,
+}
+
+impl GpuPassTimings {
+    /// Sum of all measured passes.
+    #[must_use]
+    pub fn total_ms(&self) -> f64 {
+        self.scene_ms + self.sky_ms + self.bloom_ms + self.composite_ms + self.clouds_ms
+    }
+}
+
+/// CPU time spent inside the last `submit` per stage (milliseconds) plus the newest GPU pass
+/// timings. All zero for backends that do not measure.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct BackendTimings {
+    /// Compiling the HDR pipeline variants (first use of a pipeline with post on).
+    pub hdr_compile_ms: f64,
+    /// Per-draw uniform uploads (`queue.write_buffer`).
+    pub uniforms_ms: f64,
+    /// Recording the scene pass (set pipeline, bind groups, buffers, draws).
+    pub scene_encode_ms: f64,
+    /// Recording the post chain (bind groups, passes).
+    pub post_encode_ms: f64,
+    /// `queue.submit`.
+    pub queue_submit_ms: f64,
+    /// Acquiring the surface texture and presenting (where vsync or the compositor blocks).
+    pub acquire_present_ms: f64,
+    /// Newest GPU timings that finished reading back (a few frames old); `None` without
+    /// timestamp query support or before the first readback.
+    pub gpu: Option<GpuPassTimings>,
+}
+
 /// Backend-agnostic rendering interface over engine-owned handles.
 pub trait RenderBackend {
     /// Create a buffer with initial data.
@@ -348,6 +393,11 @@ pub trait RenderBackend {
     /// Set the post-processing configuration used by following submits (`None` renders straight
     /// to the target exactly as before). Backends without post support ignore it.
     fn set_post(&mut self, _post: Option<&PostSettings>) {}
+    /// Stage timings of the last submitted frame and the newest GPU pass timings. Polls the GPU
+    /// without blocking. Backends that do not measure return the zero default.
+    fn timings(&mut self) -> BackendTimings {
+        BackendTimings::default()
+    }
 }
 
 #[cfg(test)]
