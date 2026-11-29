@@ -29,6 +29,8 @@ egui = { workspace = true, optional = true }
 # Read-only debug overlay hand-off (ADR-0018, plan 08-08). Off by default: no egui in default
 # builds. Apps return a `DiagnosticsSnapshot` from `App::overlay_frame`; the SDK draws it.
 egui-overlay = ["engine-render-wgpu/egui-overlay", "dep:debug-ui", "dep:egui"]
+# Experimental hardware ray tracing (ADR-0029); off by default.
+raytracing = ["engine-render-wgpu/raytracing"]
 
 [lints]
 workspace = true

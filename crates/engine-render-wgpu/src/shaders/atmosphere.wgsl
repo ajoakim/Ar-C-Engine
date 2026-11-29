@@ -28,6 +28,9 @@ struct Post {
   x1: vec4<f32>, // auto exposure: adaptation per frame
   m0: vec4<f32>, // moon: xyz unit vector towards it, w angular radius (0: no moon)
   m1: vec4<f32>, // moon: albedo, moonlight strength, sidereal angle of the star field
+  r0: vec4<f32>, // ray tracing: shadows, ambient occlusion, reflections flags, frame
+  r1: vec4<f32>, // ray tracing: shadow samples, ao samples, ao radius (m), bias scale
+  view_proj: mat4x4<f32>,
 };
 @group(0) @binding(0) var<uniform> post: Post;
 @group(1) @binding(0) var trans_lut: texture_2d<f32>;

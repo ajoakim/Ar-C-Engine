@@ -212,18 +212,28 @@ fn light_surface(albedo: vec3<f32>, n_in: vec3<f32>, water: bool, rough: f32, po
   }
   let mu_s = dot(up, sun);
   let e_sun = post.a_radii.w;
-  let t_sun = trans_lookup(r, mu_s) * sun_visibility(r, mu_s) * cloud_shadow(pos, sun, foot);
+  var t_sun = trans_lookup(r, mu_s) * sun_visibility(r, mu_s) * cloud_shadow(pos, sun, foot);
+  if (post.r0.x > 0.5) {
+    t_sun = t_sun * g_rt.x;
+  }
   let ndl = max(dot(n, sun), 0.0);
   let irr = irr_lookup(mu_s, r);
   let hemi = 0.5 + 0.5 * dot(n, up);
   let e_h = t_sun * max(mu_s, 0.0) + irr;
-  let incident = t_sun * ndl + irr * hemi + post.a_ground.xyz * e_h * (1.0 - hemi);
+  var incident = t_sun * ndl + irr * hemi + post.a_ground.xyz * e_h * (1.0 - hemi);
+  if (post.r0.y > 0.5) {
+    incident = t_sun * ndl + (irr * hemi + post.a_ground.xyz * e_h * (1.0 - hemi)) * g_rt.z;
+  }
   // Starlight and airglow floor so the night side is dark, not void.
   var night = vec3<f32>(0.0035, 0.0050, 0.0095);
   if (post.m0.w > 0.0) {
     // Moonlight (ADR-0027): a faint blue-grey fill from the moon while it stands above the horizon.
     let md = post.m0.xyz;
-    night = night + vec3<f32>(0.45, 0.55, 0.8) * (post.m1.y * max(dot(n, md), 0.0) * smoothstep(-0.03, 0.08, dot(up, md)));
+    var moon_vis = 1.0;
+    if (post.r0.x > 0.5) {
+      moon_vis = g_rt.y;
+    }
+    night = night + vec3<f32>(0.45, 0.55, 0.8) * (moon_vis * post.m1.y * max(dot(n, md), 0.0) * smoothstep(-0.03, 0.08, dot(up, md)));
   }
   var alb = albedo;
   if (!water) {
@@ -256,7 +266,10 @@ fn light_surface(albedo: vec3<f32>, n_in: vec3<f32>, water: bool, rough: f32, po
     let fr = f0 + (1.0 - f0) * pow(1.0 - nv, 5.0);
     var rd = reflect(d, n);
     rd = normalize(rd + up * max(0.02 - dot(rd, up), 0.0));
-    let sky = atmosphere_ray(pos, rd, 1.0e9).l;
+    var sky = atmosphere_ray(pos, rd, 1.0e9).l;
+    if (post.r0.z > 0.5 && g_refl.y > 0.5) {
+      sky = rt_reflection(pos, rd, sky);
+    }
     var glint = vec3<f32>(0.0);
     if (ndl > 0.0) {
       let h = normalize(sun + v);
@@ -341,6 +354,11 @@ fn apply_clouds_half(base: vec3<f32>, uv: vec2<f32>) -> vec3<f32> {
       let dist_km = length(pv) * 0.001;
       var surf = scene.rgb;
       let g = textureLoad(gbuf, ip, 0);
+      g_pv = pv;
+      if ((post.r0.x + post.r0.y + post.r0.z) > 0.5) {
+        g_rt = textureLoad(rt_vis_tex, ip, 0);
+        g_refl = textureLoad(rt_refl_tex, ip, 0);
+      }
       if (g.w > 0.5) {
         let is_water = g.w > 1.7;
         let rough = clamp((g.w - 1.0 - select(0.0, 1.0, is_water)) / 0.45, 0.0, 1.0);

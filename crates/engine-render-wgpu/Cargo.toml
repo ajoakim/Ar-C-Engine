@@ -19,6 +19,9 @@ egui = { workspace = true, optional = true }
 egui-wgpu = { workspace = true, optional = true }
 
 [features]
+# Experimental, native-only hardware ray tracing (ADR-0029): acceleration structures and ray queries
+# on Vulkan. Off by default; the raster path and its goldens are unchanged without it.
+raytracing = []
 # Read-only debug overlay painter (ADR-0018); off by default, no egui in default builds.
 egui-overlay = ["dep:egui", "dep:egui-wgpu"]
 
@@ -26,5 +29,15 @@ egui-overlay = ["dep:egui", "dep:egui-wgpu"]
 glam.workspace = true
 png.workspace = true
 
-[lints]
-workspace = true
+# Same lint set as the workspace except `unsafe_code` is `deny` instead of `forbid`, so the single
+# feature-gated `rt::optin` module can carry a documented `#[allow(unsafe_code)]` (ADR-0029): wgpu
+# gates experimental features (ray queries) behind an `unsafe` token constructor. Everything else in
+# this crate stays unsafe-free.
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[[example]]
+name = "rt_probe"

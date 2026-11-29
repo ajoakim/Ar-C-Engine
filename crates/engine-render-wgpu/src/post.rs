@@ -11,6 +11,7 @@ use engine_render::{AtmosphereSettings, MULTISCATTER_SIZE, PostSettings, TRANSMI
 pub(crate) const HDR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 const SHADER_ATMOSPHERE: &str = include_str!("shaders/atmosphere.wgsl");
 const SHADER_POST: &str = include_str!("shaders/post.wgsl");
+const SHADER_RT_LIGHT: &str = include_str!("shaders/rt_light.wgsl");
 const SHADER_LUT: &str = include_str!("shaders/atmo_lut.wgsl");
 const SHADER_CLOUDS: &str = include_str!("shaders/clouds.wgsl");
 /// Size of the procedurally generated cloud cover map.
@@ -46,6 +47,12 @@ pub(crate) struct PostUniform {
     pub m0: [f32; 4],
     /// Moon: albedo, moonlight strength, sidereal angle of the star field.
     pub m1: [f32; 4],
+    /// Ray tracing: shadows, ambient occlusion, reflections flags, frame (ADR-0029).
+    pub r0: [f32; 4],
+    /// Ray tracing: shadow samples, ao samples, ao radius in metres, bias scale.
+    pub r1: [f32; 4],
+    /// Camera-relative view-projection (the inverse of `inv_view_proj`).
+    pub view_proj: [[f32; 4]; 4],
 }
 
 impl PostUniform {
@@ -65,6 +72,25 @@ impl PostUniform {
         };
         if let Some(a) = &p.atmosphere {
             u.set_atmosphere(a);
+        }
+        if let Some(r) = p.ray_tracing.filter(|r| r.any()) {
+            u.r0 = [
+                f32::from(u8::from(r.shadows)),
+                f32::from(u8::from(r.ambient_occlusion)),
+                f32::from(u8::from(r.reflections)),
+                r.frame as f32,
+            ];
+            let bias = std::env::var("ARC_RT_BIAS")
+                .ok()
+                .and_then(|v| v.parse::<f32>().ok())
+                .unwrap_or(1.0);
+            u.r1 = [
+                r.shadow_samples as f32,
+                r.ao_samples as f32,
+                r.ao_radius_m,
+                bias,
+            ];
+            u.view_proj = p.inv_view_proj.inverse().to_cols_array_2d();
         }
         if let Some(e) = &p.auto_exposure {
             u.x0 = [1.0, e.min_ev, e.max_ev, e.key];
@@ -229,7 +255,7 @@ struct Timing {
 }
 
 /// Indices into the timestamp set: sky pass begin/end, bloom begin/end, composite begin/end.
-const TS_COUNT: u32 = 8;
+const TS_COUNT: u32 = 10;
 
 /// GPU time of the post passes in milliseconds.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -242,6 +268,8 @@ pub struct PostTimings {
     pub composite_ms: f64,
     /// Half-resolution cloud pass (0 when clouds are off).
     pub clouds_ms: f64,
+    /// Ray-traced visibility compute pass (0 when ray tracing is off).
+    pub rt_ms: f64,
 }
 
 pub(crate) struct PostChain {
@@ -276,6 +304,12 @@ pub(crate) struct PostChain {
     down: wgpu::RenderPipeline,
     up: wgpu::RenderPipeline,
     composite: wgpu::RenderPipeline,
+    /// Group 2 of the sky pass: the ray-traced visibility and reflection textures.
+    layout_rt_read: wgpu::BindGroupLayout,
+    /// Group 2 with 1x1 dummies, bound when ray tracing is off.
+    rt_dummy: wgpu::BindGroup,
+    /// Whether the last recorded frame ran the ray-traced visibility pass.
+    rt_on: bool,
 }
 
 impl PostChain {
@@ -387,7 +421,7 @@ impl PostChain {
         let post_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("post"),
             source: wgpu::ShaderSource::Wgsl(
-                format!("{SHADER_ATMOSPHERE}{SHADER_CLOUDS}{SHADER_POST}").into(),
+                format!("{SHADER_ATMOSPHERE}{SHADER_CLOUDS}{SHADER_RT_LIGHT}{SHADER_POST}").into(),
             ),
         });
         let lut_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -403,7 +437,23 @@ impl PostChain {
         };
         // Passes that do not read the tables need only group 0 in their layout (the shader
         // module declares group 1 but only the entry points that use it need it).
-        let pl_sky = pl("post-sky-layout", &[Some(&layout), Some(&layout_atmo)]);
+        let layout_rt_read = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("rt-read-layout"),
+            entries: &[0, 1].map(|binding| wgpu::BindGroupLayoutEntry {
+                binding,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            }),
+        });
+        let pl_sky = pl(
+            "post-sky-layout",
+            &[Some(&layout), Some(&layout_atmo), Some(&layout_rt_read)],
+        );
         let pl_plain = pl("post-plain-layout", &[Some(&layout)]);
         let pl_trans = pl("atmosphere-trans-layout", &[Some(&layout_u)]);
         let pl_ms = pl(
@@ -617,6 +667,23 @@ impl PostChain {
                 ],
             })
         };
+        let rt_dummy_vis = make_texture(device, "rt-dummy-vis", 1, 1, crate::rt::VIS_FORMAT, false);
+        let rt_dummy_refl =
+            make_texture(device, "rt-dummy-refl", 1, 1, crate::rt::REFL_FORMAT, false);
+        let rt_dummy = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("rt-dummy-group"),
+            layout: &layout_rt_read,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&rt_dummy_vis.1),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&rt_dummy_refl.1),
+                },
+            ],
+        });
         let tables = AtmoTables {
             group_sky: atmo_group(&trans.1, &ms.1, &irr.1, &cloud.1),
             group_dummy: atmo_group(&dummy.1, &dummy.1, &dummy.1, &dummy_cloud.1),
@@ -658,6 +725,9 @@ impl PostChain {
             down,
             up,
             composite,
+            layout_rt_read,
+            rt_dummy,
+            rt_on: false,
         }
     }
 
@@ -920,6 +990,7 @@ impl PostChain {
         post: &PostSettings,
         depth: &wgpu::TextureView,
         out: &wgpu::TextureView,
+        rt: Option<(&crate::rt::RtTrace, &wgpu::Tlas)>,
     ) {
         queue.write_buffer(
             &self.uniform,
@@ -945,10 +1016,46 @@ impl PostChain {
                 &self.bloom[0].1,
                 clear,
                 &self.clouds,
-                &[&gc, &self.tables.group_sky],
+                &[&gc, &self.tables.group_sky, &self.rt_dummy],
                 self.timing.as_ref().map(|t| (&t.set, Some(6), Some(7))),
             );
         }
+        // 0b. ray-traced visibility (ADR-0029): shadows, sky visibility and mirror-ray hits from
+        // the depth and g-buffer, read by the sky pass below.
+        let rt_group = match (
+            rt,
+            post.ray_tracing.is_some_and(|r| r.any()),
+            self.timing.as_ref(),
+        ) {
+            (Some((trace, tlas)), true, timing) => {
+                trace.record(
+                    device,
+                    encoder,
+                    &self.uniform,
+                    depth,
+                    &self.gbuf.1,
+                    tlas,
+                    timing.map(|t| (&t.set, 8, 9)),
+                );
+                let (vis, refl) = trace.views();
+                Some(device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("rt-read-group"),
+                    layout: &self.layout_rt_read,
+                    entries: &[
+                        wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: wgpu::BindingResource::TextureView(vis),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 1,
+                            resource: wgpu::BindingResource::TextureView(refl),
+                        },
+                    ],
+                }))
+            }
+            _ => None,
+        };
+        self.rt_on = rt_group.is_some();
         // 1. sky, space and atmosphere composite: hdr_a (+ depth) -> hdr_b.
         let g = self.group(device, &self.hdr_a.1, &self.bloom[0].1, depth);
         let atmo = if post.atmosphere.is_some() {
@@ -962,7 +1069,7 @@ impl PostChain {
             &self.hdr_b.1,
             clear,
             &self.sky,
-            &[&g, atmo],
+            &[&g, atmo, rt_group.as_ref().unwrap_or(&self.rt_dummy)],
             self.timing.as_ref().map(|t| (&t.set, Some(0), Some(1))),
         );
         // 1b. auto exposure: mean log luminance of hdr_b and the adapted exposure (1x1 states).
@@ -1085,6 +1192,7 @@ impl PostChain {
             bloom_ms: if self.bloom_on { ms(2, 3) } else { 0.0 },
             composite_ms: ms(4, 5),
             clouds_ms: if self.clouds_on { ms(6, 7) } else { 0.0 },
+            rt_ms: if self.rt_on { ms(8, 9) } else { 0.0 },
         })
     }
 }

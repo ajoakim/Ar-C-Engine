@@ -128,6 +128,12 @@ fn upload_texture(
     }
 }
 
+/// Acceleration structures and the visibility pass of an active ray-tracing device.
+struct RtState {
+    scene: crate::rt::RtScene,
+    trace: Option<crate::rt::RtTrace>,
+}
+
 /// wgpu-backed renderer. Its public API exposes no wgpu types.
 pub struct WgpuBackend {
     instance: wgpu::Instance,
@@ -146,6 +152,8 @@ pub struct WgpuBackend {
     pipelines: HashMap<PipelineId, PipelineEntry>,
     post: Option<PostSettings>,
     post_chain: Option<PostChain>,
+    /// Ray tracing state (ADR-0029); `Some` only when the device was opened with ray query.
+    rt: Option<RtState>,
     layouts: BindGroupLayouts,
     uniform_buffer: wgpu::Buffer,
     frame_buffer: wgpu::Buffer,
@@ -182,11 +190,21 @@ impl WgpuBackend {
         let surface = instance
             .create_surface(Target(target.clone()))
             .map_err(backend_err)?;
-        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-            compatible_surface: Some(&surface),
-            ..Default::default()
-        }))
-        .map_err(backend_err)?;
+        // `ARC_RT=1` asks for the experimental ray tracing device (ADR-0029).
+        let want_rt = std::env::var("ARC_RT").is_ok_and(|v| v == "1");
+        let rt_adapter = if want_rt {
+            crate::rt::pick_adapter(&instance).filter(|a| a.is_surface_supported(&surface))
+        } else {
+            None
+        };
+        let adapter = match rt_adapter {
+            Some(a) => a,
+            None => pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+                compatible_surface: Some(&surface),
+                ..Default::default()
+            }))
+            .map_err(backend_err)?,
+        };
         let caps = surface.get_capabilities(&adapter);
         let color_format = caps
             .formats
@@ -238,6 +256,7 @@ impl WgpuBackend {
             Some(target),
             Some(surface),
             Some(config),
+            want_rt,
         )?;
         backend.present_info = info;
         backend.reconfigure()?;
@@ -256,14 +275,49 @@ impl WgpuBackend {
         height: u32,
         present: &PresentConfig,
     ) -> Result<Self, RenderError> {
-        Self::new_offscreen_policy(width, height, present, false)
+        Self::new_offscreen_policy(width, height, present, false, false)
     }
 
     /// Offscreen backend on the software (fallback) adapter only: WARP on Windows, lavapipe on
     /// Linux. Used by the image-diff regression tests so goldens never come from a hardware GPU.
     /// `WGPU_BACKEND` is honoured. Returns an error (never panics) when no fallback adapter exists.
     pub fn new_offscreen_software(width: u32, height: u32) -> Result<Self, RenderError> {
-        Self::new_offscreen_policy(width, height, &PresentConfig::default(), true)
+        Self::new_offscreen_policy(width, height, &PresentConfig::default(), true, false)
+    }
+
+    /// Offscreen backend on a hardware adapter that reports ray query, with the experimental ray
+    /// tracing device features enabled (ADR-0029). Returns an error (never panics) when this build
+    /// lacks the `raytracing` feature or no adapter qualifies; callers should then skip.
+    /// `ARC_RT_BACKEND=dx12|vulkan` picks the API (default: Vulkan first).
+    pub fn new_offscreen_ray_tracing(width: u32, height: u32) -> Result<Self, RenderError> {
+        if !crate::rt::ray_tracing_available() {
+            return Err(RenderError::Backend(
+                "built without the `raytracing` feature".into(),
+            ));
+        }
+        let b = Self::new_offscreen_policy(width, height, &PresentConfig::default(), false, true)?;
+        if b.rt.is_none() {
+            return Err(RenderError::Backend("ray tracing device unavailable".into()));
+        }
+        Ok(b)
+    }
+
+    /// True when the device was opened with ray query and ray tracing effects can run.
+    pub fn ray_tracing_active(&self) -> bool {
+        self.rt.is_some()
+    }
+
+    /// Acceleration structure counters of the last frame traced; `None` without ray tracing.
+    pub fn rt_stats(&self) -> Option<crate::rt::RtStats> {
+        self.rt.as_ref().map(|r| r.scene.stats())
+    }
+
+    /// Bytes the device has allocated (all resources, including acceleration structures), when the
+    /// backend can report it (Vulkan).
+    pub fn gpu_allocated_bytes(&self) -> Option<u64> {
+        self.device
+            .generate_allocator_report()
+            .map(|r| r.total_allocated_bytes)
     }
 
     fn new_offscreen_policy(
@@ -271,6 +325,7 @@ impl WgpuBackend {
         height: u32,
         present: &PresentConfig,
         software: bool,
+        rt: bool,
     ) -> Result<Self, RenderError> {
         if width == 0 || height == 0 {
             return Err(RenderError::Backend(
@@ -282,18 +337,24 @@ impl WgpuBackend {
         } else {
             wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle())
         };
-        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-            compatible_surface: None,
-            force_fallback_adapter: software,
-            ..Default::default()
-        }))
-        .map_err(|e| {
-            if software {
-                RenderError::Backend(format!("no software (fallback) adapter: {e}"))
-            } else {
-                backend_err(e)
-            }
-        })?;
+        let adapter = if rt {
+            crate::rt::pick_adapter(&instance).ok_or_else(|| {
+                RenderError::Backend("no hardware adapter reports ray query".into())
+            })?
+        } else {
+            pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+                compatible_surface: None,
+                force_fallback_adapter: software,
+                ..Default::default()
+            }))
+            .map_err(|e| {
+                if software {
+                    RenderError::Backend(format!("no software (fallback) adapter: {e}"))
+                } else {
+                    backend_err(e)
+                }
+            })?
+        };
         let color_format = wgpu::TextureFormat::Rgba8UnormSrgb;
         let mut backend = Self::with_device(
             instance,
@@ -303,6 +364,7 @@ impl WgpuBackend {
             None,
             None,
             None,
+            rt,
         )?;
         backend.present_info = PresentInfo::offscreen(present);
         backend.reconfigure()?;
@@ -319,10 +381,34 @@ impl WgpuBackend {
         target: Option<Arc<dyn RenderTarget>>,
         surface: Option<wgpu::Surface<'static>>,
         surface_config: Option<wgpu::SurfaceConfiguration>,
+        want_rt: bool,
     ) -> Result<Self, RenderError> {
+        // Experimental hardware ray tracing (ADR-0029): only when asked for, built with the
+        // `raytracing` feature and reported by the adapter; otherwise this is the raster device.
+        let rt_token = crate::rt::experimental_token()
+            .filter(|_| want_rt && adapter.features().contains(crate::rt::rt_features()));
+        let mut required_features = adapter.features() & wgpu::Features::TIMESTAMP_QUERY;
+        let mut required_limits = wgpu::Limits::default();
+        let mut experimental_features = wgpu::ExperimentalFeatures::disabled();
+        if let Some(token) = rt_token {
+            required_features |= crate::rt::rt_features();
+            let l = adapter.limits();
+            required_limits.max_blas_primitive_count = l.max_blas_primitive_count;
+            required_limits.max_blas_geometry_count = l.max_blas_geometry_count;
+            required_limits.max_tlas_instance_count = l.max_tlas_instance_count;
+            required_limits.max_acceleration_structures_per_shader_stage =
+                l.max_acceleration_structures_per_shader_stage.min(1);
+            experimental_features = token;
+        } else if want_rt {
+            tracing::warn!(
+                "ray tracing requested but unavailable (feature `raytracing` off or adapter lacks ray query): raster path"
+            );
+        }
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             // GPU timing of the post passes when the adapter offers it.
-            required_features: adapter.features() & wgpu::Features::TIMESTAMP_QUERY,
+            required_features,
+            required_limits,
+            experimental_features,
             ..wgpu::DeviceDescriptor::default()
         }))
         .map_err(backend_err)?;
@@ -409,6 +495,10 @@ impl WgpuBackend {
             pipelines: HashMap::new(),
             post: None,
             post_chain: None,
+            rt: rt_token.map(|_| RtState {
+                scene: crate::rt::RtScene::default(),
+                trace: None,
+            }),
             layouts,
             uniform_buffer,
             frame_buffer,
@@ -853,6 +943,22 @@ impl WgpuBackend {
                 .depth
                 .as_ref()
                 .ok_or_else(|| RenderError::Backend("depth target missing".into()))?;
+            let want_rt = post.ray_tracing.is_some_and(|r| r.any());
+            let mut traced = false;
+            if let Some(rt) = self.rt.as_mut().filter(|_| want_rt) {
+                if rt.trace.as_ref().map(crate::rt::RtTrace::size) != Some(self.size) {
+                    rt.trace = Some(crate::rt::RtTrace::new(&self.device, self.size));
+                }
+                traced = rt
+                    .scene
+                    .prepare(&self.device, &mut encoder, packet, &self.buffers);
+            }
+            let rt_inputs = match (self.rt.as_ref(), traced) {
+                (Some(RtState { scene, trace }), true) => {
+                    trace.as_ref().zip(scene.tlas())
+                }
+                _ => None,
+            };
             chain.record(
                 &self.device,
                 &self.queue,
@@ -860,6 +966,7 @@ impl WgpuBackend {
                 post,
                 &depth.1,
                 color_view,
+                rt_inputs,
             );
         }
         #[cfg(feature = "egui-overlay")]
@@ -903,6 +1010,11 @@ impl RenderBackend for WgpuBackend {
             #[allow(unreachable_patterns)]
             _ => return Err(RenderError::Backend("unsupported buffer usage".into())),
         };
+        let usage = if self.rt.is_some() {
+            usage | wgpu::BufferUsages::BLAS_INPUT
+        } else {
+            usage
+        };
         let id = self.table.alloc_buffer(desc, data)?;
         let buffer = self
             .device
@@ -917,6 +1029,9 @@ impl RenderBackend for WgpuBackend {
 
     fn destroy_buffer(&mut self, id: BufferId) -> Result<(), RenderError> {
         self.table.remove_buffer(id)?;
+        if let Some(rt) = &mut self.rt {
+            rt.scene.forget_buffer(id);
+        }
         if let Some(buffer) = self.buffers.remove(&id) {
             buffer.destroy();
         }

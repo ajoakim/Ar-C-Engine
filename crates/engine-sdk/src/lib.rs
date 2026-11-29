@@ -30,7 +30,7 @@ pub use engine_render::{
     AtmosphereSettings, AutoExposure, Camera, CloudMap, CloudQuality, CloudSettings,
     DirectionalLight, DistanceFog, IndexBufferHandle, MAX_DRAWS_PER_FRAME, MAX_TEXTURE_DIMENSION,
     Mat3, Mat4, Material, MaterialId, MaterialTable, MeshHandle, MoonSettings, NullBackend,
-    PostSettings, Quat, RenderBackend, RenderError, RenderItem, TextureId, Tonemap, VertexPosColor,
+    PostSettings, Quat, RayTracingSettings, RenderBackend, RenderError, RenderItem, TextureId, Tonemap, VertexPosColor,
     VertexPosNormalUv, VertexPosNormalUvMorph, VertexPosNormalUvMorphColor, fog_factor,
 };
 /// Generic asynchronous streaming (re-export of `engine-streaming`).

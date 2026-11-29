@@ -10,6 +10,7 @@ mod overlay;
 mod pipeline;
 mod post;
 mod present;
+pub mod rt;
 mod target;
 
 pub use backend::WgpuBackend;
