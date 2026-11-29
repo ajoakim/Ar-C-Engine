@@ -17,11 +17,11 @@ pub fn cell_payload_estimate(max_vertex_count: u32) -> u64 {
     (CELL_HEADER_LEN + max_vertex_count as usize * CELL_VERTEX_BYTES) as u64
 }
 
-/// Like [`cell_payload_estimate`] for a terrain with per-vertex colour (v5 payload, 8 more bytes
-/// per vertex).
+/// Like [`cell_payload_estimate`] for a terrain with per-vertex colour (v6 payload, 16 more bytes
+/// per vertex: colours, geomorph colours and the relief character).
 #[must_use]
 pub fn cell_payload_estimate_coloured(max_vertex_count: u32) -> u64 {
-    cell_payload_estimate(max_vertex_count) + u64::from(max_vertex_count) * 8
+    cell_payload_estimate(max_vertex_count) + u64::from(max_vertex_count) * 16
 }
 
 /// Builds cell meshes on worker threads and encodes them as validated v4 (palette) or v5 (colour)

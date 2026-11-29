@@ -360,58 +360,12 @@ impl PixelSource for RgbImage {
     }
 }
 
-/// A shared, immutable byte buffer that reads and seeks like a file (so a TIFF decoder runs over
-/// it with no system call).
-struct SharedBytes {
-    data: std::sync::Arc<Vec<u8>>,
-    pos: u64,
-}
-
-impl Read for SharedBytes {
-    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        let start = usize::try_from(self.pos)
-            .unwrap_or(usize::MAX)
-            .min(self.data.len());
-        let n = buf.len().min(self.data.len() - start);
-        buf[..n].copy_from_slice(&self.data[start..start + n]);
-        self.pos += n as u64;
-        Ok(n)
-    }
-}
-
-impl Seek for SharedBytes {
-    fn seek(&mut self, from: std::io::SeekFrom) -> std::io::Result<u64> {
-        let target = match from {
-            std::io::SeekFrom::Start(p) => Some(p),
-            std::io::SeekFrom::End(d) => self
-                .data
-                .len()
-                .checked_add_signed(d as isize)
-                .map(|v| v as u64),
-            std::io::SeekFrom::Current(d) => self.pos.checked_add_signed(d),
-        };
-        let Some(t) = target else {
-            return Err(std::io::Error::other("seek before the start"));
-        };
-        self.pos = t;
-        Ok(t)
-    }
-}
-
-/// Total size of source files cached in memory at most: the compressed Blue Marble pieces are
-/// 2.5 GB. Many threads opening and reading the same large files with small reads slowed down by
-/// an order of magnitude after a few minutes on Windows (measured: 0.09 s to 1.3 s per tile for
-/// the read phase), so the compressed bytes are read once and shared; the decoded image never is.
-const SOURCE_CACHE_LIMIT: u64 = 6 << 30;
-
 struct MosaicFile {
     path: PathBuf,
     row0: usize,
     col0: usize,
     width: usize,
     height: usize,
-    bytes: u64,
-    cached: std::sync::OnceLock<Result<std::sync::Arc<Vec<u8>>, String>>,
 }
 
 /// Several georeferenced 8-bit RGB GeoTIFFs that tile the globe (the eight 21600 x 21600 pieces
@@ -421,8 +375,6 @@ pub struct TiffMosaic {
     files: Vec<MosaicFile>,
     geo: Geo,
     info: String,
-    /// Whether the compressed files are cached in memory (see [`SOURCE_CACHE_LIMIT`]).
-    cache_all: bool,
 }
 
 impl TiffMosaic {
@@ -481,8 +433,6 @@ impl TiffMosaic {
                 col0: ((e.west - west) / dlon).round() as usize,
                 width: *w,
                 height: *h,
-                bytes: std::fs::metadata(path)?.len(),
-                cached: std::sync::OnceLock::new(),
             });
             covered += w * h;
         }
@@ -506,13 +456,7 @@ impl TiffMosaic {
             "{width} x {height} RGB8 from {} file(s), extent W{west} S{south} E{east} N{north}",
             files.len()
         );
-        let cache_all = files.iter().map(|f| f.bytes).sum::<u64>() <= SOURCE_CACHE_LIMIT;
-        Ok(TiffMosaic {
-            files,
-            geo,
-            info,
-            cache_all,
-        })
+        Ok(TiffMosaic { files, geo, info })
     }
 }
 
@@ -536,25 +480,8 @@ impl PixelSource for TiffMosaic {
             }
             let mut part = vec![0u8; (fr1 - fr0) * (fc1 - fc0) * 3];
             let rect = (fr0 - f.row0, fr1 - f.row0, fc0 - f.col0, fc1 - f.col0);
-            if self.cache_all {
-                let data = f
-                    .cached
-                    .get_or_init(|| {
-                        std::fs::read(&f.path)
-                            .map(std::sync::Arc::new)
-                            .map_err(|e| format!("{}: {e}", f.path.display()))
-                    })
-                    .as_ref()
-                    .map_err(|e| BakeError::Config(e.clone()))?;
-                let mut dec = Decoder::new(SharedBytes {
-                    data: std::sync::Arc::clone(data),
-                    pos: 0,
-                })?;
-                read_chunks(&mut dec, f.width, f.height, rect, &mut part)?;
-            } else {
-                let mut dec = Decoder::new(std::io::BufReader::new(std::fs::File::open(&f.path)?))?;
-                read_chunks(&mut dec, f.width, f.height, rect, &mut part)?;
-            }
+            let mut dec = Decoder::new(std::io::BufReader::new(std::fs::File::open(&f.path)?))?;
+            read_chunks(&mut dec, f.width, f.height, rect, &mut part)?;
             let pw = fc1 - fc0;
             for r in 0..(fr1 - fr0) {
                 let dst = ((fr0 - r0 + r) * row_w + (fc0 - c0)) * 3;
