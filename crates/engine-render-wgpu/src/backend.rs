@@ -297,7 +297,9 @@ impl WgpuBackend {
         }
         let b = Self::new_offscreen_policy(width, height, &PresentConfig::default(), false, true)?;
         if b.rt.is_none() {
-            return Err(RenderError::Backend("ray tracing device unavailable".into()));
+            return Err(RenderError::Backend(
+                "ray tracing device unavailable".into(),
+            ));
         }
         Ok(b)
     }
@@ -954,9 +956,7 @@ impl WgpuBackend {
                     .prepare(&self.device, &mut encoder, packet, &self.buffers);
             }
             let rt_inputs = match (self.rt.as_ref(), traced) {
-                (Some(RtState { scene, trace }), true) => {
-                    trace.as_ref().zip(scene.tlas())
-                }
+                (Some(RtState { scene, trace }), true) => trace.as_ref().zip(scene.tlas()),
                 _ => None,
             };
             chain.record(

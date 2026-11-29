@@ -8,16 +8,16 @@
 //! raster path.
 
 mod caps;
+#[cfg(test)]
+mod gpu_tests;
 #[cfg(feature = "raytracing")]
 mod optin;
 mod scene;
 mod trace;
-#[cfg(test)]
-mod gpu_tests;
 
 pub use caps::{AdapterRtReport, probe_adapters, rt_features};
-pub use scene::RtStats;
 pub(crate) use scene::RtScene;
+pub use scene::RtStats;
 pub(crate) use trace::{REFL_FORMAT, RtTrace, VIS_FORMAT};
 
 /// The wgpu opt-in token for experimental features, only when built with `raytracing`.

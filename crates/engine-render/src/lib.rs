@@ -40,7 +40,8 @@ pub use material::{
 };
 pub use null::NullBackend;
 pub use post::{
-    AutoExposure, PostSettings, RayTracingSettings, Tonemap, aces_channel, grade_rgb, reinhard_channel, tonemap_rgb,
+    AutoExposure, PostSettings, RayTracingSettings, Tonemap, aces_channel, grade_rgb,
+    reinhard_channel, tonemap_rgb,
 };
 pub use resources::{BufferInfo, ResourceTable, TextureInfo, validate_texture_data};
 pub use scene::{DrawItem, RenderItem, RenderScene, extract};

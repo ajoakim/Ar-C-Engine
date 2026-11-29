@@ -110,8 +110,18 @@ fn sphere(b: &mut WgpuBackend, centre: glam::Vec3) -> DrawCommand {
 /// A square plate in the local x-y plane, `half` metres from its centre to an edge.
 fn plate(b: &mut WgpuBackend, centre: glam::Vec3, half: f32) -> DrawCommand {
     let v = |x: f32, y: f32| colour_vertex([x, y, 0.0], [0.0, 0.0, 1.0]);
-    let verts = [v(-half, -half), v(half, -half), v(half, half), v(-half, half)];
-    lit_draw(b, &verts, &[0, 1, 2, 0, 2, 3], Mat4::from_translation(centre))
+    let verts = [
+        v(-half, -half),
+        v(half, -half),
+        v(half, half),
+        v(-half, half),
+    ];
+    lit_draw(
+        b,
+        &verts,
+        &[0, 1, 2, 0, 2, 3],
+        Mat4::from_translation(centre),
+    )
 }
 
 fn packet(draws: Vec<DrawCommand>, sun_to: glam::Vec3) -> FramePacket {
@@ -194,7 +204,10 @@ fn a_plate_casts_a_ray_traced_shadow_on_the_sphere_below_it() {
     println!("raster strip {s_off} lit {l_off}; ray traced strip {s_on} lit {l_on}");
     assert!(l_off > 20.0, "the sphere is lit: {l_off}");
     assert!((l_on - l_off).abs() < 0.1 * l_off, "lit pixel unchanged");
-    assert!(s_on < 0.7 * s_off, "strip in shadow: {s_on} vs {s_off} without rays");
+    assert!(
+        s_on < 0.7 * s_off,
+        "strip in shadow: {s_on} vs {s_off} without rays"
+    );
     let st = b.rt_stats().expect("stats");
     assert_eq!(st.instances, 2);
     assert!(st.blas_count >= 2);

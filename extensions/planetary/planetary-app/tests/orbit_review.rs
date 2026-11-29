@@ -406,7 +406,18 @@ fn orbit_review() {
         }
         dump_map(&rt, "after");
         if want_rt && let Some(st) = rt.backend().rt_stats() {
-            let t = rt.backend().post_timings();
+            // Minimum over 15 frames of each pass: other GPU clients on the machine inflate single
+            // readings.
+            let mut t = rt.backend().post_timings();
+            for _ in 0..15 {
+                rt.frame(&mut app, 1.0 / 30.0).expect("frame");
+                if let (Some(a), Some(b)) = (t.as_mut(), rt.backend().post_timings()) {
+                    a.sky_ms = a.sky_ms.min(b.sky_ms);
+                    a.clouds_ms = a.clouds_ms.min(b.clouds_ms);
+                    a.rt_ms = a.rt_ms.min(b.rt_ms);
+                    a.bloom_ms = a.bloom_ms.min(b.bloom_ms);
+                }
+            }
             println!(
                 "{}: rt {:?}; post timings {:?}; gpu allocated {:?} bytes",
                 p.name,

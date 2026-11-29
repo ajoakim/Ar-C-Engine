@@ -14,7 +14,8 @@ fn rt_device() -> Option<(wgpu::Device, wgpu::Queue, String)> {
     let l = adapter.limits();
     let info = adapter.get_info();
     let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-        required_features: super::rt_features() | (adapter.features() & wgpu::Features::TIMESTAMP_QUERY),
+        required_features: super::rt_features()
+            | (adapter.features() & wgpu::Features::TIMESTAMP_QUERY),
         required_limits: wgpu::Limits {
             max_blas_primitive_count: l.max_blas_primitive_count,
             max_blas_geometry_count: l.max_blas_geometry_count,
@@ -183,7 +184,8 @@ fn trace_row(device: &wgpu::Device, queue: &wgpu::Queue, tlas: &wgpu::Tlas, n: u
         .poll(wgpu::PollType::wait_indefinitely())
         .expect("poll");
     rx.recv().expect("map").expect("mapped");
-    let v: Vec<f32> = bytemuck::cast_slice(&read.slice(..).get_mapped_range().expect("range")).to_vec();
+    let v: Vec<f32> =
+        bytemuck::cast_slice(&read.slice(..).get_mapped_range().expect("range")).to_vec();
     read.unmap();
     v
 }

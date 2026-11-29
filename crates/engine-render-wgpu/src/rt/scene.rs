@@ -180,12 +180,8 @@ impl RtScene {
                         },
                     ]),
                 });
-                stats.triangles_built += u64::from(
-                    e.size
-                        .index_count
-                        .unwrap_or(e.size.vertex_count)
-                        / 3,
-                );
+                stats.triangles_built +=
+                    u64::from(e.size.index_count.unwrap_or(e.size.vertex_count) / 3);
             }
             stats.blas_built = entries.len();
             // 3. TLAS: grow when needed, then set this frame's instances.
