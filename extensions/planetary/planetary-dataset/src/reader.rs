@@ -15,6 +15,7 @@ use std::sync::{Arc, Mutex};
 
 use engine_sdk::DVec3;
 use planetary_core::{Face, PatchId, equal_angle_t, face_of_dir, locate};
+pub use planetary_core::{HeightProvider, LocalBound};
 
 use crate::codec::decode_tile;
 use crate::error::DatasetError;
@@ -67,23 +68,6 @@ impl ByteSource for FileSource {
     }
 }
 
-/// Height source consumed by the planetary terrain (plan 14-02 wires it into `PlanetTerrain`).
-pub trait HeightProvider: Send + Sync {
-    /// Deepest sample level (`finest tile level + log2(tile intervals)`).
-    fn max_sample_level(&self) -> u8;
-
-    /// Height in metres above the reference sphere at unit direction `d`, sampled from the
-    /// pyramid at lattice level `sample_level` (clamped to the available range). A missing tile
-    /// falls back to the nearest coarser level that has one; `None` only if no level has it.
-    fn height_at_dir(&self, d: DVec3, sample_level: u8) -> Option<f64>;
-
-    /// Exact stored minimum and maximum node height of tile `id`.
-    fn tile_height_range(&self, id: PatchId) -> Option<(i16, i16)>;
-
-    /// Largest `mip_error` of any tile of `tile_level` (metres).
-    fn mip_residual(&self, tile_level: u8) -> f64;
-}
-
 const CACHE_TILES: usize = 16;
 
 /// An opened pyramid.
@@ -93,6 +77,63 @@ pub struct Dataset {
     shift: u8,
     cache: Mutex<VecDeque<(u64, Arc<Tile>)>>,
     read_errors: AtomicU64,
+    /// Per-tile bounds parallel to the index entries (computed from the index alone).
+    bounds: Vec<LocalBound>,
+}
+
+/// `|f - 0.5|` of the tangent-space interpolation fraction of a level-`j` midpoint node inside
+/// the outermost level-`j-1` lattice cell of a face (the worst case: the tangent map is most
+/// non-linear there). The bake measures the mip error with midpoint weights while the reader
+/// interpolates in tangent coordinates; this is the difference between the two.
+fn tangent_midpoint_skew(j: u8) -> f64 {
+    let g = (1u64 << j) as f64;
+    let line = |i: f64| equal_angle_t((2.0 * i - g) / g);
+    let (lo, hi, mid) = (line(g - 2.0), line(g), line(g - 1.0));
+    let d = (mid - lo) / (hi - lo) - 0.5;
+    d.abs()
+}
+
+/// Local bounds of every tile (see [`LocalBound`]): `grad` top-down from the tile spans and mip
+/// errors, `err_sub`, `lo` and `hi` bottom-up over the subtree.
+fn compute_bounds(index: &Index, shift: u8) -> Vec<LocalBound> {
+    let entries = index.entries();
+    let level_of =
+        |e: &crate::index::IndexEntry| PatchId::from_raw(e.raw).map(|id| id.level()).unwrap_or(0);
+    let mut order: Vec<usize> = (0..entries.len()).collect();
+    order.sort_by_key(|&i| level_of(&entries[i]));
+    let parent_of = |i: usize| {
+        PatchId::from_raw(entries[i].raw)
+            .ok()
+            .and_then(|id| id.parent())
+            .and_then(|p| index.position(p))
+    };
+    let mut out: Vec<LocalBound> = entries
+        .iter()
+        .map(|e| LocalBound {
+            err_sub: 0.0,
+            grad: f64::from(i32::from(e.max) - i32::from(e.min)),
+            lo: f64::from(e.min),
+            hi: f64::from(e.max),
+        })
+        .collect();
+    for &i in &order {
+        if let Some(p) = parent_of(i) {
+            let g = out[p].grad * 0.5 + 2.0 * f64::from(entries[i].mip_error);
+            out[i].grad = out[i].grad.min(g);
+        }
+    }
+    for &i in order.iter().rev() {
+        let Some(p) = parent_of(i) else { continue };
+        let level = level_of(&entries[i]);
+        let skew = tangent_midpoint_skew(level + shift);
+        let term = f64::from(entries[i].mip_error) + 4.0 * skew * out[p].grad + out[i].err_sub;
+        let c = out[i];
+        let parent = &mut out[p];
+        parent.err_sub = parent.err_sub.max(term);
+        parent.lo = parent.lo.min(c.lo);
+        parent.hi = parent.hi.max(c.hi);
+    }
+    out
 }
 
 fn dot(d: DVec3, b: [i32; 3]) -> f64 {
@@ -137,12 +178,14 @@ impl Dataset {
             )));
         }
         let shift = index.header().tile_intervals.trailing_zeros() as u8;
+        let bounds = compute_bounds(&index, shift);
         Ok(Dataset {
             index,
             source,
             shift,
             cache: Mutex::new(VecDeque::new()),
             read_errors: AtomicU64::new(0),
+            bounds,
         })
     }
 
@@ -213,6 +256,10 @@ impl HeightProvider for Dataset {
         self.index.header().finest_level + self.shift
     }
 
+    fn min_sample_level(&self) -> u8 {
+        self.shift
+    }
+
     fn height_at_dir(&self, d: DVec3, sample_level: u8) -> Option<f64> {
         let k = sample_level.clamp(self.shift, self.max_sample_level());
         let face = face_of_dir(d);
@@ -247,5 +294,22 @@ impl HeightProvider for Dataset {
 
     fn mip_residual(&self, tile_level: u8) -> f64 {
         f64::from(self.index.level_mip_error(tile_level))
+    }
+
+    fn local_bound(&self, d: DVec3, sample_level: u8) -> Option<LocalBound> {
+        let k = sample_level.clamp(self.shift, self.max_sample_level());
+        let (x, y) = locate(d, k).xy();
+        let shift = u32::from(self.shift);
+        let id = PatchId::new(face_of_dir(d), k - self.shift, x >> shift, y >> shift).ok()?;
+        self.index.position(id).map(|i| self.bounds[i])
+    }
+
+    fn height_extent(&self) -> (f64, f64) {
+        let (lo, hi) = self.index.extent();
+        (f64::from(lo), f64::from(hi))
+    }
+
+    fn radius_m(&self) -> f64 {
+        self.index.header().radius_m
     }
 }

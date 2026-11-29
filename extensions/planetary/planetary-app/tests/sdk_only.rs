@@ -145,7 +145,12 @@ fn dev_dependencies_are_pinned() {
 fn manifest_dependencies_are_sdk_and_planetary_only() {
     assert_eq!(
         manifest_keys(&root().join("Cargo.toml")),
-        ["engine-sdk", "planetary-core", "planetary-terrain"]
+        [
+            "engine-sdk",
+            "planetary-core",
+            "planetary-dataset",
+            "planetary-terrain"
+        ]
     );
     assert_eq!(
         manifest_keys(&sibling("planetary-terrain").join("Cargo.toml")),

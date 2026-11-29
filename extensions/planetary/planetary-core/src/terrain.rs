@@ -11,6 +11,7 @@ use engine_sdk::procedural::{
     Generator, LayerStack, Params, ProcError, StableId, fbm_3d, layer_seed, splitmix64, unit_f64,
 };
 
+use crate::heights::{DatasetArm, DatasetSource, level_offset};
 use crate::mapping::{is_valid_cells_per_edge, vertex_dir};
 use crate::patch_id::PatchId;
 
@@ -797,7 +798,7 @@ fn lattice_hash(sd: u64, ix: i64, iy: i64, iz: i64) -> u64 {
 /// `value_noise_3d`, so the gradient bound `1.5 sqrt(3)` per unit coordinate is unchanged); used by
 /// the v3 mountains path only, where the shared (four-finaliser) lattice hash dominated the cost.
 #[must_use]
-fn fast_noise_3d(seed: u64, x: f64, y: f64, z: f64) -> f64 {
+pub(crate) fn fast_noise_3d(seed: u64, x: f64, y: f64, z: f64) -> f64 {
     let (fx, fy, fz) = (x.floor(), y.floor(), z.floor());
     let (ix, iy, iz) = (fx as i64, fy as i64, fz as i64);
     let fade = |t: f64| t * t * (3.0 - 2.0 * t);
@@ -1039,6 +1040,9 @@ impl PlanetTerrain {
     /// Height and mask at unit direction `d`.
     #[must_use]
     pub fn sample(&self, d: DVec3) -> TerrainSample {
+        if let Some(arm) = &self.dataset {
+            return arm.sample(d, arm.finest_level());
+        }
         let p = &self.params;
         let base = base_at(self.seeds.base, p, d);
         let detail = detail_at(self.seeds.detail, p, d);
@@ -1275,6 +1279,8 @@ pub struct PlanetTerrain {
     seeds: LayerSeeds,
     cells_per_edge: u32,
     stack: LayerStack,
+    /// Dataset height source; `None` for a procedural planet.
+    dataset: Option<DatasetArm>,
 }
 
 impl PlanetTerrain {
@@ -1346,7 +1352,76 @@ impl PlanetTerrain {
             seeds,
             cells_per_edge,
             stack,
+            dataset: None,
         })
+    }
+
+    /// A dataset-backed planet (ADR-0021): heights come from `source`; `params` supplies the
+    /// relief scale (`relief_scale` multiplies land and ice heights about sea level, 1.0 is the
+    /// data as it is). Sea level is 0 and water is flat. The returned terrain's `params()` is a
+    /// carrier: its radius is the dataset radius, `sea_level` 0 and `base_amplitude` the highest
+    /// possible surface height, so `params().max_relief()` and the attribute normalisation in the
+    /// mesh builders stay correct; the procedural layer amplitudes are unused.
+    pub fn with_dataset(
+        world_seed: u64,
+        params: TerrainParams,
+        cells_per_edge: u32,
+        source: &DatasetSource,
+    ) -> Result<Self, TerrainError> {
+        if !(params.relief_scale.is_finite()
+            && (RELIEF_SCALE_MIN..=RELIEF_SCALE_MAX).contains(&params.relief_scale))
+        {
+            return Err(TerrainError::InvalidParams("relief_scale out of range"));
+        }
+        let arm = DatasetArm::new(world_seed, source, params.relief_scale)
+            .map_err(TerrainError::InvalidParams)?;
+        let mut t = Self::new(world_seed, TerrainParams::demo_v3(), cells_per_edge)?;
+        t.params = TerrainParams {
+            radius: arm.radius_m(),
+            sea_level: 0.0,
+            base_amplitude: arm.max_height_m(),
+            detail_amplitude: 0.0,
+            ridge_amplitude: 0.0,
+            hills_amplitude: 0.0,
+            mountains_amplitude: 0.0,
+            relief_scale: params.relief_scale,
+            ..TerrainParams::demo_v3()
+        };
+        t.dataset = Some(arm);
+        Ok(t)
+    }
+
+    /// Whether heights come from a dataset (level-dependent, see [`PlanetTerrain::sample_lv`]).
+    #[must_use]
+    pub fn is_dataset(&self) -> bool {
+        self.dataset.is_some()
+    }
+
+    pub(crate) fn dataset_arm(&self) -> Option<&DatasetArm> {
+        self.dataset.as_ref()
+    }
+
+    /// Height and tint at `d` as seen by a mesh of cell level `level` on a topology whose level-0
+    /// sample spacing is `sample_angle0` (`Topology::sample_angle0`). A procedural terrain
+    /// ignores the level (identical to [`PlanetTerrain::sample`]); a dataset terrain reads the
+    /// pyramid level that matches the mesh level (a pure function of the level, never of tile
+    /// residency). `mask` of a dataset sample is the water depth tint in `[0, 1]` (0 on land).
+    #[must_use]
+    pub fn sample_lv(&self, d: DVec3, level: u8, sample_angle0: f64) -> TerrainSample {
+        match &self.dataset {
+            None => self.sample(d),
+            Some(arm) => {
+                let (e, _) = level_offset(sample_angle0);
+                arm.sample(d, level.saturating_add(e))
+            }
+        }
+    }
+
+    /// Surface position `d * (radius + height)` at the mesh level of [`PlanetTerrain::sample_lv`].
+    #[must_use]
+    pub fn surface_point_lv(&self, d: DVec3, level: u8, sample_angle0: f64) -> DVec3 {
+        let r = self.params.radius + self.sample_lv(d, level, sample_angle0).height;
+        DVec3::new(d.x * r, d.y * r, d.z * r)
     }
 
     #[must_use]
@@ -1372,6 +1447,10 @@ impl PlanetTerrain {
     /// `(n + 1)^2` samples, row-major index `j * (n + 1) + i`, produced through the layer stack.
     #[must_use]
     pub fn patch_samples(&self, id: PatchId) -> Vec<TerrainSample> {
+        if self.dataset.is_some() {
+            // Dataset heights are level-dependent: callers sample per vertex with `sample_lv`.
+            return Vec::new();
+        }
         let out = self.stack.generate(StableId(id.raw()), &Params::new());
         let (Some(b), Some(d), Some(m)) = (
             out.layer(BASE_LAYER),

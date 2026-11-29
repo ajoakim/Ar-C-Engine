@@ -61,6 +61,7 @@ pub struct Index {
     header: IndexHeader,
     entries: Vec<IndexEntry>,
     level_mip: Vec<u16>,
+    extent: (i16, i16),
 }
 
 impl Index {
@@ -69,6 +70,7 @@ impl Index {
         validate_intervals(header.tile_intervals)?;
         entries.sort_by_key(|e| e.raw);
         let mut level_mip = vec![0u16; usize::from(header.finest_level) + 1];
+        let mut extent = (i16::MAX, i16::MIN);
         let mut prev: Option<u64> = None;
         for e in &entries {
             if prev == Some(e.raw) {
@@ -95,11 +97,16 @@ impl Index {
             }
             let slot = &mut level_mip[usize::from(id.level())];
             *slot = (*slot).max(e.mip_error);
+            extent = (extent.0.min(e.min), extent.1.max(e.max));
+        }
+        if entries.is_empty() {
+            extent = (0, 0);
         }
         Ok(Index {
             header,
             entries,
             level_mip,
+            extent,
         })
     }
 
@@ -119,12 +126,22 @@ impl Index {
             .map(|i| &self.entries[i])
     }
 
+    /// Position of tile `id` in [`Index::entries`] (binary search by raw id).
+    pub fn position(&self, id: PatchId) -> Option<usize> {
+        self.entries.binary_search_by_key(&id.raw(), |e| e.raw).ok()
+    }
+
     /// Maximum `mip_error` over all tiles of `tile_level` (0 above the finest level).
     pub fn level_mip_error(&self, tile_level: u8) -> u16 {
         self.level_mip
             .get(usize::from(tile_level))
             .copied()
             .unwrap_or(0)
+    }
+
+    /// Smallest and largest node height of any tile.
+    pub fn extent(&self) -> (i16, i16) {
+        self.extent
     }
 
     pub fn to_bytes(&self) -> Vec<u8> {

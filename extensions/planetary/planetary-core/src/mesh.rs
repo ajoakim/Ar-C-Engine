@@ -92,8 +92,9 @@ pub fn skirt_depth(model: &LodModel, level: u8) -> f64 {
 /// Planet-space position of grid vertex `(i, j)` of patch `id`.
 #[must_use]
 pub fn vertex_position_f64(terrain: &PlanetTerrain, id: PatchId, i: u32, j: u32) -> DVec3 {
-    let d = vertex_dir(id, terrain.cells_per_edge(), i, j);
-    terrain.surface_point(d)
+    let n = terrain.cells_per_edge();
+    let d = vertex_dir(id, n, i, j);
+    terrain.surface_point_lv(d, id.level(), FRAC_PI_2 / f64::from(n))
 }
 
 /// The `n + 1` border positions of `edge` in `Edge::vertex` order.
@@ -129,9 +130,9 @@ fn vsub(a: DVec3, b: DVec3) -> DVec3 {
     DVec3::new(a.x - b.x, a.y - b.y, a.z - b.z)
 }
 
-fn tap(terrain: &PlanetTerrain, d: DVec3, t: DVec3, s: f64) -> DVec3 {
+fn tap(terrain: &PlanetTerrain, d: DVec3, t: DVec3, s: f64, lv: (u8, f64)) -> DVec3 {
     let q = vnormalize(d.x + s * t.x, d.y + s * t.y, d.z + s * t.z);
-    terrain.surface_point(q)
+    terrain.surface_point_lv(q, lv.0, lv.1)
 }
 
 /// Face-independent unit normal at direction `d` for a patch of level `level`: a central
@@ -150,8 +151,15 @@ pub fn border_normal_f64(terrain: &PlanetTerrain, level: u8, d: DVec3) -> DVec3 
     let t1 = vnormalize(c.x, c.y, c.z);
     let t2 = vcross(d, t1);
     let delta = FRAC_PI_2 / (f64::from(terrain.cells_per_edge()) * f64::from(1u32 << level));
-    let a = vsub(tap(terrain, d, t1, delta), tap(terrain, d, t1, -delta));
-    let b = vsub(tap(terrain, d, t2, delta), tap(terrain, d, t2, -delta));
+    let lv = (level, FRAC_PI_2 / f64::from(terrain.cells_per_edge()));
+    let a = vsub(
+        tap(terrain, d, t1, delta, lv),
+        tap(terrain, d, t1, -delta, lv),
+    );
+    let b = vsub(
+        tap(terrain, d, t2, delta, lv),
+        tap(terrain, d, t2, -delta, lv),
+    );
     let c = vcross(a, b);
     let nrm = vnormalize(c.x, c.y, c.z);
     if nrm.x * d.x + nrm.y * d.y + nrm.z * d.z < 0.0 {
@@ -165,6 +173,19 @@ pub fn border_normal_f64(terrain: &PlanetTerrain, level: u8, d: DVec3) -> DVec3 
 /// [`border_normal_f64`] but `delta` is the true grid angle of the topology at this level.
 #[must_use]
 pub fn border_normal_step_f64(terrain: &PlanetTerrain, d: DVec3, delta: f64) -> DVec3 {
+    // A dataset terrain reads its finest level here; the meshes use `border_normal_step_lv`.
+    border_normal_step_lv(terrain, d, delta, (u8::MAX, 1.0))
+}
+
+/// [`border_normal_step_f64`] whose taps read the pyramid level of mesh level `lv.0` on a
+/// topology with level-0 sample spacing `lv.1` (ignored by a procedural terrain).
+#[must_use]
+pub fn border_normal_step_lv(
+    terrain: &PlanetTerrain,
+    d: DVec3,
+    delta: f64,
+    lv: (u8, f64),
+) -> DVec3 {
     let (ax, ay, az) = (d.x.abs(), d.y.abs(), d.z.abs());
     let e = if ax <= ay && ax <= az {
         DVec3::new(1.0, 0.0, 0.0)
@@ -176,8 +197,14 @@ pub fn border_normal_step_f64(terrain: &PlanetTerrain, d: DVec3, delta: f64) -> 
     let c = vcross(d, e);
     let t1 = vnormalize(c.x, c.y, c.z);
     let t2 = vcross(d, t1);
-    let a = vsub(tap(terrain, d, t1, delta), tap(terrain, d, t1, -delta));
-    let b = vsub(tap(terrain, d, t2, delta), tap(terrain, d, t2, -delta));
+    let a = vsub(
+        tap(terrain, d, t1, delta, lv),
+        tap(terrain, d, t1, -delta, lv),
+    );
+    let b = vsub(
+        tap(terrain, d, t2, delta, lv),
+        tap(terrain, d, t2, -delta, lv),
+    );
     let c = vcross(a, b);
     let nrm = vnormalize(c.x, c.y, c.z);
     if nrm.x * d.x + nrm.y * d.y + nrm.z * d.z < 0.0 {
@@ -194,7 +221,12 @@ pub fn border_normal_at(terrain: &PlanetTerrain, level: u8, d: DVec3, sample_ang
     if terrain.params().generator_version < 3 {
         border_normal_f64(terrain, level, d)
     } else {
-        border_normal_step_f64(terrain, d, sample_angle0 / f64::from(1u32 << level))
+        border_normal_step_lv(
+            terrain,
+            d,
+            sample_angle0 / f64::from(1u32 << level),
+            (level, sample_angle0),
+        )
     }
 }
 // BORDER-CRITICAL END
@@ -261,12 +293,11 @@ pub fn ramp_row(q: f64) -> f64 {
 /// Surface attribute v2: keeps `uv.x` (normalised height) and replaces `uv.y` (the mask in v1)
 /// by the dry-to-rock ramp row. `uv` is the v1 attribute of the vertex.
 #[must_use]
-pub(crate) fn uv_v2(
-    uv: [f32; 2],
-    normal: DVec3,
-    dir: DVec3,
-    p: &crate::terrain::TerrainParams,
-) -> [f32; 2] {
+pub(crate) fn uv_v2(uv: [f32; 2], normal: DVec3, dir: DVec3, terrain: &PlanetTerrain) -> [f32; 2] {
+    let p = terrain.params();
+    if terrain.is_dataset() {
+        return uv_dataset(uv, normal, dir, p);
+    }
     let mask = f64::from(uv[1]);
     if p.generator_version >= 3 {
         // Coasts: the height clamp at sea level makes the first land vertices look steep; rock
@@ -287,6 +318,46 @@ pub(crate) fn uv_v2(
     }
     let q = ramp_value(mask, normal, dir);
     [uv[0], ramp_row(q) as f32]
+}
+
+/// Surface attribute of a dataset planet. `uv` is the v1 attribute: `uv.x` the normalised height,
+/// `uv.y` the water depth tint (0 on land). Water takes the first palette column and the ramp row
+/// carries the depth tint (the earth palette maps the rows to a shallow-to-deep ocean ramp); land
+/// uses the v3 climate column and slope ramp with a latitude-only moisture (no land-cover data
+/// yet, so the moisture is that of a mid-valued mask).
+fn uv_dataset(
+    uv: [f32; 2],
+    normal: DVec3,
+    dir: DVec3,
+    p: &crate::terrain::TerrainParams,
+) -> [f32; 2] {
+    let h = f64::from(uv[0]) * (p.max_relief() - p.sea_level);
+    if h <= 0.5 {
+        let q = f64::from(uv[1]).clamp(0.0, 1.0);
+        return [WATER_X as f32, ramp_row(q) as f32];
+    }
+    let k = (h / COAST_ROCK_FADE_M).clamp(0.0, 1.0);
+    let n = DVec3::new(
+        dir.x * (1.0 - k) + normal.x * k,
+        dir.y * (1.0 - k) + normal.y * k,
+        dir.z * (1.0 - k) + normal.z * k,
+    );
+    let q = ramp_value_v3(earth_moisture(dir), n, dir);
+    [
+        climate_column(f64::from(uv[0]), p, dir) as f32,
+        ramp_row(q) as f32,
+    ]
+}
+
+/// Moisture proxy of a dataset planet in `[0, 1]` from latitude alone (no land-cover data in the
+/// first slice): wet at the equator, dry in the subtropical belt (about 13 to 38 degrees, centred
+/// on 25), moderately green elsewhere. `+ - *` only.
+#[must_use]
+pub fn earth_moisture(dir: DVec3) -> f64 {
+    let s = polar_sin(dir).abs();
+    let belt = (1.0 - (s - 0.42).abs() / 0.20).clamp(0.0, 1.0);
+    let wet = (1.0 - s / 0.17).clamp(0.0, 1.0);
+    (0.62 - 0.62 * belt + 0.30 * wet).clamp(0.0, 1.0)
 }
 
 /// Height (m) above sea level over which the slope-driven rock fades in at the coast.
@@ -360,7 +431,7 @@ pub(crate) fn apply_surface_v2(
         return;
     }
     for ((uv, n), d) in uvs.iter_mut().zip(normals).zip(dirs) {
-        *uv = uv_v2(*uv, *n, *d, terrain.params());
+        *uv = uv_v2(*uv, *n, *d, terrain);
     }
 }
 
@@ -395,6 +466,19 @@ fn climate_height_norm(x: f64, p: &crate::terrain::TerrainParams, dir: DVec3) ->
 /// terrain sample.
 fn v1_uv(terrain: &PlanetTerrain, uv: [f32; 2], built: bool, dir: DVec3) -> [f32; 2] {
     let p = terrain.params();
+    if terrain.is_dataset() {
+        if !built {
+            return uv;
+        }
+        let x = climate_height_norm(f64::from(uv[0]), p, dir);
+        // Built water carries the depth tint in its ramp row `(0.5 + 7 q) / 8`.
+        let y = if x <= 0.0 {
+            ((f64::from(uv[1]) * RAMP_ROWS - 0.5) / 7.0).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        return [x as f32, y as f32];
+    }
     let m = mask_at(terrain.seeds().mask, p, dir);
     let x = if built && p.generator_version >= 3 {
         climate_height_norm(f64::from(uv[0]), p, dir) as f32
@@ -432,7 +516,7 @@ fn uv_at_level_from(
         v1_uv(terrain, uv, built, dir),
         border_normal_at(terrain, level, dir, angle0),
         dir,
-        terrain.params(),
+        terrain,
     )
 }
 
@@ -443,7 +527,7 @@ pub(crate) fn uv_with_normal(
     normal: DVec3,
     dir: DVec3,
 ) -> [f32; 2] {
-    uv_v2(v1_uv(terrain, uv, true, dir), normal, dir, terrain.params())
+    uv_v2(v1_uv(terrain, uv, true, dir), normal, dir, terrain)
 }
 
 /// Builds the mesh of `id`; identical to `build_patch_cancellable` that is never cancelled.
@@ -490,7 +574,8 @@ pub(crate) fn build_patch_data(
     let w = n + 1;
     let wu = w as usize;
     let depth = skirt_depth(model, id.level());
-    let origin = terrain.surface_point(patch_center_dir(id));
+    let angle0 = FRAC_PI_2 / f64::from(n);
+    let origin = terrain.surface_point_lv(patch_center_dir(id), id.level(), angle0);
 
     let mut samples = terrain.patch_samples(id);
     let fill = samples.len() != wu * wu;
@@ -507,7 +592,7 @@ pub(crate) fn build_patch_data(
         for i in 0..w {
             let d = vertex_dir(id, n, i, j);
             let s = if fill {
-                terrain.sample(d)
+                terrain.sample_lv(d, id.level(), angle0)
             } else {
                 samples[(j * w + i) as usize]
             };
@@ -526,6 +611,29 @@ pub(crate) fn build_patch_data(
     samples.clear();
     if cancelled() {
         return None;
+    }
+    if let Some(arm) = terrain.dataset_arm() {
+        // Dataset planet: the range carried with the mesh bounds the cell and all its descendants
+        // (the selection has no global residual to add, see `LodModel::for_topology`).
+        let mut inner: Vec<DVec3> = Vec::new();
+        let mut border: Vec<DVec3> = Vec::new();
+        for j in 0..w {
+            for i in 0..w {
+                let d = dirs[(j * w + i) as usize];
+                if i == 0 || j == 0 || i == n || j == n {
+                    border.push(d);
+                } else if i % 2 == 0 && j % 2 == 0 {
+                    inner.push(d);
+                }
+            }
+        }
+        (height_min, height_max) = arm.cell_range(
+            &inner,
+            &border,
+            id.level(),
+            angle0,
+            (height_min, height_max),
+        );
     }
 
     let at = |i: u32, j: u32| (j * w + i) as usize;

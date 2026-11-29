@@ -71,19 +71,24 @@ pub fn hex_vertex_position_f64(
     s: u32,
     t: u32,
 ) -> DVec3 {
-    terrain.surface_point(sample_dir(cell_sample_point(c, n, sector, s, t)))
+    terrain.surface_point_lv(
+        sample_dir(cell_sample_point(c, n, sector, s, t)),
+        c.level(),
+        hex_sample_angle0(n),
+    )
 }
 
 /// Unit direction, terrain sample and surface position of sample `(s, t)` of `sector`.
 fn frame_vertex(
     terrain: &PlanetTerrain,
     frame: &CellFrame,
+    level: u8,
     sector: u8,
     s: u32,
     t: u32,
 ) -> (DVec3, crate::terrain::TerrainSample, DVec3) {
     let d = sample_dir(frame.sample(sector, s, t));
-    let smp = terrain.sample(d);
+    let smp = terrain.sample_lv(d, level, hex_sample_angle0(terrain.cells_per_edge()));
     let r = terrain.params().radius + smp.height;
     (d, smp, DVec3::new(d.x * r, d.y * r, d.z * r))
 }
@@ -261,7 +266,11 @@ fn build_hex_parts(
     let pentagon = sectors == 5;
     let level = c.level();
     let depth = hex_skirt_depth(model, level);
-    let origin = terrain.surface_point(sample_dir(frame.center_point()));
+    let origin = terrain.surface_point_lv(
+        sample_dir(frame.center_point()),
+        level,
+        hex_sample_angle0(n),
+    );
     let per = sector_vertices(n) as usize;
 
     let mut dirs: Vec<DVec3> = Vec::with_capacity(per * sectors as usize);
@@ -275,7 +284,7 @@ fn build_hex_parts(
         }
         for s in 0..=n {
             for t in 0..=(n - s) {
-                let (d, smp, p) = frame_vertex(terrain, &frame, k as u8, s, t);
+                let (d, smp, p) = frame_vertex(terrain, &frame, level, k as u8, s, t);
                 height_min = height_min.min(smp.height);
                 height_max = height_max.max(smp.height);
                 dirs.push(d);
@@ -286,6 +295,32 @@ fn build_hex_parts(
     }
     if cancelled() {
         return None;
+    }
+    if let Some(arm) = terrain.dataset_arm() {
+        // Dataset planet: the range carried with the mesh bounds the cell and all its descendants
+        // (the selection has no global residual to add, see `LodModel::for_topology`).
+        let mut inner: Vec<DVec3> = Vec::new();
+        let mut border: Vec<DVec3> = Vec::new();
+        let mut g = 0usize;
+        for _ in 0..sectors {
+            for s in 0..=n {
+                for t in 0..=(n - s) {
+                    if on_sector_border(n, s, t) {
+                        border.push(dirs[g]);
+                    } else if s % 2 == 0 && t % 2 == 0 {
+                        inner.push(dirs[g]);
+                    }
+                    g += 1;
+                }
+            }
+        }
+        (height_min, height_max) = arm.cell_range(
+            &inner,
+            &border,
+            level,
+            hex_sample_angle0(n),
+            (height_min, height_max),
+        );
     }
 
     let at = |k: u32, s: u32, t: u32| grid_index(n, k, s, t) as usize;

@@ -2080,6 +2080,7 @@ dependencies = [
  "engine-render-wgpu",
  "engine-sdk",
  "planetary-core",
+ "planetary-dataset",
  "planetary-terrain",
  "png",
 ]

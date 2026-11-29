@@ -232,7 +232,10 @@ fn parent_vertex(
     let (x, y) = c.xy();
     let ci = i64::from(2 * pi) - i64::from(x & 1) * i64::from(n);
     let cj = i64::from(2 * pj) - i64::from(y & 1) * i64::from(n);
-    if (0..=i64::from(n)).contains(&ci) && (0..=i64::from(n)).contains(&cj) {
+    // A dataset terrain reads a different pyramid level per mesh level, so the child's own vertex
+    // is not the parent's: the parent vertex is always sampled at the parent level.
+    if !terrain.is_dataset() && (0..=i64::from(n)).contains(&ci) && (0..=i64::from(n)).contains(&cj)
+    {
         let k = (cj as usize) * (n as usize + 1) + ci as usize;
         let uv = parent_level_uv(terrain, c, data, (ci as u32, cj as u32), (pi, pj));
         return (data.pos[k], uv);
@@ -240,7 +243,7 @@ fn parent_vertex(
     stats.parent_samples += 1;
     let p = c.parent().unwrap_or(c);
     let d = vertex_dir(p, n, pi, pj);
-    let smp = terrain.sample(d);
+    let smp = terrain.sample_lv(d, p.level(), FRAC_PI_2 / f64::from(n));
     let r = terrain.params().radius + smp.height;
     (
         DVec3::new(d.x * r, d.y * r, d.z * r),
@@ -286,8 +289,12 @@ pub(crate) fn cube_morph_targets(
             let target: Option<PosUv> = match (ni & 1, nj & 1) {
                 (0, 0) => {
                     stats.copied += 1;
-                    let uv = parent_level_uv(terrain, c, data, (i, j), (qi, qj));
-                    Some((own.0, uv))
+                    if terrain.is_dataset() {
+                        Some(parent_vertex(terrain, c, data, qi, qj, &mut stats))
+                    } else {
+                        let uv = parent_level_uv(terrain, c, data, (i, j), (qi, qj));
+                        Some((own.0, uv))
+                    }
                 }
                 (1, 0) | (0, 1) => {
                     let (qi2, qj2) = if ni & 1 == 1 {

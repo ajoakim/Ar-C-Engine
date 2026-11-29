@@ -67,6 +67,30 @@ impl DescentScript {
         }
     }
 
+    /// Retargets the script so that the path ends over `end_dir` (a descent) or starts there (an
+    /// ascent), keeping its shape. The path runs along the meridian through `end_dir`, so the
+    /// start is `end_dir` rotated back by `lateral_radians` about the perpendicular axis.
+    #[must_use]
+    pub fn retarget(self, end_dir: DVec3) -> Self {
+        let end = end_dir.normalize();
+        if self.start_altitude < self.end_altitude {
+            return Self {
+                start_dir: end,
+                ..self
+            };
+        }
+        let up_ref = if end.y.abs() > 0.99 {
+            DVec3::Z
+        } else {
+            DVec3::Y
+        };
+        let axis = end.cross(up_ref).normalize();
+        Self {
+            start_dir: (DQuat::from_axis_angle(axis, -self.lateral_radians) * end).normalize(),
+            ..self
+        }
+    }
+
     /// Pose at simulated time `t` (clamped to `[0, descent_seconds]`).
     ///
     /// Altitude decays geometrically from start to end; the direction rotates by
@@ -126,6 +150,17 @@ mod tests {
 
     fn sphere(_: DVec3) -> f64 {
         1000.0
+    }
+
+    #[test]
+    fn retarget_ends_over_the_requested_direction() {
+        let end = DVec3::new(0.3, 0.5, -0.8).normalize();
+        let s = DescentScript::orbit_to_surface(1000.0).retarget(end);
+        let (p, _) = s.pose_at(s.descent_seconds, &sphere);
+        assert!((p.normalize() - end).length() < 1e-9, "{p:?}");
+        let a = DescentScript::surface_to_orbit(1000.0).retarget(end);
+        let (p, _) = a.pose_at(0.0, &sphere);
+        assert!((p.normalize() - end).length() < 1e-9);
     }
 
     #[test]

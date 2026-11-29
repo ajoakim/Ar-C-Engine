@@ -117,11 +117,16 @@ impl<'a> ParentGrid<'a> {
         }
         let lp = self.frame.sample(k as u8, s, t);
         let canon = lp.canonical();
-        let found = self
-            .own_lookup
-            .binary_search_by(|(p, _)| p.cmp(&canon))
-            .ok()
-            .map(|x| self.own_lookup[x].1 as usize);
+        // A dataset terrain reads a different pyramid level per cell level: the child's own
+        // vertex is not the parent's, so parent vertices are always sampled at the parent level.
+        let found = if self.terrain.is_dataset() {
+            None
+        } else {
+            self.own_lookup
+                .binary_search_by(|(p, _)| p.cmp(&canon))
+                .ok()
+                .map(|x| self.own_lookup[x].1 as usize)
+        };
         let v = if let Some(g) = found {
             let uv = uv_at_level(
                 self.terrain,
@@ -134,7 +139,9 @@ impl<'a> ParentGrid<'a> {
         } else {
             stats.parent_samples += 1;
             let d = sample_dir(lp);
-            let smp = self.terrain.sample(d);
+            let smp = self
+                .terrain
+                .sample_lv(d, self.level, hex_sample_angle0(self.n));
             let r = self.terrain.params().radius + smp.height;
             (
                 DVec3::new(d.x * r, d.y * r, d.z * r),

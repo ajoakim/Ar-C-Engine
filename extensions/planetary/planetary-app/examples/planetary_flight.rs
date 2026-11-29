@@ -24,6 +24,13 @@
 //! error; generators 1 and 2 ignore it. The startup line prints `relief scale`. Supported range
 //! for the 8 ms descent gate: see the planetary-app README and ADR-0020.
 //!
+//! `--dataset <dir>` loads a baked dataset pack (`index.bin` and `tiles.pack`, written by
+//! `planetary-bake`) and replaces the procedural terrain by it: real heights, flat water with a
+//! depth tint, the same streaming and LOD path, both topologies. It cannot be combined with
+//! `--generator`; `--relief` still applies to land. `--dataset-detail <metres>` adds invented
+//! zero-mean fine detail (capped at that many metres) on mesh levels finer than the data; default
+//! off.
+//!
 //! `--topology` selects the planet: `hex` (default, icosahedral hexagonal cells, 16 cells per
 //! cell edge) or `cube` (cube-sphere reference, 32 cells per edge); any other value is a usage
 //! error. `--debug-cells` colours every cell by level and id so hexes visibly give way to their
@@ -102,7 +109,7 @@ use planetary_app::{
 /// Default `--upload-kb` of a flight: about six cells of the default hex planet.
 const DEFAULT_UPLOAD_KB: u64 = 384;
 
-const USAGE: &str = "usage: planetary_flight [--topology <hex|cube>] [--debug-cells] [--headless <frames>] [--descent] [--ascent] [--frames <n>] [--perf-log <file.csv>] [--record-path <file>] [--replay-path <file>] [--replay-step <s>] [--dump-frames <dir>] [--dump-every <n>] [--no-console] [--bench-descent] [--budget-ms <ms>] [--strict] [--bench-stream] [--fast] [--settle] [--no-adaptive] [--frame-ms <ms>] [--out <file.csv>] [--diagnostics] [--retain-frames <n>] [--present-mode <fifo|mailbox|immediate|auto>] [--frame-latency <1|2|3>] [--no-haze] [--no-atmosphere] [--always-reselect] [--generator <1|2|3>] [--relief <scale>] [--lookahead <seconds>] [--upload-kb <kib>]";
+const USAGE: &str = "usage: planetary_flight [--topology <hex|cube>] [--debug-cells] [--headless <frames>] [--descent] [--ascent] [--frames <n>] [--perf-log <file.csv>] [--record-path <file>] [--replay-path <file>] [--replay-step <s>] [--dump-frames <dir>] [--dump-every <n>] [--no-console] [--bench-descent] [--budget-ms <ms>] [--strict] [--bench-stream] [--fast] [--settle] [--no-adaptive] [--frame-ms <ms>] [--out <file.csv>] [--diagnostics] [--retain-frames <n>] [--present-mode <fifo|mailbox|immediate|auto>] [--frame-latency <1|2|3>] [--no-haze] [--no-atmosphere] [--always-reselect] [--generator <1|2|3>] [--relief <scale>] [--lookahead <seconds>] [--upload-kb <kib>] [--dataset <dir>] [--dataset-detail <metres>] [--target <lat,lon>]";
 
 #[derive(Default, Clone, Copy)]
 struct BandMax {
@@ -120,9 +127,11 @@ fn bench(
     budget: f64,
     strict: bool,
 ) -> Result<(), SdkError> {
-    settings.script = Some(DescentScript::orbit_to_surface(
-        settings.terrain.terrain.radius,
-    ));
+    if settings.script.is_none() {
+        settings.script = Some(DescentScript::orbit_to_surface(
+            settings.terrain.terrain.radius,
+        ));
+    }
     let mut app = PlanetaryApp::with_clock(settings, Box::new(WallClock::new()))?;
     let mut rt = Runtime::new(Engine::new(EngineConfig::default()), NullBackend::new())?;
     rt.setup(&mut app)?;
@@ -277,6 +286,13 @@ fn parse_present_mode(v: Option<String>) -> Option<PresentModeSetting> {
 }
 
 /// Strictly parse the value of `--frame-latency` (1..=3); `None` otherwise.
+/// Unit direction of latitude and longitude in degrees on the engine axes (polar axis +Y,
+/// longitude 0 at +X, east towards -Z).
+fn dir_of_lat_lon(lat_deg: f64, lon_deg: f64) -> engine_sdk::DVec3 {
+    let (la, lo) = (lat_deg.to_radians(), lon_deg.to_radians());
+    engine_sdk::DVec3::new(la.cos() * lo.cos(), la.sin(), -la.cos() * lo.sin())
+}
+
 fn parse_frame_latency(v: Option<String>) -> Option<FrameLatency> {
     FrameLatency::parse(&v?).ok()
 }
@@ -301,6 +317,9 @@ fn main() -> Result<(), SdkError> {
     let mut debug_cells = false;
     let mut generator: Option<u32> = None;
     let mut relief: Option<f64> = None;
+    let mut dataset: Option<std::path::PathBuf> = None;
+    let mut dataset_detail: Option<f64> = None;
+    let mut target: Option<(f64, f64)> = None;
     let mut present = PresentConfig::default();
     let mut haze = true;
     let mut atmosphere = true;
@@ -358,6 +377,26 @@ fn main() -> Result<(), SdkError> {
                         .and_then(|v| v.parse::<f64>().ok())
                         .ok_or_else(usage)?,
                 );
+            }
+            "--dataset" => dataset = Some(args.next().ok_or_else(usage)?.into()),
+            "--dataset-detail" => {
+                dataset_detail = Some(
+                    args.next()
+                        .and_then(|v| v.parse::<f64>().ok())
+                        .ok_or_else(usage)?,
+                );
+            }
+            "--target" => {
+                let v = args.next().ok_or_else(usage)?;
+                let (la, lo) = v.split_once(',').ok_or_else(usage)?;
+                let (la, lo) = (
+                    la.trim().parse::<f64>().map_err(|_| usage())?,
+                    lo.trim().parse::<f64>().map_err(|_| usage())?,
+                );
+                if !(la.is_finite() && lo.is_finite() && la.abs() <= 90.0 && lo.abs() <= 360.0) {
+                    return Err(usage());
+                }
+                target = Some((la, lo));
             }
             "--no-haze" => haze = false,
             "--no-atmosphere" => atmosphere = false,
@@ -519,6 +558,36 @@ fn main() -> Result<(), SdkError> {
     {
         return Err(usage());
     }
+    if let Some(dir) = &dataset {
+        if generator.is_some() {
+            return Err(SdkError::App(
+                "--dataset replaces the generator: do not combine it with --generator".into(),
+            ));
+        }
+        let cap = dataset_detail.unwrap_or(0.0);
+        let detail = planetary_core::DetailConfig {
+            enabled: cap > 0.0,
+            cap_m: if cap > 0.0 {
+                cap
+            } else {
+                planetary_core::DetailConfig::default().cap_m
+            },
+        };
+        settings.set_dataset(dir, detail).map_err(SdkError::App)?;
+        println!(
+            "dataset planet: {} (detail {})",
+            dir.display(),
+            if detail.enabled {
+                format!("up to {} m, invented", detail.cap_m)
+            } else {
+                "off".to_string()
+            }
+        );
+    } else if dataset_detail.is_some() {
+        return Err(SdkError::App(
+            "--dataset-detail needs --dataset <dir>".into(),
+        ));
+    }
     settings.diagnostics = diagnostics;
     settings.haze = haze;
     settings.atmosphere = atmosphere;
@@ -553,19 +622,28 @@ fn main() -> Result<(), SdkError> {
     settings.perf.csv_path = perf_log;
     settings.record_path = record_path;
     settings.replay = replay;
+    // Scripts end over the target when one is given; a dataset planet defaults to the Himalaya
+    // (a descent over open ocean says nothing about land terrain).
+    let end_dir = target
+        .or(dataset.as_ref().map(|_| (28.0, 87.0)))
+        .map(|(la, lo)| dir_of_lat_lon(la, lo));
+    let retarget = |s: DescentScript| end_dir.map_or(s, |d| s.retarget(d));
     if descent {
         let r = settings.terrain.terrain.radius;
-        settings.script = Some(if so.fast {
+        settings.script = Some(retarget(if so.fast {
             DescentScript::fast_free_flight(r)
         } else {
             DescentScript::orbit_to_surface(r)
-        });
+        }));
     }
     if ascent {
-        settings.script = Some(DescentScript::surface_to_orbit(
+        settings.script = Some(retarget(DescentScript::surface_to_orbit(
             settings.terrain.terrain.radius,
-        ));
+        )));
     }
+    let bench_script = retarget(DescentScript::orbit_to_surface(
+        settings.terrain.terrain.radius,
+    ));
 
     // Adaptive streaming caps for every wall-clock run (headless smoke keeps the fixed caps).
     settings.adaptive_streaming = adaptive && headless.is_none();
@@ -578,6 +656,7 @@ fn main() -> Result<(), SdkError> {
         settings.perf.console_summary = console;
         // Bench runs to its own frame count; the app must not exit early.
         settings.perf.exit_after_frames = None;
+        settings.script = Some(bench_script);
         return bench(settings, topology, frames.unwrap_or(600), budget, strict);
     }
 
@@ -670,6 +749,8 @@ mod tests {
     #[test]
     fn usage_names_the_new_flags() {
         for f in [
+            "--dataset <dir>",
+            "--dataset-detail",
             "--record-path",
             "--replay-path",
             "--replay-step",

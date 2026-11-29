@@ -19,14 +19,14 @@ use planetary_core::lod::{
 use planetary_core::topology::select::{
     CellSelection, retain_culled_known, select_cells_with, unsplit_reasons,
 };
-use planetary_core::{MAX_LEVEL, PlanetTerrain, TerrainParams, Topology};
+use planetary_core::{DatasetSource, MAX_LEVEL, PlanetTerrain, TerrainParams, Topology};
 
 use crate::churn::{ChurnFlags, ChurnTracker};
 use crate::effective::effective_cut;
 use crate::key::CellKey;
 use crate::palette::{
     DEBUG_PALETTE_H, PALETTE_H, PALETTE_H_V2, PALETTE_W, debug_palette_rgba8, palette_rgba8,
-    palette_rgba8_v2, palette_rgba8_v3,
+    palette_rgba8_earth, palette_rgba8_v2, palette_rgba8_v3,
 };
 use crate::requests::{
     plan_requests_scored, priority_for_level, request_score, stale_requests, wanted_closure,
@@ -102,6 +102,10 @@ pub struct TerrainConfig {
     pub planet: u32,
     pub world_seed: u64,
     pub terrain: TerrainParams,
+    /// Dataset height source (ADR-0021). `None` (default) is the procedural planet, unchanged;
+    /// `Some` replaces the procedural layers by the dataset (`terrain.relief_scale` still
+    /// applies, `terrain.radius` should equal the dataset radius).
+    pub dataset: Option<DatasetSource>,
     pub cells_per_edge: u32,
     pub lod: LodParams,
     pub kappa: f64,
@@ -329,6 +333,7 @@ impl<K, U: Uploader<K>, F: Fn(&K) -> bool> Uploader<K> for Budgeted<U, F> {
 /// otherwise generator v2 uses the 8-row dry-to-rock ramp palette, v1 the 4-row mask palette.
 pub(crate) fn palette_for(
     terrain: &TerrainParams,
+    dataset: bool,
     debug_cells: bool,
 ) -> (&'static str, u32, Vec<u8>) {
     if debug_cells {
@@ -337,6 +342,8 @@ pub(crate) fn palette_for(
             DEBUG_PALETTE_H,
             debug_palette_rgba8(),
         )
+    } else if dataset {
+        ("planet-palette-earth", PALETTE_H_V2, palette_rgba8_earth())
     } else if terrain.generator_version >= 3 {
         ("planet-palette-v3", PALETTE_H_V2, palette_rgba8_v3())
     } else if terrain.generator_version >= 2 {
@@ -352,6 +359,7 @@ impl Default for TerrainConfig {
             planet: 1,
             world_seed: DEMO_SEED,
             terrain: TerrainParams::demo_v2(),
+            dataset: None,
             cells_per_edge: 32,
             lod: LodParams::default(),
             kappa: DEFAULT_KAPPA,
@@ -595,8 +603,13 @@ impl<T: Topology> TerrainSystem<T> {
             }
         }
         let terrain = Arc::new(
-            PlanetTerrain::new(cfg.world_seed, cfg.terrain, cfg.cells_per_edge)
-                .map_err(|e| app_err("terrain", e))?,
+            match &cfg.dataset {
+                None => PlanetTerrain::new(cfg.world_seed, cfg.terrain, cfg.cells_per_edge),
+                Some(ds) => {
+                    PlanetTerrain::with_dataset(cfg.world_seed, cfg.terrain, cfg.cells_per_edge, ds)
+                }
+            }
+            .map_err(|e| app_err("terrain", e))?,
         );
         let model = LodModel::for_topology(&terrain, cfg.kappa, topo.sample_angle0());
         let topo = Arc::new(topo);
@@ -773,7 +786,11 @@ impl<T: Topology> TerrainSystem<T> {
         resources: &mut Resources<'_>,
         scene: &mut SceneState,
     ) -> Result<(), SdkError> {
-        let (label, rows, data) = palette_for(&self.cfg.terrain, self.cfg.debug_cells);
+        let (label, rows, data) = palette_for(
+            &self.cfg.terrain,
+            self.cfg.dataset.is_some(),
+            self.cfg.debug_cells,
+        );
         let tex = resources.create_texture(label, PALETTE_W, rows, &data)?;
         let mut lists: Vec<Vec<u32>> = vec![Vec::new(); self.shared.len()];
         for v in self.topo.index_variants() {
@@ -1600,7 +1617,7 @@ impl<T: Topology> TerrainSystem<T> {
     /// Planet radius plus terrain height in direction `dir`.
     #[must_use]
     pub fn surface_radius_at(&self, dir: DVec3) -> f64 {
-        self.cfg.terrain.radius + self.terrain.height_at_dir(dir)
+        self.terrain.params().radius + self.terrain.height_at_dir(dir)
     }
 
     /// Geometric error of the drawn leaf containing `dir`, 0.0 if none is drawn there.
@@ -1633,13 +1650,18 @@ mod palette_tests {
     fn palette_follows_the_generator_version() {
         let v2 = TerrainParams::demo_v2();
         let v1 = TerrainParams::default();
-        let (_, rows, data) = palette_for(&v2, false);
+        let (_, rows, data) = palette_for(&v2, false, false);
         assert_eq!((rows, data.len()), (8, (PALETTE_W * 8 * 4) as usize));
-        let (_, rows, data) = palette_for(&v1, false);
+        let (_, rows, data) = palette_for(&v1, false, false);
         assert_eq!((rows, data.len()), (4, (PALETTE_W * 4 * 4) as usize));
+        // A dataset planet uses the earth palette (8 rows); the debug palette wins over it.
+        let (label, rows, _) = palette_for(&v2, true, false);
+        assert_eq!((label, rows), ("planet-palette-earth", 8));
+        let (label, _, _) = palette_for(&v2, true, true);
+        assert_eq!(label, "planet-debug-palette");
         // The debug palette wins for both versions.
         for p in [&v1, &v2] {
-            let (_, rows, data) = palette_for(p, true);
+            let (_, rows, data) = palette_for(p, false, true);
             assert_eq!((rows, data.len()), (16, (PALETTE_W * 16 * 4) as usize));
         }
     }

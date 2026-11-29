@@ -215,6 +215,46 @@ pub fn palette_rgba8_v3() -> Vec<u8> {
     out
 }
 
+/// Ocean colour per depth tint row of the earth palette (row `r` is the tint `q = r / 7`, see
+/// `planetary_core::depth_tint`): turquoise shelf water to deep navy.
+const EARTH_OCEAN: [[i32; 3]; 8] = [
+    [70, 150, 168],
+    [44, 118, 160],
+    [30, 92, 146],
+    [22, 72, 128],
+    [17, 58, 112],
+    [13, 46, 98],
+    [10, 38, 86],
+    [8, 31, 74],
+];
+
+/// Earth (dataset planet) RGBA8 palette, `PALETTE_W * PALETTE_H_V2 * 4` bytes. Land columns and
+/// rows are those of [`palette_rgba8_v3`]; column 0 is open water and its rows are the depth
+/// tint (shallow to deep ocean) instead of the moisture ramp; column 1 blends the shelf water
+/// into the lowland colour. Integer-only.
+#[must_use]
+pub fn palette_rgba8_earth() -> Vec<u8> {
+    let mut out = palette_rgba8_v3();
+    let stride = (PALETTE_W * 4) as usize;
+    for row in 0..PALETTE_H_V2 as usize {
+        let water = EARTH_OCEAN[row];
+        for k in 0..3 {
+            out[row * stride + k] = u8::try_from(water[k]).unwrap_or(0);
+        }
+        // Column 1: half shelf water, half the lowland colour of column 2.
+        let c2 = [
+            i32::from(out[row * stride + 8]),
+            i32::from(out[row * stride + 9]),
+            i32::from(out[row * stride + 10]),
+        ];
+        for k in 0..3 {
+            let shore = (EARTH_OCEAN[0][k] + c2[k]) / 2;
+            out[row * stride + 4 + k] = u8::try_from(shore).unwrap_or(0);
+        }
+    }
+    out
+}
+
 /// Integer hue ramp (6 sectors of 256 steps) to RGB at full saturation, value `v` (0..=255).
 fn hue_rgb(h: u32, v: u32) -> [u32; 3] {
     let sector = (h / 256) % 6;
@@ -364,6 +404,31 @@ mod tests {
             let d = dist(px(&p, row, 20), px(&p, row + 1, 20));
             assert!(d >= 8, "rows {row}/{}: {d}", row + 1);
         }
+    }
+
+    #[test]
+    fn earth_palette_keeps_land_and_ramps_the_ocean() {
+        let e = palette_rgba8_earth();
+        let v3 = palette_rgba8_v3();
+        assert_eq!(e.len(), v3.len());
+        // Land columns (2..) are exactly the v3 land palette.
+        for row in 0..PALETTE_H_V2 {
+            for x in 2..PALETTE_W {
+                assert_eq!(px(&e, row, x), px(&v3, row, x), "row {row} column {x}");
+            }
+        }
+        // Water column: blue-dominant and darkening with depth, shallowest row clearly cyan.
+        let mut prev = i32::MAX;
+        for row in 0..PALETTE_H_V2 {
+            let w = px(&e, row, 0);
+            assert!(w[2] > w[0] + 40, "row {row}: {w:?}");
+            let lum = w[0] + w[1] + w[2];
+            assert!(lum < prev, "row {row} not darker than the row above");
+            prev = lum;
+        }
+        let shallow = px(&e, 0, 0);
+        assert!(shallow[1] > 130, "{shallow:?}");
+        assert!(e.chunks(4).all(|c| c[3] == 255));
     }
 
     #[test]

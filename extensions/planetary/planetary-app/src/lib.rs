@@ -210,9 +210,38 @@ pub struct AppSettings {
     pub replay: Option<Replay>,
     /// Velocity lookahead for streaming (default off; the flight example turns it on).
     pub lookahead: lookahead::LookaheadParams,
+    /// Baked dataset pack the planet was loaded from (`--dataset`); `None` is the procedural
+    /// planet. Set by [`AppSettings::set_dataset`].
+    pub dataset_dir: Option<std::path::PathBuf>,
 }
 
 impl AppSettings {
+    /// Makes the planet dataset-backed: opens the baked pack in `dir` (`index.bin` and
+    /// `tiles.pack`, written by `planetary-bake`), takes the planet radius from it and selects the
+    /// level-dependent dataset terrain with the invented `detail` (off by default). An earlier
+    /// [`AppSettings::set_relief_scale`] is kept. On error the settings are unchanged. Both
+    /// topologies read the same pack.
+    pub fn set_dataset(
+        &mut self,
+        dir: &std::path::Path,
+        detail: planetary_core::DetailConfig,
+    ) -> Result<(), String> {
+        let ds = planetary_dataset::Dataset::open(dir)
+            .map_err(|e| format!("dataset {}: {e}", dir.display()))?;
+        let source = planetary_core::DatasetSource {
+            heights: planetary_core::DatasetHeights::new(std::sync::Arc::new(ds)),
+            detail,
+        };
+        let relief_scale = self.terrain.terrain.relief_scale;
+        let mut p = TerrainParams::demo_v3();
+        p.radius = source.heights.0.radius_m();
+        p.relief_scale = relief_scale;
+        self.terrain.terrain = p;
+        self.terrain.dataset = Some(source);
+        self.dataset_dir = Some(dir.to_path_buf());
+        Ok(())
+    }
+
     /// Selects the terrain generator version (1, 2 or 3 as the example's `--generator`).
     /// Returns false (settings unchanged) for any other value.
     /// An earlier [`AppSettings::set_relief_scale`] is kept, so the two setters commute.
@@ -275,6 +304,7 @@ impl Default for AppSettings {
             record_path: None,
             replay: None,
             lookahead: lookahead::LookaheadParams::off(),
+            dataset_dir: None,
         }
     }
 }
@@ -532,7 +562,11 @@ impl PlanetaryApp {
             adaptive_streaming: settings.adaptive_streaming,
             haze: settings.haze,
             atmosphere: settings.atmosphere,
-            ring_radius: radius + settings.terrain.terrain.max_relief(),
+            ring_radius: radius
+                + settings.terrain.dataset.as_ref().map_or_else(
+                    || settings.terrain.terrain.max_relief(),
+                    |d| d.max_height_m(settings.terrain.terrain.relief_scale),
+                ),
             ring_mesh: None,
             light: {
                 let mut l = relief_light(sun_target(settings.script.as_ref(), radius));

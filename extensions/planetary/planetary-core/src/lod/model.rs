@@ -179,6 +179,12 @@ impl LodModel {
             sample_angle0,
             kappa,
         };
+        if t.is_dataset() {
+            // Dataset planet: the bound of a cell and of everything below it is local and is
+            // folded into the cell's own height range when the cell is meshed (the payload's
+            // min/max, see `heights::DatasetArm::cell_widen`), so no global residual is needed.
+            return model;
+        }
         for level in 0..RESIDUAL_LEVELS {
             let s = model.theta(level as u8);
             let vb = fbm_variation(p.base_frequency, p.base_octaves, s);

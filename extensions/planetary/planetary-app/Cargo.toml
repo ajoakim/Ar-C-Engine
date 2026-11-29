@@ -10,6 +10,7 @@ description = "Planetary reference app (orbit-to-surface flight) on the public S
 [dependencies]
 engine-sdk.workspace = true
 planetary-core = { path = "../planetary-core" }
+planetary-dataset = { path = "../planetary-dataset" }
 planetary-terrain = { path = "../planetary-terrain" }
 
 [features]

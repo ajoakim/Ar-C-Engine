@@ -34,6 +34,11 @@ pub use mesh::{
 pub mod topology;
 pub use hex::HexSphere;
 pub use topology::{CellMesh, IndexVariant, Piece, Topology, cube::CubeSphere};
+pub mod heights;
+pub use heights::{
+    DatasetHeights, DatasetSource, DetailConfig, HeightProvider, LocalBound, depth_tint,
+    level_offset,
+};
 pub mod terrain;
 pub use terrain::{
     BASE_LAYER, BaseLayer, DETAIL_LAYER, DetailLayer, LAYER_VERSION, LayerSeeds, MASK_LAYER,
