@@ -450,6 +450,16 @@ impl WgpuBackend {
         self.read_rgba16f(chain.irradiance_texture())
     }
 
+    /// Read back the cloud cover map (red = cover, green = convective, RGBA8), row 0 first, with
+    /// its size, for tests. `None` until a frame with clouds has been rendered.
+    pub fn read_cloud_map(&self) -> Option<(u32, u32, Vec<[u8; 4]>)> {
+        let chain = self.post_chain.as_ref()?;
+        let t = chain.cloud_texture();
+        let raw = self.read_texture_raw(t, 4)?;
+        let px = raw.as_chunks::<4>().0.to_vec();
+        Some((t.width(), t.height(), px))
+    }
+
     fn read_rgba16f(&self, texture: &wgpu::Texture) -> Option<Vec<[f32; 4]>> {
         let raw = self.read_texture_raw(texture, 8)?;
         Some(

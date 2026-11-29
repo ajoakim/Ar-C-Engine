@@ -29,6 +29,7 @@ use planetary_terrain::{
     TerrainSystem,
 };
 
+pub mod cloud_map;
 pub use descent::DescentScript;
 pub use flight_path::{FlightPath, PathHeader, PathSample, Replay, SunMode};
 pub use free_flight::{DEFAULT_ROLL_RATE, FlightMode, FreeFlight};
@@ -275,6 +276,14 @@ pub struct AppSettings {
     pub exposure_ev: f32,
     /// Where the sun stands (default: follows the camera).
     pub sun: SunSetting,
+    /// Global cloud layer in the physical atmosphere (plan 15-04; default on, only seen when
+    /// `post` and `atmosphere` are on).
+    pub clouds: bool,
+    /// Cloud march quality.
+    pub cloud_quality: engine_sdk::CloudQuality,
+    /// Real cloud cover map replacing the procedural one (`--cloud-map`, see
+    /// [`cloud_map::load_pgm`]).
+    pub cloud_map: Option<std::sync::Arc<engine_sdk::CloudMap>>,
 }
 
 impl AppSettings {
@@ -370,6 +379,9 @@ impl Default for AppSettings {
             post: false,
             exposure_ev: -0.7,
             sun: SunSetting::Follow,
+            clouds: true,
+            cloud_quality: engine_sdk::CloudQuality::Medium,
+            cloud_map: None,
         }
     }
 }
@@ -539,6 +551,8 @@ pub struct PlanetaryApp {
     atmosphere: bool,
     /// Post-processing settings sent to the scene every frame (`None`: render straight).
     post: Option<engine_sdk::PostSettings>,
+    /// Cloud layer template (time is filled per frame); `None` is a clear sky.
+    clouds: Option<engine_sdk::CloudSettings>,
     /// Fixed light travel direction overriding the follow-the-camera sun.
     sun_fixed: Option<Vec3>,
     /// Outer radius of the planet for the ring: nominal radius plus maximum relief.
@@ -635,6 +649,11 @@ impl PlanetaryApp {
                 exposure_ev: settings.exposure_ev,
                 saturation: 1.2,
                 ..engine_sdk::PostSettings::photographic()
+            }),
+            clouds: settings.clouds.then(|| engine_sdk::CloudSettings {
+                quality: settings.cloud_quality,
+                map: settings.cloud_map.clone(),
+                ..engine_sdk::CloudSettings::earth_like()
             }),
             sun_fixed: match settings.sun {
                 SunSetting::Fixed(d) => Some(d),
@@ -1045,6 +1064,10 @@ impl PlanetaryApp {
             planet_radius_m: self.nominal_radius as f32,
             sun_direction: [-d.x, -d.y, -d.z],
             planet_center: [-pos.x as f32, -pos.y as f32, -pos.z as f32],
+            clouds: self.clouds.clone().map(|c| engine_sdk::CloudSettings {
+                time_s: self.time as f32,
+                ..c
+            }),
             ..engine_sdk::AtmosphereSettings::earth_like()
         }
     }

@@ -6,6 +6,8 @@
 //! - `ARC_ORBIT_ONLY`: comma-separated pose names to render (default all)
 //! - `ARC_ORBIT_POST`: `0` renders without the HDR chain (default `1`)
 //! - `ARC_ORBIT_SOFTWARE`: `1` renders on the software adapter
+//! - `ARC_ORBIT_CLOUDS`: `0` renders without clouds (default `1`)
+//! - `ARC_ORBIT_QUALITY`: cloud quality `low`, `medium` (default) or `high`
 //!
 //! Each pose builds a fresh app on the dataset Earth, holds the pose with `set_pose_override`
 //! (workers are awaited every frame, so the terrain is fully streamed) and writes a PNG. A
@@ -57,6 +59,11 @@ const POSES: &[Pose] = &[
     Pose { name: "alt_100km_med", lat: 33.0, lon: 18.0, alt_km: 100.0, aim: Aim::Heading(80.0, -18.0), sun: "local:25,200", frames: 50, square: false },
     Pose { name: "sahara_oblique_150km", lat: 22.0, lon: 14.0, alt_km: 150.0, aim: Aim::Heading(10.0, -20.0), sun: "local:20,100", frames: 50, square: false },
     Pose { name: "himalaya_oblique_120km", lat: 24.0, lon: 86.0, alt_km: 120.0, aim: Aim::Heading(0.0, -14.0), sun: "local:25,90", frames: 50, square: false },
+    // Photograph look-alikes: ISS-style oblique over the Mediterranean at the terminator, the
+    // Bahamas shallows with cloud, full disc over the Atlantic with the sun behind the camera.
+    Pose { name: "iss_med_terminator", lat: 31.0, lon: 14.0, alt_km: 420.0, aim: Aim::Heading(75.0, -10.0), sun: "local:4,165", frames: 60, square: false },
+    Pose { name: "bahamas_oblique", lat: 22.0, lon: -78.0, alt_km: 400.0, aim: Aim::Heading(200.0, -16.0), sun: "local:50,190", frames: 60, square: false },
+    Pose { name: "disc_atlantic_noon", lat: 10.0, lon: -20.0, alt_km: 12000.0, aim: Aim::At(10.0, -20.0), sun: "subsolar:10,-5", frames: 40, square: true },
     Pose { name: "ground_sunrise_sahara", lat: 27.0, lon: 20.0, alt_km: 1.5, aim: Aim::Heading(88.0, 3.0), sun: "local:3,88", frames: 80, square: false },
     Pose { name: "ground_sunset_ocean", lat: 12.0, lon: -40.0, alt_km: 0.05, aim: Aim::Heading(268.0, 2.0), sun: "local:2,268", frames: 80, square: false },
 ];
@@ -171,6 +178,12 @@ fn orbit_review() {
         s.viewport_width = w;
         s.viewport_height = h;
         s.post = post;
+        s.clouds = std::env::var("ARC_ORBIT_CLOUDS").map_or(true, |v| v != "0");
+        s.cloud_quality = match std::env::var("ARC_ORBIT_QUALITY").as_deref() {
+            Ok("low") => engine_sdk::CloudQuality::Low,
+            Ok("high") => engine_sdk::CloudQuality::High,
+            _ => engine_sdk::CloudQuality::Medium,
+        };
         if let Some(t) = std::env::var("ARC_ORBIT_TAU")
             .ok()
             .and_then(|v| v.parse::<f64>().ok())

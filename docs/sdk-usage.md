@@ -65,6 +65,9 @@ cargo run --release -p planetary-app --example planetary_flight -- --bench-desce
 | `--no-haze` | Turn the altitude haze and sky colour off |
 | `--no-atmosphere` | Keep the plain haze but drop the sun-tinted sky and the limb ring (ADR-0019) |
 | `--no-post` | Turn the HDR post chain off (default on for windowed flights): the scene otherwise renders into an Rgba16Float target, space is black with a procedural star field, bloom is added and ACES filmic tone mapping applied (plan 15-01) |
+| `--no-clouds` | Turn the cloud layer off (default on with the physical atmosphere, plan 15-04): a global cloud shell between 1.5 and 5 km, procedural weather (equatorial band, dry subtropics, mid-latitude swirls) shaded per pixel and casting shadows on the ground and sea |
+| `--cloud-quality <low\|medium\|high>` | Cloud march quality (default medium; about 2.6, 3.5 and 5.3 ms added at 1080p on the measured GPU when the planet fills the frame) |
+| `--cloud-map <file.pgm>` | Use a real cloud cover map (8-bit binary PGM, equirectangular, 0 clear to 255 overcast, north at the top, longitude -180 to 180 left to right) instead of the procedural one |
 | `--exposure <ev>` | Exposure of the post chain in stops (default -0.7, range -12 to 12) |
 | `--sun <follow\|fixed:x,y,z\|subsolar:lat,lon>` | Sun placement: `follow` (default) is a headlight sun with no night side; `fixed:x,y,z` is the direction towards the sun in world axes; `subsolar:lat,lon` puts the sun overhead at that point (degrees), giving a day side, a terminator and a night side |
 | `--always-reselect` | Run the LOD selection every frame (same result, slower; for comparisons) |

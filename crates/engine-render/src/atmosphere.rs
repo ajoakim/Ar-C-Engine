@@ -98,14 +98,14 @@ pub struct CloudSettings {
 }
 
 impl CloudSettings {
-    /// Earth-like cumulus and stratus layer: 1.5 to 6.5 km.
+    /// Earth-like cumulus and stratus layer: 1.5 to 5 km.
     pub fn earth_like() -> Self {
         Self {
             base_m: 1_500.0,
-            top_m: 6_500.0,
+            top_m: 5_000.0,
             coverage: 1.0,
-            extinction_per_km: 28.0,
-            gain: 2.4,
+            extinction_per_km: 6.0,
+            gain: 3.0,
             quality: CloudQuality::Medium,
             time_s: 0.0,
             drift_rad_per_s: 2.0e-6,
@@ -342,6 +342,34 @@ mod tests {
 
     fn earth() -> AtmosphereSettings {
         AtmosphereSettings::earth_like()
+    }
+
+    #[test]
+    fn cloud_settings_validate_and_map_sizes_are_checked() {
+        let mut a = earth();
+        a.clouds = Some(CloudSettings::earth_like());
+        assert!(a.validate().is_ok());
+        let mut c = CloudSettings::earth_like();
+        c.top_m = c.base_m;
+        a.clouds = Some(c);
+        assert!(a.validate().is_err());
+        let mut c = CloudSettings::earth_like();
+        c.coverage = f32::NAN;
+        assert!(c.validate().is_err());
+        let ok = CloudMap {
+            width: 16,
+            height: 8,
+            data: vec![0; 128],
+        };
+        assert!(ok.validate().is_ok());
+        let bad = CloudMap {
+            width: 16,
+            height: 8,
+            data: vec![0; 127],
+        };
+        assert!(bad.validate().is_err());
+        assert!(CloudQuality::Low.steps() < CloudQuality::Medium.steps());
+        assert!(CloudQuality::Medium.steps() < CloudQuality::High.steps());
     }
 
     #[test]

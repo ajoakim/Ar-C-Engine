@@ -17,7 +17,7 @@ status: complete
 ## Verification
 
 - `sky_irradiance_table_is_finite_monotone_and_blue_by_day` (noon: 0.036, 0.074, 0.167 per unit sun irradiance in r, g, b; night 0), `surface_lighting_follows_the_sun_and_the_sea_differs_from_land` (colour-layout sphere: day, dusk, night, sea), all earlier atmosphere and post GPU tests, on the hardware adapter and on WARP; unit tests, fmt, clippy -D warnings.
-- Review sheets (scratchpad `orbit15b\sheet_a.png`, `sheet_b.png`).
+- Review sheets (C:\Users\Arpa\AppData\Local\Temp\claude\C--development-Ar-c-engine\6313538b-fdb3-47ea-acfa-fa8e7e203d5d\scratchpad\orbit15b\sheet_a.png and sheet_b.png in the same folder).
 
 ## Honest comparison with the photographs
 

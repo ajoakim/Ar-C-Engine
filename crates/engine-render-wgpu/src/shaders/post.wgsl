@@ -183,7 +183,7 @@ fn atmosphere_ray(o: vec3<f32>, d: vec3<f32>, t_max: f32) -> Scat {
 // 1954: isotropic Gaussian slopes with variance 0.003 + 0.00512 W for wind speed W).
 const LAND_SATURATION: f32 = 1.45;
 const LAND_GAIN: f32 = 0.82;
-fn light_surface(albedo: vec3<f32>, n_in: vec3<f32>, water: bool, pos: vec3<f32>, d: vec3<f32>) -> vec3<f32> {
+fn light_surface(albedo: vec3<f32>, n_in: vec3<f32>, water: bool, pos: vec3<f32>, d: vec3<f32>, foot: f32) -> vec3<f32> {
   let bot = bot_km();
   let r = max(length(pos), bot);
   let up = pos / max(length(pos), 1.0e-3);
@@ -191,7 +191,7 @@ fn light_surface(albedo: vec3<f32>, n_in: vec3<f32>, water: bool, pos: vec3<f32>
   let n = normalize(n_in);
   let mu_s = dot(up, sun);
   let e_sun = post.a_radii.w;
-  let t_sun = trans_lookup(r, mu_s) * sun_visibility(r, mu_s);
+  let t_sun = trans_lookup(r, mu_s) * sun_visibility(r, mu_s) * cloud_shadow(pos, sun, foot);
   let ndl = max(dot(n, sun), 0.0);
   let irr = irr_lookup(mu_s, r);
   let hemi = 0.5 + 0.5 * dot(n, up);
@@ -231,6 +231,18 @@ fn light_surface(albedo: vec3<f32>, n_in: vec3<f32>, water: bool, pos: vec3<f32>
   return col;
 }
 
+// Composite the cloud layer over a colour already holding the atmosphere along the whole ray:
+// the cloud's own radiance is attenuated and gets the in-scattering between the camera and the
+// cloud, and what is behind it is attenuated by the cloud's transmittance.
+fn apply_clouds(base: vec3<f32>, o: vec3<f32>, d: vec3<f32>, t_max: f32, ang_px: f32, ip: vec2<i32>) -> vec3<f32> {
+  let cl = cloud_layer(o, d, t_max, ang_px, ip);
+  if (cl.a >= 0.9995) {
+    return base;
+  }
+  let sc = atmosphere_ray(o, d, max(cl.dist, 0.01));
+  return base * cl.a + cl.rad * sc.t + sc.l * (1.0 - cl.a);
+}
+
 // Pass 1: sky, space and atmosphere composite. Where nothing was drawn (depth 0 under reverse-Z)
 // the ray shows the sky (or black space with stars and the sun disc); where geometry was drawn
 // its colour is attenuated by the atmosphere between it and the camera and the in-scattered
@@ -254,10 +266,14 @@ fn light_surface(albedo: vec3<f32>, n_in: vec3<f32>, water: bool, pos: vec3<f32>
       var surf = scene.rgb;
       let g = textureLoad(gbuf, ip, 0);
       if (g.w > 0.5) {
-        surf = light_surface(scene.rgb, g.xyz, g.w > 1.5, o + pv * 0.001, d);
+        surf = light_surface(scene.rgb, g.xyz, g.w > 1.5, o + pv * 0.001, d, max(dist_km * ang_px, 0.02));
       }
       let sc = atmosphere_ray(o, d, dist_km);
-      out = vec4<f32>(surf * sc.t + sc.l, scene.a);
+      var lit = surf * sc.t + sc.l;
+      if (cloud_on()) {
+        lit = apply_clouds(lit, o, d, dist_km, ang_px, ip);
+      }
+      out = vec4<f32>(lit, scene.a);
     }
   } else {
     var col = vec3<f32>(0.0);
@@ -288,6 +304,13 @@ fn light_surface(albedo: vec3<f32>, n_in: vec3<f32>, water: bool, pos: vec3<f32>
       // Stars fade out against a bright sky (daylight, the limb glow).
       let fade = 1.0 / (1.0 + 120.0 * luma(col));
       col = col + star_field(d, ang_px) * (0.4 * post.p0.z * fade) * tr;
+    }
+    if (atmo_on && cloud_on()) {
+      var t_end = 1.0e9;
+      if (hits_planet) {
+        t_end = dist_to_ground(length(o), dot(o, d) / length(o));
+      }
+      col = apply_clouds(col, o, d, t_end, ang_px, ip);
     }
     out = vec4<f32>(col, 0.0);
   }

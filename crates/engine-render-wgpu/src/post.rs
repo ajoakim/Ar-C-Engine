@@ -12,6 +12,10 @@ pub(crate) const HDR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Fl
 const SHADER_ATMOSPHERE: &str = include_str!("shaders/atmosphere.wgsl");
 const SHADER_POST: &str = include_str!("shaders/post.wgsl");
 const SHADER_LUT: &str = include_str!("shaders/atmo_lut.wgsl");
+const SHADER_CLOUDS: &str = include_str!("shaders/clouds.wgsl");
+/// Size of the procedurally generated cloud cover map.
+const CLOUD_MAP_SIZE: (u32, u32) = (2048, 1024);
+const CLOUD_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 /// Largest number of bloom levels (each is half the size of the previous).
 const MAX_BLOOM_LEVELS: u32 = 6;
 
@@ -30,6 +34,10 @@ pub(crate) struct PostUniform {
     pub a_ozone2: [f32; 4],
     pub a_sun: [f32; 4],
     pub a_ground: [f32; 4],
+    /// Clouds: enabled, base km, top km, steps.
+    pub c0: [f32; 4],
+    /// Clouds: drift angle, coverage, extinction per km, gain.
+    pub c1: [f32; 4],
 }
 
 impl PostUniform {
@@ -88,6 +96,15 @@ impl PostUniform {
         self.a_sun = [s[0] / l, s[1] / l, s[2] / l, 0.0];
         let g = a.ground_albedo;
         self.a_ground = [g[0], g[1], g[2], a.ocean_wind_mps];
+        if let Some(c) = &a.clouds {
+            self.c0 = [1.0, c.base_m * km, c.top_m * km, c.quality.steps()];
+            self.c1 = [
+                c.time_s * c.drift_rad_per_s,
+                c.coverage,
+                c.extinction_per_km,
+                c.gain,
+            ];
+        }
     }
 }
 
@@ -108,6 +125,40 @@ fn make_target(device: &wgpu::Device, label: &str, w: u32, h: u32) -> TexView {
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT
             | wgpu::TextureUsages::TEXTURE_BINDING
             | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+    (texture, view)
+}
+
+/// A 2D texture of `format` that can be sampled, written and read back, and rendered to when
+/// `render`.
+fn make_texture(
+    device: &wgpu::Device,
+    label: &str,
+    w: u32,
+    h: u32,
+    format: wgpu::TextureFormat,
+    render: bool,
+) -> TexView {
+    let mut usage = wgpu::TextureUsages::TEXTURE_BINDING
+        | wgpu::TextureUsages::COPY_SRC
+        | wgpu::TextureUsages::COPY_DST;
+    if render {
+        usage |= wgpu::TextureUsages::RENDER_ATTACHMENT;
+    }
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some(label),
+        size: wgpu::Extent3d {
+            width: w.max(1),
+            height: h.max(1),
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage,
         view_formats: &[],
     });
     let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
@@ -143,6 +194,10 @@ struct AtmoTables {
     group_ms: wgpu::BindGroup,
     /// Table parameters the tables were built for.
     key: Option<Vec<f32>>,
+    /// Cloud cover map and the key of its content (0 procedural, else the address of the
+    /// uploaded map).
+    cloud: TexView,
+    cloud_key: Option<usize>,
 }
 
 /// GPU timestamps around the post passes (present when the device supports timestamp queries).
@@ -187,6 +242,9 @@ pub(crate) struct PostChain {
     lut_trans: wgpu::RenderPipeline,
     lut_ms: wgpu::RenderPipeline,
     lut_irr: wgpu::RenderPipeline,
+    cloud_gen: wgpu::RenderPipeline,
+    layout_atmo: wgpu::BindGroupLayout,
+    cloud_smp: wgpu::Sampler,
     down_first: wgpu::RenderPipeline,
     down: wgpu::RenderPipeline,
     up: wgpu::RenderPipeline,
@@ -289,7 +347,7 @@ impl PostChain {
         });
         let layout_atmo = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("atmosphere-layout"),
-            entries: &[tex(0), tex(1), smp_entry(2), tex(3)],
+            entries: &[tex(0), tex(1), smp_entry(2), tex(3), tex(4), smp_entry(5)],
         });
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("post-sampler"),
@@ -301,7 +359,9 @@ impl PostChain {
         });
         let post_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("post"),
-            source: wgpu::ShaderSource::Wgsl(format!("{SHADER_ATMOSPHERE}{SHADER_POST}").into()),
+            source: wgpu::ShaderSource::Wgsl(
+                format!("{SHADER_ATMOSPHERE}{SHADER_CLOUDS}{SHADER_POST}").into(),
+            ),
         });
         let lut_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("atmosphere-tables"),
@@ -423,6 +483,31 @@ impl PostChain {
             HDR_FORMAT,
             None,
         );
+        let cloud_gen = make(
+            "cloud-gen",
+            &post_module,
+            &pl_trans,
+            "fs_cloud_gen",
+            CLOUD_FORMAT,
+            None,
+        );
+        let cloud_smp = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("cloud-sampler"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            address_mode_u: wgpu::AddressMode::Repeat,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            ..Default::default()
+        });
+        let dummy_cloud = make_texture(device, "cloud-dummy", 1, 1, CLOUD_FORMAT, false);
+        let cloud = make_texture(
+            device,
+            "cloud-map",
+            CLOUD_MAP_SIZE.0,
+            CLOUD_MAP_SIZE.1,
+            CLOUD_FORMAT,
+            true,
+        );
         let lut_irr = make(
             "atmosphere-irradiance",
             &lut_module,
@@ -450,7 +535,10 @@ impl PostChain {
             MULTISCATTER_SIZE.1,
         );
         let dummy = make_target(device, "atmosphere-dummy", 1, 1);
-        let atmo_group = |a: &wgpu::TextureView, b: &wgpu::TextureView, c: &wgpu::TextureView| {
+        let atmo_group = |a: &wgpu::TextureView,
+                          b: &wgpu::TextureView,
+                          c: &wgpu::TextureView,
+                          cl: &wgpu::TextureView| {
             device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("atmosphere-group"),
                 layout: &layout_atmo,
@@ -471,18 +559,28 @@ impl PostChain {
                         binding: 3,
                         resource: wgpu::BindingResource::TextureView(c),
                     },
+                    wgpu::BindGroupEntry {
+                        binding: 4,
+                        resource: wgpu::BindingResource::TextureView(cl),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 5,
+                        resource: wgpu::BindingResource::Sampler(&cloud_smp),
+                    },
                 ],
             })
         };
         let tables = AtmoTables {
-            group_sky: atmo_group(&trans.1, &ms.1, &irr.1),
-            group_dummy: atmo_group(&dummy.1, &dummy.1, &dummy.1),
-            group_ms: atmo_group(&trans.1, &dummy.1, &dummy.1),
-            group_irr: atmo_group(&trans.1, &ms.1, &dummy.1),
+            group_sky: atmo_group(&trans.1, &ms.1, &irr.1, &cloud.1),
+            group_dummy: atmo_group(&dummy.1, &dummy.1, &dummy.1, &dummy_cloud.1),
+            group_ms: atmo_group(&trans.1, &dummy.1, &dummy.1, &dummy_cloud.1),
+            group_irr: atmo_group(&trans.1, &ms.1, &dummy.1, &dummy_cloud.1),
             trans,
             ms,
             irr,
             key: None,
+            cloud,
+            cloud_key: None,
         };
         Self {
             timing,
@@ -501,6 +599,9 @@ impl PostChain {
             lut_trans,
             lut_ms,
             lut_irr,
+            cloud_gen,
+            layout_atmo,
+            cloud_smp,
             down_first,
             down,
             up,
@@ -520,6 +621,11 @@ impl PostChain {
     /// The second scene target: shading normal and material id.
     pub(crate) fn gbuf_view(&self) -> &wgpu::TextureView {
         &self.gbuf.1
+    }
+
+    /// The cloud cover map (for tests).
+    pub(crate) fn cloud_texture(&self) -> &wgpu::Texture {
+        &self.tables.cloud.0
     }
 
     /// The sky irradiance table (for tests).
@@ -672,6 +778,73 @@ impl PostChain {
         self.tables.key = Some(key);
     }
 
+    /// Make the cloud cover map hold the uploaded map or the procedural one; rebuilt only when
+    /// that choice changes.
+    fn ensure_clouds(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        c: &engine_render::CloudSettings,
+    ) {
+        let key = c
+            .map
+            .as_ref()
+            .map_or(0, |m| std::sync::Arc::as_ptr(m) as usize);
+        if self.tables.cloud_key == Some(key) {
+            return;
+        }
+        let (w, h) = c
+            .map
+            .as_ref()
+            .map_or(CLOUD_MAP_SIZE, |m| (m.width, m.height));
+        let tex = make_texture(device, "cloud-map", w, h, CLOUD_FORMAT, true);
+        if let Some(m) = &c.map {
+            let rgba: Vec<u8> = m.data.iter().flat_map(|v| [*v, 128, 0, 255]).collect();
+            queue.write_texture(
+                tex.0.as_image_copy(),
+                &rgba,
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(4 * w),
+                    rows_per_image: Some(h),
+                },
+                wgpu::Extent3d {
+                    width: w,
+                    height: h,
+                    depth_or_array_layers: 1,
+                },
+            );
+        } else {
+            let ug = self.uniform_group(device);
+            Self::pass(
+                encoder,
+                "cloud-map-generate",
+                &tex.1,
+                wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                &self.cloud_gen,
+                &[&ug],
+            );
+        }
+        let entry = |binding, resource| wgpu::BindGroupEntry { binding, resource };
+        let t = &self.tables;
+        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("atmosphere-group"),
+            layout: &self.layout_atmo,
+            entries: &[
+                entry(0, wgpu::BindingResource::TextureView(&t.trans.1)),
+                entry(1, wgpu::BindingResource::TextureView(&t.ms.1)),
+                entry(2, wgpu::BindingResource::Sampler(&self.sampler)),
+                entry(3, wgpu::BindingResource::TextureView(&t.irr.1)),
+                entry(4, wgpu::BindingResource::TextureView(&tex.1)),
+                entry(5, wgpu::BindingResource::Sampler(&self.cloud_smp)),
+            ],
+        });
+        self.tables.group_sky = group;
+        self.tables.cloud = tex;
+        self.tables.cloud_key = Some(key);
+    }
+
     /// Record the table, composite, bloom and tone-map passes after the scene has been drawn
     /// into [`PostChain::scene_view`].
     pub(crate) fn record(
@@ -690,6 +863,9 @@ impl PostChain {
         );
         if let Some(a) = &post.atmosphere {
             self.ensure_tables(device, encoder, a);
+            if let Some(c) = &a.clouds {
+                self.ensure_clouds(device, queue, encoder, c);
+            }
         }
         self.bloom_on = post.bloom_strength > 0.0;
         let clear = wgpu::LoadOp::Clear(wgpu::Color::BLACK);
@@ -819,7 +995,7 @@ mod tests {
 
     #[test]
     fn post_uniform_size_is_a_multiple_of_16() {
-        assert_eq!(std::mem::size_of::<PostUniform>(), 240);
+        assert_eq!(std::mem::size_of::<PostUniform>(), 272);
         let u = PostUniform::from_settings(&PostSettings::photographic(), (100, 50));
         assert_eq!(u.screen, [100.0, 50.0, 0.01, 0.02]);
         assert_eq!(u.p0[0], 1.0);
@@ -842,12 +1018,13 @@ mod tests {
 
     #[test]
     fn shader_has_entry_points() {
-        let src = format!("{SHADER_ATMOSPHERE}{SHADER_POST}{SHADER_LUT}");
+        let src = format!("{SHADER_ATMOSPHERE}{SHADER_CLOUDS}{SHADER_POST}{SHADER_LUT}");
         for e in [
             "fn vs_full",
             "fn fs_trans",
             "fn fs_ms",
             "fn fs_irr",
+            "fn fs_cloud_gen",
             "fn fs_sky",
             "fn fs_down_first",
             "fn fs_down",

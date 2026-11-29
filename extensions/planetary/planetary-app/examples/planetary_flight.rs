@@ -113,7 +113,7 @@ use planetary_app::{
 /// Default `--upload-kb` of a flight: about six cells of the default hex planet.
 const DEFAULT_UPLOAD_KB: u64 = 384;
 
-const USAGE: &str = "usage: planetary_flight [--topology <hex|cube>] [--debug-cells] [--headless <frames>] [--descent] [--ascent] [--frames <n>] [--perf-log <file.csv>] [--record-path <file>] [--replay-path <file>] [--replay-step <s>] [--dump-frames <dir>] [--dump-every <n>] [--no-console] [--bench-descent] [--budget-ms <ms>] [--strict] [--bench-stream] [--fast] [--settle] [--no-adaptive] [--frame-ms <ms>] [--out <file.csv>] [--diagnostics] [--retain-frames <n>] [--present-mode <fifo|mailbox|immediate|auto>] [--frame-latency <1|2|3>] [--no-haze] [--no-atmosphere] [--always-reselect] [--generator <1|2|3>] [--relief <scale>] [--lookahead <seconds>] [--upload-kb <kib>] [--dataset <dir>] [--dataset-detail <metres>] [--target <lat,lon>] [--no-post] [--exposure <ev>] [--sun <follow|fixed:x,y,z|subsolar:lat,lon>]";
+const USAGE: &str = "usage: planetary_flight [--topology <hex|cube>] [--debug-cells] [--headless <frames>] [--descent] [--ascent] [--frames <n>] [--perf-log <file.csv>] [--record-path <file>] [--replay-path <file>] [--replay-step <s>] [--dump-frames <dir>] [--dump-every <n>] [--no-console] [--bench-descent] [--budget-ms <ms>] [--strict] [--bench-stream] [--fast] [--settle] [--no-adaptive] [--frame-ms <ms>] [--out <file.csv>] [--diagnostics] [--retain-frames <n>] [--present-mode <fifo|mailbox|immediate|auto>] [--frame-latency <1|2|3>] [--no-haze] [--no-atmosphere] [--always-reselect] [--generator <1|2|3>] [--relief <scale>] [--lookahead <seconds>] [--upload-kb <kib>] [--dataset <dir>] [--dataset-detail <metres>] [--target <lat,lon>] [--no-post] [--no-clouds] [--cloud-quality <low|medium|high>] [--cloud-map <file.pgm>] [--exposure <ev>] [--sun <follow|fixed:x,y,z|subsolar:lat,lon>]";
 
 #[derive(Default, Clone, Copy)]
 struct BandMax {
@@ -328,6 +328,9 @@ fn main() -> Result<(), SdkError> {
     let mut haze = true;
     let mut atmosphere = true;
     let mut post = true;
+    let mut clouds = true;
+    let mut cloud_quality = engine_sdk::CloudQuality::Medium;
+    let mut cloud_map: Option<std::path::PathBuf> = None;
     let mut exposure_ev = -0.7_f32;
     let mut sun = planetary_app::SunSetting::Follow;
     let mut always_reselect = false;
@@ -408,6 +411,16 @@ fn main() -> Result<(), SdkError> {
             "--no-haze" => haze = false,
             "--no-atmosphere" => atmosphere = false,
             "--no-post" => post = false,
+            "--no-clouds" => clouds = false,
+            "--cloud-quality" => {
+                cloud_quality = match args.next().as_deref() {
+                    Some("low") => engine_sdk::CloudQuality::Low,
+                    Some("medium") => engine_sdk::CloudQuality::Medium,
+                    Some("high") => engine_sdk::CloudQuality::High,
+                    _ => return Err(usage()),
+                };
+            }
+            "--cloud-map" => cloud_map = Some(args.next().ok_or_else(usage)?.into()),
             "--exposure" => {
                 exposure_ev = args
                     .next()
@@ -615,6 +628,14 @@ fn main() -> Result<(), SdkError> {
     settings.atmosphere = atmosphere;
     settings.post = post && headless.is_none() && !bench_descent && !bench_stream_flag;
     settings.exposure_ev = exposure_ev;
+    settings.clouds = clouds;
+    settings.cloud_quality = cloud_quality;
+    if let Some(path) = &cloud_map {
+        match planetary_app::cloud_map::load_pgm(path) {
+            Ok(m) => settings.cloud_map = Some(std::sync::Arc::new(m)),
+            Err(e) => return Err(SdkError::App(format!("--cloud-map: {e}"))),
+        }
+    }
     settings.sun = sun;
     settings.terrain.always_reselect = always_reselect;
     // Lookahead is on for flights (windowed and --bench-stream); the descent gate and the headless
@@ -786,6 +807,9 @@ mod tests {
             "--no-haze",
             "--no-atmosphere",
             "--no-post",
+            "--no-clouds",
+            "--cloud-quality",
+            "--cloud-map",
             "--exposure",
             "--sun",
             "--always-reselect",
