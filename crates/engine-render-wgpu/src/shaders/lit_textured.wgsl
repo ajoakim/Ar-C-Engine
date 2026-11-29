@@ -250,17 +250,39 @@ fn color_core(i: VsColorOut) -> ColorCore {
     let rw = smoothstep(1.5 * px, 6.0 * px, 3.2);
     let phase = dot(i.anch, wind) / 3.2 + 1.5 * nl;
     let ripple = sin(6.2831853 * phase);
-    // Dune lines on sand: parallel ridges 256 m apart (a sinusoid of one world axis, warped by
-    // the coarse noise so the lines wander), the lattice period is a multiple of the wavelength.
-    let dwave = PERIOD / 512.0;
-    let dw = smoothstep(1.5 * px, 6.0 * px, dwave) * sand * strength;
-    let dphase = i.anch.x * (512.0 / PERIOD) + 0.7 * nlo;
-    let dune = sin(6.2831853 * dphase);
-    let dgrad = vec3<f32>(1.0, 0.0, 0.0) * (0.16 * dw * cos(6.2831853 * dphase));
+    // Dunes on sand (plan 15-05): two crest systems, each a sinusoid of an integer combination of
+    // the lattice axes (so the pattern is periodic with the lattice, no seam where the draw
+    // origin wraps), warped by two noises into sinuous crests, with a slip-face asymmetry. The
+    // crest direction is the tangential part of the constant wave vector: it follows the
+    // ground, and where that vector is parallel to the normal (a pole of the pattern) the
+    // amplitude fades out instead of making concentric rings. Amplitude follows the sand cover
+    // and a patchy dune-field mask, fades with distance, and the normal tilt is gentle (no
+    // contour-line look at grazing light).
+    let dwave = PERIOD / 502.0;
+    let dfar = 1.0 - smoothstep(3.0, 14.0, px);
+    let dw = smoothstep(1.5 * px, 6.0 * px, dwave) * sand * strength * dfar;
+    let n0 = normalize(i.nrm);
+    let k1 = vec3<f32>(300.0, -200.0, 350.0);
+    let k2 = vec3<f32>(-250.0, 330.0, 280.0);
+    let t1 = k1 - n0 * dot(k1, n0);
+    let t2 = k2 - n0 * dot(k2, n0);
+    let f1 = smoothstep(0.25, 0.6, length(t1) / length(k1));
+    let f2 = smoothstep(0.25, 0.6, length(t2) / length(k2));
+    let field = smoothstep(-0.5, 0.3, nlo);
+    let warp1 = 1.2 * nlo + 3.0 * (wv.x - 0.5);
+    let warp2 = 1.0 * nh + 2.4 * (wv.x - 0.5);
+    let dph1 = dot(i.anch, k1) / PERIOD + warp1;
+    let dph2 = dot(i.anch, k2) / PERIOD + warp2;
+    let s1 = sin(6.2831853 * dph1 + 0.7 * sin(6.2831853 * dph1));
+    let s2 = sin(6.2831853 * dph2);
+    let w1 = 0.75 * f1;
+    let w2 = 0.35 * f2;
+    let dune = (w1 * s1 + w2 * s2) / max(w1 + w2, 0.35);
+    let dgrad = (normalize(t1 + vec3<f32>(1.0e-4)) * (w1 * cos(6.2831853 * dph1)) + normalize(t2 + vec3<f32>(1.0e-4)) * (w2 * cos(6.2831853 * dph2))) * (0.05 * dw * field);
     // Albedo: multiplicative zero-mean variation, amplitude by cover class and relief.
     // Flat ground (basins, plains) stays smooth, rugged ground gets the contrast.
     let amp = strength * (0.18 * snow + 0.18 * sand + 0.38 * veg + 0.38 * rock) * (0.3 + 1.0 * rough);
-    alb = alb * clamp(1.0 + amp * nl + 0.07 * sand * strength * rw * ripple + 0.1 * dw * dune, 0.45, 1.6);
+    alb = alb * clamp(1.0 + amp * nl + 0.07 * sand * strength * rw * ripple + 0.08 * dw * field * dune, 0.45, 1.6);
     let hue = strength * (0.04 + 0.10 * rock + 0.05 * veg) * nh;
     alb = alb * vec3<f32>(1.0 + hue, 1.0, 1.0 - hue);
     // Steep ground sheds snow and thins vegetation: bare rock shows through.
@@ -316,7 +338,8 @@ fn color_core(i: VsColorOut) -> ColorCore {
   var o: HdrOut;
   if (frame.light_dir.w > 0.5) {
     o.color = vec4<f32>(c.alb, 1.0);
-    o.gbuf = vec4<f32>(c.n, 1.0 + c.water);
+    // Material id and relief character: 1 land, 2 water, plus 0.45 times the vertex roughness.
+    o.gbuf = vec4<f32>(c.n, 1.0 + c.water + 0.45 * i.aux.x);
   } else {
     o.color = c.lit;
     o.gbuf = vec4<f32>(0.0);

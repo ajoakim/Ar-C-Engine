@@ -178,3 +178,65 @@ fn post_off_after_on_restores_the_legacy_image_exactly() {
     let after = render(&mut b, &p, None);
     assert_eq!(before, after);
 }
+
+/// Automatic exposure (plan 15-05): a scene exposed far too dark is brought up by the adaptation
+/// (more with every frame, never past the clamp), a scene already at the key is left alone, and
+/// turning it off restores the fixed exposure.
+#[test]
+#[ignore = "requires a GPU adapter; run with cargo test -p engine-render-wgpu -- --ignored"]
+fn post_auto_exposure_brightens_dark_scenes_within_its_clamp() {
+    use engine_render::AutoExposure;
+    let mut b = backend();
+    let mut p = scene(&mut b);
+    // A dim scene (mean radiance 0.01, a twentieth of the key).
+    p.light.intensity = 0.02;
+    let fixed = post(0.0, 0.0, 0.0);
+    let off = render(&mut b, &p, Some(&fixed));
+    let mut auto = fixed.clone();
+    auto.auto_exposure = Some(AutoExposure {
+        min_ev: -1.0,
+        max_ev: 3.0,
+        key: 0.2,
+        adapt: 0.5,
+    });
+    let mut last = px(&off, 20, 48)[0];
+    let first = {
+        let img = render(&mut b, &p, Some(&auto));
+        px(&img, 20, 48)[0]
+    };
+    for _ in 0..12 {
+        let img = render(&mut b, &p, Some(&auto));
+        let v = px(&img, 20, 48)[0];
+        assert!(
+            v + 1 >= first,
+            "adaptation does not darken: {v} after {first}"
+        );
+        last = v;
+    }
+    println!(
+        "fixed {} auto first {first} settled {last}",
+        px(&off, 20, 48)[0]
+    );
+    assert!(
+        last > px(&off, 20, 48)[0] + 30,
+        "dark scene brightened: {} -> {last}",
+        px(&off, 20, 48)[0]
+    );
+    // Clamp: with max 0 EV nothing is brightened.
+    let mut capped = fixed.clone();
+    capped.auto_exposure = Some(AutoExposure {
+        min_ev: 0.0,
+        max_ev: 0.0,
+        key: 0.2,
+        adapt: 1.0,
+    });
+    let img = render(&mut b, &p, Some(&capped));
+    assert_eq!(
+        px(&img, 20, 48)[0],
+        px(&off, 20, 48)[0],
+        "clamped to no change"
+    );
+    // Space stays black.
+    let img = render(&mut b, &p, Some(&auto));
+    assert_eq!(&px(&img, 80, 48)[..3], &[0, 0, 0]);
+}

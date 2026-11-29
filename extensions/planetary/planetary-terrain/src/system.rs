@@ -748,6 +748,16 @@ impl<T: Topology> TerrainSystem<T> {
         &self.model
     }
 
+    /// Sets the screen-space error threshold (pixels) of the cut selection from the next
+    /// `prepare` on. Every selection, morph and bound computation reads it per frame, so the
+    /// proofs hold for any value; an app that varies it must do so smoothly. Non-finite and
+    /// non-positive values are ignored.
+    pub fn set_tau_px(&mut self, tau_px: f64) {
+        if tau_px.is_finite() && tau_px > 0.0 {
+            self.cfg.lod.tau_px = tau_px;
+        }
+    }
+
     /// Feeds the measured cost (ms of prepare plus gpu_frame) of the previous frame; it sets the
     /// caps of the next `prepare` and `gpu_frame` when `TerrainConfig::adaptive` is on. The
     /// terrain never reads a clock. Non-finite and negative values count as absent.

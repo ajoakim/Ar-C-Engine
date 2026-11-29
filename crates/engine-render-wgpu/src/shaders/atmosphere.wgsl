@@ -24,6 +24,8 @@ struct Post {
   a_ground: vec4<f32>, // rgb ground albedo, w sea-surface wind speed (m/s)
   c0: vec4<f32>, // clouds: enabled, base km, top km, steps
   c1: vec4<f32>, // clouds: drift angle, coverage, extinction per km, gain
+  x0: vec4<f32>, // auto exposure: enabled, min EV, max EV, key luminance
+  x1: vec4<f32>, // auto exposure: adaptation per frame
 };
 @group(0) @binding(0) var<uniform> post: Post;
 @group(1) @binding(0) var trans_lut: texture_2d<f32>;

@@ -98,14 +98,14 @@ pub struct CloudSettings {
 }
 
 impl CloudSettings {
-    /// Earth-like cumulus and stratus layer: 1.5 to 5 km.
+    /// Earth-like cumulus and stratus layer: 1 to 6.5 km (low and mid cloud) with a thin cirrus slab at 9.5 km.
     pub fn earth_like() -> Self {
         Self {
-            base_m: 1_500.0,
-            top_m: 5_000.0,
+            base_m: 1_000.0,
+            top_m: 6_500.0,
             coverage: 1.0,
-            extinction_per_km: 6.0,
-            gain: 3.0,
+            extinction_per_km: 2.4,
+            gain: 3.2,
             quality: CloudQuality::Medium,
             time_s: 0.0,
             drift_rad_per_s: 2.0e-6,

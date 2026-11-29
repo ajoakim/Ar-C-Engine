@@ -64,6 +64,16 @@ const POSES: &[Pose] = &[
     Pose { name: "iss_med_terminator", lat: 31.0, lon: 14.0, alt_km: 420.0, aim: Aim::Heading(75.0, -10.0), sun: "local:4,165", frames: 60, square: false },
     Pose { name: "bahamas_oblique", lat: 22.0, lon: -78.0, alt_km: 400.0, aim: Aim::Heading(200.0, -16.0), sun: "local:50,190", frames: 60, square: false },
     Pose { name: "disc_atlantic_noon", lat: 10.0, lon: -20.0, alt_km: 12000.0, aim: Aim::At(10.0, -20.0), sun: "subsolar:10,-5", frames: 40, square: true },
+    // Cloud structure and land relief from orbit (plan 15-05).
+    Pose { name: "midlat_3000km", lat: 35.0, lon: -15.0, alt_km: 3000.0, aim: Aim::At(52.0, -15.0), sun: "subsolar:30,-10", frames: 40, square: false },
+    Pose { name: "himalaya_1500km", lat: 20.0, lon: 86.0, alt_km: 900.0, aim: Aim::At(29.0, 86.0), sun: "subsolar:30,70", frames: 50, square: false },
+    Pose { name: "andes_1500km", lat: -36.0, lon: -78.0, alt_km: 900.0, aim: Aim::At(-31.0, -69.0), sun: "subsolar:-10,-90", frames: 50, square: false },
+    Pose { name: "alps_800km", lat: 38.0, lon: 10.0, alt_km: 600.0, aim: Aim::At(46.5, 10.0), sun: "subsolar:30,0", frames: 50, square: false },
+    Pose { name: "greenland_2500km", lat: 56.0, lon: -45.0, alt_km: 1800.0, aim: Aim::At(70.0, -42.0), sun: "subsolar:40,-60", frames: 50, square: false },
+    Pose { name: "reef_oblique_400km", lat: -26.0, lon: 150.0, alt_km: 400.0, aim: Aim::Heading(350.0, -22.0), sun: "local:55,40", frames: 60, square: false },
+    Pose { name: "redsea_oblique_400km", lat: 15.0, lon: 40.0, alt_km: 400.0, aim: Aim::Heading(330.0, -20.0), sun: "local:50,150", frames: 60, square: false },
+    Pose { name: "sahara_3km", lat: 27.0, lon: 20.0, alt_km: 3.0, aim: Aim::Heading(88.0, -25.0), sun: "local:12,88", frames: 80, square: false },
+    Pose { name: "sahara_3km_noon", lat: 27.0, lon: 20.0, alt_km: 3.0, aim: Aim::Heading(200.0, -35.0), sun: "local:60,100", frames: 80, square: false },
     Pose { name: "ground_sunrise_sahara", lat: 27.0, lon: 20.0, alt_km: 1.5, aim: Aim::Heading(88.0, 3.0), sun: "local:3,88", frames: 80, square: false },
     Pose { name: "ground_sunset_ocean", lat: 12.0, lon: -40.0, alt_km: 0.05, aim: Aim::Heading(268.0, 2.0), sun: "local:2,268", frames: 80, square: false },
 ];

@@ -58,6 +58,68 @@ pub struct PostSettings {
     /// Physically based atmosphere composited over the scene (sky, aerial perspective, limb
     /// glow); `None` leaves black space.
     pub atmosphere: Option<AtmosphereSettings>,
+    /// Automatic exposure adaptation (plan 15-05): `None` keeps the fixed `exposure_ev`.
+    pub auto_exposure: Option<AutoExposure>,
+}
+
+/// Automatic exposure (plan 15-05). The post chain measures the mean log luminance of the lit
+/// part of the scene (dark space and black pixels are ignored), derives the exposure in stops
+/// that would bring it to `key`, clamps it to `[min_ev, max_ev]` and moves the current exposure
+/// towards it by `adapt` per frame. The result is added to `PostSettings::exposure_ev`. The two
+/// helper functions mirror the shader (`fs_lum` in `post.wgsl`) and carry the unit tests.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct AutoExposure {
+    /// Lowest adaptation in stops (a negative value darkens very bright scenes).
+    pub min_ev: f32,
+    /// Highest adaptation in stops (limits how much a dark scene is brightened).
+    pub max_ev: f32,
+    /// Mean scene luminance the adaptation aims for (scene-referred units, 1.0 is a sunlit
+    /// white diffuse surface).
+    pub key: f32,
+    /// Fraction of the remaining distance covered per frame, in (0, 1].
+    pub adapt: f32,
+}
+
+impl AutoExposure {
+    /// Defaults tuned on the orbit review poses.
+    pub fn earth_like() -> Self {
+        Self {
+            min_ev: -1.0,
+            max_ev: 4.0,
+            key: 0.14,
+            adapt: 0.15,
+        }
+    }
+
+    /// Exposure in stops that brings `mean_luminance` to the key, clamped to the range. Monotone
+    /// non-increasing in the luminance; non-finite or non-positive input gives `max_ev`.
+    pub fn target_ev(&self, mean_luminance: f32) -> f32 {
+        if !(mean_luminance.is_finite() && mean_luminance > 0.0) {
+            return self.max_ev;
+        }
+        (self.key / mean_luminance)
+            .log2()
+            .clamp(self.min_ev, self.max_ev)
+    }
+
+    /// One adaptation step from `current` towards `target` (never overshoots).
+    pub fn step_ev(&self, current: f32, target: f32) -> f32 {
+        current + (target - current) * self.adapt.clamp(0.0, 1.0)
+    }
+
+    /// Check every value is finite and in range.
+    pub fn validate(&self) -> bool {
+        self.min_ev.is_finite()
+            && self.max_ev.is_finite()
+            && self.min_ev <= self.max_ev
+            && self.min_ev >= -12.0
+            && self.max_ev <= 12.0
+            && self.key.is_finite()
+            && self.key > 0.0
+            && self.adapt.is_finite()
+            && self.adapt > 0.0
+            && self.adapt <= 1.0
+    }
 }
 
 impl Default for PostSettings {
@@ -72,6 +134,7 @@ impl Default for PostSettings {
             inv_view_proj: Mat4::IDENTITY,
             z_near: 0.1,
             atmosphere: None,
+            auto_exposure: None,
         }
     }
 }
@@ -104,6 +167,7 @@ impl PostSettings {
             && (0.0..=16.0).contains(&self.stars)
             && self.z_near.is_finite()
             && self.z_near > 0.0
+            && self.auto_exposure.is_none_or(|a| a.validate())
             && self
                 .atmosphere
                 .as_ref()
@@ -210,6 +274,46 @@ mod tests {
                 assert!(g.iter().all(|v| v.is_finite() && (0.0..=1.0).contains(v)));
             }
         }
+    }
+
+    #[test]
+    fn auto_exposure_is_clamped_monotone_and_never_overshoots() {
+        let a = AutoExposure::earth_like();
+        // Brighter scenes never get a higher target.
+        let mut prev = f32::INFINITY;
+        for k in 0..60 {
+            let lum = 1.0e-5 * 1.4_f32.powi(k);
+            let t = a.target_ev(lum);
+            assert!(t <= prev + 1e-6, "monotone at {lum}");
+            assert!((a.min_ev..=a.max_ev).contains(&t), "clamped {t}");
+            prev = t;
+        }
+        assert_eq!(a.target_ev(1.0e-9), a.max_ev);
+        assert_eq!(a.target_ev(1.0e9), a.min_ev);
+        assert_eq!(a.target_ev(f32::NAN), a.max_ev);
+        assert_eq!(a.target_ev(0.0), a.max_ev);
+        assert!(
+            a.target_ev(a.key).abs() < 1e-6,
+            "the key luminance needs no change"
+        );
+        // The step moves towards the target and stays between the two.
+        let mut cur = 0.0;
+        for _ in 0..50 {
+            let n = a.step_ev(cur, 3.0);
+            assert!(n >= cur && n <= 3.0);
+            cur = n;
+        }
+        assert!((cur - 3.0).abs() < 0.01, "converges: {cur}");
+        assert!(a.validate());
+        assert!(!AutoExposure { adapt: 0.0, ..a }.validate());
+        assert!(
+            !AutoExposure {
+                min_ev: 2.0,
+                max_ev: 1.0,
+                ..a
+            }
+            .validate()
+        );
     }
 
     #[test]

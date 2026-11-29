@@ -164,7 +164,7 @@ Plans:
 - [x] 15-02-PLAN.md - Physically based atmosphere: transmittance and multiple-scattering LUTs, per-pixel sky and aerial perspective from any altitude, limb glow, terminator softening; ring and haze kept as a cheap fallback
 - [x] 15-03-PLAN.md - Lighting and ocean: sun extinction and sky ambient in the lit shaders, dark night side, ocean Fresnel, glint and depth colour, night lights if a licensed dataset is available
 - [x] 15-04-PLAN.md - Clouds: procedural global cloud cover with weather structure, shell compositing, soft surface shadows, optional real cloud image
-- [ ] 15-05-PLAN.md - Polish and comparison: grading, limb darkening, sun disc and flare, regression sheets
+- [x] 15-05-PLAN.md - Photographic polish: cloud weather map, half-resolution cloud pass, cirrus, auto exposure, shelf water and glint, far relief, dune fix, review sheets (ADR-0025)
 
 ## Progress
 

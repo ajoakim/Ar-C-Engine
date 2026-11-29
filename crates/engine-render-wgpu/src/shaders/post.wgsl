@@ -183,12 +183,33 @@ fn atmosphere_ray(o: vec3<f32>, d: vec3<f32>, t_max: f32) -> Scat {
 // 1954: isotropic Gaussian slopes with variance 0.003 + 0.00512 W for wind speed W).
 const LAND_SATURATION: f32 = 1.45;
 const LAND_GAIN: f32 = 0.82;
-fn light_surface(albedo: vec3<f32>, n_in: vec3<f32>, water: bool, pos: vec3<f32>, d: vec3<f32>, foot: f32) -> vec3<f32> {
+fn light_surface(albedo: vec3<f32>, n_in: vec3<f32>, water: bool, rough: f32, pos: vec3<f32>, d: vec3<f32>, foot: f32) -> vec3<f32> {
   let bot = bot_km();
   let r = max(length(pos), bot);
   let up = pos / max(length(pos), 1.0e-3);
   let sun = post.a_sun.xyz;
-  let n = normalize(n_in);
+  var n = normalize(n_in);
+  var relief = 1.0;
+  if (!water && rough > 0.04) {
+    // Relief seen from far away (plan 15-05): below the mesh resolution and above the fragment
+    // detail, the ground's roughness class tilts the normal by the gradient of a few octaves of
+    // value noise (2 to 20 km), so ridges catch and lose the sun coherently, and shades the
+    // albedo a little where the noise is low (valleys). Faded out when a pixel spans more than
+    // the feature, and in when the pixel is large enough that the fragment detail is gone.
+    let fr = smoothstep(0.02, 0.15, foot) * (1.0 - smoothstep(1.5, 5.0, foot));
+    if (fr > 0.01) {
+      let q = pos * 0.07;
+      let e = 0.08;
+      let f0 = vn3(q, 71u) + 0.5 * vn3(q * 3.1 + vec3<f32>(4.0), 73u);
+      let gx = vn3(q + vec3<f32>(e, 0.0, 0.0), 71u) + 0.5 * vn3((q + vec3<f32>(e, 0.0, 0.0)) * 3.1 + vec3<f32>(4.0), 73u) - f0;
+      let gy = vn3(q + vec3<f32>(0.0, e, 0.0), 71u) + 0.5 * vn3((q + vec3<f32>(0.0, e, 0.0)) * 3.1 + vec3<f32>(4.0), 73u) - f0;
+      let gz = vn3(q + vec3<f32>(0.0, 0.0, e), 71u) + 0.5 * vn3((q + vec3<f32>(0.0, 0.0, e)) * 3.1 + vec3<f32>(4.0), 73u) - f0;
+      let g = vec3<f32>(gx, gy, gz) / e;
+      let tg = g - n * dot(g, n);
+      n = normalize(n - tg * (1.0 * rough * fr));
+      relief = 1.0 + 0.8 * rough * fr * (f0 * (1.0 / 1.5) - 0.5);
+    }
+  }
   let mu_s = dot(up, sun);
   let e_sun = post.a_radii.w;
   let t_sun = trans_lookup(r, mu_s) * sun_visibility(r, mu_s) * cloud_shadow(pos, sun, foot);
@@ -198,14 +219,29 @@ fn light_surface(albedo: vec3<f32>, n_in: vec3<f32>, water: bool, pos: vec3<f32>
   let e_h = t_sun * max(mu_s, 0.0) + irr;
   let incident = t_sun * ndl + irr * hemi + post.a_ground.xyz * e_h * (1.0 - hemi);
   // Starlight and airglow floor so the night side is dark, not void.
-  let night = vec3<f32>(0.0010, 0.0014, 0.0026);
+  let night = vec3<f32>(0.0035, 0.0050, 0.0095);
   var alb = albedo;
   if (!water) {
     // Land: the dataset colours are a Blue Marble style composite (haze already baked in, pale
     // desert); deepen and saturate a little so desert reads rust and vegetation green once the
     // atmosphere has added its own haze on top.
     let l = dot(alb, vec3<f32>(0.2126, 0.7152, 0.0722));
-    alb = max(vec3<f32>(l) + (alb - vec3<f32>(l)) * LAND_SATURATION, vec3<f32>(0.0)) * LAND_GAIN;
+    alb = max(vec3<f32>(l) + (alb - vec3<f32>(l)) * LAND_SATURATION, vec3<f32>(0.0)) * LAND_GAIN * relief;
+    // Desert reads salmon and rust in photographs, not yellow: warm the sandy pixels.
+    let mx = max(alb.r, max(alb.g, alb.b));
+    let sandy = smoothstep(0.08, 0.3, (alb.r - alb.b) / (mx + 0.01));
+    alb = alb * mix(vec3<f32>(1.0), vec3<f32>(1.0, 0.8, 0.62), sandy * 0.85);
+  } else {
+    // Sea colour (plan 15-05): the baked water colour carries the bathymetric depth ramp but only
+    // as a dull blue, so shelf water (the brightest water colours) is pushed to turquoise, and a
+    // very large-scale variation (plankton, sediment) tints the open ocean a little.
+    let lw = dot(alb, vec3<f32>(0.2126, 0.7152, 0.0722));
+    let shelf = smoothstep(0.03, 0.07, lw);
+    alb = mix(alb, vec3<f32>(0.025, 0.22, 0.24) * (0.8 + 4.0 * lw), shelf * 0.75);
+    let tn = vn3(pos * 0.0011, 79u) - 0.5;
+    alb = alb * (vec3<f32>(1.0) + vec3<f32>(-0.25, 0.35, 0.1) * tn * (1.0 - shelf));
+    // Open ocean is a darker, deeper navy than the dataset's blue.
+    alb = alb * mix(vec3<f32>(0.62, 0.6, 0.58), vec3<f32>(1.0), shelf);
   }
   var col = alb * (incident * (e_sun / PI) + night);
   if (water) {
@@ -222,7 +258,8 @@ fn light_surface(albedo: vec3<f32>, n_in: vec3<f32>, water: bool, pos: vec3<f32>
       let c = max(dot(n, h), 1.0e-3);
       let t2 = (1.0 - c * c) / (c * c);
       let s2 = 0.003 + 0.00512 * post.a_ground.w;
-      let dist = exp(-t2 / s2) / (PI * s2 * c * c * c * c);
+      let s2c = 0.0007 + 0.0006 * post.a_ground.w;
+      let dist = (0.72 * exp(-t2 / s2) / (PI * s2) + 0.28 * exp(-t2 / s2c) / (PI * s2c)) / (c * c * c * c);
       let fh = f0 + (1.0 - f0) * pow(1.0 - max(dot(v, h), 0.0), 5.0);
       glint = t_sun * (e_sun * fh * dist / (4.0 * nv)) * 0.5;
     }
@@ -231,16 +268,44 @@ fn light_surface(albedo: vec3<f32>, n_in: vec3<f32>, water: bool, pos: vec3<f32>
   return col;
 }
 
-// Composite the cloud layer over a colour already holding the atmosphere along the whole ray:
-// the cloud's own radiance is attenuated and gets the in-scattering between the camera and the
-// cloud, and what is behind it is attenuated by the cloud's transmittance.
-fn apply_clouds(base: vec3<f32>, o: vec3<f32>, d: vec3<f32>, t_max: f32, ang_px: f32, ip: vec2<i32>) -> vec3<f32> {
-  let cl = cloud_layer(o, d, t_max, ang_px, ip);
+// Cloud pass (half resolution, plan 15-05): the clouds along the pixel's ray up to the surface
+// (depth) or the ground sphere, with the aerial perspective between the camera and the cloud,
+// premultiplied: rgb is added over the scene and a is the transmittance of the cloud. The sky
+// pass samples this bilinearly.
+@fragment fn fs_clouds(i: FsIn) -> @location(0) vec4<f32> {
+  let ip = vec2<i32>(i.pos.xy);
+  let none = vec4<f32>(0.0, 0.0, 0.0, 1.0);
+  if (post.a_planet.w < 0.5 || !cloud_on()) {
+    return none;
+  }
+  let fp = clamp(vec2<i32>(i.uv * post.screen.xy), vec2<i32>(0), vec2<i32>(post.screen.xy) - vec2<i32>(1));
+  let depth = textureLoad(depth_tex, fp, 0);
+  let d = pixel_dir(i.uv);
+  let ang_px = 2.0 * length(pixel_dir(i.uv + vec2<f32>(post.screen.z, 0.0)) - d);
+  let o = -post.a_planet.xyz;
+  var t_end = 1.0e9;
+  if (depth > 0.0) {
+    let ndc = vec2<f32>(i.uv.x * 2.0 - 1.0, 1.0 - i.uv.y * 2.0);
+    let wp = post.inv_view_proj * vec4<f32>(ndc, depth, 1.0);
+    t_end = length(wp.xyz / wp.w) * 0.001;
+  } else {
+    let r0 = length(o);
+    let gd = dist_to_ground(r0, dot(o, d) / r0);
+    if (gd > 0.0) {
+      t_end = gd;
+    }
+  }
+  let cl = cloud_total(o, d, t_end, ang_px, ip);
   if (cl.a >= 0.9995) {
-    return base;
+    return none;
   }
   let sc = atmosphere_ray(o, d, max(cl.dist, 0.01));
-  return base * cl.a + cl.rad * sc.t + sc.l * (1.0 - cl.a);
+  return vec4<f32>(cl.rad * sc.t + sc.l * (1.0 - cl.a), cl.a);
+}
+
+fn apply_clouds_half(base: vec3<f32>, uv: vec2<f32>) -> vec3<f32> {
+  let cs = textureSampleLevel(aux, smp, uv, 0.0);
+  return base * cs.a + cs.rgb;
 }
 
 // Pass 1: sky, space and atmosphere composite. Where nothing was drawn (depth 0 under reverse-Z)
@@ -266,12 +331,14 @@ fn apply_clouds(base: vec3<f32>, o: vec3<f32>, d: vec3<f32>, t_max: f32, ang_px:
       var surf = scene.rgb;
       let g = textureLoad(gbuf, ip, 0);
       if (g.w > 0.5) {
-        surf = light_surface(scene.rgb, g.xyz, g.w > 1.5, o + pv * 0.001, d, max(dist_km * ang_px, 0.02));
+        let is_water = g.w > 1.7;
+        let rough = clamp((g.w - 1.0 - select(0.0, 1.0, is_water)) / 0.45, 0.0, 1.0);
+        surf = light_surface(scene.rgb, g.xyz, is_water, rough, o + pv * 0.001, d, max(dist_km * ang_px, 0.02));
       }
       let sc = atmosphere_ray(o, d, dist_km);
       var lit = surf * sc.t + sc.l;
       if (cloud_on()) {
-        lit = apply_clouds(lit, o, d, dist_km, ang_px, ip);
+        lit = apply_clouds_half(lit, i.uv);
       }
       out = vec4<f32>(lit, scene.a);
     }
@@ -306,11 +373,7 @@ fn apply_clouds(base: vec3<f32>, o: vec3<f32>, d: vec3<f32>, t_max: f32, ang_px:
       col = col + star_field(d, ang_px) * (0.4 * post.p0.z * fade) * tr;
     }
     if (atmo_on && cloud_on()) {
-      var t_end = 1.0e9;
-      if (hits_planet) {
-        t_end = dist_to_ground(length(o), dot(o, d) / length(o));
-      }
-      col = apply_clouds(col, o, d, t_end, ang_px, ip);
+      col = apply_clouds_half(col, i.uv);
     }
     out = vec4<f32>(col, 0.0);
   }
@@ -393,13 +456,50 @@ fn tonemap(x: vec3<f32>, mode: u32) -> vec3<f32> {
   return clamp(x, vec3<f32>(0.0), vec3<f32>(1.0));
 }
 
+// Auto exposure (plan 15-05): the weighted mean log luminance of the lit part of the scene on a
+// 16x16 grid (centre weighted, black pixels such as space ignored, bright pixels clamped so the
+// sun disc does not dominate), the exposure in stops that brings it to the key (clamped), and
+// the state stepped towards it. `gbuf` holds the previous state: x = adapted EV, w = 1 once
+// initialised. Mirrors `AutoExposure::target_ev` and `step_ev` in engine-render.
+@fragment fn fs_lum(i: FsIn) -> @location(0) vec4<f32> {
+  var sum = 0.0;
+  var wsum = 0.0;
+  for (var y = 0.0; y < 16.0; y = y + 1.0) {
+    for (var x = 0.0; x < 16.0; x = x + 1.0) {
+      let uv = vec2<f32>((x + 0.5) / 16.0, (y + 0.5) / 16.0);
+      let c = textureSampleLevel(src, smp, uv, 0.0).rgb;
+      let l = min(luma(c), 4.0);
+      let r = length(uv - vec2<f32>(0.5));
+      let w = smoothstep(2.0e-4, 2.0e-3, l) * (1.0 - 0.6 * smoothstep(0.0, 0.7, r));
+      sum = sum + w * log2(l + 1.0e-4);
+      wsum = wsum + w;
+    }
+  }
+  var target_ev = post.x0.z;
+  var mean_l = 0.0;
+  if (wsum > 0.2) {
+    mean_l = exp2(sum / wsum);
+    target_ev = clamp(log2(post.x0.w / mean_l), post.x0.y, post.x0.z);
+  }
+  let prev = textureLoad(gbuf, vec2<i32>(0, 0), 0);
+  var ev = target_ev;
+  if (prev.w > 0.5) {
+    ev = prev.x + (target_ev - prev.x) * clamp(post.x1.x, 0.0, 1.0);
+  }
+  return vec4<f32>(ev, mean_l, 0.0, 1.0);
+}
+
 // Final pass: add bloom, exposure, tone curve, grading; writes the display target (the hardware
 // encodes to sRGB).
 @fragment fn fs_composite(i: FsIn) -> @location(0) vec4<f32> {
   let ip = vec2<i32>(i.pos.xy);
   let scene = textureLoad(src, ip, 0).rgb;
   let bloom = textureSampleLevel(aux, smp, i.uv, 0.0).rgb;
-  var c = (scene + bloom * post.p0.y) * post.p0.x;
+  var expo = post.p0.x;
+  if (post.x0.x > 0.5) {
+    expo = expo * exp2(textureLoad(gbuf, vec2<i32>(0, 0), 0).x);
+  }
+  var c = (scene + bloom * post.p0.y) * expo;
   c = max(c, vec3<f32>(0.0));
   var t = tonemap(c, u32(post.p0.w));
   let lum = luma(t);

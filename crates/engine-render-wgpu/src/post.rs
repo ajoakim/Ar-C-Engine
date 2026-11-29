@@ -14,7 +14,7 @@ const SHADER_POST: &str = include_str!("shaders/post.wgsl");
 const SHADER_LUT: &str = include_str!("shaders/atmo_lut.wgsl");
 const SHADER_CLOUDS: &str = include_str!("shaders/clouds.wgsl");
 /// Size of the procedurally generated cloud cover map.
-const CLOUD_MAP_SIZE: (u32, u32) = (2048, 1024);
+const CLOUD_MAP_SIZE: (u32, u32) = (4096, 2048);
 const CLOUD_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 /// Largest number of bloom levels (each is half the size of the previous).
 const MAX_BLOOM_LEVELS: u32 = 6;
@@ -38,6 +38,10 @@ pub(crate) struct PostUniform {
     pub c0: [f32; 4],
     /// Clouds: drift angle, coverage, extinction per km, gain.
     pub c1: [f32; 4],
+    /// Auto exposure: enabled, min EV, max EV, key luminance.
+    pub x0: [f32; 4],
+    /// Auto exposure: adaptation per frame.
+    pub x1: [f32; 4],
 }
 
 impl PostUniform {
@@ -57,6 +61,10 @@ impl PostUniform {
         };
         if let Some(a) = &p.atmosphere {
             u.set_atmosphere(a);
+        }
+        if let Some(e) = &p.auto_exposure {
+            u.x0 = [1.0, e.min_ev, e.max_ev, e.key];
+            u.x1 = [e.adapt, 0.0, 0.0, 0.0];
         }
         u
     }
@@ -210,7 +218,7 @@ struct Timing {
 }
 
 /// Indices into the timestamp set: sky pass begin/end, bloom begin/end, composite begin/end.
-const TS_COUNT: u32 = 6;
+const TS_COUNT: u32 = 8;
 
 /// GPU time of the post passes in milliseconds.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -221,6 +229,8 @@ pub struct PostTimings {
     pub bloom_ms: f64,
     /// Tone map and grade pass.
     pub composite_ms: f64,
+    /// Half-resolution cloud pass (0 when clouds are off).
+    pub clouds_ms: f64,
 }
 
 pub(crate) struct PostChain {
@@ -239,6 +249,12 @@ pub(crate) struct PostChain {
     sampler: wgpu::Sampler,
     tables: AtmoTables,
     sky: wgpu::RenderPipeline,
+    clouds: wgpu::RenderPipeline,
+    clouds_on: bool,
+    /// Auto exposure: the pass and two 1x1 states (current, previous), swapped each frame.
+    lum: wgpu::RenderPipeline,
+    exposure: [TexView; 2],
+    exposure_flip: bool,
     lut_trans: wgpu::RenderPipeline,
     lut_ms: wgpu::RenderPipeline,
     lut_irr: wgpu::RenderPipeline,
@@ -432,6 +448,26 @@ impl PostChain {
             HDR_FORMAT,
             None,
         );
+        let clouds = make(
+            "post-clouds",
+            &post_module,
+            &pl_sky,
+            "fs_clouds",
+            HDR_FORMAT,
+            None,
+        );
+        let lum = make(
+            "post-exposure",
+            &post_module,
+            &pl_plain,
+            "fs_lum",
+            HDR_FORMAT,
+            None,
+        );
+        let exposure = [
+            make_target(device, "exposure-a", 1, 1),
+            make_target(device, "exposure-b", 1, 1),
+        ];
         let down_first = make(
             "post-down-first",
             &post_module,
@@ -600,6 +636,11 @@ impl PostChain {
             lut_ms,
             lut_irr,
             cloud_gen,
+            clouds,
+            clouds_on: false,
+            lum,
+            exposure,
+            exposure_flip: false,
             layout_atmo,
             cloud_smp,
             down_first,
@@ -645,6 +686,19 @@ impl PostChain {
         aux: &wgpu::TextureView,
         depth: &wgpu::TextureView,
     ) -> wgpu::BindGroup {
+        self.group5(device, src, aux, depth, &self.gbuf.1)
+    }
+
+    /// Like `group` with an explicit texture at binding 5 (the g-buffer by default, the
+    /// exposure state for the exposure and composite passes).
+    fn group5(
+        &self,
+        device: &wgpu::Device,
+        src: &wgpu::TextureView,
+        aux: &wgpu::TextureView,
+        depth: &wgpu::TextureView,
+        five: &wgpu::TextureView,
+    ) -> wgpu::BindGroup {
         device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("post-group"),
             layout: &self.layout,
@@ -671,7 +725,7 @@ impl PostChain {
                 },
                 wgpu::BindGroupEntry {
                     binding: 5,
-                    resource: wgpu::BindingResource::TextureView(&self.gbuf.1),
+                    resource: wgpu::BindingResource::TextureView(five),
                 },
             ],
         })
@@ -869,6 +923,21 @@ impl PostChain {
         }
         self.bloom_on = post.bloom_strength > 0.0;
         let clear = wgpu::LoadOp::Clear(wgpu::Color::BLACK);
+        // 0. clouds at half resolution into bloom level 0 (premultiplied: rgb added over the
+        // attenuated scene, a = transmittance); the sky pass upsamples it bilinearly.
+        self.clouds_on = post.atmosphere.as_ref().is_some_and(|a| a.clouds.is_some());
+        if self.clouds_on {
+            let gc = self.group(device, &self.hdr_a.1, &self.hdr_b.1, depth);
+            Self::pass_timed(
+                encoder,
+                "post-clouds",
+                &self.bloom[0].1,
+                clear,
+                &self.clouds,
+                &[&gc, &self.tables.group_sky],
+                self.timing.as_ref().map(|t| (&t.set, Some(6), Some(7))),
+            );
+        }
         // 1. sky, space and atmosphere composite: hdr_a (+ depth) -> hdr_b.
         let g = self.group(device, &self.hdr_a.1, &self.bloom[0].1, depth);
         let atmo = if post.atmosphere.is_some() {
@@ -885,6 +954,27 @@ impl PostChain {
             &[&g, atmo],
             self.timing.as_ref().map(|t| (&t.set, Some(0), Some(1))),
         );
+        // 1b. auto exposure: mean log luminance of hdr_b and the adapted exposure (1x1 states).
+        let auto_ev = post.auto_exposure.is_some();
+        let (cur, prev) = if self.exposure_flip { (1, 0) } else { (0, 1) };
+        if auto_ev {
+            let gl = self.group5(
+                device,
+                &self.hdr_b.1,
+                &self.hdr_a.1,
+                depth,
+                &self.exposure[prev].1,
+            );
+            Self::pass(
+                encoder,
+                "post-exposure",
+                &self.exposure[cur].1,
+                clear,
+                &self.lum,
+                &[&gl],
+            );
+            self.exposure_flip = !self.exposure_flip;
+        }
         // 2. bloom: hdr_b -> level 0 -> ... -> last, then back up with a tent filter.
         if post.bloom_strength > 0.0 {
             let n = self.bloom.len();
@@ -930,7 +1020,13 @@ impl PostChain {
             }
         }
         // 3. tone map and grade into the display target.
-        let g = self.group(device, &self.hdr_b.1, &self.bloom[0].1, depth);
+        let g = self.group5(
+            device,
+            &self.hdr_b.1,
+            &self.bloom[0].1,
+            depth,
+            &self.exposure[cur].1,
+        );
         Self::pass_timed(
             encoder,
             "post-composite",
@@ -977,6 +1073,7 @@ impl PostChain {
             sky_ms: ms(0, 1),
             bloom_ms: if self.bloom_on { ms(2, 3) } else { 0.0 },
             composite_ms: ms(4, 5),
+            clouds_ms: if self.clouds_on { ms(6, 7) } else { 0.0 },
         })
     }
 }
@@ -995,7 +1092,7 @@ mod tests {
 
     #[test]
     fn post_uniform_size_is_a_multiple_of_16() {
-        assert_eq!(std::mem::size_of::<PostUniform>(), 272);
+        assert_eq!(std::mem::size_of::<PostUniform>(), 304);
         let u = PostUniform::from_settings(&PostSettings::photographic(), (100, 50));
         assert_eq!(u.screen, [100.0, 50.0, 0.01, 0.02]);
         assert_eq!(u.p0[0], 1.0);
@@ -1030,6 +1127,8 @@ mod tests {
             "fn fs_down",
             "fn fs_up",
             "fn fs_composite",
+            "fn fs_lum",
+            "fn fs_clouds",
         ] {
             assert!(src.contains(e), "{e}");
         }

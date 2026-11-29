@@ -52,29 +52,159 @@ fn fbm3(x: vec3<f32>, salt: u32) -> f32 {
   return s / 0.96875;
 }
 
-// Cover and a second channel (0 stratiform .. 1 convective) for a unit direction. The latitude
-// climatology puts a wet band at the equator (the intertropical convergence zone), dry
-// subtropics and storm tracks near 55 degrees, with swirls from a strong domain warp there.
-fn cloud_map_value(dir: vec3<f32>) -> vec2<f32> {
+// Synoptic systems (plan 15-05). The map is built from a latitude climatology (wet equatorial
+// band, dry subtropics, storm tracks), a few vortices that twist the sampling direction
+// (Rankine-like: the rotation angle falls off with the angular distance from the centre, so
+// frontal bands and noise swirl into comma and spiral shapes; cyclonic: counter-clockwise in the
+// north), stretched noise for frontal bands, cumulus streets and cirrus fans, and closed-cell
+// stratocumulus decks (a Worley-style cell pattern, Worley 1996 "A cellular texture basis
+// function") in the subtropics.
+struct Sw { q: vec3<f32>, b: f32 };
+
+fn rot_axis(q: vec3<f32>, c: vec3<f32>, ang: f32) -> vec3<f32> {
+  let cs = cos(ang);
+  let sn = sin(ang);
+  return q * cs + cross(c, q) * sn + c * (dot(c, q) * (1.0 - cs));
+}
+
+// One vortex of a ring of `ncell` cells around the latitude circle `lat_c` (radians, mirrored by
+// `hemi`), cell index `k` (raw, the hash uses it modulo `ncell`).
+fn one_low(s: Sw, k: i32, hemi: f32, lat_c: f32, lat_j: f32, ncell: i32, rad0: f32, radj: f32, amp: f32, pres: f32, salt: u32) -> Sw {
+  let kk = ((k % ncell) + ncell) % ncell;
+  let h = pcg(u32(kk) * 2654435761u + salt);
+  let h2 = pcg(h);
+  let h3 = pcg(h2);
+  let h4 = pcg(h3);
+  let h5 = pcg(h4);
+  if (u01(h5) > pres) {
+    return s;
+  }
+  let lat = hemi * (lat_c + lat_j * (u01(h2) - 0.5) * 2.0);
+  let lon = (f32(k) + 0.5 + 0.8 * (u01(h) - 0.5)) * (2.0 * PI / f32(ncell)) + select(3.0, 10.1, ncell == 7);
+  let c = vec3<f32>(cos(lat) * cos(lon), sin(lat), -cos(lat) * sin(lon));
+  let rad = rad0 + radj * u01(h3);
+  let rr = acos(clamp(dot(s.q, c), -1.0, 1.0)) / rad;
+  if (rr >= 1.0) {
+    return s;
+  }
+  let f = 1.0 - rr;
+  var o: Sw;
+  o.q = rot_axis(s.q, c, hemi * amp * (0.7 + 0.6 * u01(h4)) * f * sqrt(f));
+  o.b = s.b + f * f * (3.0 - 2.0 * f) * (0.55 + 0.45 * u01(h4));
+  return o;
+}
+
+fn ring_ext(s_in: Sw, kc: i32, hemi: f32, salt: u32) -> Sw {
+  var s = s_in;
+  s = one_low(s, kc - 1, hemi, 0.86, 0.14, 7, 0.20, 0.10, 3.2, 0.75, salt);
+  s = one_low(s, kc, hemi, 0.86, 0.14, 7, 0.20, 0.10, 3.2, 0.75, salt);
+  s = one_low(s, kc + 1, hemi, 0.86, 0.14, 7, 0.20, 0.10, 3.2, 0.75, salt);
+  return s;
+}
+// Tropical cyclones: rarer, smaller, tighter.
+fn ring_trop(s_in: Sw, kc: i32, hemi: f32, salt: u32) -> Sw {
+  var s = s_in;
+  s = one_low(s, kc - 1, hemi, 0.24, 0.08, 4, 0.07, 0.05, 4.0, 0.5, salt);
+  s = one_low(s, kc, hemi, 0.24, 0.08, 4, 0.07, 0.05, 4.0, 0.5, salt);
+  s = one_low(s, kc + 1, hemi, 0.24, 0.08, 4, 0.07, 0.05, 4.0, 0.5, salt);
+  return s;
+}
+
+fn lows_apply(q0: vec3<f32>) -> Sw {
+  var s: Sw;
+  s.q = q0;
+  s.b = 0.0;
+  let lon = atan2(-q0.z, q0.x);
+  let kc = i32(floor((lon - 10.1) / (2.0 * PI / 7.0)));
+  let kt = i32(floor((lon - 3.0) / (2.0 * PI / 4.0)));
+  s = ring_ext(s, kc, 1.0, 101u);
+  s = ring_ext(s, kc, -1.0, 141u);
+  s = ring_trop(s, kt, 1.0, 203u);
+  s = ring_trop(s, kt, -1.0, 263u);
+  return s;
+}
+
+// Feature point of the Worley cell `c` (jittered), squared distance update of (F1, F2).
+fn worley_upd(c: vec3<i32>, p: vec3<f32>, f: vec2<f32>) -> vec2<f32> {
+  let h = hash3(c + vec3<i32>(7, 13, 29));
+  let j = vec3<f32>(u01(pcg(h)), u01(pcg(h ^ 0x68bc21ebu)), u01(pcg(h ^ 0x02e90edcu)));
+  let dd = p - (vec3<f32>(c) + j);
+  let d2 = dot(dd, dd);
+  var r = f;
+  if (d2 < r.x) {
+    r.y = r.x;
+    r.x = d2;
+  } else if (d2 < r.y) {
+    r.y = d2;
+  }
+  return r;
+}
+// F1 and F2 (distances) from the 2x2x2 nearest cells: exact enough for a cell pattern.
+fn worley2(p: vec3<f32>) -> vec2<f32> {
+  let b = vec3<i32>(floor(p - vec3<f32>(0.5)));
+  var f = vec2<f32>(9.0, 9.0);
+  f = worley_upd(b, p, f);
+  f = worley_upd(b + vec3<i32>(1, 0, 0), p, f);
+  f = worley_upd(b + vec3<i32>(0, 1, 0), p, f);
+  f = worley_upd(b + vec3<i32>(1, 1, 0), p, f);
+  f = worley_upd(b + vec3<i32>(0, 0, 1), p, f);
+  f = worley_upd(b + vec3<i32>(1, 0, 1), p, f);
+  f = worley_upd(b + vec3<i32>(0, 1, 1), p, f);
+  f = worley_upd(b + vec3<i32>(1, 1, 1), p, f);
+  return sqrt(f);
+}
+
+// Cover (red: soft-edged low and mid cloud 0..1), convective index (green) and cirrus (blue) for
+// a unit direction.
+fn cloud_map_value(dir: vec3<f32>) -> vec3<f32> {
   let lat = asin(clamp(dir.y, -1.0, 1.0));
   let alat = abs(lat);
-  let itcz = exp(-pow(lat / 0.13, 2.0));
-  let dry = exp(-pow((alat - 0.46) / 0.17, 2.0));
-  let storm = exp(-pow((alat - 0.96) / 0.2, 2.0));
-  let cover = 0.5 + 0.09 * itcz - 0.15 * dry + 0.2 * storm;
+  let itcz = exp(-pow((lat - 0.08) / 0.085, 2.0));
+  let dry = exp(-pow((alat - 0.47) / 0.17, 2.0));
+  let storm = exp(-pow((alat - 0.95) / 0.26, 2.0));
+  let polar = smoothstep(1.2, 1.45, alat);
+  let clim = 0.60 + 0.05 * itcz - 0.2 * dry + 0.12 * storm + 0.04 * polar;
+  let sw = lows_apply(dir);
+  let q = sw.q;
   let w = vec3<f32>(
-    fbm3(dir * 2.1 + vec3<f32>(11.0), 3u),
-    fbm3(dir * 2.1 + vec3<f32>(37.0), 5u),
-    fbm3(dir * 2.1 + vec3<f32>(71.0), 7u)) - vec3<f32>(0.5);
-  let q = dir * 3.4 + w * (1.2 + 2.6 * storm);
-  let big = fbm3(q, 11u);
-  let mid = fbm3(dir * 10.0 + w * 3.0, 13u);
-  let fine = fbm3(dir * 38.0 + w * 5.0, 17u);
-  let c = big * 0.55 + mid * 0.27 + fine * 0.18;
-  let thr = 0.40 - (cover - 0.5) * 0.9;
-  let d = smoothstep(thr, thr + 0.5, c);
-  let conv = clamp(0.7 * itcz + 0.5 * dry + 0.5 * mid, 0.0, 1.0);
-  return vec2<f32>(d, conv);
+    fbm3(q * 3.1 + vec3<f32>(11.0), 3u),
+    fbm3(q * 3.1 + vec3<f32>(37.0), 5u),
+    fbm3(q * 3.1 + vec3<f32>(71.0), 7u)) - vec3<f32>(0.5);
+  let qw = q + w * 0.22;
+  // Where weather exists at all (continental scale blobs): clumped, not uniform.
+  let gate = fbm3(q * 1.6 + vec3<f32>(5.0, 1.0, 9.0), 41u);
+  let mw = clamp(storm, 0.0, 1.0);
+  let big = fbm3(qw * 4.5, 11u);
+  let band = fbm3(vec3<f32>(qw.x * 3.4, qw.y * 6.0, qw.z * 3.4) + vec3<f32>(3.0), 43u);
+  let mid = fbm3(qw * 15.0 + w * 2.0, 13u);
+  let trade = smoothstep(0.1, 0.2, alat) * (1.0 - smoothstep(0.42, 0.58, alat));
+  // The small scales follow only the gentle warp, not the vortex twist (which would shear
+  // them into hair-like streaks).
+  let qf = dir + w * 0.22;
+  let fine_i = fbm3(qf * 55.0 + w * 4.0, 17u);
+  let fine_s = fbm3(vec3<f32>(qf.x * 26.0, qf.y * 95.0, qf.z * 26.0), 19u);
+  let fine = mix(fine_i, fine_s, trade * 0.6);
+  let tiny = fbm3(qf * 170.0, 23u);
+  let bb = mix(big, band, 0.35 * mw);
+  let c = 0.28 * bb + 0.24 * mid + 0.27 * fine + 0.21 * tiny;
+  let ex = clim + 0.8 * (gate - 0.5) + 0.45 * sw.b;
+  let thr = clamp(0.5 + (0.5 - ex) * 0.62, 0.36, 0.75);
+  var cov = smoothstep(thr - 0.04, thr + 0.30, c);
+  // Closed-cell stratocumulus decks over the cooler subtropical oceans.
+  let deck = smoothstep(0.69, 0.77, fbm3(dir * 2.3 + vec3<f32>(21.0), 53u)) * smoothstep(0.2, 0.32, alat) * (1.0 - smoothstep(0.5, 0.62, alat));
+  if (deck > 0.01) {
+    let wc = worley2(qw * 42.0);
+    let cell = smoothstep(0.03, 0.25, wc.y - wc.x);
+    cov = max(cov, deck * (0.5 + 0.2 * cell) * (0.8 + 0.4 * tiny));
+  }
+  let conv = clamp(0.8 * itcz + 0.3 * trade * (1.0 - deck) + 0.4 * (tiny - 0.5) + 0.25 * sw.b, 0.0, 1.0) * (1.0 - 0.7 * deck);
+  // Cirrus: fibrous, stretched along the flow, strong along the jets and above convection.
+  let jet = clamp(0.9 * exp(-pow((alat - 0.78) / 0.3, 2.0)) + 0.5 * itcz + 0.3 * sw.b, 0.0, 1.0);
+  let ci = fbm3(vec3<f32>(qw.x * 4.0, qw.y * 20.0, qw.z * 4.0) + vec3<f32>(9.0), 47u);
+  let cg = fbm3(q * 2.2 + vec3<f32>(14.0), 59u);
+  let cpatch = smoothstep(0.38, 0.62, fbm3(qf * 7.0 + vec3<f32>(31.0), 67u));
+  let cirr = smoothstep(0.56, 0.78, ci + 0.45 * (cg - 0.5)) * (0.2 + 0.7 * jet) * cpatch;
+  return vec3<f32>(cov, conv, cirr);
 }
 
 // Equirectangular cover map: u = longitude (atan2(-z, x), the latitude/longitude convention of
@@ -84,7 +214,7 @@ fn cloud_map_value(dir: vec3<f32>) -> vec2<f32> {
   let lat = (0.5 - i.uv.y) * PI;
   let dir = vec3<f32>(cos(lat) * cos(lon), sin(lat), -cos(lat) * sin(lon));
   let v = cloud_map_value(dir);
-  return vec4<f32>(v, 0.0, 1.0);
+  return vec4<f32>(v, 1.0);
 }
 
 fn rot_y(v: vec3<f32>, a: f32) -> vec3<f32> {
@@ -100,8 +230,11 @@ fn cloud_uv(dir: vec3<f32>) -> vec2<f32> {
   return vec2<f32>(lon / (2.0 * PI) + 0.5, 0.5 - lat / PI);
 }
 
-// Cloud density in [0, 1] at a planet-centred point (km); `foot` is the footprint of one pixel
-// there (km) and sets how many noise octaves are resolved.
+// Low and mid cloud density in [0, 1] at a planet-centred point (km); `foot` is the footprint
+// of one pixel there (km) and sets how many erosion octaves are resolved. The map gives a
+// soft-edged cover; detail (4 km, 1 km, 250 m noise) erodes it Schneider-style (cover minus an
+// erosion that grows where the noise is low), so thin edges stay translucent and nothing breaks
+// into isolated blobs: the density is the map's shape, roughened, not a threshold of noise.
 fn cloud_density(p: vec3<f32>, foot: f32, detail: bool) -> f32 {
   let r = length(p);
   let h0 = cloud_base_r();
@@ -109,42 +242,37 @@ fn cloud_density(p: vec3<f32>, foot: f32, detail: bool) -> f32 {
   let hf = clamp((r - h0) / (h1 - h0), 0.0, 1.0);
   let dir = p / r;
   let m = textureSampleLevel(cloud_tex, cloud_smp, cloud_uv(dir), 0.0);
-  var cover = clamp(m.r * post.c1.y, 0.0, 1.0);
-  // Mesoscale clustering below the map's resolution (cloud fields, streets and clear gaps),
-  // faded in as the pixel footprint drops below a few tens of kilometres; mean about one.
-  if (cover > 0.003 && foot < 40.0) {
-    let qm = rot_y(p, post.c1.x);
-    let wm = smoothstep(0.6 * foot, 2.5 * foot, 60.0);
-    let m1 = vn3(qm * 0.017 + vec3<f32>(3.0), 31u);
-    let m2 = vn3(qm * 0.06 + vec3<f32>(8.0), 37u);
-    let meso = 0.15 + 1.7 * (0.65 * m1 + 0.35 * m2);
-    cover = clamp(cover * mix(1.0, meso, wm), 0.0, 1.0);
-  }
-  if (cover <= 0.003) {
+  var cover = m.r * post.c1.y;
+  if (cover <= 0.004) {
     return 0.0;
   }
+  // Mesoscale texture inside the cloud (tens of km), multiplicative so it never creates cloud
+  // where the map has none; fades out when a pixel spans more than the feature.
+  let wm = smoothstep(60.0, 12.0, foot);
+  if (wm > 0.01) {
+    let qm = rot_y(p, post.c1.x);
+    cover = clamp(cover * (1.0 + 0.9 * wm * (vn3(qm * 0.045, 31u) - 0.5)), 0.0, 1.0);
+  }
   // Convective cloud is tall with a rounded top, stratiform is a thin sheet near the base.
-  let tall = mix(0.35, 1.0, m.g);
-  let prof = smoothstep(0.0, 0.12, hf) * (1.0 - smoothstep(tall * 0.55, tall, hf));
-  var e = 0.5;
-  // Detail resolved by the pixel: when the 4 km octave spans a few pixels the erosion noise
-  // decides where cloud is (the threshold follows the cover, so the covered fraction of the
-  // area matches it); below that the density is the smooth mean-field opacity of the cover
-  // (so far views grade from clear through thin veil to overcast instead of saturating).
-  let wdet = smoothstep(0.6 * foot, 2.5 * foot, 4.0);
+  let tall = mix(0.3, 0.8, m.g);
+  let prof = smoothstep(0.0, 0.1, hf) * (1.0 - smoothstep(tall * 0.5, tall, hf));
+  var ef = 0.5;
   if (detail) {
     let q = rot_y(p, post.c1.x);
+    let wdet = smoothstep(0.6 * foot, 2.5 * foot, 4.0);
     let w2 = smoothstep(0.6 * foot, 2.5 * foot, 1.0);
     let w3 = smoothstep(0.6 * foot, 2.5 * foot, 0.25);
-    let n1 = vn3(q * 0.25, 21u);
-    let n2 = vn3(q + vec3<f32>(5.0), 23u);
-    let n3 = vn3(q * 4.0 + vec3<f32>(9.0), 29u);
-    e = 0.5 + wdet * (n1 - 0.5) + w2 * 0.6 * (n2 - 0.5) + w3 * 0.35 * (n3 - 0.5);
+    ef = 0.5 + 0.9 * wdet * (vn3(q * 0.25, 21u) - 0.5);
+    if (w2 > 0.02) {
+      ef = ef + w2 * 0.5 * (vn3(q + vec3<f32>(5.0), 23u) - 0.5);
+    }
+    if (w3 > 0.02) {
+      ef = ef + w3 * 0.3 * (vn3(q * 4.0 + vec3<f32>(9.0), 29u) - 0.5);
+    }
   }
-  let t = 0.5 - 0.46 * (2.0 * cover - 1.0);
-  let dd = prof * smoothstep(t - 0.05, t + 0.16, e);
-  let mf = cover * cover * cover * prof * 1.4;
-  return clamp(mix(mf, dd, wdet), 0.0, 1.0);
+  let erode = clamp(0.2 * (1.0 - ef) + 0.06 * hf, 0.0, 0.8);
+  let dd = clamp((cover - erode) / (1.0 - erode), 0.0, 1.0);
+  return prof * dd;
 }
 
 struct Shell { s0: vec2<f32>, s1: vec2<f32> };
@@ -189,6 +317,33 @@ fn hg(c: f32, g: f32) -> f32 {
 
 struct CloudOut { rad: vec3<f32>, a: f32, dist: f32 };
 
+// Light scattered towards the camera by cloud at radius r: sun through the transmittance table
+// and the cloud's own optical depth towards the sun (tau_s) with three octaves of multiple
+// scattering (Wrenninge 2012), plus the sky irradiance and a ground bounce for the ambient.
+fn cloud_light(r: f32, up: vec3<f32>, cos_vs: f32, tau_s: f32, hf: f32, pw: f32) -> vec3<f32> {
+  let sun = post.a_sun.xyz;
+  let e_sun = post.a_radii.w;
+  let mu_s = dot(up, sun);
+  let tsun = trans_lookup(r, mu_s) * sun_visibility(r, mu_s);
+  var sun_l = 0.0;
+  var a = 1.0;
+  var b = 1.0;
+  var c = 1.0;
+  for (var q = 0.0; q < 3.0; q = q + 1.0) {
+    let ph = 0.65 * hg(cos_vs, 0.6 * b) + 0.35 * hg(cos_vs, -0.3 * b);
+    sun_l = sun_l + a * ph * exp(-tau_s * c);
+    a = a * 0.5;
+    b = b * 0.5;
+    c = c * 0.5;
+  }
+  let irr = irr_lookup(mu_s, r);
+  let bounce = post.a_ground.xyz * (tsun * max(mu_s, 0.0) + irr) * (1.0 - hf) * 0.5;
+  let amb = e_sun * (irr * mix(0.7, 1.0, hf) + bounce) * (1.0 / (4.0 * PI));
+  // Starlight and airglow floor, so clouds on the night side are visible against the sea.
+  let night = vec3<f32>(0.0035, 0.0050, 0.0095) * 0.35;
+  return (e_sun * tsun * sun_l * pw + amb + night) * post.c1.w;
+}
+
 // March one ray segment; accumulates radiance, transmittance (a) and the weighted distance.
 fn cloud_segment(o: vec3<f32>, d: vec3<f32>, seg: vec2<f32>, steps: f32, jitter: f32, ang_px: f32, acc: CloudOut) -> CloudOut {
   var res = acc;
@@ -197,7 +352,6 @@ fn cloud_segment(o: vec3<f32>, d: vec3<f32>, seg: vec2<f32>, steps: f32, jitter:
     return res;
   }
   let sun = post.a_sun.xyz;
-  let e_sun = post.a_radii.w;
   let sigma = post.c1.z;
   let cos_vs = dot(d, sun);
   let ds = len / steps;
@@ -218,28 +372,13 @@ fn cloud_segment(o: vec3<f32>, d: vec3<f32>, seg: vec2<f32>, steps: f32, jitter:
     let up = p / r;
     let hf = clamp((r - h0) / (h1 - h0), 0.0, 1.0);
     let mu_s = dot(up, sun);
-    let tsun = trans_lookup(r, mu_s) * sun_visibility(r, mu_s);
-    // Optical depth towards the sun: two probes inside the layer and an analytic tail.
-    let d1 = cloud_density(p + sun * 0.5, foot, false);
-    let d2 = cloud_density(p + sun * 1.6, foot, false);
-    let tail = (1.0 - hf) * (h1 - h0) / max(mu_s, 0.15) * 0.4 * dn;
-    let tau_s = sigma * (0.5 * d1 + 1.1 * d2 + tail);
-    // Multiple scattering octaves.
-    var sun_l = 0.0;
-    var a = 1.0;
-    var b = 1.0;
-    var c = 1.0;
-    for (var q = 0.0; q < 3.0; q = q + 1.0) {
-      let ph = 0.7 * hg(cos_vs, 0.55 * b) + 0.3 * hg(cos_vs, -0.25 * b);
-      sun_l = sun_l + a * ph * exp(-tau_s * c);
-      a = a * 0.5;
-      b = b * 0.5;
-      c = c * 0.5;
-    }
-    let irr = irr_lookup(mu_s, r);
-    let bounce = post.a_ground.xyz * (tsun * max(mu_s, 0.0) + irr) * (1.0 - hf) * 0.5;
-    let amb = e_sun * (irr * mix(0.55, 1.0, hf) + bounce) * (1.0 / (4.0 * PI));
-    let l = (e_sun * tsun * sun_l + amb) * post.c1.w;
+    // Optical depth towards the sun: one probe inside the layer and an analytic tail.
+    let d1 = cloud_density(p + sun * 1.2, foot, false);
+    let tail = (1.0 - hf) * (h1 - h0) / max(mu_s, 0.15) * 0.35 * dn;
+    let tau_s = sigma * (1.6 * d1 + tail);
+    // Powder effect: thin cloud edges receive less in-scattered sun.
+    let pw = 1.0 - 0.55 * exp(-1.4 * sigma * dn);
+    let l = cloud_light(r, up, cos_vs, tau_s, hf, pw);
     let ext = sigma * dn * ds;
     let tr = exp(-ext);
     let w = res.a * (1.0 - tr);
@@ -268,8 +407,8 @@ fn cloud_layer(o: vec3<f32>, d: vec3<f32>, t_max: f32, ang_px: f32, ip: vec2<i32
   let jitter = fract(52.9829189 * fract(0.06711056 * f32(ip.x) + 0.00583715 * f32(ip.y)));
   // Long grazing segments (the limb) get more steps, up to twice the base count.
   let tot = max(max(l0, 0.0) + max(l1, 0.0), 1.0e-4);
-  let n0 = clamp(steps * max(l0, 0.0) / tot * clamp(l0 / (4.0 * thick), 1.0, 2.0), 1.0, 2.0 * steps);
-  let n1 = clamp(steps * max(l1, 0.0) / tot * clamp(l1 / (4.0 * thick), 1.0, 2.0), 1.0, 2.0 * steps);
+  let n0 = clamp(steps * max(l0, 0.0) / tot * clamp(l0 / (4.0 * thick), 1.0, 4.0), 1.0, 4.0 * steps);
+  let n1 = clamp(steps * max(l1, 0.0) / tot * clamp(l1 / (4.0 * thick), 1.0, 4.0), 1.0, 4.0 * steps);
   if (l0 > 1.0e-4) {
     res = cloud_segment(o, d, sh.s0, floor(n0 + 0.5), jitter, ang_px, res);
   }
@@ -280,6 +419,66 @@ fn cloud_layer(o: vec3<f32>, d: vec3<f32>, t_max: f32, ang_px: f32, ip: vec2<i32
   if (cov > 1.0e-4) {
     res.dist = res.dist / cov;
   }
+  return res;
+}
+
+// Thin cirrus: one translucent slab at 9.5 km (an ice cloud, strongly forward scattering),
+// read from the map's blue channel, thickened along slant paths (so it shows as streaks at the
+// limb), with a little stretched noise below the map's resolution.
+const CIRRUS_KM: f32 = 9.5;
+fn cirrus_layer(o: vec3<f32>, d: vec3<f32>, t_max: f32, ang_px: f32) -> CloudOut {
+  var res: CloudOut;
+  res.rad = vec3<f32>(0.0);
+  res.a = 1.0;
+  res.dist = 0.0;
+  let rc = bot_km() + CIRRUS_KM;
+  let hit = sphere_hit(o, d, rc);
+  if (hit.y <= hit.x) {
+    return res;
+  }
+  var t = hit.y;
+  if (length(o) > rc) {
+    t = hit.x;
+  }
+  if (t <= 0.0 || t >= t_max) {
+    return res;
+  }
+  let p = o + d * t;
+  let up = p / rc;
+  let m = textureSampleLevel(cloud_tex, cloud_smp, cloud_uv(up), 0.0);
+  var b = m.b;
+  if (b <= 0.01) {
+    return res;
+  }
+  let foot = max(t * ang_px, 0.02);
+  let q = rot_y(p, post.c1.x);
+  let wd = smoothstep(0.6 * foot, 2.5 * foot, 14.0);
+  b = clamp(b * (1.0 + 1.1 * wd * (vn3(q * vec3<f32>(0.03, 0.16, 0.03), 61u) - 0.5)), 0.0, 1.0);
+  let path = 1.4 / max(abs(dot(d, up)), 0.22);
+  let tau = 0.11 * b * path;
+  res.a = exp(-tau);
+  let l = cloud_light(rc, up, dot(d, post.a_sun.xyz), 0.0, 1.0, 1.0);
+  res.rad = (1.0 - res.a) * l * 0.8;
+  res.dist = t;
+  return res;
+}
+
+// Both layers along a ray, in depth order (the cirrus is nearer from above the slab).
+fn cloud_total(o: vec3<f32>, d: vec3<f32>, t_max: f32, ang_px: f32, ip: vec2<i32>) -> CloudOut {
+  let low = cloud_layer(o, d, t_max, ang_px, ip);
+  let ci = cirrus_layer(o, d, t_max, ang_px);
+  var f = low;
+  var k = ci;
+  if (length(o) > bot_km() + CIRRUS_KM) {
+    f = ci;
+    k = low;
+  }
+  var res: CloudOut;
+  res.rad = f.rad + f.a * k.rad;
+  res.a = f.a * k.a;
+  let wf = 1.0 - f.a;
+  let wb = f.a * (1.0 - k.a);
+  res.dist = (f.dist * wf + k.dist * wb) / max(wf + wb, 1.0e-4);
   return res;
 }
 
@@ -294,16 +493,16 @@ fn cloud_shadow(pos: vec3<f32>, sun: vec3<f32>, foot: f32) -> f32 {
   var tau = 0.0;
   let l0 = sh.s0.y - sh.s0.x;
   if (l0 > 1.0e-4) {
-    for (var k = 0.0; k < 5.0; k = k + 1.0) {
-      let t = sh.s0.x + l0 * (k + 0.5) / 5.0;
-      tau = tau + cloud_density(pos + sun * t, foot, false) * sigma * (l0 / 5.0);
+    for (var k = 0.0; k < 3.0; k = k + 1.0) {
+      let t = sh.s0.x + l0 * (k + 0.5) / 3.0;
+      tau = tau + cloud_density(pos + sun * t, foot, false) * sigma * (l0 / 3.0);
     }
   }
   let l1 = sh.s1.y - sh.s1.x;
   if (l1 > 1.0e-4) {
-    for (var k = 0.0; k < 5.0; k = k + 1.0) {
-      let t = sh.s1.x + l1 * (k + 0.5) / 5.0;
-      tau = tau + cloud_density(pos + sun * t, foot, false) * sigma * (l1 / 5.0);
+    for (var k = 0.0; k < 3.0; k = k + 1.0) {
+      let t = sh.s1.x + l1 * (k + 0.5) / 3.0;
+      tau = tau + cloud_density(pos + sun * t, foot, false) * sigma * (l1 / 3.0);
     }
   }
   // Light scattered forward through the cloud fills in: shadows are never black.

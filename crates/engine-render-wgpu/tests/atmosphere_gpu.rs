@@ -651,12 +651,55 @@ fn cloud_map_is_deterministic_bounded_seamless_and_climatological() {
         maps.push(b.read_cloud_map().expect("cloud map"));
     }
     assert_eq!(maps[0], maps[1], "two devices generate the same map");
+    if let Ok(path) = std::env::var("ARC_CLOUD_MAP_PNG") {
+        let (w, h, px) = (maps[0].0, maps[0].1, &maps[0].2);
+        let rgba: Vec<u8> = px.iter().flat_map(|p| [p[0], p[1], p[2], 255]).collect();
+        let file = std::fs::File::create(path).expect("png file");
+        let mut enc = png::Encoder::new(std::io::BufWriter::new(file), w, h);
+        enc.set_color(png::ColorType::Rgba);
+        enc.set_depth(png::BitDepth::Eight);
+        enc.write_header()
+            .expect("header")
+            .write_image_data(&rgba)
+            .expect("data");
+    }
     let (w, h, px) = (maps[0].0 as usize, maps[0].1 as usize, &maps[0].2);
     assert_eq!(px.len(), w * h);
     let cover = |x: usize, y: usize| f32::from(px[y * w + x][0]) / 255.0;
     let mean: f32 = px.iter().map(|p| f32::from(p[0]) / 255.0).sum::<f32>() / px.len() as f32;
     println!("mean cover {mean:.3}");
-    assert!((0.2..=0.75).contains(&mean), "mean cover {mean}");
+    assert!((0.14..=0.4).contains(&mean), "mean cover {mean}");
+    // Disc-averaged coverage (cloud above 10 percent, plus the cirrus channel) near the real
+    // Earth's two thirds, and spatially clumped: the mean cover of 10 degree blocks varies much
+    // more than uniform noise would (plan 15-05).
+    let any = px.iter().filter(|p| p[0] > 26 || p[2] > 26).count() as f32 / px.len() as f32;
+    let low = px.iter().filter(|p| p[0] > 26).count() as f32 / px.len() as f32;
+    println!("cloud fraction (low/mid {low:.2}, with cirrus {any:.2})");
+    assert!(
+        (0.4..=0.8).contains(&low),
+        "low and mid cover fraction {low}"
+    );
+    assert!(
+        (0.5..=0.85).contains(&any),
+        "cover fraction with cirrus {any}"
+    );
+    let (bw, bh) = (w / 36, h / 18);
+    let mut blocks = Vec::new();
+    for by in 0..18 {
+        for bx in 0..36 {
+            let mut s = 0.0;
+            for y in by * bh..(by + 1) * bh {
+                for x in bx * bw..(bx + 1) * bw {
+                    s += cover(x, y);
+                }
+            }
+            blocks.push(s / (bw * bh) as f32);
+        }
+    }
+    let bm = blocks.iter().sum::<f32>() / blocks.len() as f32;
+    let sd = (blocks.iter().map(|b| (b - bm) * (b - bm)).sum::<f32>() / blocks.len() as f32).sqrt();
+    println!("block cover std {sd:.3} around {bm:.3}");
+    assert!(sd > 0.12, "cover is clumped, block std {sd}");
     // Seam: the difference across the wrap is like the difference between neighbours.
     let mut seam = 0.0;
     let mut inner = 0.0;
@@ -711,17 +754,84 @@ fn clouds_render_from_orbit_and_from_the_ground_and_report_their_cost() {
         .inverse();
         big.set_post(Some(&p));
         big.submit(&pk).expect("submit");
-        let clear = big.post_timings().map(|t| t.sky_ms);
-        for q in [CloudQuality::Low, CloudQuality::Medium, CloudQuality::High] {
-            let mut pc = with_clouds(p.clone(), q);
-            // Warm up (map generation) then measure.
-            for _ in 0..2 {
-                big.set_post(Some(&pc));
+        // Steady-state timings: warm the GPU up first (the first frames run at idle clocks and
+        // include map generation), then take the median of 15 frames.
+        let measure = |big: &mut WgpuBackend, p: &PostSettings| {
+            let mut v = Vec::new();
+            for k in 0..35 {
+                big.set_post(Some(p));
                 big.submit(&pk).expect("submit");
+                if k >= 20 {
+                    v.push(
+                        big.post_timings()
+                            .map_or((0.0, 0.0), |t| (t.sky_ms, t.clouds_ms)),
+                    );
+                }
             }
-            let t = big.post_timings().map(|t| t.sky_ms);
-            println!("1080p quality {q:?}: sky pass {t:?} ms, clear {clear:?} ms");
-            pc.bloom_strength = 0.0;
+            v.sort_by(|a, b| (a.0 + a.1).total_cmp(&(b.0 + b.1)));
+            v[v.len() / 2]
+        };
+        let _ = measure(&mut big, &p);
+        let clear = measure(&mut big, &p);
+        println!("1080p no clouds: sky pass {:.2} ms", clear.0);
+        for q in [CloudQuality::Low, CloudQuality::Medium, CloudQuality::High] {
+            let pc = with_clouds(p.clone(), q);
+            let t = measure(&mut big, &pc);
+            println!(
+                "1080p quality {q:?}: sky pass {:.2} ms + cloud pass {:.2} ms = {:.2} ms (+{:.2} over no clouds)",
+                t.0,
+                t.1,
+                t.0 + t.1,
+                t.0 + t.1 - clear.0
+            );
+            // A demanding view: 400 km above the surface looking straight down (full detail
+            // octaves) and the same height looking towards the limb (long grazing segments).
+            for (name, down) in [("nadir 400 km", true), ("limb 400 km", false)]
+                .into_iter()
+                .filter(|_| q == CloudQuality::Medium)
+            {
+                let alt = R_M + 400_000.0;
+                let (c2, view) = if down {
+                    (glam::Vec3::new(0.0, 0.0, -alt), proj())
+                } else {
+                    // Planet below and ahead: centre dropped, camera looks along the horizon.
+                    (glam::Vec3::new(0.0, -alt, 0.0), proj())
+                };
+                let sea2 = colour_planet(&mut big, c2, [20, 60, 140], true);
+                let pk2 = packet(vec![sea2], sun);
+                let mut p2 = post(c2, sun, 0.0);
+                p2.inv_view_proj = glam::camera::rh::proj::directx::perspective_infinite_reverse(
+                    60f32.to_radians(),
+                    1920.0 / 1080.0,
+                    1.0,
+                )
+                .inverse();
+                let _ = view;
+                let mut m = |p: &PostSettings| {
+                    let mut v = Vec::new();
+                    for k in 0..35 {
+                        big.set_post(Some(p));
+                        big.submit(&pk2).expect("submit");
+                        if k >= 20 {
+                            v.push(
+                                big.post_timings()
+                                    .map_or((0.0, 0.0), |t| (t.sky_ms, t.clouds_ms)),
+                            );
+                        }
+                    }
+                    v.sort_by(|a, b| (a.0 + a.1).total_cmp(&(b.0 + b.1)));
+                    v[v.len() / 2]
+                };
+                let clear2 = m(&p2);
+                let cl = m(&with_clouds(p2.clone(), CloudQuality::Medium));
+                println!(
+                    "1080p {name}, medium: sky {:.2} ms + clouds {:.2} ms (no clouds: sky {:.2} ms), cloud cost +{:.2} ms",
+                    cl.0,
+                    cl.1,
+                    clear2.0,
+                    cl.0 + cl.1 - clear2.0
+                );
+            }
         }
     }
     let centre = glam::Vec3::new(0.0, 0.0, -2.0 * R_M);

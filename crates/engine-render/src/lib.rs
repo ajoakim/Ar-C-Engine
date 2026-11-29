@@ -39,6 +39,8 @@ pub use material::{
     MaterialTable, TextureDesc, fog_factor,
 };
 pub use null::NullBackend;
-pub use post::{PostSettings, Tonemap, aces_channel, grade_rgb, reinhard_channel, tonemap_rgb};
+pub use post::{
+    AutoExposure, PostSettings, Tonemap, aces_channel, grade_rgb, reinhard_channel, tonemap_rgb,
+};
 pub use resources::{BufferInfo, ResourceTable, TextureInfo, validate_texture_data};
 pub use scene::{DrawItem, RenderItem, RenderScene, extract};

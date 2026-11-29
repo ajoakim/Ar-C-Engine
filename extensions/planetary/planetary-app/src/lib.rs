@@ -57,6 +57,22 @@ pub const LIGHT_INTENSITY: f32 = 1.8;
 /// atmosphere_ring golden uses `DirectionalLight::default()`).
 pub const LIGHT_AMBIENT: f32 = 0.18;
 
+/// Fraction of the configured screen-space error threshold used at and above 3000 km altitude
+/// on a dataset planet (see [`AppSettings::orbit_detail`]).
+pub const ORBIT_TAU_SCALE: f64 = 0.35;
+
+/// Factor on the refinement threshold for a camera altitude in metres: 1 up to 500 km, falling
+/// smoothly (smoothstep) to [`ORBIT_TAU_SCALE`] at 3000 km. Monotone non-increasing; a
+/// non-finite altitude gives 1.
+pub fn orbit_tau_scale(altitude_m: f64) -> f64 {
+    if !altitude_m.is_finite() {
+        return 1.0;
+    }
+    let t = ((altitude_m - 500_000.0) / 2_500_000.0).clamp(0.0, 1.0);
+    let s = t * t * (3.0 - 2.0 * t);
+    1.0 - (1.0 - ORBIT_TAU_SCALE) * s
+}
+
 /// Distance haze and sky colour for one altitude.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Haze {
@@ -274,6 +290,14 @@ pub struct AppSettings {
     /// Exposure in stops applied by the post chain (default -0.7: with a white surface facing
     /// the sun reading 1, an Earth-like albedo of 0.3 to 0.5 then sits mid grey, as in photographs).
     pub exposure_ev: f32,
+    /// Automatic exposure adaptation on top of `exposure_ev` (plan 15-05; default on: dark
+    /// terminator and night views are brought up within a clamped range, bright discs down).
+    pub auto_exposure: bool,
+    /// Finer terrain refinement from orbit on dataset planets (plan 15-05; default on): the
+    /// screen-space error threshold falls smoothly to [`ORBIT_TAU_SCALE`] of its configured
+    /// value between 500 and 3000 km altitude, so coasts and colour at orbital distance are
+    /// not whole hexagons. Has no effect on the procedural planet or below 500 km.
+    pub orbit_detail: bool,
     /// Where the sun stands (default: follows the camera).
     pub sun: SunSetting,
     /// Global cloud layer in the physical atmosphere (plan 15-04; default on, only seen when
@@ -378,6 +402,8 @@ impl Default for AppSettings {
             dataset_dir: None,
             post: false,
             exposure_ev: -0.7,
+            auto_exposure: true,
+            orbit_detail: true,
             sun: SunSetting::Follow,
             clouds: true,
             cloud_quality: engine_sdk::CloudQuality::Medium,
@@ -461,6 +487,9 @@ impl AnyTerrain {
     }
     fn set_frame_cost(&mut self, ms: f64) {
         each!(self, t => t.set_frame_cost(ms));
+    }
+    fn set_tau_px(&mut self, tau: f64) {
+        each!(self, t => t.set_tau_px(tau));
     }
     fn set_lookahead(&mut self, v: Option<View>) {
         each!(self, t => t.set_lookahead(v));
@@ -547,6 +576,9 @@ pub struct PlanetaryApp {
     frames: u64,
     exit_after_frames: Option<u64>,
     adaptive_streaming: bool,
+    /// Configured screen-space error threshold and whether it is refined from orbit.
+    base_tau_px: f64,
+    orbit_detail: bool,
     haze: bool,
     atmosphere: bool,
     /// Post-processing settings sent to the scene every frame (`None`: render straight).
@@ -643,11 +675,16 @@ impl PlanetaryApp {
             frames: 0,
             exit_after_frames: settings.perf.exit_after_frames,
             adaptive_streaming: settings.adaptive_streaming,
+            base_tau_px: settings.terrain.lod.tau_px,
+            orbit_detail: settings.orbit_detail && settings.terrain.dataset.is_some(),
             haze: settings.haze,
             atmosphere: settings.atmosphere,
             post: settings.post.then(|| engine_sdk::PostSettings {
                 exposure_ev: settings.exposure_ev,
                 saturation: 1.2,
+                auto_exposure: settings
+                    .auto_exposure
+                    .then(engine_sdk::AutoExposure::earth_like),
                 ..engine_sdk::PostSettings::photographic()
             }),
             clouds: settings.clouds.then(|| engine_sdk::CloudSettings {
@@ -1220,6 +1257,10 @@ impl App for PlanetaryApp {
             // Conservative aspect: never narrower than 16:9 so culling cannot clip visible edges.
             let aspect = (f64::from(self.viewport_w) / f64::from(self.viewport_h)).max(16.0 / 9.0);
             let alt = self.camera.altitude(&|d| self.terrain.surface_radius_at(d));
+            if self.orbit_detail {
+                self.terrain
+                    .set_tau_px(self.base_tau_px * orbit_tau_scale(alt));
+            }
             let near = f64::from(PlanetaryCamera::near_plane(alt));
             self.last_view = Some(if self.frustum_culling {
                 view.with_frustum(self.camera.frustum_planes(aspect, near))
@@ -1323,6 +1364,24 @@ impl App for PlanetaryApp {
 #[cfg(test)]
 mod look_tests {
     use super::*;
+
+    #[test]
+    fn orbit_tau_scale_is_bounded_monotone_and_one_below_500_km() {
+        assert_eq!(orbit_tau_scale(0.0), 1.0);
+        assert_eq!(orbit_tau_scale(500_000.0), 1.0);
+        assert!((orbit_tau_scale(3.0e6) - ORBIT_TAU_SCALE).abs() < 1e-12);
+        assert!((orbit_tau_scale(1.0e9) - ORBIT_TAU_SCALE).abs() < 1e-12);
+        assert_eq!(orbit_tau_scale(f64::NAN), 1.0);
+        let mut prev = 2.0;
+        for k in 0..200 {
+            let v = orbit_tau_scale(f64::from(k) * 2.0e4);
+            assert!(
+                v <= prev + 1e-12 && (ORBIT_TAU_SCALE..=1.0).contains(&v),
+                "{k}: {v}"
+            );
+            prev = v;
+        }
+    }
 
     #[test]
     fn sun_setting_parses_and_rejects() {

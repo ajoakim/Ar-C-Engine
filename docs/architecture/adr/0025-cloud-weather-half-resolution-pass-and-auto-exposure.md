@@ -1,0 +1,29 @@
+# ADR-0025: Cloud weather, half-resolution cloud pass, auto exposure, far relief and shelf water
+
+- Status: proposed (until the user has flown it)
+- Date: 2026-11-29
+- Requirement/Phase: Phase 15 plan 05
+
+## Context
+
+After [ADR-0024](0024-cloud-shell.md) the orbit view was recognisable but "1990s": clouds were uniform confetti, the cloud pass cost 3.5 ms at 1080p, land and sea were flat, dark scenes stayed dark, and the Sahara showed concentric rings.
+
+## Decision
+
+1. **Cloud cover map v2** (4096x2048 RGBA8, generated once on the GPU, deterministic): red is soft-edged low and mid cloud, green the convective index, blue a cirrus layer. The generator combines a latitude climatology (narrow intertropical band, dry subtropics, storm tracks), vortices that twist the sampling direction (a rotation about the centre by an angle that falls off with angular distance, so frontal bands and noise curl into comma and spiral shapes, cyclonic in each hemisphere; a ring of seven extratropical lows per hemisphere and a few smaller tropical cyclones), noise stretched along latitude for fronts and cumulus streets, a low-frequency existence gate for clumping, and closed-cell stratocumulus decks (Worley, "A cellular texture basis function", 1996). Small scales follow the gentle warp only, not the twist, so they do not shear into hair. The map holds the shape; per-pixel detail erodes it Schneider-style ("The Real-Time Volumetric Cloudscapes of Horizon: Zero Dawn", SIGGRAPH 2015 course: cover minus an erosion), so thin edges stay translucent. The mesoscale isotropic clustering of ADR-0024 (the confetti source) is gone.
+2. **Cirrus** is one translucent slab at 9.5 km read from the blue channel, thickened along slant paths, composited in depth order with the low layer. Shell defaults 1 to 6.5 km, extinction 2.4 per km, gain 3.2 (was 1.5 to 5 km, 3.5/6.0 per km, gain 3.0 or 3.8 in intermediate builds).
+3. **Shading**: one sun probe plus an analytic tail instead of two probes, a powder term (thin edges receive less in-scattered sun), a night-side floor so clouds show against the sea, dual-lobe phase and three-octave multiple scattering as before.
+4. **Half-resolution cloud pass** (`post-clouds`): renders into bloom level 0 (premultiplied rgb plus transmittance, with the aerial perspective between camera and cloud already applied) before the sky pass, which upsamples it bilinearly with the full-resolution scene. No new target: bloom level 0 is only written after the sky pass. Depth is the half-resolution pixel's own sample; limb and terrain silhouettes show no ghosting in the review sheets.
+5. **Auto exposure** (`PostSettings::auto_exposure`, `AutoExposure`): a 1x1 pass reads a 16x16 grid of the lit scene (black pixels ignored, centre weighted, bright pixels clamped), derives the exposure that brings the weighted mean log luminance to a key of 0.14, clamps it to -1..+4 EV, and steps the stored state 15 percent per frame; the composite adds it to `exposure_ev`. `target_ev` and `step_ev` mirror the shader and carry the unit tests. On by default in the planetary app (`--no-auto-exposure`), off in the engine default so every golden is unchanged.
+6. **Far relief**: the roughness class of the vertex (`aux.x`) now travels in the g-buffer (`w = 1 + water + 0.45 rough`); the lighting step tilts the normal by the gradient of two octaves of value noise (2 to 20 km) and shades the albedo with it, faded in once the fragment detail has faded out and out when a pixel spans more than the feature.
+7. **Shelf water**: the baked water colour carries the depth ramp as a dull blue; the lighting step pushes the brightest (shallowest) water colours toward turquoise and tints the open ocean by a very large scale noise. The glint is a Cox-Munk lobe plus a narrow core (sparkle) lobe.
+8. **Dunes**: two crest systems, each a sinusoid of an integer combination of the lattice axes (periodic with the lattice, no seam at the draw-origin wrap), warped into sinuous crests, with slip-face asymmetry and a patchy field mask; the crest direction is the tangential part of the constant wave vector and the amplitude fades where that vector is parallel to the normal. This replaces the sinusoid of world x, whose iso-surfaces meet a sphere in circles (the concentric rings).
+
+9. **Orbit refinement**: `TerrainSystem::set_tau_px` lets the app change the screen-space error threshold per frame (every selection, morph and bound computation already reads it per frame, so the LOD proofs hold for any value). On dataset planets `AppSettings::orbit_detail` (default on, `--no-orbit-detail`) scales it by 1 up to 500 km altitude, falling smoothstep to 0.35 at 3000 km.
+
+## Consequences
+
+- Cost (Intel Arc B580, 1920x1080, timestamp queries, median of 15 frames after 20 warm-up frames): planet filling the frame, medium: sky pass 0.35 ms plus cloud pass 0.26 ms (cloud cost +0.3 ms; low +0.16, high +0.54); 400 km looking straight down (every detail octave resolved): +1.6 ms; 400 km looking at the limb (long grazing segments): +0.3 ms. The ADR-0024 figure of +3.5 ms was measured with a short warm-up on the full-resolution pass; the new numbers are steady state, so the ratio is not a like-for-like speed-up.
+- The cloud map is 32 MB of GPU memory (4096x2048 RGBA8) and takes one generation pass at first use.
+- Coast hexagons and blurred land colour at orbit are fixed by orbit refinement (item 9): about 4 times the cells at 9000 km (97 to 433 drawn on the disc), all four strict descent gates still pass.
+- No licence-verified real cloud composite or night-light dataset is shipped: the NASA pages that could be read (media usage guidelines: NASA content "generally ... not subject to copyright in the United States", "NASA should be acknowledged as the source") do not name Visible Earth or Black Marble products, and those two products' own terms pages redirected or returned 404, so nothing was downloaded.
