@@ -1,0 +1,228 @@
+//! GPU compute facility types shared by backends: negotiated capabilities and the culling
+//! contract with its CPU reference (ADR-0028). No GPU API types.
+//!
+//! Rule (pillar GC of the advanced roadmap): a CPU function stays the single source of truth for
+//! anything gameplay reads. The GPU kernels here only decide what to draw; they never feed back.
+//! Every kernel has a CPU twin in this file that runs the same arithmetic in `f32`, used as the
+//! fallback when the adapter cannot run compute and as the parity reference in tests.
+
+/// What the adapter and device can do, negotiated once when the backend is created. All flags are
+/// false for backends that cannot run compute (the null backend, GL without compute).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct GpuCapabilities {
+    /// Graphics API name, for example `Vulkan`, `Dx12`, `Metal`, `Gl`; empty when unknown.
+    pub backend: String,
+    /// The adapter is a software rasteriser (WARP, lavapipe): correct but not a performance
+    /// reference, and the HDR post pipeline is known to crash WARP.
+    pub software: bool,
+    /// Compute shaders and storage buffers are available (downlevel `COMPUTE_SHADERS`).
+    pub compute: bool,
+    /// Indirect draw and dispatch commands are available (downlevel `INDIRECT_EXECUTION`).
+    pub indirect: bool,
+    /// Timestamp queries can time passes (`TIMESTAMP_QUERY` enabled on the device).
+    pub timestamp_query: bool,
+    /// Indirect draws may carry a non-zero first instance (native only, not GL).
+    pub indirect_first_instance: bool,
+    /// One call can issue many indirect draws (native only; the CPU loop is the fallback).
+    pub multi_draw_indirect: bool,
+    /// Largest `workgroup_size.x` of a compute shader.
+    pub max_workgroup_size_x: u32,
+    /// Largest number of invocations of one workgroup.
+    pub max_invocations_per_workgroup: u32,
+    /// Largest storage buffer binding in bytes.
+    pub max_storage_buffer_binding: u64,
+    /// Storage buffers one shader stage can bind.
+    pub max_storage_buffers_per_stage: u32,
+}
+
+impl GpuCapabilities {
+    /// Whether the GPU culling kernel can run (compute, indirect draws, three storage buffers and
+    /// a 64-wide workgroup).
+    #[must_use]
+    pub fn gpu_cull(&self) -> bool {
+        self.compute
+            && self.indirect
+            && self.max_storage_buffers_per_stage >= 3
+            && self.max_invocations_per_workgroup >= CULL_WORKGROUP
+            && self.max_workgroup_size_x >= CULL_WORKGROUP
+    }
+}
+
+/// Workgroup size of the culling kernel (items per group).
+pub const CULL_WORKGROUP: u32 = 64;
+
+/// Frame-level inputs of the culling test. The six view planes are in the camera-relative frame
+/// (`[a, b, c, d]`, inward normals, `d` already includes the eye offset), so the test needs no
+/// large numbers. The horizon test uses planet-centred values.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CullFrame {
+    /// View frustum planes, or `None` to skip the frustum test.
+    pub planes: Option<[[f32; 4]; 6]>,
+    /// Eye position in planet-centred coordinates (metres).
+    pub eye: [f32; 3],
+    /// Distance of the eye from the planet centre (metres).
+    pub eye_radius: f32,
+    /// Radius of the spherical occluder inside the terrain (metres); 0 disables the horizon test.
+    pub occluder_radius: f32,
+}
+
+/// Static culling data of one drawn cell: a cone footprint around `dir` extruded between
+/// `min_radius..max_radius`, plus a bounding sphere of radius `bound_radius` centred at
+/// `dir * mid_radius`. Everything is set once when the cell's mesh is created.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct CullBound {
+    /// Unit direction of the cone axis.
+    pub dir: [f32; 3],
+    /// Cosine of the cone half angle.
+    pub cos_delta: f32,
+    /// Sine of the cone half angle.
+    pub sin_delta: f32,
+    /// Radius of the sphere centre shell (mid of the height range).
+    pub mid_radius: f32,
+    /// Outer radius of the extruded footprint (maximum height).
+    pub max_radius: f32,
+    /// Bounding sphere radius, already padded for the `f32` rounding of the centre.
+    pub bound_radius: f32,
+}
+
+/// Slack in cosine added to the horizon comparison so that rounding in `f32` can only keep a
+/// cell the exact test would cull, never cull one the exact test keeps.
+pub const HORIZON_SLACK: f32 = 2.0e-6;
+
+/// Padding in metres added to the bounding sphere for the rounding of the `f32` centre
+/// (`dir * mid_radius - eye` at planet scale has an error of about one metre).
+pub const BOUND_PAD_M: f32 = 4.0;
+
+/// The culling test in `f32`, line for line the arithmetic of `shaders/cull.wgsl`: `true` when the
+/// cell may be visible. Conservative: it keeps every cell the exact `f64` test keeps.
+#[must_use]
+pub fn cull_visible(frame: &CullFrame, b: &CullBound) -> bool {
+    let e_len = frame.eye_radius;
+    // The cell under the camera (the eye direction inside its cone) is never culled.
+    let cos_t = if e_len > 0.0 {
+        (frame.eye[0] * b.dir[0] + frame.eye[1] * b.dir[1] + frame.eye[2] * b.dir[2]) / e_len
+    } else {
+        1.0
+    };
+    if e_len <= 0.0 || cos_t >= b.cos_delta - HORIZON_SLACK {
+        return true;
+    }
+    // Horizon (a sphere occluder), skipped inside the occluder or when disabled.
+    if frame.occluder_radius > 0.0
+        && e_len > frame.occluder_radius
+        && b.max_radius > frame.occluder_radius
+    {
+        let s2 = 1.0 - cos_t * cos_t;
+        let sin_t = if s2 > 0.0 { s2.sqrt() } else { 0.0 };
+        let cos_phi = cos_t * b.cos_delta + sin_t * b.sin_delta;
+        let cos_ae = frame.occluder_radius / e_len;
+        let sin_ae = (1.0 - cos_ae * cos_ae).max(0.0).sqrt();
+        let cos_a1 = frame.occluder_radius / b.max_radius;
+        let sin_a1 = (1.0 - cos_a1 * cos_a1).max(0.0).sqrt();
+        let cos_sum = cos_ae * cos_a1 - sin_ae * sin_a1;
+        if cos_phi < cos_sum - HORIZON_SLACK {
+            return false;
+        }
+    }
+    if let Some(planes) = &frame.planes {
+        let c = [
+            b.dir[0] * b.mid_radius - frame.eye[0],
+            b.dir[1] * b.mid_radius - frame.eye[1],
+            b.dir[2] * b.mid_radius - frame.eye[2],
+        ];
+        for p in planes {
+            if p[0] * c[0] + p[1] * c[1] + p[2] * c[2] + p[3] < -b.bound_radius {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+/// Visibility of every bound with the CPU reference (the fallback of the GPU kernel).
+pub fn cull_all_cpu(frame: &CullFrame, bounds: &[CullBound], out: &mut Vec<bool>) {
+    out.clear();
+    out.extend(bounds.iter().map(|b| cull_visible(frame, b)));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn frame(eye_alt: f32) -> CullFrame {
+        let r = 6_371_000.0 + eye_alt;
+        CullFrame {
+            planes: None,
+            eye: [r, 0.0, 0.0],
+            eye_radius: r,
+            occluder_radius: 6_371_000.0 - 11_000.0,
+        }
+    }
+
+    fn bound(dir: [f32; 3], half_angle: f32) -> CullBound {
+        CullBound {
+            dir,
+            cos_delta: half_angle.cos(),
+            sin_delta: half_angle.sin(),
+            mid_radius: 6_371_000.0,
+            max_radius: 6_371_000.0 + 8_000.0,
+            bound_radius: 1_000.0,
+        }
+    }
+
+    #[test]
+    fn cell_under_the_eye_and_the_far_side() {
+        let f = frame(500_000.0);
+        assert!(cull_visible(&f, &bound([1.0, 0.0, 0.0], 0.01)));
+        assert!(!cull_visible(&f, &bound([-1.0, 0.0, 0.0], 0.01)));
+    }
+
+    #[test]
+    fn horizon_boundary_matches_geometry() {
+        // From 500 km altitude the horizon is at acos(R/(R+h)) ~ 0.3739 rad from the eye axis
+        // for an occluder of radius R; with the 8 km terrain top the visible cap grows a little.
+        let f = frame(500_000.0);
+        let near = 0.30f32;
+        let far = 0.60f32;
+        assert!(cull_visible(
+            &f,
+            &bound([near.cos(), near.sin(), 0.0], 0.001)
+        ));
+        assert!(!cull_visible(
+            &f,
+            &bound([far.cos(), far.sin(), 0.0], 0.001)
+        ));
+    }
+
+    #[test]
+    fn frustum_rejects_a_sphere_behind_a_plane() {
+        let mut f = frame(500_000.0);
+        // One plane x >= 0 (in camera-relative terms: the eye is at +x, the plane faces -x).
+        let mut planes = [[0.0, 0.0, 0.0, 1.0e9]; 6];
+        planes[0] = [-1.0, 0.0, 0.0, 0.0];
+        f.planes = Some(planes);
+        // Cells off the eye axis (the cell under the eye is never culled). Below the eye the
+        // camera-relative x is negative, so the plane distance is positive: kept; moved far above
+        // the eye it is rejected.
+        let tilt = 0.05f32;
+        let dir = [tilt.cos(), tilt.sin(), 0.0];
+        assert!(cull_visible(&f, &bound(dir, 0.001)));
+        let mut b = bound(dir, 0.001);
+        b.mid_radius = 6_371_000.0 + 2_000_000.0;
+        assert!(!cull_visible(&f, &b));
+    }
+
+    #[test]
+    fn capabilities_gate_the_cull_kernel() {
+        let mut c = GpuCapabilities::default();
+        assert!(!c.gpu_cull());
+        c.compute = true;
+        c.indirect = true;
+        c.max_storage_buffers_per_stage = 8;
+        c.max_invocations_per_workgroup = 256;
+        c.max_workgroup_size_x = 256;
+        assert!(c.gpu_cull());
+        c.max_storage_buffers_per_stage = 2;
+        assert!(!c.gpu_cull());
+    }
+}

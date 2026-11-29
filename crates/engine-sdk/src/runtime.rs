@@ -64,10 +64,12 @@ impl<B: RenderBackend> Runtime<B> {
         let compiled = RenderGraph::main_p0()
             .compile()
             .map_err(RenderError::from)?;
+        let mut scene = SceneState::new();
+        scene.caps = backend.capabilities();
         Ok(Self {
             engine,
             backend,
-            scene: SceneState::new(),
+            scene,
             compiled,
             pipelines,
             frame_index: 0,
@@ -168,10 +170,18 @@ impl<B: RenderBackend> Runtime<B> {
         };
         let packet_ms = ms(t);
         self.backend.set_post(post.as_ref());
+        if self.scene.cull_bounds.len() == self.scene.items.len() {
+            self.backend
+                .set_cull(self.scene.cull_frame.as_ref(), &self.scene.cull_bounds);
+        } else {
+            self.backend.set_cull(None, &[]);
+        }
         before_submit(&mut self.backend, app);
         let t = std::time::Instant::now();
         self.backend.submit(&packet)?;
         let submit_ms = ms(t);
+        self.scene.cull_frame = None;
+        self.scene.cull_bounds.clear();
         self.scene.timings = FrameTimings {
             update_ms,
             tick_ms,

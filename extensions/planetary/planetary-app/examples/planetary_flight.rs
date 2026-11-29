@@ -117,7 +117,7 @@ use planetary_app::{
 /// Default `--upload-kb` of a flight: about six cells of the default hex planet.
 const DEFAULT_UPLOAD_KB: u64 = 384;
 
-const USAGE: &str = "usage: planetary_flight [--topology <hex|cube>] [--debug-cells] [--headless <frames>] [--descent] [--ascent] [--frames <n>] [--perf-log <file.csv>] [--record-path <file>] [--replay-path <file>] [--replay-step <s>] [--dump-frames <dir>] [--dump-every <n>] [--no-console] [--bench-descent] [--budget-ms <ms>] [--strict] [--bench-stream] [--fast] [--settle] [--no-adaptive] [--frame-ms <ms>] [--out <file.csv>] [--diagnostics] [--retain-frames <n>] [--present-mode <fifo|mailbox|immediate|auto>] [--frame-latency <1|2|3>] [--no-haze] [--no-atmosphere] [--always-reselect] [--generator <1|2|3>] [--relief <scale>] [--lookahead <seconds>] [--upload-kb <kib>] [--dataset <dir>] [--dataset-detail <metres>] [--target <lat,lon>] [--no-post] [--no-clouds] [--cloud-quality <low|medium|high>] [--cloud-map <file.pgm>] [--exposure <ev>] [--no-auto-exposure] [--sun-glare <scale>] [--sun-size <scale>] [--sun-streaks] [--no-orbit-detail] [--sun <auto|utc|follow|fixed:x,y,z|subsolar:lat,lon|cycle[:minutes]>] [--utc <YYYY-MM-DDThh:mm:ssZ>] [--time-scale <x>]";
+const USAGE: &str = "usage: planetary_flight [--topology <hex|cube>] [--debug-cells] [--headless <frames>] [--descent] [--ascent] [--frames <n>] [--perf-log <file.csv>] [--record-path <file>] [--replay-path <file>] [--replay-step <s>] [--dump-frames <dir>] [--dump-every <n>] [--no-console] [--bench-descent] [--budget-ms <ms>] [--strict] [--bench-stream] [--fast] [--settle] [--no-adaptive] [--frame-ms <ms>] [--out <file.csv>] [--diagnostics] [--retain-frames <n>] [--present-mode <fifo|mailbox|immediate|auto>] [--frame-latency <1|2|3>] [--no-haze] [--no-atmosphere] [--always-reselect] [--generator <1|2|3>] [--relief <scale>] [--lookahead <seconds>] [--upload-kb <kib>] [--dataset <dir>] [--dataset-detail <metres>] [--target <lat,lon>] [--no-post] [--no-clouds] [--cloud-quality <low|medium|high>] [--cloud-map <file.pgm>] [--exposure <ev>] [--no-auto-exposure] [--sun-glare <scale>] [--sun-size <scale>] [--sun-streaks] [--gpu-cull] [--no-orbit-detail] [--sun <auto|utc|follow|fixed:x,y,z|subsolar:lat,lon|cycle[:minutes]>] [--utc <YYYY-MM-DDThh:mm:ssZ>] [--time-scale <x>]";
 
 #[derive(Default, Clone, Copy)]
 struct BandMax {
@@ -346,6 +346,7 @@ fn main() -> Result<(), SdkError> {
     let mut sun_size = 1.0_f32;
     let mut sun_streaks = false;
     let mut orbit_detail = true;
+    let mut gpu_cull = false;
     let mut sun = planetary_app::SunSetting::Auto;
     let mut utc_arg: Option<f64> = None;
     let mut time_scale: Option<f64> = None;
@@ -445,6 +446,7 @@ fn main() -> Result<(), SdkError> {
                     .ok_or_else(usage)?;
             }
             "--no-orbit-detail" => orbit_detail = false,
+            "--gpu-cull" => gpu_cull = true,
             "--cloud-quality" => {
                 cloud_quality = match args.next().as_deref() {
                     Some("low") => engine_sdk::CloudQuality::Low,
@@ -707,6 +709,7 @@ fn main() -> Result<(), SdkError> {
         Some(utc_arg.unwrap_or_else(system_unix_seconds))
     };
     settings.terrain.always_reselect = always_reselect;
+    settings.terrain.gpu_cull = gpu_cull;
     // Lookahead is on for flights (windowed and --bench-stream); the descent gate and the headless
     // smoke run keep the plain behaviour unless `--lookahead` is given. 0 turns it off.
     let horizon = lookahead.unwrap_or(if bench_descent || headless.is_some() {
@@ -885,6 +888,7 @@ mod tests {
             "--sun-size",
             "--sun-streaks",
             "--no-orbit-detail",
+            "--gpu-cull",
             "--sun",
             "--utc",
             "--time-scale",

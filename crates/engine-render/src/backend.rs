@@ -337,13 +337,20 @@ pub struct GpuPassTimings {
     pub composite_ms: f64,
     /// Half-resolution cloud pass.
     pub clouds_ms: f64,
+    /// The culling compute pass (0 when culling did not run on the GPU).
+    pub cull_ms: f64,
 }
 
 impl GpuPassTimings {
     /// Sum of all measured passes.
     #[must_use]
     pub fn total_ms(&self) -> f64 {
-        self.scene_ms + self.sky_ms + self.bloom_ms + self.composite_ms + self.clouds_ms
+        self.scene_ms
+            + self.sky_ms
+            + self.bloom_ms
+            + self.composite_ms
+            + self.clouds_ms
+            + self.cull_ms
     }
 }
 
@@ -363,6 +370,11 @@ pub struct BackendTimings {
     pub queue_submit_ms: f64,
     /// Acquiring the surface texture and presenting (where vsync or the compositor blocks).
     pub acquire_present_ms: f64,
+    /// Draws sent to the culling kernel and how many it kept, read back asynchronously (a few
+    /// frames old); 0 when the kernel did not run.
+    pub cull_total: u32,
+    /// See `cull_total`.
+    pub cull_visible: u32,
     /// Newest GPU timings that finished reading back (a few frames old); `None` without
     /// timestamp query support or before the first readback.
     pub gpu: Option<GpuPassTimings>,
@@ -397,6 +409,21 @@ pub trait RenderBackend {
     /// without blocking. Backends that do not measure return the zero default.
     fn timings(&mut self) -> BackendTimings {
         BackendTimings::default()
+    }
+    /// What the adapter and device can do. The default reports nothing (no compute).
+    fn capabilities(&self) -> crate::compute::GpuCapabilities {
+        crate::compute::GpuCapabilities::default()
+    }
+    /// Culling inputs for the next [`RenderBackend::submit`]: `bounds[i]` belongs to draw `i` of
+    /// every pass. A backend that can run the culling kernel (see
+    /// [`GpuCapabilities::gpu_cull`](crate::compute::GpuCapabilities::gpu_cull)) uses them to
+    /// skip culled draws on the GPU; others ignore them (the caller then must not have culled
+    /// on the CPU, which is why [`RenderBackend::capabilities`] exists). `None` clears them.
+    fn set_cull(
+        &mut self,
+        _frame: Option<&crate::compute::CullFrame>,
+        _bounds: &[crate::compute::CullBound],
+    ) {
     }
 }
 

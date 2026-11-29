@@ -5,6 +5,7 @@
 //! No other crate may depend on wgpu.
 
 mod backend;
+mod compute;
 mod gpu_timing;
 #[cfg(feature = "egui-overlay")]
 mod overlay;
@@ -14,6 +15,7 @@ mod present;
 mod target;
 
 pub use backend::WgpuBackend;
+pub use compute::CullRun;
 #[cfg(feature = "egui-overlay")]
 pub use overlay::OverlayData;
 pub use pipeline::DRAW_UNIFORM_STRIDE;

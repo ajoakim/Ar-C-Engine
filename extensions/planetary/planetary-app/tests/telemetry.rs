@@ -56,9 +56,16 @@ fn csv_columns_match_header() {
         "flipflops_unexplained",
     ];
     let cols: Vec<&str> = csv_header().split(',').collect();
-    assert_eq!(&cols[cols.len() - 12..cols.len() - 5], &churn);
+    // The churn and morph columns end at `multi_level_handovers`; the runtime, backend, GPU and
+    // `gpu_frame` timing columns (plan 16) are appended after it.
+    let end = cols
+        .iter()
+        .position(|c| *c == "multi_level_handovers")
+        .expect("multi_level_handovers")
+        + 1;
+    assert_eq!(&cols[end - 12..end - 5], &churn);
     assert_eq!(
-        &cols[cols.len() - 5..],
+        &cols[end - 5..end],
         &[
             "morph_min",
             "morph_mean",
@@ -129,8 +136,16 @@ fn run() -> Vec<FrameSample> {
 
 #[test]
 fn headless_samples_are_deterministic() {
-    let a = run();
-    let b = run();
+    // The runtime stage timings (`prev`) are real wall-clock measurements; everything else is
+    // driven by the simulated telemetry clock and must repeat exactly.
+    let strip = |mut v: Vec<FrameSample>| {
+        for s in &mut v {
+            s.prev = Default::default();
+        }
+        v
+    };
+    let a = strip(run());
+    let b = strip(run());
     assert_eq!(a.len(), 20);
     let frames: Vec<u64> = a.iter().map(|s| s.frame).collect();
     assert_eq!(frames, (1..=20).collect::<Vec<u64>>());
@@ -166,7 +181,13 @@ fn scope_columns_are_fed_in_scope_order_and_deterministic() {
         &["1.000", "2.000", "3.000", "4.000", "5.000", "6.000"]
     );
     // Under the simulated clock every scope costs a deterministic number of ticks.
-    let a = run();
+    let strip = |mut v: Vec<FrameSample>| {
+        for s in &mut v {
+            s.prev = Default::default();
+        }
+        v
+    };
+    let a = strip(run());
     assert!(a.iter().skip(2).all(|f| f.prep_scope_ms[0] > 0.0));
-    assert_eq!(a, run());
+    assert_eq!(a, strip(run()));
 }

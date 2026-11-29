@@ -32,7 +32,8 @@ pub use uploader::{GpuUploader, HeldCell};
 pub mod system;
 pub use system::{
     BudgetLimits, DEFAULT_UPLOAD_BYTES_PER_FRAME, DRAW_MARGIN, NoProbe, Scope, ScopeProbe,
-    StreamBudget, TerrainConfig, TerrainReport, TerrainSystem, base_patch_budget,
+    StreamBudget, TerrainConfig, TerrainReport, TerrainSystem, base_patch_budget, cull_bound_of,
+    cull_frame_of,
 };
 
 use engine_sdk::streaming::AssetClass;

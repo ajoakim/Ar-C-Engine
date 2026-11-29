@@ -33,7 +33,10 @@ pub use engine_render::{
     PostSettings, Quat, RenderBackend, RenderError, RenderItem, TextureId, Tonemap, VertexPosColor,
     VertexPosNormalUv, VertexPosNormalUvMorph, VertexPosNormalUvMorphColor, fog_factor,
 };
-pub use engine_render::{BackendTimings, GpuPassTimings};
+pub use engine_render::{
+    BOUND_PAD_M, BackendTimings, CullBound, CullFrame, GpuCapabilities, GpuPassTimings,
+    cull_visible,
+};
 /// Generic asynchronous streaming (re-export of `engine-streaming`).
 pub use engine_streaming as streaming;
 pub use engine_world::{EntityId, Transform, World, WorldError, WorldTransform};

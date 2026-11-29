@@ -9,12 +9,12 @@ use engine_sdk::streaming::{
     StreamManager, StreamRequest, Uploader,
 };
 use engine_sdk::{
-    CancelToken, DVec3, IndexBufferHandle, JobSystem, MAX_DRAWS_PER_FRAME, Material, MaterialId,
-    Priority, RenderItem, Resources, SceneState, SdkError, WorldPos,
+    CancelToken, CullBound, CullFrame, DVec3, IndexBufferHandle, JobSystem, MAX_DRAWS_PER_FRAME,
+    Material, MaterialId, Priority, RenderItem, Resources, SceneState, SdkError, WorldPos,
 };
 use planetary_core::lod::{
-    DEFAULT_KAPPA, LodModel, LodParams, SelectStats, View, cell_bound, cell_distance, eye_in_cone,
-    frustum_visible, horizon_visible, morph_factor, refine_distance,
+    DEFAULT_KAPPA, Footprint, HeightRange, LodModel, LodParams, SelectStats, View, cell_bound,
+    cell_distance, eye_in_cone, frustum_visible, horizon_visible, morph_factor, refine_distance,
 };
 use planetary_core::topology::select::{
     CellSelection, retain_culled_known, select_cells_with, unsplit_reasons,
@@ -34,6 +34,43 @@ use crate::requests::{
 use crate::source::{CellSource, cell_payload_estimate, cell_payload_estimate_coloured};
 use crate::uploader::{GpuUploader, HeldCell};
 use crate::{BASE_CLASS, DEMO_SEED, DETAIL_CLASS};
+
+/// Static culling data of a cell: its footprint cone extruded over its measured height range and
+/// the bounding sphere of that shell (`cell_bound`), padded for the `f32` rounding of the kernel.
+#[must_use]
+pub fn cull_bound_of(radius: f64, fp: &Footprint, r: HeightRange) -> CullBound {
+    let b = cell_bound(radius, fp, r);
+    CullBound {
+        dir: [fp.center.x as f32, fp.center.y as f32, fp.center.z as f32],
+        cos_delta: fp.cos_delta as f32,
+        sin_delta: fp.sin_delta as f32,
+        mid_radius: (radius + 0.5 * (r.min + r.max)) as f32,
+        max_radius: (radius + r.max) as f32,
+        bound_radius: (b.radius + f64::from(engine_sdk::BOUND_PAD_M)) as f32,
+    }
+}
+
+/// Frame inputs of the kernel from the selection view: the world-space planes moved to the
+/// camera-relative frame (`d' = d + n . eye`, in `f64`), the eye and the occluder radius.
+#[must_use]
+pub fn cull_frame_of(view: &View, occluder: f64) -> CullFrame {
+    let eye = view.eye;
+    CullFrame {
+        planes: view.frustum.map(|p| {
+            p.map(|[a, b, c, d]| {
+                [
+                    a as f32,
+                    b as f32,
+                    c as f32,
+                    (d + a * eye.x + b * eye.y + c * eye.z) as f32,
+                ]
+            })
+        }),
+        eye: [eye.x as f32, eye.y as f32, eye.z as f32],
+        eye_radius: (eye.x * eye.x + eye.y * eye.y + eye.z * eye.z).sqrt() as f32,
+        occluder_radius: occluder as f32,
+    }
+}
 
 /// A timed section of [`TerrainSystem::prepare_with`] (07.1-27 profiling).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -172,6 +209,10 @@ pub struct TerrainConfig {
     /// frame in request order, so a burst of finished cells is spread over several frames. Base
     /// levels (the coverage fallback) are never held back.
     pub upload_bytes_per_frame: u64,
+    /// Let the GPU cull the drawn cells (horizon and frustum, plan 16-02) when the backend can run
+    /// the kernel (`SceneState::caps`); the CPU test is skipped then. Off by default: it must
+    /// first win its benchmark. Without compute support the CPU path runs unchanged.
+    pub gpu_cull: bool,
     /// Lookahead (predicted view, see [`TerrainSystem::set_lookahead`]): most requests issued
     /// per frame for predicted-only cells.
     pub predict_max_requests: u32,
@@ -403,6 +444,7 @@ impl Default for TerrainConfig {
             morph_frames: 8,
             always_reselect: false,
             upload_bytes_per_frame: 0,
+            gpu_cull: false,
             predict_max_requests: 4,
             predict_max_pending: 24,
             predict_grace_frames: 8,
@@ -497,6 +539,8 @@ pub struct TerrainSystem<T: Topology> {
     manager: StreamManager<CellKey<T>, CellSource<T>>,
     jobs: JobSystem,
     held: BTreeMap<T::Cell, HeldCell<T>>,
+    /// Static culling data of the held cells (computed on first draw, dropped with the mesh).
+    cull_cache: BTreeMap<T::Cell, CullBound>,
     requested: BTreeMap<T::Cell, (CellKey<T>, CancelToken)>,
     prev_split: BTreeSet<T::Cell>,
     last_view: Option<View>,
@@ -738,6 +782,7 @@ impl<T: Topology> TerrainSystem<T> {
             manager,
             jobs,
             held: BTreeMap::new(),
+            cull_cache: BTreeMap::new(),
             requested: BTreeMap::new(),
             prev_split: BTreeSet::new(),
             last_view: None,
@@ -1356,6 +1401,7 @@ impl<T: Topology> TerrainSystem<T> {
         let mut destroyed = 0u32;
         let mut destroyed_ids: Vec<T::Cell> = Vec::new();
         for id in stale {
+            self.cull_cache.remove(&id);
             if let Some(h) = self.held.remove(&id) {
                 self.held_version += 1;
                 resources.destroy_mesh(h.mesh)?;
@@ -1389,6 +1435,9 @@ impl<T: Topology> TerrainSystem<T> {
         }
         probe.end(Scope::Effective);
         probe.begin(Scope::Draws);
+        let gpu_cull = self.cfg.gpu_cull && scene.caps.gpu_cull() && self.last_view.is_some();
+        scene.cull_bounds.clear();
+        scene.cull_frame = None;
         scene.items.clear();
         self.drawn.clear();
         self.drawn_set.clear();
@@ -1447,7 +1496,19 @@ impl<T: Topology> TerrainSystem<T> {
                 }
                 set.insert(leaf);
             };
-            if let Some(view) = &self.last_view {
+            if gpu_cull {
+                // The kernel decides on the GPU; the bound is static per cell.
+                let b = match self.cull_cache.get(&leaf) {
+                    Some(b) => *b,
+                    None => {
+                        let fp = self.topo.footprint(leaf);
+                        let b = cull_bound_of(self.model.radius, &fp, h.range);
+                        self.cull_cache.insert(leaf, b);
+                        b
+                    }
+                };
+                scene.cull_bounds.push(b);
+            } else if let Some(view) = &self.last_view {
                 let fp = self.topo.footprint(leaf);
                 let visible = horizon_visible(self.model.radius, view.eye, &fp, h.range, occluder)
                     && (eye_in_cone(view.eye, &fp)
@@ -1492,6 +1553,9 @@ impl<T: Topology> TerrainSystem<T> {
             record(&mut self.drawn, &mut self.drawn_set);
         }
 
+        if gpu_cull && let Some(view) = &self.last_view {
+            scene.cull_frame = Some(cull_frame_of(view, occluder));
+        }
         probe.end(Scope::Draws);
         probe.begin(Scope::Bookkeeping);
         // Morph bookkeeping: counters, then roll the per-frame state.

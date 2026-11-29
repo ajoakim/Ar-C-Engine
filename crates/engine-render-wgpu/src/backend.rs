@@ -4,12 +4,13 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use engine_render::{
-    BackendTimings, BufferDesc, BufferId, BufferUsage, FramePacket, GpuPassTimings, PipelineDesc,
-    PipelineId, PostSettings, RenderBackend, RenderError, RenderTarget, ResourceTable, TextureDesc,
-    TextureId,
+    BackendTimings, BufferDesc, BufferId, BufferUsage, CullBound, CullFrame, FramePacket,
+    GpuCapabilities, GpuPassTimings, MAX_DRAWS_PER_FRAME, PipelineDesc, PipelineId, PostSettings,
+    RenderBackend, RenderError, RenderTarget, ResourceTable, TextureDesc, TextureId,
 };
 use wgpu::util::DeviceExt;
 
+use crate::compute::{AsyncReadback, CullRun, GpuCuller, INDIRECT_ARGS_BYTES, negotiate};
 use crate::gpu_timing::{TsRing, ticks_ms};
 use crate::pipeline::{
     BindGroupLayouts, DEPTH_FORMAT, DRAW_UNIFORM_BYTES, DRAW_UNIFORM_STRIDE, DrawUniform,
@@ -166,6 +167,22 @@ pub struct WgpuBackend {
     scene_ts: Option<TsRing>,
     /// CPU time per stage of the last submit.
     cpu_timings: BackendTimings,
+    /// Negotiated adapter capabilities.
+    caps: GpuCapabilities,
+    /// The culling kernel, built when the adapter can run it.
+    culler: Option<GpuCuller>,
+    /// Culling inputs of the next submit (see `RenderBackend::set_cull`).
+    cull_frame: Option<CullFrame>,
+    cull_bounds: Vec<CullBound>,
+    cull_draws: Vec<(u32, u32)>,
+    /// Asynchronous readback of the kernel's arguments (visible counts for telemetry).
+    cull_rb: Option<AsyncReadback>,
+    cull_rb_slot: Option<usize>,
+    cull_stats: (u32, u32),
+    /// Staging of all per-draw uniforms (one upload per frame).
+    uniform_staging: Vec<u8>,
+    /// Upload the per-draw uniforms with one write (default) instead of one write per draw.
+    batch_uniforms: bool,
     #[cfg(feature = "egui-overlay")]
     overlay: crate::overlay::OverlayState,
 }
@@ -402,7 +419,17 @@ impl WgpuBackend {
             1,
             &[255, 255, 255, 255],
         );
-        let scene_ts = TsRing::new(&device, &queue, "scene", 2);
+        let scene_ts = TsRing::new(&device, &queue, "scene", 4);
+        let caps = negotiate(&adapter, &device);
+        let culler = caps.gpu_cull().then(|| GpuCuller::new(&device));
+        let cull_rb = culler.is_some().then(|| {
+            AsyncReadback::new(
+                &device,
+                "cull",
+                MAX_DRAWS_PER_FRAME as u64 * INDIRECT_ARGS_BYTES,
+                3,
+            )
+        });
         Ok(Self {
             instance,
             target,
@@ -432,6 +459,16 @@ impl WgpuBackend {
             present_info: PresentInfo::offscreen(&PresentConfig::default()),
             scene_ts,
             cpu_timings: BackendTimings::default(),
+            caps,
+            culler,
+            cull_frame: None,
+            cull_bounds: Vec::new(),
+            cull_draws: Vec::new(),
+            cull_rb,
+            cull_rb_slot: None,
+            cull_stats: (0, 0),
+            uniform_staging: Vec::new(),
+            batch_uniforms: std::env::var_os("ARC_PER_DRAW_UNIFORMS").is_none(),
             #[cfg(feature = "egui-overlay")]
             overlay: crate::overlay::OverlayState::default(),
         })
@@ -734,15 +771,37 @@ impl WgpuBackend {
                 hdr && self.post.as_ref().is_some_and(|p| p.atmosphere.is_some()),
             )),
         );
-        // Upload all per-draw uniforms first (bounded by validate_packet).
-        for pass in &packet.passes {
-            for d in &pass.draws {
-                self.queue.write_buffer(
-                    &self.uniform_buffer,
-                    draw_uniform_offset(draw_index),
-                    bytemuck::bytes_of(&DrawUniform::from_draw(d)),
-                );
-                draw_index += 1;
+        // Upload all per-draw uniforms first (bounded by validate_packet). One write of the whole
+        // table by default: the per-draw `write_buffer` calls cost about 4 us each (plan 16-01).
+        if self.batch_uniforms {
+            let stride = DRAW_UNIFORM_STRIDE as usize;
+            let total: usize = packet.passes.iter().map(|p| p.draws.len()).sum();
+            self.uniform_staging.clear();
+            self.uniform_staging.resize(total * stride, 0);
+            let mut i = 0usize;
+            for pass in &packet.passes {
+                for d in &pass.draws {
+                    let u = DrawUniform::from_draw(d);
+                    let bytes = bytemuck::bytes_of(&u);
+                    self.uniform_staging[i * stride..i * stride + bytes.len()]
+                        .copy_from_slice(bytes);
+                    i += 1;
+                }
+            }
+            if total > 0 {
+                self.queue
+                    .write_buffer(&self.uniform_buffer, 0, &self.uniform_staging);
+            }
+        } else {
+            for pass in &packet.passes {
+                for d in &pass.draws {
+                    self.queue.write_buffer(
+                        &self.uniform_buffer,
+                        draw_uniform_offset(draw_index),
+                        bytemuck::bytes_of(&DrawUniform::from_draw(d)),
+                    );
+                    draw_index += 1;
+                }
             }
         }
         timings.uniforms_ms = ms_since(t_uniforms);
@@ -754,6 +813,7 @@ impl WgpuBackend {
         let t_scene = std::time::Instant::now();
         let scene_slot = self.scene_ts.as_mut().and_then(TsRing::begin_frame);
         let last_pass = packet.passes.len().saturating_sub(1);
+        let cull_active = self.record_cull(packet, &mut encoder, scene_slot);
         let mut index = 0usize;
         for (pass_no, pass) in packet.passes.iter().enumerate() {
             let depth_view = if pass.depth_target.is_some() {
@@ -823,6 +883,15 @@ impl WgpuBackend {
                 multiview_mask: None,
             });
             rp.set_bind_group(0, &self.frame_bind_group, &[]);
+            let args = if cull_active {
+                self.culler.as_ref().map(GpuCuller::args)
+            } else {
+                None
+            };
+            // Per-pass state the draws of the pass share: skip the redundant calls.
+            let mut last_pipeline: Option<PipelineId> = None;
+            let mut last_texture: Option<Option<TextureId>> = None;
+            let mut last_index_buffer: Option<BufferId> = None;
             for d in &pass.draws {
                 let entry = self
                     .pipelines
@@ -843,9 +912,13 @@ impl WgpuBackend {
                     .ok_or_else(|| RenderError::Backend("buffer missing".into()))?;
                 let offset = u32::try_from(draw_uniform_offset(index))
                     .map_err(|_| RenderError::Backend("uniform offset overflow".into()))?;
-                rp.set_pipeline(pipeline);
+                if last_pipeline != Some(d.pipeline) {
+                    rp.set_pipeline(pipeline);
+                    last_pipeline = Some(d.pipeline);
+                }
                 rp.set_bind_group(1, &self.draw_bind_group, &[offset]);
-                if *textured {
+                if *textured && last_texture != Some(d.texture) {
+                    last_texture = Some(d.texture);
                     let bg = match d.texture {
                         Some(t) => {
                             &self
@@ -865,8 +938,16 @@ impl WgpuBackend {
                             .buffers
                             .get(&ix.buffer)
                             .ok_or_else(|| RenderError::Backend("index buffer missing".into()))?;
-                        rp.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
-                        rp.draw_indexed(ix.first..ix.first + ix.count, 0, 0..1);
+                        if last_index_buffer != Some(ix.buffer) {
+                            rp.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
+                            last_index_buffer = Some(ix.buffer);
+                        }
+                        match args {
+                            Some(a) => {
+                                rp.draw_indexed_indirect(a, index as u64 * INDIRECT_ARGS_BYTES)
+                            }
+                            None => rp.draw_indexed(ix.first..ix.first + ix.count, 0, 0..1),
+                        }
                     }
                     None => rp.draw(0..d.mesh.vertex_count, 0..1),
                 }
@@ -895,7 +976,7 @@ impl WgpuBackend {
         if let (Some(t), Some(i)) = (self.scene_ts.as_mut(), scene_slot)
             && !packet.passes.is_empty()
         {
-            t.finish(i, 0, &mut encoder);
+            t.finish(i, u32::from(cull_active), &mut encoder);
         }
         let t_submit = std::time::Instant::now();
         #[cfg(feature = "egui-overlay")]
@@ -921,6 +1002,9 @@ impl WgpuBackend {
         }
         if let Some(chain) = &mut self.post_chain {
             chain.after_submit();
+        }
+        if let (Some(rb), Some(slot)) = (self.cull_rb.as_ref(), self.cull_rb_slot.take()) {
+            rb.start(slot);
         }
         let acquire_present_ms = self.cpu_timings.acquire_present_ms;
         self.cpu_timings = timings;
@@ -1046,12 +1130,53 @@ impl RenderBackend for WgpuBackend {
         result
     }
 
+    fn capabilities(&self) -> GpuCapabilities {
+        self.caps.clone()
+    }
+
+    fn set_cull(&mut self, frame: Option<&CullFrame>, bounds: &[CullBound]) {
+        match frame {
+            Some(f) if self.culler.is_some() => {
+                self.cull_frame = Some(*f);
+                self.cull_bounds.clear();
+                self.cull_bounds.extend_from_slice(bounds);
+            }
+            _ => {
+                self.cull_frame = None;
+                self.cull_bounds.clear();
+            }
+        }
+    }
+
     fn timings(&mut self) -> BackendTimings {
         // Collect finished timestamp readbacks without waiting.
         let _ = self.device.poll(wgpu::PollType::Poll);
         let mut out = self.cpu_timings;
+        if let Some(bytes) = self.cull_rb.as_mut().and_then(AsyncReadback::take) {
+            let words: Vec<u32> = bytes
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|c| u32::from_le_bytes(*c))
+                .collect();
+            let total = words.len() / 5;
+            let visible = words
+                .chunks(5)
+                .filter(|c| c.get(1).is_some_and(|&v| v != 0))
+                .count();
+            self.cull_stats = (
+                u32::try_from(total).unwrap_or(u32::MAX),
+                u32::try_from(visible).unwrap_or(u32::MAX),
+            );
+        }
+        out.cull_total = self.cull_stats.0;
+        out.cull_visible = self.cull_stats.1;
+        let mut cull_ms = 0.0;
         let scene = self.scene_ts.as_mut().and_then(|t| {
             let (r, period) = t.collect()?;
+            if r.tag & 1 != 0 {
+                cull_ms = ticks_ms(&r.ticks, 2, 3, period);
+            }
             Some(ticks_ms(&r.ticks, 0, 1, period))
         });
         let post = self.post_chain.as_mut().and_then(PostChain::poll_timings);
@@ -1065,6 +1190,7 @@ impl RenderBackend for WgpuBackend {
                     bloom_ms: p.bloom_ms,
                     composite_ms: p.composite_ms,
                     clouds_ms: p.clouds_ms,
+                    cull_ms,
                 })
             }
         };
@@ -1073,6 +1199,183 @@ impl RenderBackend for WgpuBackend {
 }
 
 impl WgpuBackend {
+    /// Whether the per-draw uniforms are uploaded with one write (the default).
+    pub fn set_batched_uniforms(&mut self, on: bool) {
+        self.batch_uniforms = on;
+    }
+
+    /// Records the culling pass for this frame's draws when inputs were given and the packet has
+    /// the supported shape (one pass, every draw indexed, one bound per draw). Returns whether the
+    /// scene pass must read its draw arguments from the kernel.
+    fn record_cull(
+        &mut self,
+        packet: &FramePacket,
+        encoder: &mut wgpu::CommandEncoder,
+        scene_slot: Option<usize>,
+    ) -> bool {
+        let (Some(culler), Some(frame)) = (self.culler.as_mut(), self.cull_frame.as_ref()) else {
+            return false;
+        };
+        let [pass] = packet.passes.as_slice() else {
+            return false;
+        };
+        if pass.draws.is_empty()
+            || pass.draws.len() != self.cull_bounds.len()
+            || pass.draws.iter().any(|d| d.mesh.index.is_none())
+        {
+            return false;
+        }
+        self.cull_draws.clear();
+        self.cull_draws.extend(
+            pass.draws
+                .iter()
+                .filter_map(|d| d.mesh.index.map(|ix| (ix.first, ix.count))),
+        );
+        let ts = self
+            .scene_ts
+            .as_ref()
+            .zip(scene_slot)
+            .map(|(t, i)| (t.set(i), 2, 3));
+        culler.record(
+            &self.device,
+            &self.queue,
+            encoder,
+            frame,
+            &self.cull_bounds,
+            &self.cull_draws,
+            ts,
+        );
+        if let Some(rb) = self.cull_rb.as_mut() {
+            self.cull_rb_slot = rb.encode_copy(
+                encoder,
+                culler.args(),
+                self.cull_bounds.len() as u64 * INDIRECT_ARGS_BYTES,
+            );
+        }
+        true
+    }
+
+    /// Runs the culling kernel alone on `bounds` and reads the result back, blocking until the
+    /// GPU is done (tests and benchmarks only; the frame path never waits).
+    ///
+    /// # Errors
+    /// Fails when the adapter cannot run the kernel or the readback fails.
+    pub fn run_cull_kernel(
+        &mut self,
+        frame: &CullFrame,
+        bounds: &[CullBound],
+    ) -> Result<CullRun, RenderError> {
+        let started = std::time::Instant::now();
+        let culler = self
+            .culler
+            .as_mut()
+            .ok_or_else(|| RenderError::Backend("gpu culling is not supported here".into()))?;
+        let n = bounds.len();
+        let draws = vec![(0u32, 3u32); n];
+        let timed = self
+            .device
+            .features()
+            .contains(wgpu::Features::TIMESTAMP_QUERY);
+        let set = timed.then(|| {
+            self.device.create_query_set(&wgpu::QuerySetDescriptor {
+                label: Some("cull-run"),
+                ty: wgpu::QueryType::Timestamp,
+                count: 2,
+            })
+        });
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("cull-run"),
+            });
+        culler.record(
+            &self.device,
+            &self.queue,
+            &mut encoder,
+            frame,
+            bounds,
+            &draws,
+            set.as_ref().map(|s| (s, 0, 1)),
+        );
+        let bytes = (n as u64 * INDIRECT_ARGS_BYTES).max(4);
+        let read = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("cull-run-read"),
+            size: bytes,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        if n > 0 {
+            encoder.copy_buffer_to_buffer(culler.args(), 0, &read, 0, bytes);
+        }
+        let ts_buffers = set.as_ref().map(|s| {
+            let resolve = self.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("cull-run-resolve"),
+                size: 16,
+                usage: wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC,
+                mapped_at_creation: false,
+            });
+            let out = self.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("cull-run-ts"),
+                size: 16,
+                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                mapped_at_creation: false,
+            });
+            encoder.resolve_query_set(s, 0..2, &resolve, 0);
+            encoder.copy_buffer_to_buffer(&resolve, 0, &out, 0, 16);
+            out
+        });
+        self.queue.submit(Some(encoder.finish()));
+        let map = |b: &wgpu::Buffer| {
+            let (tx, rx) = std::sync::mpsc::channel();
+            b.slice(..).map_async(wgpu::MapMode::Read, move |r| {
+                let _ = tx.send(r);
+            });
+            rx
+        };
+        let rx = map(&read);
+        let rx_ts = ts_buffers.as_ref().map(map);
+        self.device
+            .poll(wgpu::PollType::Wait {
+                submission_index: None,
+                timeout: Some(std::time::Duration::from_secs(10)),
+            })
+            .map_err(backend_err)?;
+        rx.recv().map_err(backend_err)?.map_err(backend_err)?;
+        let visible: Vec<bool> = {
+            let view = read.slice(..).get_mapped_range().map_err(backend_err)?;
+            view.as_chunks::<4>()
+                .0
+                .chunks(5)
+                .take(n)
+                .map(|c| u32::from_le_bytes(c[1]) != 0)
+                .collect()
+        };
+        read.unmap();
+        let gpu_ms = match (rx_ts, ts_buffers.as_ref()) {
+            (Some(rx), Some(buf)) => rx.recv().ok().and_then(Result::ok).map(|()| {
+                let ticks: Vec<u64> = buf
+                    .slice(..)
+                    .get_mapped_range()
+                    .map(|v| {
+                        v.as_chunks::<8>()
+                            .0
+                            .iter()
+                            .map(|c| u64::from_le_bytes(*c))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                buf.unmap();
+                ticks_ms(&ticks, 0, 1, self.queue.get_timestamp_period())
+            }),
+            _ => None,
+        };
+        Ok(CullRun {
+            visible,
+            gpu_ms,
+            wall_ms: ms_since(started),
+        })
+    }
+
     fn submit_inner(&mut self, packet: &FramePacket) -> Result<(), RenderError> {
         self.table.validate_packet(packet)?;
         if self.size.0 == 0 || self.size.1 == 0 {

@@ -82,6 +82,15 @@ pub struct SceneState {
     pub window_title: Option<String>,
     /// Stage timings of the previous frame (zero before the first frame completes).
     pub timings: FrameTimings,
+    /// What the GPU backend can do, negotiated when the runtime was created (all false for
+    /// backends without compute). Apps choose their GPU or CPU path from it.
+    pub caps: engine_render::GpuCapabilities,
+    /// Culling inputs of this frame: when the app has NOT culled `items` itself it may put one
+    /// bound per item here (index aligned) plus the frame data; a backend that can run the kernel
+    /// skips the culled draws on the GPU. Cleared by the runtime after each frame.
+    pub cull_frame: Option<engine_render::CullFrame>,
+    /// See `cull_frame`.
+    pub cull_bounds: Vec<engine_render::CullBound>,
 }
 
 impl SceneState {
@@ -102,6 +111,9 @@ impl SceneState {
             startup: StartupInfo::default(),
             window_title: None,
             timings: FrameTimings::default(),
+            caps: engine_render::GpuCapabilities::default(),
+            cull_frame: None,
+            cull_bounds: Vec::new(),
         }
     }
 

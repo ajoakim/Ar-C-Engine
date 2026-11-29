@@ -6,6 +6,7 @@
 mod atmosphere;
 mod backend;
 mod camera;
+mod compute;
 mod error;
 mod graph;
 mod handles;
@@ -29,6 +30,10 @@ pub use backend::{
     encode_vertices, validate_indices,
 };
 pub use camera::Camera;
+pub use compute::{
+    BOUND_PAD_M, CULL_WORKGROUP, CullBound, CullFrame, GpuCapabilities, HORIZON_SLACK,
+    cull_all_cpu, cull_visible,
+};
 pub use error::RenderError;
 pub use glam::{Mat3, Mat4, Quat};
 pub use graph::{
