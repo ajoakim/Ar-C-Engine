@@ -3,9 +3,9 @@
 A general-purpose 3D engine in Rust with a strictly layered core and pluggable extensions. The core stays independent of any specialised capability; two reference apps exercise it:
 
 - **Conventional 3D** (`extensions/conventional-3d`): lit meshes, materials, glTF, fly camera. Builds and runs with every planetary crate removed (enforced in CI).
-- **Planetary** (`extensions/planetary`): a streamed, procedurally generated planet you can fly down to from orbit, with level-of-detail terrain on a hex-grid topology inspired by Uber's H3.
+- **Planetary** (`extensions/planetary`): a streamed planet you can fly down to from orbit, with level-of-detail terrain on a hex-grid or cube-sphere topology. The planet is either procedurally generated or a real Earth baked from open datasets. The planetary work is the engine's stress test: it was chosen because it is hard, and every capability it needs lives in the core or a general extension, never in planetary-only code.
 
-> **Status: early development.** Phases 1-7 and 7.1 (hex-grid planet, descent performance) are complete, with caveats recorded in the phase validation. Phase 8 (hardening: F3 debug overlay, atmosphere limb ring, CI image-diff tests and benchmarks, docs and decision ADRs) is complete, with caveats recorded in `.planning/phases/08-hardening-decisions/08-VALIDATION.md`; post-flight visual feedback is tracked as a follow-up todo. The v1.0 milestone audit found all 45 requirements satisfied, with remaining tech debt (review warnings, validation paperwork) listed in `.planning/v1.0-MILESTONE-AUDIT.md`. Milestone v1.1 (visual fidelity and flight) is in progress: Phases 9 (overlay, CI and test hygiene) and 10 (6DOF camera) are complete, and Phase 11 (generator v3 terrain relief) is under way, with LOD detail transition and validation cleanup to follow. APIs will change. Hosted CI for Linux, macOS and Windows is configured, but local verification has been Windows-first. See [.planning/ROADMAP.md](.planning/ROADMAP.md).
+> **Status: early development.** The v1.0 milestone (Phases 1-8, including the hex-grid planet, descent performance and hardening) is complete; its audit found all 45 requirements satisfied, with remaining tech debt in `.planning/v1.0-MILESTONE-AUDIT.md`. Milestone v1.1 (visual fidelity and flight) is in progress: Phases 9 (overlay, CI and test hygiene) and 10 (6DOF camera) are complete, Phase 11 (generator v3 terrain relief) is paused awaiting a flight verdict, and the real-Earth dataset planet (Phase 14, plans 14-01 to 14-03, 14-05 and 14-05b) and the HDR atmosphere, lighting and cloud chain (Phase 15, plans 15-01 to 15-05) are built and under visual review. Streaming and the tile cache (14-04), the LOD detail transition (Phase 12) and validation cleanup (Phase 13) are still to do. A long-term roadmap of advanced engine capabilities (GPU-driven rendering, a surface mesh pipeline, shadows, animation, tooling) is in [.planning/research/advanced-engine-roadmap.md](.planning/research/advanced-engine-roadmap.md). APIs will change. Hosted CI for Linux, macOS and Windows is configured, but local verification has been Windows-first. See [.planning/ROADMAP.md](.planning/ROADMAP.md).
 
 ## Highlights
 
@@ -18,9 +18,12 @@ A general-purpose 3D engine in Rust with a strictly layered core and pluggable e
 - Scale and relief: mid-scale ridge terrain (generator v2), slope-based rock colouring, relief lighting and distance haze (ADR-0015).
 - Present-mode control and a live window-title readout of altitude, speed, level and frame time (ADR-0016).
 - Debug overlay: press F3 (build with `--features debug-overlay`) for the LOD histogram, selected/drawn counts, streaming queue, memory and upload budgets and frame/prepare times (ADR-0018).
-- Minimal atmosphere: a sun-tinted sky plus an opaque limb-ring mesh around the planet, on by default; `--no-atmosphere` turns it off (ADR-0019; a ring mesh rather than a shader pass).
+- Minimal atmosphere: a sun-tinted sky plus an opaque limb-ring mesh around the planet for the non-HDR path; `--no-atmosphere` turns it off (ADR-0019). The HDR chain above replaces it with a physical atmosphere.
 - Free-flight 6DOF camera: roll with Z/X, camera-relative strafe and vertical thrust, and F to toggle between free-flight and planet-aligned orientation; the scripted descent is unchanged.
-- Terrain relief (in progress): generator v3 adds hills and mountains at several scales, selectable with `--generator 3` (v2 stays the default until the v3 flight approval; ADR-0020 is a draft).
+- Terrain relief (in progress): generator v3 adds continents, mountain belts, plateaus, drainage valleys and a land-cover palette, selectable with `--generator 3` (v2 stays the default until the v3 flight approval; ADR-0020 is a draft).
+- Real Earth (`--dataset <dir>`): a tile pyramid baked from open elevation, bathymetry and satellite colour data streams through the same LOD path as generated terrain. A separate bake tool (`planetary-bake`) downloads the source data from its publishers with resume and checksum checks, and reprojects it to the cube-face pyramid. Heights come from GEBCO, colour from NASA Blue Marble, with a water-class layer so land below sea level stays land and lakes sit flat in their basins; detail below the data resolution is synthesised and amplitude-capped. Baked packs are never committed, and the attribution for each source is written into the pack (ADR-0021).
+- Photographic orbit look: an HDR render chain with ACES tone mapping, bloom and automatic exposure; a physically based atmosphere (Rayleigh, Mie and ozone, with precomputed tables) that is continuous from the ground to deep space, with aerial perspective and limb glow; surfaces lit through the atmosphere with sun extinction, sky ambient, ocean Fresnel reflection and sun glint; and a global cloud shell with weather structure and shadows. Each effect has a flag: `--no-post`, `--no-atmosphere`, `--no-clouds`, `--cloud-quality`, `--exposure`, `--sun` (ADR-0022 to ADR-0025).
+- Streaming that anticipates: a velocity lookahead selects and prefetches the cells the camera will need, at lower priority than the current view, and per-frame GPU uploads are capped by bytes (`--lookahead`, `--upload-kb`). Free-flight speed is smoothed so crossing ridges does not make it lurch.
 - Regression and performance tests: image-diff goldens rendered on software adapters in CI, and criterion benches (non-blocking CI job).
 - Telemetry: frame time, altitude, selection and streaming stats, per-scope prepare timings, morph and handover statistics, CSV log, and headless descent and streaming benchmarks.
 
@@ -46,6 +49,9 @@ cargo run --release -p conventional-3d --example basic_scene
 
 # Planet: free flight (WASD/arrows, E/Space up, Q/Ctrl down, Shift boost, right mouse to look)
 cargo run --release -p planetary-app --example planetary_flight
+
+# Real Earth from a baked pack (see "Baking the real Earth" below); --target picks a start, --sun places the sun
+cargo run --release -p planetary-app --example planetary_flight -- --dataset target/earth/gebco-l6s --target 46.5,10 --sun subsolar:10,-5
 
 # Scripted orbit-to-surface descent, with a per-frame CSV log
 cargo run --release -p planetary-app --example planetary_flight -- --descent --perf-log flight.csv
@@ -74,6 +80,20 @@ cargo run --release -p planetary-app --example planetary_flight -- --descent --f
 
 The full list of flags and the CSV columns is in [extensions/planetary/planetary-app/README.md](extensions/planetary/planetary-app/README.md).
 
+### Baking the real Earth
+
+The real-Earth planet reads a baked tile pyramid that is built locally and never committed. The bake tool downloads the source data from the original publishers (the downloads are large and resume if interrupted), so run each step deliberately. Heights first, then colour and water as optional layers beside the same pack; see [extensions/planetary/planetary-bake](extensions/planetary/planetary-bake) and [ADR-0021](docs/architecture/adr/0021-dataset-backed-planets.md) for the dataset catalogue, licences, expected sizes and times.
+
+```sh
+cargo run --release -p planetary-bake -- fetch --dataset gebco2026-ice --cache target/earth-cache   # dry run; add --download to fetch
+cargo run --release -p planetary-bake -- bake --out target/earth/gebco-l5 --finest-level 5 --dataset gebco2026-ice --source <tile.tif> ...   # heights
+cargo run --release -p planetary-bake -- bake-colour --pack target/earth/gebco-l5 --source <colour image>   # satellite colour
+cargo run --release -p planetary-bake -- bake-water --pack target/earth/gebco-l5   # water class layer
+cargo run --release -p planetary-bake -- verify target/earth/gebco-l5
+```
+
+A level-5 height pack (about 1.2 km) is about 750 MB; level 6 (about 0.6 km, sparse) is about 1.5 GB, and the colour layers add more.
+
 ## Documentation
 
 - [Architecture overview](docs/architecture-overview.md): layers, crates, extension model, decision index
@@ -84,13 +104,17 @@ The full list of flags and the CSV columns is in [extensions/planetary/planetary
 ## Architecture
 
 - [Dependency direction](docs/architecture/dependency-direction.md)
-- [Architecture Decision Records](docs/architecture/adr/README.md), including hex topology (ADR-0011), terrain LOD selection (ADR-0012), index-range draws (ADR-0013), vertex-morph geomorphing (ADR-0014), scale, contrast and haze (ADR-0015) and present mode and window readout (ADR-0016)
+- [Architecture Decision Records](docs/architecture/adr/README.md), including hex topology (ADR-0011), terrain LOD selection (ADR-0012), index-range draws (ADR-0013), vertex-morph geomorphing (ADR-0014), scale, contrast and haze (ADR-0015), present mode and window readout (ADR-0016), generator v3 relief (ADR-0020), dataset-backed planets (ADR-0021), the HDR post chain and physical atmosphere (ADR-0022), deferred surface lighting and ocean shading (ADR-0023), the cloud shell (ADR-0024) and cloud weather, the half-resolution pass and auto exposure (ADR-0025)
 
 The workspace is split into coarse crates (`crates/engine-*`) and extensions. The engine core never depends on an extension, and `wgpu` and `winit` are confined to their own crates, both checked by `cargo xtask check-deps` and `cargo deny`.
 
 ## Project planning
 
-Requirements, roadmap and phase plans live in [.planning/](.planning/).
+Requirements, roadmap and phase plans live in [.planning/](.planning/). Research notes, including the real-Earth data survey and the advanced engine capability roadmap, are in [.planning/research/](.planning/research/).
+
+## Data credits
+
+Real-Earth packs are built from GEBCO 2026 (credit: GEBCO Compilation Group (2026) GEBCO 2026 Grid) and NASA Earth Observatory Blue Marble imagery (data courtesy Reto Stockli, NASA/GSFC). No dataset is distributed in this repository.
 
 ## License
 
