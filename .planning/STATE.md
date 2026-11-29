@@ -24,10 +24,10 @@ See: .planning/PROJECT.md (updated 2026-11-27)
 
 ## Current Position
 
-Phase: 14 (Real Earth: dataset-backed planet) - user-prioritised next, 14-02 complete (2/8 plans). Phase 11 (Terrain Relief & Normals) is paused at 5/15 plans
+Phase: 14 (Real Earth: dataset-backed planet) - user-prioritised next, 14-03 complete (3/8 plans). Phase 11 (Terrain Relief & Normals) is paused at 5/15 plans
 Plan: 11-06G complete (gap fix: irregular clustered belts, continents, plateaus, drainage valleys and a v3 land-cover palette; realism measured against published Earth statistics; LodModel re-proved; bands recalibrated and documented in ADR-0020 item 12; remaining gaps recorded for 11-06H); terrain.rs changed again, so the user must re-fly the 11-06 checkpoint (--generator 3 --relief 1, 2, 3)
 Status: Executing Phase 14 (user decision 2026-11-28: real Earth goes ahead of further procedural terrain tuning)
-Last activity: 2026-11-28 - Completed 14-02 (dataset arm of PlanetTerrain, real GEBCO pack renders as a recognisable Earth on hex and cube, --dataset); before that 14-01 (planetary-dataset and planetary-bake); before that 11-06G (v3 irregular belts, continents, colour; render-reviewed at 5000 km to 0.3 km, relief 1/2/3, hex and cube)
+Last activity: 2026-11-28 - Completed 14-03 (real Blue Marble colour for the dataset Earth: colour sidecar, bake-colour, per-vertex land/water colour, inspected renders); before that 14-02 (dataset arm of PlanetTerrain, real GEBCO pack renders as a recognisable Earth on hex and cube, --dataset); before that 14-01 (planetary-dataset and planetary-bake); before that 11-06G (v3 irregular belts, continents, colour; render-reviewed at 5000 km to 0.3 km, relief 1/2/3, hex and cube)
 
 ## Performance Metrics
 
@@ -68,6 +68,7 @@ Last activity: 2026-11-28 - Completed 14-02 (dataset arm of PlanetTerrain, real 
 - 07.1-27: hex prepare profiled per scope (footprint 2.8 us/call was the cost); per-thread footprint memo, range memo, faster pieces and request planning, provably safe selection reuse (SelectSlack), all output-identical with equality tests; hex worst-band prepare p95 9.8-11.1 -> 3.6-3.75 ms, descent p95 10.9 -> 4.1 ms; no bound or default changed; frames-to-detail gain on adaptive runs only (generator-bound otherwise).
 - 14-01: Real-Earth pyramid format and bake tool built (ADR-0021, still proposed). Accepted user decisions 2026-11-28 recorded in ADR-0021 and ROADMAP Phase 14 (GEBCO base, 1-2 km first, sphere datum, flat water, LZ4, build-locally, no packs in git). Next: 14-02 PlanetTerrain dataset arm. User must run the first real bake (instructions in 14-01-SUMMARY.md).
 - 14-02: PlanetTerrain dataset arm (HeightProvider now in planetary-core; pyramid level a pure function of mesh level; flat water with depth tint; cell bounds local and index-derived, residual 0; invented detail off by default and capped). planetary_flight --dataset target/earth/gebco-l5 works on hex and cube; dataset descent bench worst p95 4.75 ms hex, 1.62 ms cube; renders reviewed (summary lists colour, coast, faceting and water limitations). Next: 14-03 colour and per-vertex RGB decision, 14-04 tile cache.
+- 14-03: Real surface colour (ADR-0021 notes added). NASA Blue Marble base map, September 2004 (plain, 2 km, pinned in the bake catalogue), baked by `planetary-bake bake-colour` as a sidecar (`colour.*` land layer, `colour_water.*` water layer, both RGB8, level 4, about 140 MB) beside the unchanged height pack; coasts classified by the heights so no rim; cell payload v5 and a new colour vertex layout with a land/water mask selected per fragment (procedural paths and goldens untouched). Gates pass (dataset descent hex 4.87 ms, cube 1.58 ms). Not done: sea ice (not in the source), colour morph, colour texture, 500 m source, haze tuning. Next: 14-04 tile cache and telemetry for both layers.
 - 10-free-flight: free-flight is the PlanetaryApp default, F toggles planet-aligned, Z/X roll, controller lives in planetary-app (no generic-crate change).
 
 ### Pending Todos
@@ -91,7 +92,7 @@ None yet.
 ## Session Continuity
 
 Last session: 2026-11-26T23:59:00.000Z
-Stopped at: Completed 14-02-PLAN.md; 11-06 re-flight still pending but Phase 14 is user-prioritised next
+Stopped at: Completed 14-03-PLAN.md; 11-06 re-flight still pending but Phase 14 is user-prioritised next
 Resume file: None
 
 ## Deferred Items

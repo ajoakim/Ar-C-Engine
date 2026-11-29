@@ -137,7 +137,7 @@ Plans:
 Plans:
 - [x] 14-01-PLAN.md - Format and bake skeleton: `planetary-dataset` (int16 tile pyramid, index with per-tile min/max and mip-error, LZ4, `HeightProvider` reader) and `planetary-bake` (lat/lon to cube-face reprojection, area-correct downsampling, checksummed `--download`), synthetic fixture and tests
 - [x] 14-02-PLAN.md - Height provider integrated into `PlanetTerrain` (dataset arm), cube and hex sampling by direction, `--planet earth:<dir>`, residual and cell range from the index, seam and determinism tests on the fixture
-- [ ] 14-03-PLAN.md - First slice: GEBCO bake to about 1-2 km, ocean mask, sea level 0, flat water with depth tint, class-palette colour (per-vertex RGB if not recognisable), offscreen orbit renders inspected before any user flight
+- [x] 14-03-PLAN.md - Real surface colour: NASA Blue Marble base map baked as a colour sidecar (`bake-colour`, land and water layers, coast classified by the heights), per-vertex RGB with a land/water mask (cell payload v5, `VertexLayout::PosNormalUvMorphColor`), ocean depth ramp modulated by the image, inspected renders on hex and cube (no sea ice in the source; haze, colour morph and colour texture left)
 - [ ] 14-04-PLAN.md - Streaming integration and tile cache (bounded LRU, telemetry, missing-tile fallback), descent benchmark gate on the dataset arm
 - [ ] 14-05-PLAN.md - About 460 m global bake, optional local 90/30 m regional bakes, roughness layer, capped invented detail with determinism goldens
 - [ ] 14-06-PLAN.md - Land-cover classes, ice-surface Antarctica and Greenland, snow line, relief and bathymetry scale settings
