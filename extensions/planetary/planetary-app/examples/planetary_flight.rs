@@ -530,6 +530,9 @@ fn main() -> Result<(), SdkError> {
         );
         return Ok(());
     }
+    // A generator given on the command line (not read from a replayed path's header) conflicts
+    // with `--dataset`; a recorded path may be replayed on a dataset.
+    let generator_explicit = generator.is_some();
     let replay = match &replay_path {
         Some(file) => {
             if record_path.is_some() {
@@ -597,7 +600,7 @@ fn main() -> Result<(), SdkError> {
         return Err(usage());
     }
     if let Some(dir) = &dataset {
-        if generator.is_some() {
+        if generator_explicit {
             return Err(SdkError::App(
                 "--dataset replaces the generator: do not combine it with --generator".into(),
             ));

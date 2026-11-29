@@ -8,6 +8,15 @@
 //! - `ARC_ORBIT_SOFTWARE`: `1` renders on the software adapter
 //! - `ARC_ORBIT_CLOUDS`: `0` renders without clouds (default `1`)
 //! - `ARC_ORBIT_QUALITY`: cloud quality `low`, `medium` (default) or `high`
+//! - `ARC_ORBIT_SIZE`: `WxH` image size (default 1280x720, or 900x900 for disc poses)
+//! - `ARC_ORBIT_ALT`: altitude in kilometres replacing the pose's own
+//! - `ARC_ORBIT_TOPO`: `cube` renders on the cube-sphere topology (default hex)
+//! - `ARC_ORBIT_POSE`: `lat,lon,alt_km,azimuth,pitch` replacing the pose's place and heading
+//! - `ARC_ORBIT_RESIZE`: comma-separated `WxH` list; render at `ARC_ORBIT_SIZE`, resize the live
+//!   backend to each in turn and render again before the image is taken
+//! - `ARC_ORBIT_TIME`: `1` also prints the mean wall time per frame of 60 settled frames, including
+//!   a final readback that waits for the GPU (a rough frame cost, only meaningful before and after)
+//! - `ARC_ORBIT_SUFFIX`: text appended to each output file name
 //!
 //! Each pose builds a fresh app on the dataset Earth, holds the pose with `set_pose_override`
 //! (workers are awaited every frame, so the terrain is fully streamed) and writes a PNG. A
@@ -64,6 +73,14 @@ const POSES: &[Pose] = &[
     Pose { name: "iss_med_terminator", lat: 31.0, lon: 14.0, alt_km: 420.0, aim: Aim::Heading(75.0, -10.0), sun: "local:4,165", frames: 60, square: false },
     Pose { name: "bahamas_oblique", lat: 22.0, lon: -78.0, alt_km: 400.0, aim: Aim::Heading(200.0, -16.0), sun: "local:50,190", frames: 60, square: false },
     Pose { name: "disc_atlantic_noon", lat: 10.0, lon: -20.0, alt_km: 12000.0, aim: Aim::At(10.0, -20.0), sun: "subsolar:10,-5", frames: 40, square: true },
+    // Orbit over the western Mediterranean looking at North Africa (cloud pass review, quick task 16).
+    Pose { name: "cloud_med_2200km", lat: 22.0, lon: -4.0, alt_km: 2217.9, aim: Aim::At(32.0, 14.0), sun: "subsolar:20,15", frames: 40, square: false },
+    // Coast reviews: gentle slope, steep coast, lake, river mouth, depression (quick task 16).
+    Pose { name: "coast_bahamas", lat: 24.55, lon: -77.80, alt_km: 0.3, aim: Aim::Heading(150.0, -25.0), sun: "local:45,170", frames: 60, square: false },
+    Pose { name: "coast_norway", lat: 61.10, lon: 6.55, alt_km: 0.8, aim: Aim::Heading(300.0, -22.0), sun: "local:35,200", frames: 60, square: false },
+    Pose { name: "coast_victoria", lat: -0.30, lon: 32.85, alt_km: 0.3, aim: Aim::Heading(90.0, -25.0), sun: "local:45,150", frames: 60, square: false },
+    Pose { name: "coast_nile", lat: 31.25, lon: 31.20, alt_km: 0.5, aim: Aim::Heading(0.0, -25.0), sun: "local:45,180", frames: 60, square: false },
+    Pose { name: "coast_deadsea", lat: 31.40, lon: 35.45, alt_km: 0.6, aim: Aim::Heading(90.0, -22.0), sun: "local:40,200", frames: 60, square: false },
     // Cloud structure and land relief from orbit (plan 15-05).
     Pose { name: "midlat_3000km", lat: 35.0, lon: -15.0, alt_km: 3000.0, aim: Aim::At(52.0, -15.0), sun: "subsolar:30,-10", frames: 40, square: false },
     Pose { name: "himalaya_1500km", lat: 20.0, lon: 86.0, alt_km: 900.0, aim: Aim::At(29.0, 86.0), sun: "subsolar:30,70", frames: 50, square: false },
@@ -171,6 +188,7 @@ fn orbit_review() {
         .map(|v| v.split(',').map(|s| s.trim().to_string()).collect());
     let post = std::env::var("ARC_ORBIT_POST").map_or(true, |v| v != "0");
     let software = std::env::var("ARC_ORBIT_SOFTWARE").is_ok_and(|v| v == "1");
+    let suffix = std::env::var("ARC_ORBIT_SUFFIX").unwrap_or_default();
     let mut written = 0;
     for p in POSES {
         if only
@@ -179,9 +197,36 @@ fn orbit_review() {
         {
             continue;
         }
-        let (w, h) = if p.square { (900, 900) } else { (1280, 720) };
+        let (w, h) = std::env::var("ARC_ORBIT_SIZE")
+            .ok()
+            .and_then(|v| {
+                let (a, b) = v.split_once('x')?;
+                Some((a.parse::<u32>().ok()?, b.parse::<u32>().ok()?))
+            })
+            .unwrap_or(if p.square { (900, 900) } else { (1280, 720) });
+        let alt_km = std::env::var("ARC_ORBIT_ALT")
+            .ok()
+            .and_then(|v| v.parse::<f64>().ok())
+            .unwrap_or(p.alt_km);
+        let mut custom = Pose { alt_km, ..*p };
+        if let Some(v) = std::env::var("ARC_ORBIT_POSE").ok().map(|v| {
+            v.split(',')
+                .map(|x| x.trim().parse::<f64>().expect("ARC_ORBIT_POSE number"))
+                .collect::<Vec<_>>()
+        }) {
+            assert_eq!(v.len(), 5, "ARC_ORBIT_POSE is lat,lon,alt_km,azimuth,pitch");
+            custom.lat = v[0];
+            custom.lon = v[1];
+            custom.alt_km = v[2];
+            custom.aim = Aim::Heading(v[3], v[4]);
+        }
+        let p = &custom;
         let mut s = AppSettings::default();
         s.set_generator(3);
+        if std::env::var("ARC_ORBIT_TOPO").is_ok_and(|v| v == "cube") {
+            s.topology = planetary_app::TopologyKind::Cube;
+            s.terrain.cells_per_edge = 32;
+        }
         s.set_dataset(&pack, DetailConfig::recommended())
             .expect("dataset pack");
         s.terrain.settle_each_frame = true;
@@ -229,8 +274,61 @@ fn orbit_review() {
                 break;
             }
         }
+        let (mut w, mut h) = (w, h);
+        let dump_map = |rt: &Runtime<WgpuBackend>, tag: &str| {
+            if std::env::var("ARC_ORBIT_CLOUDMAP").is_ok_and(|v| v == "1")
+                && let Some((mw, mh, px)) = rt.backend().read_cloud_map()
+            {
+                let flat: Vec<u8> = px.iter().flatten().copied().collect();
+                write_png(
+                    &dir.join(format!("{}_map_{tag}.png", p.name)),
+                    &flat,
+                    mw,
+                    mh,
+                );
+            }
+        };
+        dump_map(&rt, "before");
+        for step in std::env::var("ARC_ORBIT_RESIZE")
+            .unwrap_or_default()
+            .split(',')
+        {
+            let Some((nw, nh)) = step.split_once('x').and_then(|(a, b)| {
+                Some((a.trim().parse::<u32>().ok()?, b.trim().parse::<u32>().ok()?))
+            }) else {
+                continue;
+            };
+            use engine_render::RenderBackend;
+            rt.backend_mut().resize(nw, nh);
+            (w, h) = (nw, nh);
+            for _ in 0..6 {
+                rt.frame(&mut app, 1.0 / 30.0).expect("frame after resize");
+            }
+            if std::env::var("ARC_ORBIT_EACH").is_ok_and(|v| v == "1") {
+                let rgba = rt.backend().read_offscreen_rgba8().expect("readback");
+                write_png(
+                    &dir.join(format!("{}{}_{nw}x{nh}.png", p.name, suffix)),
+                    &rgba,
+                    nw,
+                    nh,
+                );
+            }
+        }
+        if std::env::var("ARC_ORBIT_TIME").is_ok_and(|v| v == "1") {
+            let t0 = std::time::Instant::now();
+            for _ in 0..60 {
+                rt.frame(&mut app, 1.0 / 30.0).expect("frame");
+            }
+            let _ = rt.backend().read_offscreen_rgba8().expect("sync readback");
+            println!(
+                "{}: {:.2} ms per frame at {w}x{h}",
+                p.name,
+                t0.elapsed().as_secs_f64() * 1000.0 / 60.0
+            );
+        }
+        dump_map(&rt, "after");
         let rgba = rt.backend().read_offscreen_rgba8().expect("readback");
-        write_png(&dir.join(format!("{}.png", p.name)), &rgba, w, h);
+        write_png(&dir.join(format!("{}{}.png", p.name, suffix)), &rgba, w, h);
         let levels = app.drawn_levels();
         println!(
             "{}: {w}x{h}, {} frames, drawn cells {} max level {:?}",
@@ -267,4 +365,218 @@ fn pose_camera_looks_where_it_says() {
     let (pos, q) = pose_camera(&flat);
     let up = pos.normalize();
     assert!(((q * DVec3::NEG_Z).dot(up)).abs() < 1e-9);
+}
+
+/// Mean absolute second difference of the row means and the column means of the luminance in the
+/// left-hand sea and cloud region (rows from 30 to 95 percent of the height, columns from 5 to 45
+/// percent of the width). Smooth cloud fields keep it near 0.1; stripes push it above 0.35.
+fn stripe_ripple(rgba: &[u8], w: usize, h: usize) -> (f64, f64) {
+    let lum = |x: usize, y: usize| {
+        let p = &rgba[(y * w + x) * 4..];
+        0.2126 * f64::from(p[0]) + 0.7152 * f64::from(p[1]) + 0.0722 * f64::from(p[2])
+    };
+    let (x0, x1, y0, y1) = (w / 20, w * 9 / 20, h * 3 / 10, h * 19 / 20);
+    let rows: Vec<f64> = (y0..y1)
+        .map(|y| (x0..x1).map(|x| lum(x, y)).sum::<f64>() / (x1 - x0) as f64)
+        .collect();
+    let cols: Vec<f64> = (x0..x1)
+        .map(|x| (y0..y1).map(|y| lum(x, y)).sum::<f64>() / (y1 - y0) as f64)
+        .collect();
+    let second = |v: &[f64]| {
+        v.windows(3)
+            .map(|t| (t[1] - 0.5 * (t[0] + t[2])).abs())
+            .sum::<f64>()
+            / (v.len() - 2) as f64
+    };
+    (second(&rows), second(&cols))
+}
+
+/// The half-resolution cloud pass must not stripe at any window size, nor after a live resize
+/// (quick task 16: the depth texel of the march end was picked through a float round trip of the
+/// uv, which hit a neighbouring row or column at some sizes). Renders the orbit pose of the
+/// report at awkward sizes, odd ones included, first fresh and then by resizing one live backend,
+/// and checks the targets follow the size and the stripe measure stays low.
+#[test]
+#[ignore = "needs a baked dataset pack and a GPU adapter"]
+fn cloud_pass_does_not_stripe_at_any_size_or_after_resize() {
+    let pack = std::env::var("ARC_ORBIT_PACK").map_or_else(
+        |_| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../target/earth/gebco-l6s"),
+        PathBuf::from,
+    );
+    if !pack.exists() {
+        println!("skipped: no pack at {}", pack.display());
+        return;
+    }
+    use engine_render::RenderBackend;
+    let pose = Pose {
+        name: "stripes",
+        lat: 30.0,
+        lon: -5.0,
+        alt_km: 2217.9,
+        aim: Aim::Heading(40.0, -55.0),
+        sun: "subsolar:20,15",
+        frames: 40,
+        square: false,
+    };
+    let sizes: [(u32, u32); 8] = [
+        (1000, 656),
+        (1300, 756),
+        (1123, 944),
+        (1121, 943),
+        (957, 801),
+        (1281, 721),
+        (1000, 700),
+        (1920, 1080),
+    ];
+    let mut s = AppSettings::default();
+    s.set_generator(3);
+    s.set_dataset(&pack, DetailConfig::recommended())
+        .expect("dataset pack");
+    s.terrain.settle_each_frame = true;
+    s.viewport_width = sizes[0].0;
+    s.viewport_height = sizes[0].1;
+    s.post = true;
+    s.clouds = true;
+    s.sun = pose_sun(&pose);
+    let backend = WgpuBackend::new_offscreen(sizes[0].0, sizes[0].1).expect("offscreen backend");
+    let mut rt = Runtime::new(Engine::new(EngineConfig::default()), backend).expect("runtime");
+    let mut app = PlanetaryApp::new(s).expect("app");
+    rt.setup(&mut app).expect("setup");
+    let (pos, rot) = pose_camera(&pose);
+    app.set_pose_override(Some((pos, rot)));
+    let mut worst: f64 = 0.0;
+    for (k, (w, h)) in sizes.iter().copied().enumerate() {
+        if k > 0 {
+            rt.backend_mut().resize(w, h);
+        }
+        for _ in 0..90 {
+            rt.frame(&mut app, 1.0 / 30.0).expect("frame");
+        }
+        assert_eq!(rt.backend().size(), (w, h), "backend follows the resize");
+        let rgba = rt.backend().read_offscreen_rgba8().expect("readback");
+        assert_eq!(rgba.len(), (w * h * 4) as usize, "target matches {w}x{h}");
+        let (r, c) = stripe_ripple(&rgba, w as usize, h as usize);
+        println!("{w}x{h}: row ripple {r:.3}, column ripple {c:.3}");
+        worst = worst.max(r).max(c);
+    }
+    app.shutdown();
+    assert!(worst < 0.32, "cloud stripes: worst ripple {worst:.3}");
+}
+
+/// Roughness of the shoreline in an image, in pixels: per column the row of the strongest
+/// vertical change of "blueness" (blue minus red, the teal sea against brown or green land) in
+/// the rows from 25 to 95 percent of the height, located to a fraction of a pixel by the centroid
+/// of the change over seven rows; the mean absolute second difference of that row along the
+/// columns (columns without a clear edge, and jumps over eight pixels, left out). A smooth
+/// shore of any shape scores low; a staircase of mesh teeth scores higher. Returns the score and
+/// the number of columns used.
+fn shore_roughness(rgba: &[u8], w: usize, h: usize) -> (f64, usize) {
+    let blue = |x: usize, y: usize| {
+        let p = &rgba[(y * w + x) * 4..];
+        f64::from(p[2]) - f64::from(p[0])
+    };
+    let (lo, hi) = (h / 4, h * 19 / 20);
+    let rows: Vec<Option<f64>> = (0..w)
+        .map(|x| {
+            let g: Vec<f64> = (lo..hi).map(|y| blue(x, y + 1) - blue(x, y)).collect();
+            let (i, peak) = g
+                .iter()
+                .enumerate()
+                .max_by(|a, b| a.1.abs().total_cmp(&b.1.abs()))
+                .map(|(i, v)| (i, v.abs()))?;
+            if peak < 40.0 {
+                return None;
+            }
+            let (a, b) = (i.saturating_sub(3), (i + 4).min(g.len()));
+            let wsum: f64 = g[a..b].iter().map(|v| v.abs()).sum();
+            let moment: f64 = (a..b).map(|k| g[k].abs() * k as f64).sum();
+            Some(lo as f64 + moment / wsum)
+        })
+        .collect();
+    let mut sum = 0.0;
+    let mut n = 0usize;
+    for t in rows.windows(3) {
+        if let [Some(a), Some(b), Some(c)] = t {
+            let d = (b - 0.5 * (a + c)).abs();
+            if d < 8.0 {
+                sum += d;
+                n += 1;
+            }
+        }
+    }
+    (if n > 0 { sum / n as f64 } else { f64::NAN }, n)
+}
+
+/// The shore of a gentle beach (Andros, Bahamas) and of a river mouth (Nile delta), seen from
+/// 300 m, is a smooth curve: no tooth per mesh vertex (quick task 16). The scores are those of the
+/// build before the shoreline field (0.27 and 0.42 on hex) against 0.17 and 0.31 after.
+#[test]
+#[ignore = "needs a baked dataset pack and a GPU adapter"]
+fn shoreline_is_smooth_at_300_m() {
+    let pack = std::env::var("ARC_ORBIT_PACK").map_or_else(
+        |_| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../target/earth/gebco-l6s"),
+        PathBuf::from,
+    );
+    if !pack.exists() {
+        println!("skipped: no pack at {}", pack.display());
+        return;
+    }
+    // (name, camera latitude, longitude, azimuth, cube topology, bound on the score)
+    let cases = [
+        ("bahamas hex", 24.548, -77.7405, 270.0, false, 0.22),
+        ("nile hex", 31.5017, 31.10, 180.0, false, 0.36),
+        ("nile cube", 31.5017, 31.10, 180.0, true, 0.27),
+    ];
+    for (name, lat, lon, az, cube, bound) in cases {
+        let pose = Pose {
+            name: "shore",
+            lat,
+            lon,
+            alt_km: 0.3,
+            aim: Aim::Heading(az, -30.0),
+            sun: "local:45,170",
+            frames: 60,
+            square: false,
+        };
+        let (w, h) = (960u32, 540u32);
+        let mut s = AppSettings::default();
+        if cube {
+            s.topology = planetary_app::TopologyKind::Cube;
+            s.terrain.cells_per_edge = 32;
+        }
+        s.set_generator(3);
+        s.set_dataset(&pack, DetailConfig::recommended())
+            .expect("dataset pack");
+        s.terrain.settle_each_frame = true;
+        s.viewport_width = w;
+        s.viewport_height = h;
+        s.post = true;
+        s.clouds = false;
+        s.sun = pose_sun(&pose);
+        let backend = WgpuBackend::new_offscreen(w, h).expect("offscreen backend");
+        let mut rt = Runtime::new(Engine::new(EngineConfig::default()), backend).expect("runtime");
+        let mut app = PlanetaryApp::new(s).expect("app");
+        rt.setup(&mut app).expect("setup");
+        let (pos, rot) = pose_camera(&pose);
+        app.set_pose_override(Some((pos, rot)));
+        let mut stable = 0;
+        for _ in 0..800 {
+            rt.frame(&mut app, 1.0 / 30.0).expect("frame");
+            let r = app.report();
+            stable = if r.wanted_leaves == r.drawn_leaves && r.stream.pending == 0 {
+                stable + 1
+            } else {
+                0
+            };
+            if stable >= 4 {
+                break;
+            }
+        }
+        let rgba = rt.backend().read_offscreen_rgba8().expect("readback");
+        let (score, n) = shore_roughness(&rgba, w as usize, h as usize);
+        println!("{name}: shore roughness {score:.3} over {n} columns (bound {bound})");
+        app.shutdown();
+        assert!(n > 400, "{name}: the shore is in the frame ({n} columns)");
+        assert!(score < bound, "{name}: shoreline is jagged: {score:.3}");
+    }
 }

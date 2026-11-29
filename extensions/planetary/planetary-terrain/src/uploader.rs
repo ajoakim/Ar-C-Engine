@@ -150,7 +150,7 @@ impl<T: Topology> GpuUploader<'_, '_, T> {
                     morph_position: t.position,
                     morph_uv: t.uv,
                     color_a: [c.land[0], c.land[1], c.land[2], c.mask],
-                    color_b: [c.water[0], c.water[1], c.water[2], 255],
+                    color_b: [c.water[0], c.water[1], c.water[2], c.mask_lo],
                     anchor,
                     morph_color_a: [
                         c.morph_land[0],
@@ -158,7 +158,12 @@ impl<T: Topology> GpuUploader<'_, '_, T> {
                         c.morph_land[2],
                         c.morph_mask,
                     ],
-                    morph_color_b: [c.morph_water[0], c.morph_water[1], c.morph_water[2], 255],
+                    morph_color_b: [
+                        c.morph_water[0],
+                        c.morph_water[1],
+                        c.morph_water[2],
+                        c.morph_mask_lo,
+                    ],
                     surface: [
                         c.rough,
                         (slope * 255.0 + 0.5) as u8,

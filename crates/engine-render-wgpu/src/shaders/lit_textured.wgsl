@@ -104,7 +104,11 @@ fn srgb_to_linear(c: vec3<f32>) -> vec3<f32> {
   o.rel = (draw.model * vec4<f32>(p, 1.0)).xyz;
   o.a = srgb_to_linear(mix(i.ca.rgb, i.mca.rgb, t));
   o.b = srgb_to_linear(mix(i.cb.rgb, i.mcb.rgb, t));
-  o.sel = mix(i.ca.a, i.mca.a, t);
+  // Shoreline field in [0, 1], 0.5 at the shore, water above (quick task 16): a 16-bit signed
+  // height above the local water level scaled to a quarter of the vertex spacing, high byte in
+  // colour A's alpha and low byte in colour B's alpha, geomorphed like the colours. Old
+  // meshes carry 0 or 1 with a zero low byte, which reads as the former binary mask.
+  o.sel = mix(i.ca.a + i.cb.a * (1.0 / 255.0), i.mca.a + i.mcb.a * (1.0 / 255.0), t);
   o.anch = i.base + p;
   o.aux = i.aux;
   return o;
@@ -190,13 +194,20 @@ struct ColorCore { lit: vec4<f32>, alb: vec3<f32>, n: vec3<f32>, water: f32 };
 fn color_core(i: VsColorOut) -> ColorCore {
   // Derivatives first: they need uniform control flow.
   let px = max(length(dpdx(i.rel)), length(dpdy(i.rel)));
-  var n = normalize(i.nrm);
-  var alb = select(i.a, i.b, i.sel >= 0.5) * draw.base_color.rgb;
+  // Shoreline: the field is interpolated across the triangle and thresholded here, so the shore
+  // is the iso-line of the field (smooth through each triangle, one pixel wide whatever the
+  // scale) and not the lattice of the vertices. `cov` is the water coverage of the pixel.
+  let fw = fwidth(i.sel);
+  let cov = clamp(0.5 + (i.sel - 0.5) / max(fw, 1.0e-6), 0.0, 1.0);
+  let n0 = normalize(i.nrm);
+  var n = n0;
+  var alb = i.a * draw.base_color.rgb;
+  let alb_w = i.b * draw.base_color.rgb;
   // Distance fade (plan 14-05b): strong within a few kilometres, nothing beyond tens.
   let dfade = 1.0 - smoothstep(2.5, 45.0, px);
   let strength = i.aux.z * dfade;
   let drift = i.aux.w;
-  if (strength > 0.0 && i.sel < 0.5) {
+  if (strength > 0.0 && cov < 0.999) {
     let rough = i.aux.x;
     let slope = i.aux.y;
     let lum = dot(alb, vec3<f32>(0.2126, 0.7152, 0.0722));
@@ -261,7 +272,6 @@ fn color_core(i: VsColorOut) -> ColorCore {
     let dwave = PERIOD / 502.0;
     let dfar = 1.0 - smoothstep(3.0, 14.0, px);
     let dw = smoothstep(1.5 * px, 6.0 * px, dwave) * sand * strength * dfar;
-    let n0 = normalize(i.nrm);
     let k1 = vec3<f32>(300.0, -200.0, 350.0);
     let k2 = vec3<f32>(-250.0, 330.0, 280.0);
     let t1 = k1 - n0 * dot(k1, n0);
@@ -302,11 +312,28 @@ fn color_core(i: VsColorOut) -> ColorCore {
     n = normalize(n - tg);
   }
   var water = 0.0;
-  if (i.sel >= 0.5) {
-    water = 1.0;
-    if (frame.light_dir.w > 0.5) {
-      n = wave_normal(i.anch, n, px);
+  // Wet ground along the shore on the land side (a band of a few pixels) and a thin pale line
+  // of shallow water on the sea side; both fade out with the distance, and neither reaches more
+  // than 0.02 of the field from the shore (a jump of the field elsewhere, between meshes of
+  // different levels, must not draw a line).
+  let near = 1.0 - smoothstep(30.0, 400.0, px);
+  if (i.sel < 0.5) {
+    let wet = 1.0 - smoothstep(0.0, min(max(2.5 * fw, 1.0e-5), 0.02), 0.5 - i.sel);
+    alb = alb * (1.0 - 0.3 * wet * near);
+  }
+  if (cov > 0.0) {
+    var foam = 0.0;
+    if (i.sel >= 0.5) {
+      foam = 1.0 - smoothstep(0.0, min(max(1.5 * fw, 1.0e-5), 0.02), i.sel - 0.5);
     }
+    let wcol = mix(alb_w, vec3<f32>(0.62), 0.28 * foam * near);
+    var nw = n0;
+    if (frame.light_dir.w > 0.5) {
+      nw = wave_normal(i.anch, n0, px);
+    }
+    alb = mix(alb, wcol, cov);
+    n = normalize(mix(n, nw, cov));
+    water = select(0.0, 1.0, cov >= 0.5);
   }
   let ndl = max(dot(n, -frame.light_dir.xyz), 0.0);
   var lit = alb * (frame.ambient.xyz + frame.light_color.xyz * ndl);

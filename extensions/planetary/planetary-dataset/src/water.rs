@@ -442,6 +442,10 @@ pub struct Surface {
     pub land_hi: f64,
     /// Share (0 to 1) of the four surrounding nodes' bilinear weight that is not land.
     pub water_frac: f64,
+    /// Level of the water the point is measured against: the level of the nearest lake node when
+    /// one of the four nodes is a lake, else sea level (0). Land near a lake shore is read
+    /// against it (plan quick-16, the shoreline field).
+    pub ref_level: f64,
 }
 
 struct FileSource {
@@ -676,6 +680,7 @@ impl WaterLayer {
                 raw
             },
             water_frac: (w_ocean + w_lake).clamp(0.0, 1.0),
+            ref_level: if n_lake > 0 { level } else { 0.0 },
         })
     }
 }

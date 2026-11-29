@@ -278,16 +278,22 @@ fn light_surface(albedo: vec3<f32>, n_in: vec3<f32>, water: bool, rough: f32, po
   if (post.a_planet.w < 0.5 || !cloud_on()) {
     return none;
   }
-  let fp = clamp(vec2<i32>(i.uv * post.screen.xy), vec2<i32>(0), vec2<i32>(post.screen.xy) - vec2<i32>(1));
-  let depth = textureLoad(depth_tex, fp, 0);
+  // The surface depth of this half-resolution pixel is the texel (2 ip) of its 2x2 footprint:
+  // picked by integer arithmetic (a float round trip of the uv lands on a neighbouring row or
+  // column at some window sizes, and the march end then jumps by a pixel footprint, tens of
+  // kilometres at a grazing angle: stripes), and unprojected with that texel's own centre, so
+  // the ray and the depth belong together.
+  let tp = clamp(ip * 2, vec2<i32>(0), vec2<i32>(post.screen.xy) - vec2<i32>(1));
+  let depth = textureLoad(depth_tex, tp, 0);
+  let tuv = (vec2<f32>(tp) + vec2<f32>(0.5)) * post.screen.zw;
   let d = pixel_dir(i.uv);
   let ang_px = 2.0 * length(pixel_dir(i.uv + vec2<f32>(post.screen.z, 0.0)) - d);
   let o = -post.a_planet.xyz;
   var t_end = 1.0e9;
   if (depth > 0.0) {
-    let ndc = vec2<f32>(i.uv.x * 2.0 - 1.0, 1.0 - i.uv.y * 2.0);
+    let ndc = vec2<f32>(tuv.x * 2.0 - 1.0, 1.0 - tuv.y * 2.0);
     let wp = post.inv_view_proj * vec4<f32>(ndc, depth, 1.0);
-    t_end = length(wp.xyz / wp.w) * 0.001;
+    t_end = max(dot(wp.xyz / wp.w, d), 0.0) * 0.001;
   } else {
     let r0 = length(o);
     let gd = dist_to_ground(r0, dot(o, d) / r0);

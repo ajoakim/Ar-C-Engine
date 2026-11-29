@@ -131,10 +131,10 @@ fn mask_follows_the_water_rule_and_colours_come_from_the_layer() {
                 .height;
             let c = m.colours[i];
             if h <= 0.0 {
-                assert_eq!(c.mask, 255, "water vertex {i}");
+                assert!(c.is_water(), "water vertex {i}");
                 water += 1;
             } else {
-                assert_eq!(c.mask, 0, "land vertex {i}");
+                assert!(!c.is_water(), "land vertex {i}");
                 land += 1;
                 let want = field(d);
                 for ch in 0..3 {
@@ -305,15 +305,15 @@ fn morph_colour_is_the_parent_level_colour() {
                 let k = level + e;
                 if k > ck.max(kmax) {
                     assert_eq!(
-                        (me.morph_land, me.morph_water, me.morph_mask),
-                        (me.land, me.water, me.mask),
+                        (me.morph_land, me.morph_water, me.morph_field()),
+                        (me.land, me.water, me.field()),
                         "level {level} has nothing coarser than the data"
                     );
                 } else {
                     let parent = t.vertex_colour_lv(d, level - 1, a0).expect("parent colour");
                     assert_eq!(me.morph_land, parent.land, "level {level}");
                     assert_eq!(me.morph_water, parent.water);
-                    assert_eq!(me.morph_mask, parent.mask);
+                    assert_eq!(me.morph_field(), parent.field());
                     differing += usize::from(me.morph_land != me.land);
                 }
                 assert_eq!(me, t.vertex_colour_lv(d, level, a0).expect("again"));

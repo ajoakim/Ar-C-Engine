@@ -22,6 +22,13 @@ pub const CELL_VERTEX_BYTES_V5: usize = CELL_VERTEX_BYTES + 8;
 pub const CELL_PAYLOAD_VERSION_V6: u32 = 6;
 /// Bytes of one v6 vertex.
 pub const CELL_VERTEX_BYTES_V6: usize = CELL_VERTEX_BYTES + 16;
+/// Version 7 (quick task 16, the shoreline field): v6 plus one byte per vertex, so that the water
+/// mask byte of the colour and of the geomorph colour become the high bytes of a 16-bit field
+/// (the low bytes are the zero byte of the first block and the added byte). Written for dataset
+/// meshes that carry colours; the decoder still accepts v5 and v6, whose mask is 0 or 255.
+pub const CELL_PAYLOAD_VERSION_V7: u32 = 7;
+/// Bytes of one v7 vertex.
+pub const CELL_VERTEX_BYTES_V7: usize = CELL_VERTEX_BYTES + 17;
 /// Version 3 (legacy, 8 floats per vertex); only the doc-hidden v3 encoder writes it.
 const CELL_PAYLOAD_VERSION_V3: u32 = 3;
 /// Bytes of one v4 vertex: position(3), normal(3), uv(2), morph_position(3), morph_uv(2) as f32.
@@ -92,7 +99,7 @@ pub fn encode_cell_payload(m: &CellMesh) -> Vec<u8> {
     let coloured = !m.colours.is_empty();
     debug_assert!(!coloured || m.colours.len() == m.vertices.len());
     let mut out = if coloured {
-        write_header(m, CELL_PAYLOAD_VERSION_V6, CELL_VERTEX_BYTES_V6)
+        write_header(m, CELL_PAYLOAD_VERSION_V7, CELL_VERTEX_BYTES_V7)
     } else {
         write_header(m, CELL_PAYLOAD_VERSION, CELL_VERTEX_BYTES)
     };
@@ -110,7 +117,7 @@ pub fn encode_cell_payload(m: &CellMesh) -> Vec<u8> {
         if coloured {
             let c = m.colours[k];
             out.extend_from_slice(&[c.land[0], c.land[1], c.land[2], c.mask]);
-            out.extend_from_slice(&[c.water[0], c.water[1], c.water[2], 0]);
+            out.extend_from_slice(&[c.water[0], c.water[1], c.water[2], c.mask_lo]);
             out.extend_from_slice(&[
                 c.morph_land[0],
                 c.morph_land[1],
@@ -123,6 +130,7 @@ pub fn encode_cell_payload(m: &CellMesh) -> Vec<u8> {
                 c.morph_water[2],
                 c.rough,
             ]);
+            out.push(c.morph_mask_lo);
         }
     }
     out
@@ -180,12 +188,15 @@ pub fn decode_cell_payload(
     if version != CELL_PAYLOAD_VERSION
         && version != CELL_PAYLOAD_VERSION_V5
         && version != CELL_PAYLOAD_VERSION_V6
+        && version != CELL_PAYLOAD_VERSION_V7
     {
         return Err(PayloadError::BadVersion(version));
     }
     let coloured = version != CELL_PAYLOAD_VERSION;
-    let v6 = version == CELL_PAYLOAD_VERSION_V6;
+    let v7 = version == CELL_PAYLOAD_VERSION_V7;
+    let v6 = version == CELL_PAYLOAD_VERSION_V6 || v7;
     let vbytes = match version {
+        CELL_PAYLOAD_VERSION_V7 => CELL_VERTEX_BYTES_V7,
         CELL_PAYLOAD_VERSION_V6 => CELL_VERTEX_BYTES_V6,
         CELL_PAYLOAD_VERSION_V5 => CELL_VERTEX_BYTES_V5,
         _ => CELL_VERTEX_BYTES,
@@ -259,22 +270,24 @@ pub fn decode_cell_payload(
         });
         if coloured {
             let b = bytes.get(o..o + 8).ok_or_else(|| truncated(want))?;
-            if b[7] != 0 || (b[3] != 0 && b[3] != 255) {
+            if (!v7 && b[7] != 0) || (!v7 && b[3] != 0 && b[3] != 255) {
                 return Err(PayloadError::BadPadding);
             }
             let mut vc = VertexColour {
                 land: [b[0], b[1], b[2]],
                 mask: b[3],
+                mask_lo: if v7 { b[7] } else { 0 },
                 water: [b[4], b[5], b[6]],
                 morph_land: [b[0], b[1], b[2]],
                 morph_water: [b[4], b[5], b[6]],
                 morph_mask: b[3],
+                morph_mask_lo: if v7 { b[7] } else { 0 },
                 rough: 0,
             };
             o += 8;
             if v6 {
                 let m = bytes.get(o..o + 8).ok_or_else(|| truncated(want))?;
-                if m[3] != 0 && m[3] != 255 {
+                if !v7 && m[3] != 0 && m[3] != 255 {
                     return Err(PayloadError::BadPadding);
                 }
                 vc.morph_land = [m[0], m[1], m[2]];
@@ -282,6 +295,11 @@ pub fn decode_cell_payload(
                 vc.morph_water = [m[4], m[5], m[6]];
                 vc.rough = m[7];
                 o += 8;
+                if v7 {
+                    let lo = *bytes.get(o).ok_or_else(|| truncated(want))?;
+                    vc.morph_mask_lo = lo;
+                    o += 1;
+                }
             }
             colours.push(vc);
         }

@@ -538,6 +538,7 @@ impl HeightProvider for Dataset {
             land_lo: s.land_lo,
             land_hi: s.land_hi,
             water_frac: s.water_frac,
+            ref_level: s.ref_level,
         })
     }
 

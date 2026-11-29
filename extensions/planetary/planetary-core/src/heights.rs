@@ -116,6 +116,8 @@ pub struct SurfaceSample {
     pub land_hi: f64,
     /// Share of the four surrounding nodes' bilinear weight that is not land, 0 to 1.
     pub water_frac: f64,
+    /// Level of the water the point is measured against (a neighbouring lake's level, else 0).
+    pub ref_level: f64,
 }
 
 /// What a tile and everything below it holds, for the height bounds of a cell.
@@ -290,16 +292,92 @@ pub struct VertexColour {
     pub land: [u8; 3],
     /// Open-water colour: bathymetric depth ramp modulated by the image.
     pub water: [u8; 3],
-    /// 255 when the vertex is water (height at or below sea level), else 0.
+    /// High byte of the shoreline field, see [`VertexColour::field`]: 255 deep in water, 0 deep on
+    /// land, near 128 at the shore.
     pub mask: u8,
+    /// Low byte of the shoreline field.
+    pub mask_lo: u8,
     /// The same three values read one pyramid level coarser (the geomorph target of the colour,
     /// plan 14-05): a vertex that morphs to its parent's surface morphs to its parent's colour.
     pub morph_land: [u8; 3],
     pub morph_water: [u8; 3],
     pub morph_mask: u8,
+    pub morph_mask_lo: u8,
     /// Local relief character 0..=255 (see `DETAIL_SLOPE_REF`): how rugged the ground is at the
     /// scale of this mesh level. Drives the fragment detail (rock exposure, bump strength).
     pub rough: u8,
+}
+
+impl VertexColour {
+    /// The shoreline field `0..=SHORE_FIELD_MAX` of the vertex (`mask * 255 + mask_lo`): a signed
+    /// height above the local water level, normalised and clamped to a quarter of the vertex
+    /// spacing, mapped linearly so that [`SHORE_FIELD_WATER`] and above is water. The fragment
+    /// interpolates it across the triangle and thresholds it there, so the shore is the iso-line
+    /// of a field and not the lattice of the vertices.
+    #[must_use]
+    pub fn field(&self) -> u32 {
+        u32::from(self.mask) * 255 + u32::from(self.mask_lo)
+    }
+
+    /// The geomorph target of [`VertexColour::field`].
+    #[must_use]
+    pub fn morph_field(&self) -> u32 {
+        u32::from(self.morph_mask) * 255 + u32::from(self.morph_mask_lo)
+    }
+
+    /// Whether the vertex is water.
+    #[must_use]
+    pub fn is_water(&self) -> bool {
+        self.field() >= SHORE_FIELD_WATER
+    }
+}
+
+/// Largest value of the shoreline field (`255 * 255`).
+pub const SHORE_FIELD_MAX: u32 = 65025;
+/// Smallest shoreline field value that is water (the field is 0.5 at the shore).
+pub const SHORE_FIELD_WATER: u32 = 32513;
+/// Fraction of the vertex spacing at which the signed height above the water saturates.
+const SHORE_CLAMP_SLOPE: f64 = 0.25;
+/// Smallest magnitude of the normalised field on either side of a lake's shore.
+const SHORE_LAKE_FLOOR: f64 = 0.05;
+/// Smallest magnitude of the normalised field away from the shore of the class layer.
+const SHORE_INTERIOR: f64 = 0.1;
+/// Smallest magnitude (metres) of the signed height: a vertex always lies on its own side.
+const SHORE_MIN_M: f64 = 0.001;
+
+/// Encode a signed water height (`depth` positive under the water level, negative above it, in
+/// metres) as a shoreline field value for vertices `spacing_m` apart; `frac` is the share of the
+/// surrounding class nodes that are not land. Linear in `depth` within
+/// the clamp, monotone, and always on the side of `water` (a vertex classed land stays below
+/// [`SHORE_FIELD_WATER`] whatever its height).
+#[must_use]
+pub fn shore_field(depth: f64, water: bool, spacing_m: f64, frac: f64, lake: bool) -> u32 {
+    let c = (SHORE_CLAMP_SLOPE * spacing_m).max(2.0 * SHORE_MIN_M);
+    // The surface of a lake is flat in the data (no bathymetry for most), so a water vertex at
+    // the level says nothing about how far the shore is: both sides keep a floor of a twentieth
+    // of the clamp there and a flat shore falls back to the midpoint of the edge, where the sea
+    // trusts its heights down to a millimetre.
+    let floor = if lake {
+        SHORE_LAKE_FLOOR
+    } else {
+        SHORE_MIN_M / c
+    };
+    let u0 = (depth / c).clamp(-1.0, 1.0);
+    let mut u = if water { u0.max(floor) } else { u0.min(-floor) };
+    // Away from the class layer's shore (all four surrounding nodes of one kind) the value keeps
+    // a margin from the threshold, so a flat sea floor or a depression floor at the water level
+    // is never an ambiguous mix of the two surfaces.
+    if water && frac >= 0.999 {
+        u = u.max(SHORE_INTERIOR);
+    } else if !water && frac <= 0.001 {
+        u = u.min(-SHORE_INTERIOR);
+    }
+    let n = ((0.5 + 0.5 * u) * f64::from(SHORE_FIELD_MAX)).round() as u32;
+    if water {
+        n.clamp(SHORE_FIELD_WATER, SHORE_FIELD_MAX)
+    } else {
+        n.min(SHORE_FIELD_WATER - 1)
+    }
 }
 
 /// Land colour of a depression shore vertex that has none in either colour layer (see
@@ -430,6 +508,8 @@ struct Classed {
     frac: f64,
     /// Range of the land heights of the tile (land with a class layer only).
     land: Option<(f64, f64)>,
+    /// Level of the water this point is measured against for the shoreline field (metres).
+    ref_level: f64,
 }
 
 /// What the finest tiles below a cell's tile hold (plan 14-05b).
@@ -553,6 +633,7 @@ impl DatasetArm {
                     tint: 0.0,
                     frac: s.water_frac,
                     land: Some((s.land_lo, s.land_hi)),
+                    ref_level: s.ref_level,
                 },
                 SurfaceClass::Ocean => Classed {
                     water: true,
@@ -560,13 +641,15 @@ impl DatasetArm {
                     tint: depth_tint(-self.tint_height(d, k, raw)),
                     frac: 1.0,
                     land: None,
+                    ref_level: 0.0,
                 },
                 SurfaceClass::Lake(l) => Classed {
                     water: true,
                     lake: Some(l),
                     tint: depth_tint((l - raw).max(0.0)),
-                    frac: 1.0,
+                    frac: s.water_frac,
                     land: None,
+                    ref_level: l,
                 },
             };
         }
@@ -577,6 +660,7 @@ impl DatasetArm {
                 tint: depth_tint(-self.tint_height(d, k, raw)),
                 frac: 1.0,
                 land: None,
+                ref_level: 0.0,
             }
         } else {
             Classed {
@@ -585,6 +669,7 @@ impl DatasetArm {
                 tint: 0.0,
                 frac: 0.0,
                 land: None,
+                ref_level: 0.0,
             }
         }
     }
@@ -592,7 +677,7 @@ impl DatasetArm {
     /// Land colour, water colour, water mask, raw height and water flag at `d` for sample level
     /// `k`. Inland water that stands above sea level takes its colour from the land layer (the
     /// water layer holds the nearest sea colour there).
-    fn colour_parts(&self, d: DVec3, k: u8) -> ([u8; 3], [u8; 3], u8, f64, bool) {
+    fn colour_parts(&self, d: DVec3, k: u8) -> ([u8; 3], [u8; 3], u32, f64, bool) {
         let land_layer = self.provider.colour_at_dir(d, k).unwrap_or(IMAGE_DEEP_FILL);
         let raw = self.provider.height_at_dir(d, k).unwrap_or(0.0);
         let c = self.classify(d, k, raw);
@@ -630,13 +715,14 @@ impl DatasetArm {
         } else {
             water_layer
         };
-        (
-            land,
-            water_colour(t, wimg),
-            if water { 255 } else { 0 },
-            raw,
-            water,
-        )
+        // Shoreline field: the signed height of the read surface above or below the level of the
+        // water it borders (the lake's, else the sea's), so the shore is the iso-line of the
+        // data inside a triangle and not the vertex lattice.
+        let level = lake.unwrap_or(c.ref_level);
+        let spacing = FRAC_PI_2 * self.provider.radius_m() / (1u64 << k.min(40)) as f64;
+        let is_lake = lake.is_some() || c.ref_level != 0.0;
+        let field = shore_field(level - raw, water, spacing, c.frac, is_lake);
+        (land, water_colour(t, wimg), field, raw, water)
     }
 
     /// Local relief character in `[0, 1]` at `d` for sample level `k`: the difference of two
@@ -663,10 +749,10 @@ impl DatasetArm {
     /// (copied when both levels clamp to the same data level).
     pub(crate) fn vertex_colour(&self, d: DVec3, k: u8) -> Option<VertexColour> {
         let (_, ck) = self.provider.colour_levels()?;
-        let (land, water, mask, raw, is_water) = self.colour_parts(d, k);
+        let (land, water, field, raw, is_water) = self.colour_parts(d, k);
         let top = ck.max(self.kmax);
-        let (mland, mwater, mmask) = if k > top {
-            (land, water, mask)
+        let (mland, mwater, mfield) = if k > top {
+            (land, water, field)
         } else {
             let (l, w, m, _, _) = self.colour_parts(d, k.saturating_sub(1).max(self.kmin));
             (l, w, m)
@@ -674,10 +760,12 @@ impl DatasetArm {
         Some(VertexColour {
             land,
             water,
-            mask,
+            mask: (field / 255) as u8,
+            mask_lo: (field % 255) as u8,
             morph_land: mland,
             morph_water: mwater,
-            morph_mask: mmask,
+            morph_mask: (mfield / 255) as u8,
+            morph_mask_lo: (mfield % 255) as u8,
             rough: (self.local_rough(d, k, raw, is_water) * 255.0 + 0.5).floor() as u8,
         })
     }

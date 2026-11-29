@@ -177,6 +177,11 @@ impl<B: RenderBackend> Runtime<B> {
         &self.backend
     }
 
+    /// The backend, mutably (window resizes, tests).
+    pub fn backend_mut(&mut self) -> &mut B {
+        &mut self.backend
+    }
+
     /// The engine.
     pub fn engine(&self) -> &Engine {
         &self.engine
