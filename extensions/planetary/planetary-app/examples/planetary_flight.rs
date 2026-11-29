@@ -41,7 +41,7 @@
 //! the altitude haze off and `--no-atmosphere` keeps the plain haze but drops the sun-tinted sky
 //! and the limb ring (ADR-0019). `--no-post` turns the HDR chain off (plan 15-01: scene-referred Rgba16Float target, black space
 //! with stars, bloom, ACES filmic tone mapping); `--exposure <ev>` sets its exposure in stops
-//! (default 0); `--sun <follow|fixed:x,y,z|subsolar:lat,lon>` fixes the sun (`fixed` is the
+//! (default -0.7); `--sun <follow|fixed:x,y,z|subsolar:lat,lon>` fixes the sun (`fixed` is the
 //! direction towards the sun in world axes, `subsolar` the point where it stands overhead) so the
 //! planet shows a day side, a terminator and a night side; the default `follow` keeps the
 //! headlight sun. `--always-reselect` runs the LOD selection every frame instead of reusing a
@@ -328,7 +328,7 @@ fn main() -> Result<(), SdkError> {
     let mut haze = true;
     let mut atmosphere = true;
     let mut post = true;
-    let mut exposure_ev = 0.0_f32;
+    let mut exposure_ev = -0.7_f32;
     let mut sun = planetary_app::SunSetting::Follow;
     let mut always_reselect = false;
     let mut lookahead: Option<f64> = None;

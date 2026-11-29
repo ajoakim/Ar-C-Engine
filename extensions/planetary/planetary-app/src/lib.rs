@@ -270,7 +270,8 @@ pub struct AppSettings {
     /// HDR scene, tone mapping, bloom, black space with stars (plan 15-01; default off so the
     /// headless runs and goldens are unchanged, the flight example turns it on).
     pub post: bool,
-    /// Exposure in stops applied by the post chain (default 0).
+    /// Exposure in stops applied by the post chain (default -0.7: with a white surface facing
+    /// the sun reading 1, an Earth-like albedo of 0.3 to 0.5 then sits mid grey, as in photographs).
     pub exposure_ev: f32,
     /// Where the sun stands (default: follows the camera).
     pub sun: SunSetting,
@@ -367,7 +368,7 @@ impl Default for AppSettings {
             lookahead: lookahead::LookaheadParams::off(),
             dataset_dir: None,
             post: false,
-            exposure_ev: 0.0,
+            exposure_ev: -0.7,
             sun: SunSetting::Follow,
         }
     }
@@ -632,6 +633,7 @@ impl PlanetaryApp {
             atmosphere: settings.atmosphere,
             post: settings.post.then(|| engine_sdk::PostSettings {
                 exposure_ev: settings.exposure_ev,
+                saturation: 1.2,
                 ..engine_sdk::PostSettings::photographic()
             }),
             sun_fixed: match settings.sun {

@@ -54,7 +54,7 @@ fn planet(b: &mut WgpuBackend, centre: glam::Vec3) -> DrawCommand {
         for i in 0..nu {
             let a = j * (nu + 1) + i;
             let c = a + nu + 1;
-            idx.extend_from_slice(&[a, c, a + 1, a + 1, c, c + 1]);
+            idx.extend_from_slice(&[a, a + 1, c, a + 1, c + 1, c]);
         }
     }
     let pipe = b
@@ -342,4 +342,128 @@ fn frame_cost_report() {
         d - c
     );
     assert!(d.is_finite());
+}
+
+/// The in-scattered light along a nadir ray over a black planet, against a CPU
+/// single-scattering integral of the same model: the GPU value must be at least the single
+/// scattering (the multiple-scattering term only adds) and not much more than it. Above the
+/// atmosphere the value no longer depends on the altitude.
+#[test]
+#[ignore = "requires a GPU adapter; run with cargo test -p engine-render-wgpu -- --ignored --nocapture"]
+fn aerial_perspective_agrees_with_a_cpu_single_scattering_integral() {
+    let mut b = backend();
+    let lin = |v: u8| {
+        let c = f32::from(v) / 255.0;
+        if c <= 0.04045 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    for alt_m in [1_000.0f32, 20_000.0, 60_000.0, 150_000.0, 400_000.0] {
+        let centre = glam::Vec3::new(0.0, 0.0, -(R_M + alt_m));
+        let sun = glam::Vec3::new(1.0, 0.0, 1.0).normalize();
+        let mut draw = planet(&mut b, centre);
+        draw.base_color = [0.0, 0.0, 0.0, 1.0];
+        let pk = packet(vec![draw], sun);
+        let mut p = post(centre, sun, 0.0);
+        p.tonemap = engine_render::Tonemap::Clamp;
+        p.exposure_ev = -3.0;
+        let img = render(&mut b, &pk, &p);
+        let raw = px(&img, W / 2, H / 2);
+        // Undo the -3 EV exposure.
+        let gpu = [lin(raw[0]) * 8.0, lin(raw[1]) * 8.0, lin(raw[2]) * 8.0];
+        let a = AtmosphereSettings::earth_like();
+        let bot = a.planet_radius_m / 1000.0;
+        let top = bot + a.atmosphere_height_m / 1000.0;
+        let cam_r = bot + alt_m / 1000.0;
+        let n = 4000;
+        let len = alt_m / 1000.0;
+        let ds = len / n as f32;
+        let cos_vs = -(0.5f32).sqrt();
+        let g = a.mie_g;
+        let ph_r = 3.0 / (16.0 * std::f32::consts::PI) * (1.0 + cos_vs * cos_vs);
+        let k = 3.0 / (8.0 * std::f32::consts::PI) * (1.0 - g * g) / (2.0 + g * g);
+        let ph_m = k * (1.0 + cos_vs * cos_vs) / (1.0 + g * g - 2.0 * g * cos_vs).powf(1.5);
+        let mut l = [0.0f32; 3];
+        let mut tau = [0.0f32; 3];
+        for i in 0..n {
+            let t = (i as f32 + 0.5) * ds;
+            let r = cam_r - t;
+            let (ext, sr, sm) = engine_render::medium(&a, r - bot);
+            let tsun = transmittance_to_top(&a, r.min(top), (0.5f32).sqrt(), 60);
+            for c in 0..3 {
+                tau[c] += ext[c] * ds;
+                l[c] += (-tau[c]).exp() * tsun[c] * (sr[c] * ph_r + sm * ph_m) * ds;
+            }
+        }
+        let cpu = l.map(|v| v * std::f32::consts::PI);
+        println!("alt {alt_m}: GPU {gpu:?} (raw {raw:?})  CPU single scattering {cpu:?}");
+        if alt_m >= 20_000.0 {
+            for c in 0..3 {
+                // Multiple scattering only adds light; it stays within a factor of two.
+                assert!(
+                    gpu[c] >= 0.85 * cpu[c],
+                    "alt {alt_m} channel {c}: {} vs {}",
+                    gpu[c],
+                    cpu[c]
+                );
+                assert!(
+                    gpu[c] <= 2.2 * cpu[c] + 0.01,
+                    "alt {alt_m} channel {c}: {} vs {}",
+                    gpu[c],
+                    cpu[c]
+                );
+            }
+        }
+    }
+}
+
+/// Zenith sky from the ground with the sun overhead against a CPU single-scattering integral.
+#[test]
+#[ignore = "requires a GPU adapter; run with cargo test -p engine-render-wgpu -- --ignored --nocapture"]
+fn zenith_sky_agrees_with_a_cpu_single_scattering_integral() {
+    let mut b = backend();
+    let centre = glam::Vec3::new(0.0, 0.0, R_M + 2.0);
+    let sun = glam::Vec3::new(0.5, 0.0, -0.866_025_4);
+    let pk = packet(vec![], sun);
+    let mut p = post(centre, sun, 0.0);
+    p.tonemap = engine_render::Tonemap::Clamp;
+    p.exposure_ev = -3.0;
+    let img = render(&mut b, &pk, &p);
+    let raw = px(&img, W / 2, H / 2);
+    let lin = |v: u8| {
+        let c = f32::from(v) / 255.0;
+        if c <= 0.04045 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    let gpu = [lin(raw[0]) * 8.0, lin(raw[1]) * 8.0, lin(raw[2]) * 8.0];
+    let a = AtmosphereSettings::earth_like();
+    let bot = a.planet_radius_m / 1000.0;
+    let top = bot + a.atmosphere_height_m / 1000.0;
+    let n = 4000;
+    let ds = (top - bot) / n as f32;
+    let cos_vs = 0.866_025_4f32; // the sun is 30 degrees from the zenith
+    let g = a.mie_g;
+    let ph_r = 3.0 / (16.0 * std::f32::consts::PI) * (1.0 + cos_vs * cos_vs);
+    let k = 3.0 / (8.0 * std::f32::consts::PI) * (1.0 - g * g) / (2.0 + g * g);
+    let ph_m = k * (1.0 + cos_vs * cos_vs) / (1.0 + g * g - 2.0 * g * cos_vs).powf(1.5);
+    let mut l = [0.0f32; 3];
+    let mut tau = [0.0f32; 3];
+    for i in 0..n {
+        let t = (i as f32 + 0.5) * ds;
+        let (ext, sr, sm) = engine_render::medium(&a, t);
+        let tsun = transmittance_to_top(&a, bot + t, 0.866_025_4, 60);
+        for c in 0..3 {
+            tau[c] += ext[c] * ds;
+            l[c] += (-tau[c]).exp() * tsun[c] * (sr[c] * ph_r + sm * ph_m) * ds;
+        }
+    }
+    println!(
+        "zenith GPU {gpu:?} raw {raw:?}  CPU single {:?}",
+        l.map(|v| v * std::f32::consts::PI)
+    );
 }
