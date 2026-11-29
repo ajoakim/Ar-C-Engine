@@ -134,6 +134,12 @@ pub struct FrameSample {
     pub morph_first_frame_defects: u32,
     pub handover_gap_max: f64,
     pub multi_level_handovers: u32,
+    /// Runtime, backend and GPU stage timings of the PREVIOUS frame (the runtime writes them after
+    /// its submit; the GPU pass times are a few frames old). Zero until the first frame is done.
+    pub prev: engine_sdk::FrameTimings,
+    /// `gpu_frame` time per scope (ms), indexed by `Scope::index() - 6`: stream update with
+    /// uploads, effective cut, per-piece draw loop, bookkeeping.
+    pub gf_scope_ms: [f64; 4],
 }
 
 /// Aggregate frame-time statistics.
@@ -186,7 +192,7 @@ pub fn band_of(altitude_m: f64) -> usize {
         .unwrap_or(ALTITUDE_BANDS.len() - 1)
 }
 
-const COLUMNS: [&str; 54] = [
+const COLUMNS: [&str; 76] = [
     "frame",
     "sim_time_s",
     "frame_ms",
@@ -241,18 +247,40 @@ const COLUMNS: [&str; 54] = [
     "morph_first_frame_defects",
     "handover_gap_max",
     "multi_level_handovers",
+    "rt_update_ms",
+    "rt_tick_ms",
+    "rt_gpu_frame_ms",
+    "rt_extract_ms",
+    "rt_packet_ms",
+    "rt_submit_ms",
+    "be_hdr_compile_ms",
+    "be_uniforms_ms",
+    "be_scene_encode_ms",
+    "be_post_encode_ms",
+    "be_queue_submit_ms",
+    "be_acquire_present_ms",
+    "gpu_scene_ms",
+    "gpu_sky_ms",
+    "gpu_bloom_ms",
+    "gpu_composite_ms",
+    "gpu_clouds_ms",
+    "gpu_total_ms",
+    "gf_upload_ms",
+    "gf_effective_ms",
+    "gf_draws_ms",
+    "gf_bookkeeping_ms",
 ];
 
 /// CSV header line (no newline).
 #[must_use]
 pub fn csv_header() -> &'static str {
-    "frame,sim_time_s,frame_ms,prepare_ms,gpu_frame_ms,prep_select_ms,prep_closure_ms,prep_score_ms,prep_cull_ms,prep_setbuild_ms,prep_requests_ms,reselect_skipped,prep_lookups,altitude_m,nominal_altitude_m,center_distance_m,nodes_visited,leaves,wanted_leaves,drawn_leaves,held_meshes,pending,in_flight,awaiting_upload,started,completions,uploads,uploaded_bytes,evicted,cancelled,destroyed,upload_rejects,pending_requests,draw_items,culled_draws,tau_eff,forced_splits,trimmed_splits,culled_horizon,culled_frustum,node_budget_hit,leaf_budget_hit,level_changes,drawn_appeared,drawn_disappeared,cull_toggles,overlap_pairs,flipflops,flipflops_unexplained,morph_min,morph_mean,morph_first_frame_defects,handover_gap_max,multi_level_handovers"
+    "frame,sim_time_s,frame_ms,prepare_ms,gpu_frame_ms,prep_select_ms,prep_closure_ms,prep_score_ms,prep_cull_ms,prep_setbuild_ms,prep_requests_ms,reselect_skipped,prep_lookups,altitude_m,nominal_altitude_m,center_distance_m,nodes_visited,leaves,wanted_leaves,drawn_leaves,held_meshes,pending,in_flight,awaiting_upload,started,completions,uploads,uploaded_bytes,evicted,cancelled,destroyed,upload_rejects,pending_requests,draw_items,culled_draws,tau_eff,forced_splits,trimmed_splits,culled_horizon,culled_frustum,node_budget_hit,leaf_budget_hit,level_changes,drawn_appeared,drawn_disappeared,cull_toggles,overlap_pairs,flipflops,flipflops_unexplained,morph_min,morph_mean,morph_first_frame_defects,handover_gap_max,multi_level_handovers,rt_update_ms,rt_tick_ms,rt_gpu_frame_ms,rt_extract_ms,rt_packet_ms,rt_submit_ms,be_hdr_compile_ms,be_uniforms_ms,be_scene_encode_ms,be_post_encode_ms,be_queue_submit_ms,be_acquire_present_ms,gpu_scene_ms,gpu_sky_ms,gpu_bloom_ms,gpu_composite_ms,gpu_clouds_ms,gpu_total_ms,gf_upload_ms,gf_effective_ms,gf_draws_ms,gf_bookkeeping_ms"
 }
 
 /// One CSV row (no newline).
 #[must_use]
 pub fn csv_row(s: &FrameSample) -> String {
-    format!(
+    let mut row = format!(
         "{},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{:.3},{},{},{},{},{},{},{},{},{},{},{},{},{},{:.4},{:.4},{},{:.4},{}",
         s.frame,
         s.sim_time_s,
@@ -308,6 +336,38 @@ pub fn csv_row(s: &FrameSample) -> String {
         s.morph_first_frame_defects,
         s.handover_gap_max,
         s.multi_level_handovers,
+    );
+    row.push_str(&timing_cols(&s.prev));
+    for ms in s.gf_scope_ms {
+        row.push_str(&format!(",{ms:.3}"));
+    }
+    row
+}
+
+/// The appended timing columns, each preceded by a comma.
+fn timing_cols(t: &engine_sdk::FrameTimings) -> String {
+    let b = &t.backend;
+    let g = b.gpu.unwrap_or_default();
+    format!(
+        ",{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3}",
+        t.update_ms,
+        t.tick_ms,
+        t.gpu_frame_ms,
+        t.extract_ms,
+        t.packet_ms,
+        t.submit_ms,
+        b.hdr_compile_ms,
+        b.uniforms_ms,
+        b.scene_encode_ms,
+        b.post_encode_ms,
+        b.queue_submit_ms,
+        b.acquire_present_ms,
+        g.scene_ms,
+        g.sky_ms,
+        g.bloom_ms,
+        g.composite_ms,
+        g.clouds_ms,
+        g.total_ms(),
     )
 }
 
@@ -329,8 +389,8 @@ pub struct Telemetry {
     console: bool,
     phase_start_ns: u64,
     prepare_ms: f64,
-    scope_start_ns: [u64; 6],
-    scope_ns: [u64; 6],
+    scope_start_ns: [u64; Scope::COUNT],
+    scope_ns: [u64; Scope::COUNT],
     gpu_start_ns: u64,
     rows: u64,
     since_console: usize,
@@ -358,8 +418,8 @@ impl Telemetry {
             console: settings.console_summary,
             phase_start_ns: now,
             prepare_ms: 0.0,
-            scope_start_ns: [0; 6],
-            scope_ns: [0; 6],
+            scope_start_ns: [0; Scope::COUNT],
+            scope_ns: [0; Scope::COUNT],
             gpu_start_ns: now,
             rows: 0,
             since_console: 0,
@@ -391,7 +451,10 @@ impl Telemetry {
         for (o, ns) in sample.prep_scope_ms.iter_mut().zip(self.scope_ns) {
             *o = ns_to_ms(ns);
         }
-        self.scope_ns = [0; 6];
+        for (o, ns) in sample.gf_scope_ms.iter_mut().zip(&self.scope_ns[6..]) {
+            *o = ns_to_ms(*ns);
+        }
+        self.scope_ns = [0; Scope::COUNT];
         let frame_start = self.last_frame_end_ns.unwrap_or(self.phase_start_ns);
         sample.frame_ms = ns_to_ms(now.saturating_sub(frame_start));
         self.last_frame_end_ns = Some(now);

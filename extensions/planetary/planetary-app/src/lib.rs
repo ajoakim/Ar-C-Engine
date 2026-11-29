@@ -581,8 +581,13 @@ impl AnyTerrain {
     fn prepare_with(&mut self, v: &View, probe: &mut dyn planetary_terrain::ScopeProbe) {
         each!(self, t => t.prepare_with(v, probe));
     }
-    fn gpu_frame(&mut self, r: &mut Resources<'_>, s: &mut SceneState) -> Result<(), SdkError> {
-        each!(self, t => t.gpu_frame(r, s))
+    fn gpu_frame_with(
+        &mut self,
+        r: &mut Resources<'_>,
+        s: &mut SceneState,
+        probe: &mut dyn planetary_terrain::ScopeProbe,
+    ) -> Result<(), SdkError> {
+        each!(self, t => t.gpu_frame_with(r, s, probe))
     }
     fn held(&self) -> usize {
         each!(self, t => t.held_mesh_count())
@@ -1485,7 +1490,9 @@ impl App for PlanetaryApp {
         scene: &mut SceneState,
     ) -> Result<(), SdkError> {
         self.telemetry.measure_gpu_frame_start();
-        let result = self.terrain.gpu_frame(resources, scene);
+        let result = self
+            .terrain
+            .gpu_frame_with(resources, scene, &mut self.telemetry);
         let pos = self.camera.position();
         let len = pos.length();
         let altitude_m = if len > 0.0 {
@@ -1541,6 +1548,7 @@ impl App for PlanetaryApp {
             multi_level_handovers: r.multi_level_handovers,
             reselect_skipped: r.reselect_skipped,
             prep_lookups: r.range_lookups,
+            prev: scene.timings,
             ..FrameSample::default()
         };
         self.telemetry.record(sample);

@@ -5,6 +5,7 @@
 //! No other crate may depend on wgpu.
 
 mod backend;
+mod gpu_timing;
 #[cfg(feature = "egui-overlay")]
 mod overlay;
 mod pipeline;

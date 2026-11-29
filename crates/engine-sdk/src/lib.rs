@@ -15,7 +15,7 @@ mod overlay;
 mod run;
 mod runtime;
 
-pub use app::{App, AppControl, Resources, SceneState, StartupInfo};
+pub use app::{App, AppControl, FrameTimings, Resources, SceneState, StartupInfo};
 pub use engine_assets::{AssetError, AssetId, AssetRegistry, Handle};
 pub use engine_core::{
     Engine, EngineConfig, EngineError, EnginePhase, Module, ModuleConfig, ModuleError,
@@ -33,6 +33,7 @@ pub use engine_render::{
     PostSettings, Quat, RenderBackend, RenderError, RenderItem, TextureId, Tonemap, VertexPosColor,
     VertexPosNormalUv, VertexPosNormalUvMorph, VertexPosNormalUvMorphColor, fog_factor,
 };
+pub use engine_render::{BackendTimings, GpuPassTimings};
 /// Generic asynchronous streaming (re-export of `engine-streaming`).
 pub use engine_streaming as streaming;
 pub use engine_world::{EntityId, Transform, World, WorldError, WorldTransform};
