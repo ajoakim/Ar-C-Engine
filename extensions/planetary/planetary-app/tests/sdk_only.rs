@@ -223,6 +223,7 @@ fn sources_use_only_allowed_roots() {
             &[
                 "engine_sdk",
                 "planetary_core",
+                "planetary_dataset",
                 "planetary_terrain",
                 "crate",
                 "self",

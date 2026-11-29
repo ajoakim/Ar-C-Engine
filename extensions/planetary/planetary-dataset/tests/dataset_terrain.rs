@@ -109,11 +109,6 @@ impl Rng {
     }
 }
 
-fn norm(v: DVec3) -> DVec3 {
-    let l = (v.x * v.x + v.y * v.y + v.z * v.z).sqrt();
-    DVec3::new(v.x / l, v.y / l, v.z / l)
-}
-
 fn abs_pos(m: &CellMesh, i: usize) -> DVec3 {
     let p = m.vertices[i].position;
     DVec3::new(
@@ -372,20 +367,51 @@ fn level_mismatch_cracks_stay_inside_the_skirts() {
     }
 }
 
-/// True surface heights of the vertices of `m` at cell level `level` (the terrain sampled at the
-/// vertex directions, skirts included: they sit at their border vertex direction).
-fn actual_range(t: &PlanetTerrain, m: &CellMesh, level: u8, angle0: f64) -> (f64, f64) {
+/// Exact f64 directions of every grid vertex of a cell (the directions the mesh builders sample).
+trait ExactGrid: Topology {
+    fn grid_dirs(&self, c: Self::Cell, n: u32) -> Vec<DVec3>;
+}
+
+impl ExactGrid for CubeSphere {
+    fn grid_dirs(&self, c: PatchId, n: u32) -> Vec<DVec3> {
+        let mut v = Vec::new();
+        for j in 0..=n {
+            for i in 0..=n {
+                v.push(planetary_core::vertex_dir(c, n, i, j));
+            }
+        }
+        v
+    }
+}
+
+impl ExactGrid for HexSphere {
+    fn grid_dirs(&self, c: planetary_core::hex::CellId, n: u32) -> Vec<DVec3> {
+        let frame = planetary_core::hex::CellFrame::new(c, n);
+        let mut v = Vec::new();
+        for k in 0..frame.sectors() {
+            for s in 0..=n {
+                for t in 0..=(n - s) {
+                    v.push(planetary_core::hex::sample_dir(frame.sample(k, s, t)));
+                }
+            }
+        }
+        v
+    }
+}
+
+/// True surface heights at the exact grid directions of cell `c` of `level`.
+fn exact_range<T: ExactGrid>(t: &PlanetTerrain, topo: &T, c: T::Cell, level: u8) -> (f64, f64) {
+    let a0 = topo.sample_angle0();
     let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
-    for i in 0..m.vertices.len() {
-        let d = norm(abs_pos(m, i));
-        let h = t.sample_lv(d, level, angle0).height;
+    for d in topo.grid_dirs(c, t.cells_per_edge()) {
+        let h = t.sample_lv(d, level, a0).height;
         lo = lo.min(h);
         hi = hi.max(h);
     }
     (lo, hi)
 }
 
-fn check_bounds<T: Topology>(
+fn check_bounds<T: ExactGrid>(
     name: &str,
     t: &PlanetTerrain,
     topo: &T,
@@ -394,20 +420,27 @@ fn check_bounds<T: Topology>(
     trials: usize,
 ) -> usize {
     let mut rng = Rng(seed);
-    let a0 = topo.sample_angle0();
-    // f32 vertex positions and the direction recovered from them: about a metre of height noise
-    // on steep ground.
-    let tol = 3.0;
+    // Strict: heights are recomputed at the exact f64 grid directions of both cells.
+    let tol = 1e-6;
     let mut checked = 0;
     let mut worst: f64 = 0.0;
     for _ in 0..trials {
+        let extra = 1 + (rng.next() % 3) as u8;
         let level = 1 + (rng.next() % 6) as u8;
         let dir = rng.land_dir(t);
-        let a = topo.locate(dir, level);
+        // A descendant cell and its ancestor through the primary-parent chain, which is the
+        // relation the selection uses (`range_for`): for the hex sphere the descendant can stick
+        // out of the ancestor's footprint.
+        let b = topo.locate(dir, level + extra);
+        let mut a = b;
+        for _ in 0..extra {
+            a = topo.primary_parent(a).expect("ancestor");
+        }
+        assert_eq!(topo.level(a), level);
         let ma = topo
             .build_mesh(a, t, model, false, &|| false)
             .expect("mesh");
-        let own = actual_range(t, &ma, level, a0);
+        let own = exact_range(t, topo, a, level);
         assert!(
             ma.height_min <= own.0 + tol && ma.height_max >= own.1 - tol,
             "{name}: the cell range [{}, {}] does not hold its own samples {own:?}",
@@ -421,41 +454,18 @@ fn check_bounds<T: Topology>(
             },
             level,
         );
-        // Random point inside the cell: its centre moved by a fraction of the cell size.
-        let centre = norm(ma.origin);
-        let span = a0 / f64::from(1u32 << level) * f64::from(t.cells_per_edge());
-        for _ in 0..3 {
-            let jitter = DVec3::new(
-                (rng.unit() - 0.5) * span * 0.6,
-                (rng.unit() - 0.5) * span * 0.6,
-                (rng.unit() - 0.5) * span * 0.6,
-            );
-            let q = norm(DVec3::new(
-                centre.x + jitter.x,
-                centre.y + jitter.y,
-                centre.z + jitter.z,
-            ));
-            if topo.locate(q, level) != a {
-                continue;
-            }
-            for extra in 1..=3u8 {
-                let b = topo.locate(q, level + extra);
-                let mb = topo
-                    .build_mesh(b, t, model, false, &|| false)
-                    .expect("mesh");
-                let (lo, hi) = actual_range(t, &mb, level + extra, a0);
-                assert!(
-                    lo >= range.min - tol && hi <= range.max + tol,
-                    "{name}: level {level}+{extra}: descendant surface [{lo}, {hi}] outside the                      ancestor bound [{}, {}] (own samples {own:?})",
-                    range.min,
-                    range.max,
-                );
-                worst = worst.max((hi - own.1).max(own.0 - lo));
-                checked += 1;
-                let g = model.height;
-                assert!(lo >= g.min - tol && hi <= g.max + tol);
-            }
-        }
+        let (lo, hi) = exact_range(t, topo, b, level + extra);
+        assert!(
+            lo >= range.min - tol && hi <= range.max + tol,
+            "{name}: level {level}+{extra}: descendant surface [{lo}, {hi}] outside the \
+             ancestor bound [{}, {}] (own samples {own:?})",
+            range.min,
+            range.max,
+        );
+        worst = worst.max((hi - own.1).max(own.0 - lo));
+        checked += 1;
+        let g = model.height;
+        assert!(lo >= g.min - tol && hi <= g.max + tol);
     }
     eprintln!("{name}: {checked} ancestor/descendant pairs, worst excursion {worst:.1} m");
     checked
@@ -481,11 +491,11 @@ fn lod_bounds_are_sound_for_random_cell_pairs() {
                 let cm = model_for(&t, &cube);
                 let hex = HexSphere::new(c.n).expect("hex");
                 let hm = model_for(&t, &hex);
-                let trials = if c.name == "fixture" { 20 } else { 10 };
+                let trials = if c.name == "fixture" { 60 } else { 30 };
                 let label = format!("{} relief {relief} detail {}", c.name, detail.enabled);
                 let n1 = check_bounds(&format!("{label} cube"), &t, &cube, &cm, 5, trials);
                 let n2 = check_bounds(&format!("{label} hex"), &t, &hex, &hm, 6, trials);
-                assert!(n1 > 5 && n2 > 5, "{label}: too few pairs ({n1}, {n2})");
+                assert!(n1 > 20 && n2 > 20, "{label}: too few pairs ({n1}, {n2})");
             }
         }
     }
@@ -616,5 +626,119 @@ fn finest_height_matches_the_pyramid_at_a_node() {
         let want = c.ds.height_at_dir(d, k).expect("sample");
         assert_eq!(t.height_at_dir(d), want.max(0.0));
         assert!((border_normal_at(&t, 4, d, 0.1).x).is_finite());
+    }
+}
+
+/// At a level change the two sides read different pyramid levels; their height difference at the
+/// same direction must stay below the skirt depth of the finer cell (the smaller of the two
+/// skirts). The field difference is topology independent, so this covers hex and cube.
+#[test]
+fn level_mismatch_field_difference_is_inside_the_skirt_on_both_topologies() {
+    for c in cases() {
+        let t = terrain(&c, 1.0, DetailConfig::default(), c.n);
+        let mut rng = Rng(71);
+        let cube = CubeSphere::new(c.n);
+        let hex = HexSphere::new(c.n).expect("hex");
+        let models = [
+            ("cube", cube.sample_angle0(), model_for(&t, &cube)),
+            ("hex", hex.sample_angle0(), model_for(&t, &hex)),
+        ];
+        for (name, a0, model) in models {
+            let mut worst: f64 = 0.0;
+            for _ in 0..1500 {
+                let d = rng.land_dir(&t);
+                let level = 1 + (rng.next() % 9) as u8;
+                let coarse = t.sample_lv(d, level, a0).height;
+                let fine = t.sample_lv(d, level + 1, a0).height;
+                let depth = skirt_depth(&model, level + 1);
+                worst = worst.max((fine - coarse).abs() / depth);
+            }
+            eprintln!(
+                "{} {name}: worst level-mismatch difference / skirt = {worst:.3}",
+                c.name
+            );
+            assert!(worst <= 1.0, "{} {name}: {worst}", c.name);
+        }
+    }
+}
+
+/// The geomorph target of a child vertex that coincides with a parent vertex is the parent's own
+/// mesh vertex (the parent level's height, not the child's).
+#[test]
+fn cube_morph_targets_land_on_the_parent_mesh() {
+    for c in cases() {
+        let t = terrain(&c, 1.0, DetailConfig::default(), c.n);
+        let n = c.n;
+        let topo = CubeSphere::new(n);
+        let model = model_for(&t, &topo);
+        let mut rng = Rng(81);
+        let mut checked = 0;
+        for _ in 0..12 {
+            let level = 2 + (rng.next() % 5) as u8;
+            let child = topo.locate(rng.land_dir(&t), level);
+            let parent = child.parent().expect("parent");
+            let targets = planetary_core::topology::cube::cube_morph_targets_f64(&t, &model, child)
+                .expect("targets");
+            let (x, y) = child.xy();
+            for j in 0..=n {
+                for i in 0..=n {
+                    let (ni, nj) = ((x & 1) * n + i, (y & 1) * n + j);
+                    if ni & 1 == 1 || nj & 1 == 1 {
+                        continue;
+                    }
+                    let want = planetary_core::vertex_position_f64(&t, parent, ni / 2, nj / 2);
+                    let got = targets.position[(j * (n + 1) + i) as usize];
+                    assert_eq!(got, want, "{} level {level} ({i},{j})", c.name);
+                    checked += 1;
+                }
+            }
+        }
+        assert!(checked > 100);
+    }
+}
+
+/// Hex morph targets of the grid vertices lie on the parents' surface: nearly all of them stay
+/// inside the parents' own sample range (the parent triangles interpolate between its samples;
+/// the few vertices without a hit keep their own position, the documented identity fallback).
+#[test]
+fn hex_morph_targets_stay_inside_the_parent_range() {
+    for c in cases() {
+        let t = terrain(&c, 1.0, DetailConfig::default(), c.n);
+        let n = c.n;
+        let topo = HexSphere::new(n).expect("hex");
+        let model = model_for(&t, &topo);
+        let mut rng = Rng(91);
+        let (mut inside, mut total) = (0usize, 0usize);
+        for _ in 0..10 {
+            let level = 2 + (rng.next() % 5) as u8;
+            let child = topo.locate(rng.land_dir(&t), level);
+            let mut parents = Vec::new();
+            topo.parents(child, &mut parents);
+            let (mut plo, mut phi) = (f64::INFINITY, f64::NEG_INFINITY);
+            for p in parents {
+                let (lo, hi) = exact_range(&t, &topo, p, level - 1);
+                plo = plo.min(lo);
+                phi = phi.max(hi);
+            }
+            let targets = planetary_core::hex::mesh::hex_morph_targets_f64(child, &t, &model)
+                .expect("targets");
+            let frame = planetary_core::hex::CellFrame::new(child, n);
+            let grid = usize::from(frame.sectors()) * ((n + 1) * (n + 2) / 2) as usize;
+            let slack = 1.0 + 0.01 * (phi - plo);
+            for p in &targets.position[..grid] {
+                let h = (p.x * p.x + p.y * p.y + p.z * p.z).sqrt() - 6_371_000.0;
+                total += 1;
+                if h >= plo - slack && h <= phi + slack {
+                    inside += 1;
+                }
+            }
+        }
+        let frac = inside as f64 / total as f64;
+        eprintln!(
+            "{}: {:.1} percent of hex morph targets inside the parents' range",
+            c.name,
+            100.0 * frac
+        );
+        assert!(frac >= 0.9, "{}: only {frac}", c.name);
     }
 }

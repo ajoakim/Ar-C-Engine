@@ -27,7 +27,9 @@ pub struct PatchMesh {
     pub indices: Vec<u32>,
     pub bound_radius: f32,
     pub skirt_depth: f64,
-    /// Measured min/max of the grid sample heights (skirts excluded).
+    /// Min/max of the grid sample heights (skirts excluded). For a dataset terrain this is the
+    /// widened bound of the patch and all its descendants (`DatasetArm::cell_range`), not a
+    /// measurement.
     pub height_min: f64,
     pub height_max: f64,
 }

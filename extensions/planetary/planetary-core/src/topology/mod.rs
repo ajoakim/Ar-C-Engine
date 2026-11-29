@@ -47,7 +47,8 @@ pub struct CellMesh {
     pub morph: Vec<MorphVertex>,
     pub bound_radius: f32,
     pub skirt_depth: f64,
-    /// Measured min/max of the sample heights (skirts excluded).
+    /// Min/max of the sample heights (skirts excluded). For a dataset terrain this is the
+    /// widened bound of the cell and all its descendants, not a measurement.
     pub height_min: f64,
     pub height_max: f64,
 }

@@ -22,7 +22,7 @@ Dependencies flow downward only: a crate may depend only on crates of a strictly
 | `planetary-core` | extensions/planetary/planetary-core | 6 | `engine-sdk` (defines the `HeightProvider` trait of the dataset arm of `PlanetTerrain`; knows nothing of tile files, ADR-0021) |
 | `planetary-dataset` | extensions/planetary/planetary-dataset | 7 | `engine-sdk`, `planetary-core`; external `lz4_flex` (the only crate allowed to use it, ADR-0021) |
 | `planetary-terrain` | extensions/planetary/planetary-terrain | 7 | `engine-sdk`, `planetary-core` |
-| `planetary-app` | extensions/planetary/planetary-app | 8 | `engine-sdk`, `planetary-core`, `planetary-dataset` (opens the baked pack for `--dataset`), `planetary-terrain`; dev-only: `engine-render`, `engine-render-wgpu` (atmosphere image-scene test, ADR-0019) |
+| `planetary-app` | extensions/planetary/planetary-app | 8 | `engine-sdk`, `planetary-core`, `planetary-dataset` (opens the baked pack for `--dataset`), `planetary-terrain`; the example converts `--target` latitude/longitude to a direction with libm trigonometry, a command-line camera placement outside the deterministic path; dev-only: `engine-render`, `engine-render-wgpu` (atmosphere image-scene test, ADR-0019) |
 | `planetary-bake` | extensions/planetary/planetary-bake | 8 | `engine-sdk`, `planetary-core`, `planetary-dataset`; external `tiff` and `sha2`; the only crate allowed to use trigonometry on geographic coordinates (ADR-0021) |
 | `xtask` | xtask | tooling (exempt from tiers) | none (uses cargo_metadata) |
 | `ecs-bench` | spikes/ecs-bench | tooling (exempt from tiers) | `engine-math`, `engine-world`; the only crate allowed to depend on `hecs` (ADR-0017) |
