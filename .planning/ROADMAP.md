@@ -174,3 +174,95 @@ Detail: `.planning/todos/pending/2026-11-27-planet-generator-from-seed.md`
 **Plans:** 0 plans
 Milestone C (real Earth, dataset-backed planet) has been promoted out of this backlog item to Phase 14, user-prioritised next (2026-11-28). Milestones A and B remain here; the on-disk tile cache built in Phase 14 is a shared prerequisite for them.
 Detail: `.planning/todos/pending/2026-11-28-multi-scale-universe-and-strategy-versatility.md`
+
+
+### Phase 999.3: Compute framework, capability negotiation and GPU profiler (GPU foundation) (BACKLOG)
+
+**Goal:** GC1, GC12, GC13, A1 minimal render graph; timestamp queries, parity harness. Vision backlog, not committed; scope wording awaits user approval.
+**Requirements:** TBD
+**Plans:** 0 plans
+Detail: `.planning/research/advanced-engine-roadmap.md` (section 1. Pillar GC)
+
+### Phase 999.4: GPU-driven rendering: GPU culling, indirect draws, instancing, HZB occlusion (BACKLOG)
+
+**Goal:** GC3, GC4, A2; first prerequisite for surface props. Vision backlog, not committed; scope wording awaits user approval.
+**Requirements:** TBD
+**Plans:** 0 plans
+Detail: `.planning/research/advanced-engine-roadmap.md` (section 1. Pillar GC)
+
+### Phase 999.5: GPU generation and streaming: terrain detail/normals, colour synthesis, GPU-friendly tile decode (CPU stays truth, parity-tested) (BACKLOG)
+
+**Goal:** GC8, GC9, GC10; targets the streaming hitch backlog. Vision backlog, not committed; scope wording awaits user approval.
+**Requirements:** TBD
+**Plans:** 0 plans
+Detail: `.planning/research/advanced-engine-roadmap.md` (section 1. Pillar GC)
+
+### Phase 999.6: GPU simulation and skinning: particles/VFX, fluid/cloth, skinning, spatial-query assist (BACKLOG)
+
+**Goal:** GC6, GC7, GC11. Vision backlog, not committed; scope wording awaits user approval.
+**Requirements:** TBD
+**Plans:** 0 plans
+Detail: `.planning/research/advanced-engine-roadmap.md` (section 1. Pillar GC)
+
+### Phase 999.7: Flagship orbit-to-surface demo as acceptance test (AC1-AC9) (BACKLOG)
+
+**Goal:** section 10a; integration milestone on top of Phase 14. Vision backlog, not committed; scope wording awaits user approval.
+**Requirements:** TBD
+**Plans:** 0 plans
+Detail: `.planning/research/advanced-engine-roadmap.md` (section 10a. The flagship demo)
+
+### Phase 999.8: Surface meshes: glTF completeness, PBR and IBL, mesh LOD, instance scatter, foliage (BACKLOG)
+
+**Goal:** E1, A4, D1, D7; near front of sequencing. Vision backlog, not committed; scope wording awaits user approval.
+**Requirements:** TBD
+**Plans:** 0 plans
+Detail: `.planning/research/advanced-engine-roadmap.md` (section 5. Pillar E / 2. Pillar A)
+
+### Phase 999.9: Shadows and lighting baseline: cascaded and contact shadows, clustered lights, AO, GI staging (BACKLOG)
+
+**Goal:** B1, B3, B6, GC5, B4; virtual shadow maps and full GI are long-term. Vision backlog, not committed; scope wording awaits user approval.
+**Requirements:** TBD
+**Plans:** 0 plans
+Detail: `.planning/research/advanced-engine-roadmap.md` (section 3. Pillar B)
+
+### Phase 999.10: Atmosphere and volumetrics upgrade; HDR, tonemapping, bloom, TAA and upscaling, OIT (BACKLOG)
+
+**Goal:** B7, B8, Pillar C. Vision backlog, not committed; scope wording awaits user approval.
+**Requirements:** TBD
+**Plans:** 0 plans
+Detail: `.planning/research/advanced-engine-roadmap.md` (section 4. Pillar C)
+
+### Phase 999.11: Virtualized (cluster) geometry and virtual texturing (long-term research) (BACKLOG)
+
+**Goal:** A7, E4, B2; multi-year, wgpu limits noted. Vision backlog, not committed; scope wording awaits user approval.
+**Requirements:** TBD
+**Plans:** 0 plans
+Detail: `.planning/research/advanced-engine-roadmap.md` (section 2. Pillar A)
+
+### Phase 999.12: Animation and content: skeletal animation, blend trees, IK, morph targets, decals, water (BACKLOG)
+
+**Goal:** D2, D3, D5, D8. Vision backlog, not committed; scope wording awaits user approval.
+**Requirements:** TBD
+**Plans:** 0 plans
+Detail: `.planning/research/advanced-engine-roadmap.md` (section 6. Pillar D)
+
+### Phase 999.13: Runtime platform: ECS benchmark decision, input, audio, pluggable physics and scripting, retained UI (BACKLOG)
+
+**Goal:** Pillar F; needs user approval of scope wording. Vision backlog, not committed; scope wording awaits user approval.
+**Requirements:** TBD
+**Plans:** 0 plans
+Detail: `.planning/research/advanced-engine-roadmap.md` (section 8. Pillar F)
+
+### Phase 999.14: Tooling and DX: runtime inspector then editor, hot shader reload, templates, web (WebGPU) and mobile CI (BACKLOG)
+
+**Goal:** Pillar G. Vision backlog, not committed; scope wording awaits user approval.
+**Requirements:** TBD
+**Plans:** 0 plans
+Detail: `.planning/research/advanced-engine-roadmap.md` (section 9. Pillar G)
+
+### Phase 999.15: Open-source readiness: contributing docs, governance, semver policy, plugin API, release and security process, example games (BACKLOG)
+
+**Goal:** Pillar H. Vision backlog, not committed; scope wording awaits user approval.
+**Requirements:** TBD
+**Plans:** 0 plans
+Detail: `.planning/research/advanced-engine-roadmap.md` (section 10. Pillar H)
