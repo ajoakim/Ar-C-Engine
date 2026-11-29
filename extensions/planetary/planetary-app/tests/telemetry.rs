@@ -91,8 +91,13 @@ fn csv_columns_match_header() {
     };
     let row = csv_row(&s);
     let cells: Vec<&str> = row.split(',').collect();
+    let end = csv_header()
+        .split(',')
+        .position(|c| c == "multi_level_handovers")
+        .expect("multi_level_handovers")
+        + 1;
     assert_eq!(
-        &cells[cells.len() - 12..],
+        &cells[end - 12..end],
         &[
             "1", "2", "3", "4", "5", "6", "7", "0.2500", "0.5000", "8", "0.7500", "9"
         ]
