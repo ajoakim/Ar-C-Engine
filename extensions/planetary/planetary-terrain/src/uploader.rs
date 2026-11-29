@@ -159,11 +159,42 @@ impl<T: Topology> GpuUploader<'_, '_, T> {
                         c.morph_mask,
                     ],
                     morph_color_b: [c.morph_water[0], c.morph_water[1], c.morph_water[2], 255],
-                    surface: [c.rough, (slope * 255.0 + 0.5) as u8, 255, 0],
+                    surface: [
+                        c.rough,
+                        (slope * 255.0 + 0.5) as u8,
+                        255,
+                        (drift_field(p) * 255.0 + 0.5) as u8,
+                    ],
                 }
             })
             .collect();
         self.resources
             .create_lit_morph_color_vertices("terrain-cell-colour", &verts)
     }
+}
+
+/// Smooth value noise in `[0, 1]` over world position with a 24 km feature size, from an integer
+/// hash (no lattice period): the per-vertex field the fragment detail uses to vary its octave
+/// weights across the landscape, so the repeating lattice of the shader never shows as a repeat.
+fn drift_field(p: DVec3) -> f64 {
+    const CELL: f64 = 24_000.0;
+    let (x, y, z) = (p.x / CELL, p.y / CELL, p.z / CELL);
+    let (ix, iy, iz) = (x.floor(), y.floor(), z.floor());
+    let (fx, fy, fz) = (x - ix, y - iy, z - iz);
+    let s = |t: f64| t * t * (3.0 - 2.0 * t);
+    let (ux, uy, uz) = (s(fx), s(fy), s(fz));
+    let h = |dx: i64, dy: i64, dz: i64| -> f64 {
+        let mut v = (ix as i64 + dx) as u64;
+        v = v.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ ((iy as i64 + dy) as u64);
+        v = v.wrapping_mul(0xBF58_476D_1CE4_E5B9) ^ ((iz as i64 + dz) as u64);
+        v = (v ^ (v >> 30)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        v ^= v >> 29;
+        ((v >> 11) as f64) / ((1u64 << 53) as f64)
+    };
+    let lerp = |a: f64, b: f64, t: f64| a + (b - a) * t;
+    let x00 = lerp(h(0, 0, 0), h(1, 0, 0), ux);
+    let x10 = lerp(h(0, 1, 0), h(1, 1, 0), ux);
+    let x01 = lerp(h(0, 0, 1), h(1, 0, 1), ux);
+    let x11 = lerp(h(0, 1, 1), h(1, 1, 1), ux);
+    lerp(lerp(x00, x10, uy), lerp(x01, x11, uy), uz)
 }

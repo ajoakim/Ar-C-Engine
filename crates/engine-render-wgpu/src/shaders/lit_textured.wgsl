@@ -64,9 +64,17 @@ struct VsOut { @builtin(position) clip: vec4<f32>, @location(0) nrm: vec3<f32>, 
 //  - the same noise's analytic gradient perturbs the normal (bump), so the surface catches light
 //    below the mesh resolution;
 //  - a soft knee keeps lit snow from clipping to flat white.
+// Plan 14-05b makes the detail a function of distance and terrain class: the whole fragment
+// detail fades with the metres one pixel covers (full below 2.5 m, gone at 45 m, so from a few
+// hundred kilometres the real relief shading of the mesh and the colour of the base map show
+// instead of a texture), its amplitude follows the relief character carried per vertex (flat
+// basins stay smooth, rugged ground gets contrast and ridged crests), the lattice is sampled at
+// positions displaced by a smooth warp field (no visible grid), and the weight of each octave
+// drifts across the landscape with `aux.w`, a smooth non-repeating field computed per vertex, so
+// the 131 km period of the lattice never shows as a repetition.
 // The word `aux.z` (detail strength) is 0 for meshes without detail, which skips all of it.
 struct VsColorIn { @location(0) pos: vec3<f32>, @location(1) nrm: vec3<f32>, @location(2) uv: vec2<f32>, @location(3) mpos: vec3<f32>, @location(4) muv: vec2<f32>, @location(5) ca: vec4<f32>, @location(6) cb: vec4<f32>, @location(7) base: vec3<f32>, @location(8) mca: vec4<f32>, @location(9) mcb: vec4<f32>, @location(10) aux: vec4<f32> };
-struct VsColorOut { @builtin(position) clip: vec4<f32>, @location(0) nrm: vec3<f32>, @location(1) rel: vec3<f32>, @location(2) a: vec3<f32>, @location(3) b: vec3<f32>, @location(4) sel: f32, @location(5) anch: vec3<f32>, @location(6) aux: vec3<f32> };
+struct VsColorOut { @builtin(position) clip: vec4<f32>, @location(0) nrm: vec3<f32>, @location(1) rel: vec3<f32>, @location(2) a: vec3<f32>, @location(3) b: vec3<f32>, @location(4) sel: f32, @location(5) anch: vec3<f32>, @location(6) aux: vec4<f32> };
 fn srgb_to_linear(c: vec3<f32>) -> vec3<f32> {
   let lo = c / 12.92;
   let hi = pow((c + vec3<f32>(0.055)) / 1.055, vec3<f32>(2.4));
@@ -83,7 +91,7 @@ fn srgb_to_linear(c: vec3<f32>) -> vec3<f32> {
   o.b = srgb_to_linear(mix(i.cb.rgb, i.mcb.rgb, t));
   o.sel = mix(i.ca.a, i.mca.a, t);
   o.anch = i.base + p;
-  o.aux = i.aux.xyz;
+  o.aux = i.aux;
   return o;
 }
 
@@ -142,7 +150,10 @@ fn octave_gain(k: i32) -> f32 {
   let px = max(length(dpdx(i.rel)), length(dpdy(i.rel)));
   var n = normalize(i.nrm);
   var alb = select(i.a, i.b, i.sel >= 0.5) * draw.base_color.rgb;
-  let strength = i.aux.z;
+  // Distance fade (plan 14-05b): strong within a few kilometres, nothing beyond tens.
+  let dfade = 1.0 - smoothstep(2.5, 45.0, px);
+  let strength = i.aux.z * dfade;
+  let drift = i.aux.w;
   if (strength > 0.0 && i.sel < 0.5) {
     let rough = i.aux.x;
     let slope = i.aux.y;
@@ -158,6 +169,11 @@ fn octave_gain(k: i32) -> f32 {
     var nh = 0.0;
     var nlo = 0.0;
     var grad = vec3<f32>(0.0);
+    // Smooth warp field (a 3 km noise, periodic like the lattice): every octave samples the
+    // lattice at a position displaced by a share of its own wavelength.
+    let wv = vnoise(i.anch * (40.0 / PERIOD), 40, 97u);
+    let warp = wv.yzw - vec3<f32>(0.0);
+    let ridgy = smoothstep(0.35, 0.8, rough) * rock;
     for (var k = 0; k < 8; k = k + 1) {
       let cells = octave_cells(k);
       let wave = PERIOD / f32(cells);
@@ -165,11 +181,19 @@ fn octave_gain(k: i32) -> f32 {
       if (w <= 0.002) {
         continue;
       }
-      let r = vnoise(i.anch * (f32(cells) / PERIOD), cells, u32(k) * 2u + 1u);
+      let pw = i.anch + warp * (0.9 * wave);
+      let r = vnoise(pw * (f32(cells) / PERIOD), cells, u32(k) * 2u + 1u);
       // Fine octaves matter most on vegetation (canopy) and rock (grain): tilt the gains.
       let fine = f32(k) / 7.0;
-      let wa = w * octave_gain(k) * (1.0 + 1.6 * veg * fine + 0.8 * rock * fine);
-      nl = nl + wa * (2.0 * r.x - 1.0);
+      // The weight of each octave drifts smoothly across the landscape: no single dominant
+      // scale, and the pattern differs from place to place.
+      let dw = 0.7 + 0.45 * sin(6.2831853 * (drift * 2.3 + f32(k) * 0.37));
+      let wa = w * octave_gain(k) * dw * (1.0 + 1.6 * veg * fine + 0.8 * rock * fine);
+      // Ridged crests on rugged rock (an erosion-like look), plain value noise elsewhere.
+      let a = 2.0 * r.x - 1.0;
+      let rid = (0.303 - abs(a)) * 1.43;
+      let sv = mix(a, rid, ridgy);
+      nl = nl + wa * sv;
       grad = grad + wa * 2.0 * r.yzw;
       if (k == 3) {
         nh = 2.0 * r.x - 1.0;
@@ -182,17 +206,18 @@ fn octave_gain(k: i32) -> f32 {
     // Sand ripples: a noise-warped sinusoid, three metre wavelength, across a fixed wind axis.
     let wind = vec3<f32>(0.8, 0.0, 0.6);
     let rw = smoothstep(1.5 * px, 6.0 * px, 3.2);
-    let phase = dot(i.anch, wind) / 3.2 + 3.0 * nl;
+    let phase = dot(i.anch, wind) / 3.2 + 1.5 * nl;
     let ripple = sin(6.2831853 * phase);
     // Dune lines on sand: parallel ridges 256 m apart (a sinusoid of one world axis, warped by
     // the coarse noise so the lines wander), the lattice period is a multiple of the wavelength.
     let dwave = PERIOD / 512.0;
     let dw = smoothstep(1.5 * px, 6.0 * px, dwave) * sand * strength;
-    let dphase = i.anch.x * (512.0 / PERIOD) + 1.6 * nlo;
+    let dphase = i.anch.x * (512.0 / PERIOD) + 0.7 * nlo;
     let dune = sin(6.2831853 * dphase);
     let dgrad = vec3<f32>(1.0, 0.0, 0.0) * (0.16 * dw * cos(6.2831853 * dphase));
     // Albedo: multiplicative zero-mean variation, amplitude by cover class and relief.
-    let amp = strength * (0.18 * snow + 0.18 * sand + 0.38 * veg + 0.38 * rock) * (0.7 + 0.6 * rough);
+    // Flat ground (basins, plains) stays smooth, rugged ground gets the contrast.
+    let amp = strength * (0.18 * snow + 0.18 * sand + 0.38 * veg + 0.38 * rock) * (0.3 + 1.0 * rough);
     alb = alb * clamp(1.0 + amp * nl + 0.07 * sand * strength * rw * ripple + 0.1 * dw * dune, 0.45, 1.6);
     let hue = strength * (0.04 + 0.10 * rock + 0.05 * veg) * nh;
     alb = alb * vec3<f32>(1.0 + hue, 1.0, 1.0 - hue);
@@ -201,7 +226,7 @@ fn octave_gain(k: i32) -> f32 {
     let steep = smoothstep(0.62, 0.92, slope + 0.12 * nl) * strength;
     alb = mix(alb, rock_col, steep * (0.55 * snow + 0.3 * veg));
     // Bump: the noise gradient tilts the normal; rock is rougher than snow or sand.
-    let bump = strength * (0.9 * rock + 0.3 * veg + 0.14 * sand + 0.32 * snow) * (0.5 + 0.9 * rough);
+    let bump = strength * (0.9 * rock + 0.3 * veg + 0.14 * sand + 0.32 * snow) * (0.3 + 1.1 * rough);
     let rip = vec3<f32>(0.8, 0.0, 0.6) * (0.12 * rw * sand * strength * cos(6.2831853 * phase));
     let g = (grad + rip) * bump * 0.5;
     let gd = g + dgrad;
@@ -214,7 +239,7 @@ fn octave_gain(k: i32) -> f32 {
   }
   let ndl = max(dot(n, -frame.light_dir.xyz), 0.0);
   var lit = alb * (frame.ambient.xyz + frame.light_color.xyz * ndl);
-  if (strength > 0.0) {
+  if (i.aux.z > 0.0) {
     // Soft knee: linear below 0.6, then an exponential approach to 1, so lit snow keeps its
     // shading instead of clipping to flat white.
     let over = max(lit - vec3<f32>(0.6), vec3<f32>(0.0));

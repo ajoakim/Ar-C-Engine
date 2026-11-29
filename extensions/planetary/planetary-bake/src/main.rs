@@ -11,6 +11,7 @@ use planetary_bake::fetch::{FetchOutcome, FetchRequest, notice, run_fetch};
 use planetary_bake::hash::sha256_file;
 use planetary_bake::raster::{GridExtent, RowSource, TiffSource};
 use planetary_bake::verify::verify_dir;
+use planetary_bake::water_bake::{WaterBakeOptions, run_bake_water};
 
 const HELP: &str = "planetary-bake: bake latitude/longitude elevation rasters into a cube-face tile pyramid
 
@@ -20,6 +21,8 @@ USAGE
         [--fill-missing METRES] [--hash-sources] [--dataset ID] [--attribution TEXT]
   planetary-bake bake-colour --pack DIR --source IMAGE.tif [--source IMAGE2.tif ...] [--extent W,S,E,N] [--finest-level 4] [--workers N]
         [--hash-source] [--dataset ID] [--attribution TEXT] [--time-tiles N [--time-threads T]]
+  planetary-bake bake-water --pack DIR [--out DIR] [--workers N]
+  planetary-bake probe-water --pack DIR LAT,LON [LAT,LON ...]
   planetary-bake sparsify --pack DIR --out DIR --from-level N
   planetary-bake inspect FILE.tif [--extent W,S,E,N]
   planetary-bake verify DIR
@@ -30,6 +33,13 @@ USAGE
 `sparsify` writes a sparse copy of a height pack in which every tile at level N or finer whose
 subtree is at or below sea level has no payload (the index keeps its bounds; readers use the
 nearest present ancestor). Colour sidecars are not copied: run `bake-colour` on the new pack.
+
+`bake-water` adds the surface class layer (water.idx, water.pack) beside an existing pack, read from
+the pack's own heights and colour layers (no source raster, minutes, about 22 GB of memory for the
+0.6 km Earth pack): the ocean is the below-sea-level region connected to the global ocean, a
+depression that is not connected stays land with its real negative heights, and inland water
+(lakes, the Caspian, the Dead Sea) is found by its colour and flattened at its shoreline level.
+A pack without the layer keeps the old rule (every point at or below sea level is water).
 
 `bake-colour` adds an RGB colour layer (colour.idx, colour.pack) beside an existing height pack
 without touching the height files; the source must be a global 8-bit RGB GeoTIFF, or several
@@ -118,6 +128,53 @@ fn run(raw: Vec<String>) -> Result<(), BakeError> {
                 .first()
                 .ok_or_else(|| BakeError::Config("hash needs a file".into()))?;
             println!("{}  {f}", sha256_file(&PathBuf::from(f))?);
+        }
+        "bake-water" => {
+            let pack = PathBuf::from(
+                a.one("pack")
+                    .ok_or_else(|| BakeError::Config("bake-water needs --pack DIR".into()))?,
+            );
+            let opts = WaterBakeOptions {
+                pack,
+                out: a.one("out").map(PathBuf::from),
+                workers: a
+                    .parsed("workers")?
+                    .unwrap_or_else(|| std::thread::available_parallelism().map_or(1, usize::from)),
+            };
+            let started = std::time::Instant::now();
+            let r = run_bake_water(&opts)?;
+            println!(
+                "done in {:.0} s: {} tiles ({} constant), {} ocean nodes, {} inland water nodes in {} bodies ({} candidates rejected), lowest land {} m (near {:.2}, {:.2}), water.pack {:.2} MB, water.idx {} bytes",
+                started.elapsed().as_secs_f64(),
+                r.tiles,
+                r.constant_tiles,
+                r.ocean_nodes,
+                r.lake_nodes,
+                r.lakes,
+                r.rejected_lakes,
+                r.land_min,
+                r.lowest_land_at.0,
+                r.lowest_land_at.1,
+                r.pack_bytes as f64 / 1e6,
+                r.index_bytes
+            );
+            for (nodes, level, lat, lon) in &r.top_lakes {
+                println!("  body of {nodes} nodes at level {level} m near {lat:.2}, {lon:.2}");
+            }
+            for (nodes, level, own75, lat, lon) in &r.top_rejected {
+                println!(
+                    "  rejected: {nodes} nodes, level {level} m, median shore height {own75} m near {lat:.2}, {lon:.2}"
+                );
+            }
+        }
+        "probe-water" => {
+            let pack = PathBuf::from(
+                a.one("pack")
+                    .ok_or_else(|| BakeError::Config("probe-water needs --pack DIR".into()))?,
+            );
+            for line in planetary_bake::water_bake::probe(&pack, &a.pos)? {
+                println!("{line}");
+            }
         }
         "sparsify" => {
             let pack = PathBuf::from(
