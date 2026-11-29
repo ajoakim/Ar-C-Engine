@@ -4,6 +4,7 @@
 
 - ✅ **v1.0 Engine Prototype** — Phases 1-8 incl. 7.1 (shipped 2026-11-27) — [archive](milestones/v1.0-ROADMAP.md)
 - 🚧 **v1.1 Visual Fidelity & Flight** — Phases 9-13 (in progress)
+- ⭐ **Phase 14 Real Earth: dataset-backed planet** — user-prioritised next (decided 2026-11-28); see below
 
 ## Phases
 
@@ -23,6 +24,7 @@ Phases 1-8 plus inserted Phase 7.1, 90 plans, 45/45 requirements. Full details: 
 - [ ] **Phase 11: Terrain Relief & Normals** - Generator v3 with hills and mountains plus height-derived normals and bump shading
 - [ ] **Phase 12: LOD Detail Transition** - Remove the blur-then-sharpen pop at level changes with a blended colour/detail transition
 - [ ] **Phase 13: Validation & CI Debt Closure** - 03-VALIDATION, Nyquist for phases 1-5, macOS goldens decision, bench job decision
+- [ ] **Phase 14: Real Earth: dataset-backed planet** - USER-PRIORITISED NEXT: real elevation, bathymetry and colour baked into a cube-face tile pyramid and streamed through the existing LOD path
 
 ## Phase Details
 
@@ -118,6 +120,30 @@ Plans:
   4. The bench job is either blocking with a stated regression threshold or recorded as intentionally non-blocking with the reason
 **Plans**: TBD
 
+### Phase 14: Real Earth: dataset-backed planet (USER-PRIORITISED NEXT)
+**Goal**: A planet that is as close to the real Earth as practical (real elevation, coastlines, ice, land-cover colour), baked offline from open datasets into a cube-face tile pyramid and streamed through the same LOD and streaming path as generated terrain; procedural generation stays for fictional planets
+**Depends on**: User decision (2026-11-28): this milestone goes next, ahead of further procedural terrain tuning (11-06H onward) and independent of the Phase 12/13 ordering, which the user decides separately. Technically it needs only the shipped v1.0 streaming/LOD path and the streaming-lookahead quick task.
+**Requirements**: DATA-* (to be defined in REQUIREMENTS.md when the phase is planned in full; see ADR-0021)
+**Design**: `.planning/research/real-earth-data.md`, `docs/architecture/adr/0021-dataset-backed-planets.md` (proposed until the first slice is rendered and inspected)
+**Accepted decisions (user, 2026-11-28)**: 1-2 km Earth first, then about 460 m global, 90/30 m land only as optional regional bakes; disk budget about 10 GB; keep the sphere datum; base heights GEBCO (public domain) and a NASA Blue Marble style colour image for the first slice; non-commercial and share-alike data excluded from shipped assets (local-bake option only, off by default); build locally by default, no baked packs in git, only tiny public-domain fixtures; flat water with depth tint, no seabed geometry; invented fine detail below native resolution allowed with a capped amplitude; Antarctica and Greenland show the ice surface; rivers and borders not needed for the first public milestone; colour path is a class palette first, then per-vertex RGB; pure-Rust LZ4 compression only.
+**Success Criteria** (what must be TRUE):
+  1. `planetary-bake` turns a user-supplied (or checksum-verified downloaded) global elevation raster into a deterministic cube-face pyramid, and the same bake at 1 and 4 workers gives identical bytes
+  2. An offscreen render of the baked Earth from orbit is recognisable (continents, coasts, major ranges, ice caps), inspected before the user is asked to fly
+  3. A descent from orbit on the dataset planet streams through the existing LOD path, never blocks the frame, and meets the same descent budget as generated terrain
+  4. The engine core is unchanged: no `engine-*` crate learns about datasets, latitude/longitude or geography, and no trigonometry enters the runtime or deterministic path (ADR-0008)
+  5. Licences are recorded (`THIRD_PARTY_DATA.md`), no dataset is committed, and ADR-0021 is accepted after a human flight
+**Plans**: 8 plans
+
+Plans:
+- [ ] 14-01-PLAN.md - Format and bake skeleton: `planetary-dataset` (int16 tile pyramid, index with per-tile min/max and mip-error, LZ4, `HeightProvider` reader) and `planetary-bake` (lat/lon to cube-face reprojection, area-correct downsampling, checksummed `--download`), synthetic fixture and tests
+- [ ] 14-02-PLAN.md - Height provider integrated into `PlanetTerrain` (dataset arm), cube and hex sampling by direction, `--planet earth:<dir>`, residual and cell range from the index, seam and determinism tests on the fixture
+- [ ] 14-03-PLAN.md - First slice: GEBCO bake to about 1-2 km, ocean mask, sea level 0, flat water with depth tint, class-palette colour (per-vertex RGB if not recognisable), offscreen orbit renders inspected before any user flight
+- [ ] 14-04-PLAN.md - Streaming integration and tile cache (bounded LRU, telemetry, missing-tile fallback), descent benchmark gate on the dataset arm
+- [ ] 14-05-PLAN.md - About 460 m global bake, optional local 90/30 m regional bakes, roughness layer, capped invented detail with determinism goldens
+- [ ] 14-06-PLAN.md - Land-cover classes, ice-surface Antarctica and Greenland, snow line, relief and bathymetry scale settings
+- [ ] 14-07-PLAN.md - Coast refinement from public-domain vector data (rivers and borders deferred past the first public milestone)
+- [ ] 14-08-PLAN.md - Validation, licences (`THIRD_PARTY_DATA.md`), hypsometric test, goldens, ADR-0021 acceptance, human flight
+
 ## Progress
 
 | Phase | Milestone | Plans Complete | Status | Completed |
@@ -128,6 +154,7 @@ Plans:
 | 11. Terrain Relief & Normals | v1.1 | 5/15 | In progress | - |
 | 12. LOD Detail Transition | v1.1 | 0/TBD | Not started | - |
 | 13. Validation & CI Debt Closure | v1.1 | 0/TBD | Not started | - |
+| 14. Real Earth: dataset-backed planet (user-prioritised next) | v1.1 | 0/8 | Planned | - |
 
 ## Backlog
 
@@ -139,3 +166,11 @@ Candidates live in `.planning/todos/pending/`; the post-Phase-8 visual feedback 
 **Requirements:** TBD (candidate milestone v1.2)
 **Plans:** 0 plans
 Detail: `.planning/todos/pending/2026-11-27-planet-generator-from-seed.md`
+
+### Phase 999.2: Multi-scale universe and strategy-game versatility (BACKLOG)
+
+**Goal:** Render several scales seamlessly (solar system with parallax, planet, first-person surface) and show that the core is versatile enough for a strategy map game on the hex planet grid; candidate milestones A (multi-scale), B (strategy versatility) and C (real Earth).
+**Requirements:** TBD
+**Plans:** 0 plans
+Milestone C (real Earth, dataset-backed planet) has been promoted out of this backlog item to Phase 14, user-prioritised next (2026-11-28). Milestones A and B remain here; the on-disk tile cache built in Phase 14 is a shared prerequisite for them.
+Detail: `.planning/todos/pending/2026-11-28-multi-scale-universe-and-strategy-versatility.md`

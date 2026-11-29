@@ -25,6 +25,32 @@ Forces from the existing code: the deterministic path bans trigonometry (ADR-000
 11. **Determinism.** Runtime reading and interpolation use only exact-op arithmetic; goldens hash v4 payloads from a fixture pyramid at 1 and 4 workers on all CI platforms; the bake is checked by manifest hashes on the fixture.
 12. **First slice.** ETOPO 2022 60 arc-second ice-surface heights (about 1.85 km) plus NASA Blue Marble Next Generation 2 km plain base colour, baked to a roughly 1 km, sub-gigabyte pyramid; then 30 arc-second, then GEBCO 15 arc-second (about 460 m), then land at 90 m and 30 m as local bakes. Proposed plans 14-01 to 14-08 are listed in the research document.
 
+### Accepted decisions (user, 2026-11-28)
+
+These answer the open questions of the research document (section 6). The ADR status stays `proposed` until the first slice is rendered, inspected and flown.
+
+1. **Resolution plan.** 1 to 2 km Earth first, then about 460 m global, then 90 m and 30 m land only as optional regional bakes. Disk budget about 10 GB.
+2. **Datum.** Keep the sphere (radius 6 371 000 m, heights above mean sea level). No ellipsoid.
+3. **Base data.** Heights from GEBCO (public domain), 15 arc-second grid downsampled for the first slice (this supersedes the ETOPO 60 arc-second first slice named in item 12 above; the ETOPO upstream-licence question is moot). Colour from a NASA Blue Marble style plain base image for the first slice.
+4. **Licence stance.** Non-commercial and share-alike data (FABDEM, OpenStreetMap-derived data, GSHHG and similar) is excluded from every shipped asset; it may exist only as a local-bake option that is off by default.
+5. **Distribution.** Build locally by default. No baked packs are committed to git; only tiny public-domain fixtures are.
+6. **Water.** Flat water at sea level with a depth tint; no seabed geometry.
+7. **Detail.** Invented fine detail below the native resolution is allowed, with a capped amplitude and a diagnostics label.
+8. **Ice.** Antarctica and Greenland show the ice surface.
+9. **Scope.** Rivers and political borders are not needed for the first public milestone.
+10. **Colour path.** Class palette first, then per-vertex RGB if the class palette is not recognisable.
+11. **Compression.** Pure-Rust LZ4 only (`lz4_flex`); no C dependency, so the zstd question is closed.
+12. **Ordering.** This work is Phase 14, user-prioritised next, ahead of further procedural terrain tuning.
+
+### Implementation notes from plan 14-01
+
+- The reader trait `HeightProvider` is first defined in `planetary-dataset` (not in `planetary-core` as drafted above) so that the format crate has no consumer-side dependency cycle; whether it moves to `planetary-core` for the `PlanetTerrain` dataset arm is a plan 14-02 decision.
+- The workspace sets `unsafe_code = "forbid"`, so the pack files are read with ordinary positioned reads behind a small decoded-tile cache, not memory-mapped (this deviates from item 3 above; revisit only with a measured need in plan 14-04).
+- Tile size is a header field (a power of two from 4 to 256, 256 by default) so tiny fixtures stay small; the sample level of a tile at level `t` is `t + log2(tile size)`.
+- Within a lattice cell the runtime interpolates linearly in the cube-face tangent coordinate (exact-op, no inverse tangent); at lattice nodes the stored value is returned bit for bit.
+- Coarse levels are built by a separable [1 2 1] low-pass of the finer level on the vertex-registered lattice, with tile-edge and tile-corner nodes filtered along the edge only (corners copied), so nodes shared by neighbouring tiles and faces stay bit-identical at every level.
+- The bake tool uses the system `curl` for `--download` (no pure-Rust TLS stack passes the licence and pure-Rust constraints without a scoped exception) and `sha2` for checksums. GeoTIFF and raw rasters are read; NetCDF-4 (HDF5) is not (no pure-Rust reader), so the GeoTIFF GEBCO distribution is used.
+
 ## Alternatives Considered
 
 - Equirectangular pyramid indexed at runtime: needs trig on the deterministic path (ADR-0008) and wastes polar samples.
@@ -43,7 +69,7 @@ Forces from the existing code: the deterministic path bans trigonometry (ADR-000
 - Positive: one pyramid for both topologies; the LOD and streaming code is shared; the engine core is unchanged; licence handling is explicit; the first recognisable Earth needs two downloads.
 - Negative or limited: a new crate and a tool crate; a Copernicus-derived data pack carries flow-down obligations; the sphere hides the 21 km flattening; ocean detail below about 460 m is interpolated, not measured; land elevation sources are surface models (canopy, buildings) at fine scale; detail noise is invented content.
 - A level mismatch between neighbouring mesh levels creates small border differences bounded by `mip_error`; skirts and geomorph must cover it (to be proven by test in plan 14-02).
-- Open items (user decisions, listed in the research document section 6): resolution target, disk budget, datum, licence stance, ETOPO versus GEBCO base, data pack distribution, ice versus bedrock, Blue Marble month, colour path, ocean geometry, detail policy, rivers and borders, epoch, phase ordering. Compressor choice (pure-Rust LZ4 versus zstd with a C core) is also open against the Rust-only constraint.
+- Open items still needing a user decision: which Blue Marble month, whether the snow line follows the photograph or the engine climate model, and the fixed epoch (assumed). The other research questions are answered in Accepted decisions above.
 - This ADR stays `proposed` until the first slice is rendered and inspected.
 
 ## Evidence
