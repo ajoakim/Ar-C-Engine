@@ -68,6 +68,8 @@ pub struct PostSettings {
     pub sun_size: f32,
     /// Faint lens streaks and ghosts driven by the sun (default off).
     pub sun_streaks: bool,
+    /// Experimental hardware ray tracing (ADR-0029); `None` is the raster-only result.
+    pub ray_tracing: Option<RayTracingSettings>,
 }
 
 /// Veiling glare of a bright point source (here the sun) as a sum of blur levels of the HDR scene.
@@ -154,6 +156,82 @@ pub fn metered_luminance(samples: &[f32], n: usize) -> Option<f32> {
     (wsum > 0.2).then(|| (sum / wsum).exp2())
 }
 
+/// Experimental hardware ray tracing (ADR-0029, plan 17-01). Plain data: a backend without ray
+/// query support (or built without its `raytracing` feature) ignores it and renders the raster
+/// result. Each effect traces rays against the scene's acceleration structure from the surface
+/// the deferred lighting step is about to shade.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RayTracingSettings {
+    /// Sun (and moon) visibility rays: terrain self-shadowing with a physical penumbra.
+    pub shadows: bool,
+    /// Sky visibility (ambient occlusion) rays over the hemisphere of the surface normal.
+    pub ambient_occlusion: bool,
+    /// Water: a mirror ray against the scene, shaded from the visible surface it lands on.
+    pub reflections: bool,
+    /// Shadow rays per pixel across the sun disc (1 to 16).
+    pub shadow_samples: u32,
+    /// Ambient occlusion rays per pixel (1 to 32).
+    pub ao_samples: u32,
+    /// Ambient occlusion ray length in metres.
+    pub ao_radius_m: f32,
+    /// Advances the per-pixel sampling pattern (0 keeps stills reproducible).
+    pub frame: u32,
+}
+
+impl RayTracingSettings {
+    /// Every effect on with the defaults the review poses used.
+    pub fn all() -> Self {
+        Self {
+            shadows: true,
+            ambient_occlusion: true,
+            reflections: true,
+            shadow_samples: 4,
+            ao_samples: 8,
+            ao_radius_m: 400.0,
+            frame: 0,
+        }
+    }
+
+    /// Parse a mode string: `shadows`, `ao`, `reflections`, `all` (comma-separated combinations
+    /// such as `shadows,ao` work too); `off`, `none` and `0` give `None`.
+    pub fn from_mode(text: &str) -> Option<Self> {
+        let mut s = Self {
+            shadows: false,
+            ambient_occlusion: false,
+            reflections: false,
+            ..Self::all()
+        };
+        for part in text.split(',').map(str::trim) {
+            match part {
+                "shadows" => s.shadows = true,
+                "ao" => s.ambient_occlusion = true,
+                "reflections" => s.reflections = true,
+                "all" => {
+                    s.shadows = true;
+                    s.ambient_occlusion = true;
+                    s.reflections = true;
+                }
+                _ => {}
+            }
+        }
+        (s.shadows || s.ambient_occlusion || s.reflections).then_some(s)
+    }
+
+    /// True when at least one effect is on.
+    pub fn any(&self) -> bool {
+        self.shadows || self.ambient_occlusion || self.reflections
+    }
+
+    /// Check every value is finite and in range.
+    pub fn validate(&self) -> bool {
+        (1..=16).contains(&self.shadow_samples)
+            && (1..=32).contains(&self.ao_samples)
+            && self.ao_radius_m.is_finite()
+            && self.ao_radius_m > 0.0
+            && self.ao_radius_m <= 1.0e5
+    }
+}
+
 /// Automatic exposure (plan 15-05). The post chain measures the mean log luminance of the lit
 /// part of the scene (dark space and black pixels are ignored), derives the exposure in stops
 /// that would bring it to `key`, clamps it to `[min_ev, max_ev]` and moves the current exposure
@@ -230,6 +308,7 @@ impl Default for PostSettings {
             sun_glare: 0.0,
             sun_size: 1.0,
             sun_streaks: false,
+            ray_tracing: None,
         }
     }
 }
@@ -268,6 +347,7 @@ impl PostSettings {
             && self.sun_size.is_finite()
             && (0.1..=16.0).contains(&self.sun_size)
             && self.auto_exposure.is_none_or(|a| a.validate())
+            && self.ray_tracing.is_none_or(|r| r.validate())
             && self
                 .atmosphere
                 .as_ref()

@@ -313,7 +313,8 @@ fn gpu_tile_generation_spike() {
             .poll(wgpu::PollType::wait_indefinitely())
             .expect("poll");
         let wall_ms = wall.elapsed().as_secs_f64() * 1e3;
-        let gpu: Vec<[f32; 4]> = bytemuck::cast_slice(&read.slice(..).get_mapped_range().expect("map")).to_vec();
+        let gpu: Vec<[f32; 4]> =
+            bytemuck::cast_slice(&read.slice(..).get_mapped_range().expect("map")).to_vec();
         let gpu_ms = if timed {
             let v = ts_read.slice(..).get_mapped_range().expect("map");
             let t: &[u64] = bytemuck::cast_slice(&v);

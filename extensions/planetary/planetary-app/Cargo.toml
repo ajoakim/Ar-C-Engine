@@ -18,6 +18,8 @@ planetary-terrain = { path = "../planetary-terrain" }
 # the SDK feature `egui-overlay` owns debug-ui and the painter, so this crate stays SDK-only
 # (APP-02 guard, tests/sdk_only.rs) and names neither egui nor debug-ui.
 debug-overlay = ["engine-sdk/egui-overlay"]
+# Experimental hardware ray tracing (ADR-0029): `--rt shadows|ao|reflections|all`; off by default.
+raytracing = ["engine-sdk/raytracing"]
 
 [lints]
 workspace = true

@@ -386,6 +386,10 @@ pub struct AppSettings {
     /// Exposure in stops applied by the post chain (default -0.7: with a white surface facing
     /// the sun reading 1, an Earth-like albedo of 0.3 to 0.5 then sits mid grey, as in photographs).
     pub exposure_ev: f32,
+    /// Experimental hardware ray tracing (ADR-0029, needs the `raytracing` feature and a
+    /// ray-query adapter); `None` renders the raster result. The flight example takes
+    /// `--rt shadows|ao|reflections|all`.
+    pub ray_tracing: Option<engine_sdk::RayTracingSettings>,
     /// Automatic exposure adaptation on top of `exposure_ev` (plan 15-05; default on: dark
     /// terminator and night views are brought up within a clamped range, bright discs down).
     pub auto_exposure: bool,
@@ -512,6 +516,7 @@ impl Default for AppSettings {
             dataset_dir: None,
             post: false,
             exposure_ev: -0.7,
+            ray_tracing: None,
             auto_exposure: true,
             sun_glare: 1.0,
             sun_size: 1.0,
@@ -850,6 +855,7 @@ impl PlanetaryApp {
             atmosphere: settings.atmosphere,
             post: settings.post.then(|| engine_sdk::PostSettings {
                 exposure_ev: settings.exposure_ev,
+                ray_tracing: settings.ray_tracing,
                 saturation: 1.2,
                 sun_glare: settings.sun_glare,
                 sun_size: settings.sun_size,

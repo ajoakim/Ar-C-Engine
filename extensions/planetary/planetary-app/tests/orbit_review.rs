@@ -18,6 +18,11 @@
 //!   backend to each in turn and render again before the image is taken
 //! - `ARC_ORBIT_TIME`: `1` also prints the GPU timestamp timings of the post passes after 60 settled frames
 //! - `ARC_ORBIT_SUFFIX`: text appended to each output file name
+//! - `ARC_ORBIT_RT`: experimental hardware ray tracing (ADR-0029): `shadows`, `ao`, `reflections`,
+//!   `all` or a comma list (needs `--features raytracing` and a ray-query adapter; `0` or unset is
+//!   the raster result). Frustum culling is turned off with it (shadow casters outside the view)
+//!   unless `ARC_ORBIT_RT_CULL=1`. `ARC_ORBIT_RT_SAMPLES=<shadow>,<ao>` and `ARC_ORBIT_RT_AO_M=<m>`
+//!   tune the sampling; `ARC_RT_BACKEND=dx12|vulkan` picks the API; `ARC_RT_BIAS=<scale>` the ray bias.
 //!
 //! Each pose builds a fresh app on the dataset Earth, holds the pose with `set_pose_override`
 //! (workers are awaited every frame, so the terrain is fully streamed) and writes a PNG. A
@@ -114,6 +119,14 @@ const POSES: &[Pose] = &[
     Pose { name: "sun19_ground_high", lat: 12.0, lon: -40.0, alt_km: 0.05, aim: Aim::Heading(268.0, 18.0), sun: "local:38,268", frames: 80, square: false },
     Pose { name: "sun19_ground_night", lat: 12.0, lon: -40.0, alt_km: 0.05, aim: Aim::Heading(268.0, 18.0), sun: "local:-40,268", frames: 80, square: false },
     Pose { name: "sun17_reykjavik_0500", lat: 64.15, lon: -21.9, alt_km: 0.6, aim: Aim::Heading(60.0, 6.0), sun: "utc:2026-06-21T05:00:00Z", frames: 60, square: false },
+    // Ray tracing spike review poses (ADR-0029): long mountain shadows, a fjord, the terminator over
+    // mountains from orbit, coast reflections near the water.
+    Pose { name: "rt_himalaya_lowsun", lat: 27.0, lon: 86.9, alt_km: 9.0, aim: Aim::Heading(0.0, -4.0), sun: "local:6,70", frames: 80, square: false },
+    Pose { name: "rt_alps_lowsun", lat: 43.5, lon: 8.0, alt_km: 20.0, aim: Aim::Heading(0.0, -9.0), sun: "local:6,100", frames: 80, square: false },
+    Pose { name: "rt_andes_lowsun", lat: -35.0, lon: -71.5, alt_km: 20.0, aim: Aim::Heading(90.0, -9.0), sun: "local:7,5", frames: 80, square: false },
+    Pose { name: "rt_fjord_8km", lat: 61.0, lon: 6.3, alt_km: 8.0, aim: Aim::Heading(30.0, -20.0), sun: "local:12,200", frames: 80, square: false },
+    Pose { name: "rt_terminator_himalaya", lat: 20.0, lon: 86.0, alt_km: 900.0, aim: Aim::At(29.0, 86.0), sun: "subsolar:10,-5", frames: 60, square: false },
+    Pose { name: "rt_coast_norway_150m", lat: 61.10, lon: 6.55, alt_km: 0.15, aim: Aim::Heading(300.0, -4.0), sun: "local:14,200", frames: 80, square: false },
 ];
 
 fn lat_lon_dir(lat: f64, lon: f64) -> DVec3 {
@@ -287,6 +300,24 @@ fn orbit_review() {
             s.sun_size = v;
         }
         s.sun_streaks = std::env::var("ARC_ORBIT_STREAKS").is_ok_and(|v| v == "1");
+        let rt_mode = std::env::var("ARC_ORBIT_RT").unwrap_or_default();
+        s.ray_tracing = engine_sdk::RayTracingSettings::from_mode(&rt_mode).map(|mut r| {
+            if let Ok(v) = std::env::var("ARC_ORBIT_RT_SAMPLES") {
+                let v: Vec<u32> = v.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+                r.shadow_samples = v.first().copied().unwrap_or(r.shadow_samples);
+                r.ao_samples = v.get(1).copied().unwrap_or(r.ao_samples);
+            }
+            if let Some(m) = std::env::var("ARC_ORBIT_RT_AO_M")
+                .ok()
+                .and_then(|v| v.parse::<f32>().ok())
+            {
+                r.ao_radius_m = m;
+            }
+            r
+        });
+        if s.ray_tracing.is_some() && !std::env::var("ARC_ORBIT_RT_CULL").is_ok_and(|v| v == "1") {
+            s.frustum_culling = false;
+        }
         s.clouds = std::env::var("ARC_ORBIT_CLOUDS").map_or(true, |v| v != "0");
         s.cloud_quality = match std::env::var("ARC_ORBIT_QUALITY").as_deref() {
             Ok("low") => engine_sdk::CloudQuality::Low,
@@ -300,12 +331,23 @@ fn orbit_review() {
             s.terrain.lod.tau_px = t;
         }
         apply_sun(&mut s, p);
-        let backend = if software {
+        let want_rt = s.ray_tracing.is_some();
+        let backend = if want_rt {
+            match WgpuBackend::new_offscreen_ray_tracing(w, h) {
+                Ok(b) => Ok(b),
+                Err(e) => {
+                    println!("ray tracing unavailable ({e}): rendering the raster path");
+                    s.ray_tracing = None;
+                    WgpuBackend::new_offscreen(w, h)
+                }
+            }
+        } else if software {
             WgpuBackend::new_offscreen_software(w, h)
         } else {
             WgpuBackend::new_offscreen(w, h)
         }
         .expect("offscreen backend");
+        println!("adapter: {}", backend.adapter_summary());
         let mut rt = Runtime::new(Engine::new(EngineConfig::default()), backend).expect("runtime");
         let mut app = PlanetaryApp::new(s).expect("app");
         rt.setup(&mut app).expect("setup");
@@ -381,6 +423,27 @@ fn orbit_review() {
             );
         }
         dump_map(&rt, "after");
+        if want_rt && let Some(st) = rt.backend().rt_stats() {
+            // Minimum over 15 frames of each pass: other GPU clients on the machine inflate single
+            // readings.
+            let mut t = rt.backend_mut().post_timings();
+            for _ in 0..15 {
+                rt.frame(&mut app, 1.0 / 30.0).expect("frame");
+                if let (Some(a), Some(b)) = (t.as_mut(), rt.backend_mut().post_timings()) {
+                    a.sky_ms = a.sky_ms.min(b.sky_ms);
+                    a.clouds_ms = a.clouds_ms.min(b.clouds_ms);
+                    a.rt_ms = a.rt_ms.min(b.rt_ms);
+                    a.bloom_ms = a.bloom_ms.min(b.bloom_ms);
+                }
+            }
+            println!(
+                "{}: rt {:?}; post timings {:?}; gpu allocated {:?} bytes",
+                p.name,
+                st,
+                t,
+                rt.backend().gpu_allocated_bytes()
+            );
+        }
         let rgba = rt.backend().read_offscreen_rgba8().expect("readback");
         write_png(&dir.join(format!("{}{}.png", p.name, suffix)), &rgba, w, h);
         let levels = app.drawn_levels();

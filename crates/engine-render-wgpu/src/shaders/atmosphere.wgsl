@@ -31,6 +31,9 @@ struct Post {
   g0: vec4<f32>, // sun glare: level 0 weight, weight ratios of levels 1 to 3
   g1: vec4<f32>, // sun glare: ratios of levels 4 and 5, source luminance
   g2: vec4<f32>, // sun glare: sun uv, streaks on, level count
+  r0: vec4<f32>, // ray tracing: shadows, ambient occlusion, reflections flags, frame
+  r1: vec4<f32>, // ray tracing: shadow samples, ao samples, ao radius (m), bias scale
+  view_proj: mat4x4<f32>,
 };
 @group(0) @binding(0) var<uniform> post: Post;
 @group(1) @binding(0) var trans_lut: texture_2d<f32>;
