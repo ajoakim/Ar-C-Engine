@@ -28,6 +28,28 @@ A general-purpose 3D engine in Rust with a strictly layered core and pluggable e
 - Regression and performance tests: image-diff goldens rendered on software adapters in CI, and criterion benches (non-blocking CI job).
 - Telemetry: frame time, altitude, selection and streaming stats, per-scope prepare timings, morph and handover statistics, CSV log, and headless descent and streaming benchmarks.
 
+## Gallery
+
+Renders from the offscreen review harness on the real-Earth pack (GEBCO heights, NASA Blue Marble colour), with the physical atmosphere, clouds and the real-time sun. Work in progress: coastlines and ground detail are still coarse in places.
+
+![Sunset over the ocean, flat water reflecting the low sun](docs/images/sunset-over-ocean.jpg)
+*Sunset at sea level: atmosphere-lit sky, ocean Fresnel reflection and sun glint.*
+
+![Sunrise over a coast at 03:05 UTC on the June solstice](docs/images/sunrise-over-coast.jpg)
+*Sunrise over a coast near Reykjavik at 2026-06-21T03:05Z, with the sun placed from the ephemeris.*
+
+![The horizon from orbit with a sun glint on the sea and clouds](docs/images/limb-with-sun-glint.jpg)
+*The limb at 400 km: thin atmosphere band against black space, sun glint, cloud layer.*
+
+![The Red Sea and desert from 400 km, with the curved horizon](docs/images/horizon-red-sea.jpg)
+*The Red Sea from 400 km, with the horizon and shelf-water turquoise.*
+
+![The Himalaya region from 120 km, clouds and haze toward the horizon](docs/images/horizon-himalaya.jpg)
+*The Himalaya region from 120 km, with aerial perspective toward the horizon.*
+
+![Antarctica at the terminator, from 7000 km](docs/images/terminator-antarctica.jpg)
+*Antarctica at the day/night terminator from 7000 km, lit by the real sun.*
+
 ## Building
 
 Requires [rustup](https://rustup.rs). The repo pins Rust 1.99.0 via `rust-toolchain.toml`; rustup installs and selects it automatically.
