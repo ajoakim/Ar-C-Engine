@@ -25,7 +25,7 @@ use super::morph::{HexOwn, hex_morph_targets};
 use super::pieces::{VARIANT_FULL_HEX, VARIANT_FULL_PENTAGON, half_variant, variant_sectors};
 use super::topology::hex_sample_angle0;
 use crate::lod::LodModel;
-use crate::mesh::{SKIRT_MARGIN, apply_surface_v2, border_normal_at, uv_of};
+use crate::mesh::{SKIRT_MARGIN, apply_surface_v2, border_normal_at, mesh_colours, uv_of};
 use crate::morph::identity_morph;
 use crate::terrain::PlanetTerrain;
 use crate::topology::{CellMesh, IndexVariant};
@@ -392,6 +392,25 @@ fn build_hex_parts(
         }
     }
     let morph = identity_morph(&vertices);
+    let colours = if terrain.has_colour() {
+        let mut skirt_of: Vec<usize> = Vec::new();
+        for k in 0..sectors {
+            for j in 0..=n {
+                skirt_of.push(at(k, n - j, j));
+            }
+        }
+        if !pentagon {
+            for d in 0..3u32 {
+                for j in 0..=(2 * n) {
+                    let (k, s, t) = diag_grid(n, d, j);
+                    skirt_of.push(at(k, s, t));
+                }
+            }
+        }
+        mesh_colours(terrain, level, hex_sample_angle0(n), &dirs, &skirt_of)
+    } else {
+        Vec::new()
+    };
     Some(HexParts {
         mesh: CellMesh {
             raw: c.raw(),
@@ -399,6 +418,7 @@ fn build_hex_parts(
             origin,
             vertices,
             morph,
+            colours,
             bound_radius,
             skirt_depth: depth,
             height_min,

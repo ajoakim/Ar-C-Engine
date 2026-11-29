@@ -30,7 +30,7 @@ pub use engine_render::{
     Camera, DirectionalLight, DistanceFog, IndexBufferHandle, MAX_DRAWS_PER_FRAME,
     MAX_TEXTURE_DIMENSION, Mat3, Mat4, Material, MaterialId, MaterialTable, MeshHandle,
     NullBackend, Quat, RenderBackend, RenderError, RenderItem, TextureId, VertexPosColor,
-    VertexPosNormalUv, VertexPosNormalUvMorph, fog_factor,
+    VertexPosNormalUv, VertexPosNormalUvMorph, VertexPosNormalUvMorphColor, fog_factor,
 };
 /// Generic asynchronous streaming (re-export of `engine-streaming`).
 pub use engine_streaming as streaming;

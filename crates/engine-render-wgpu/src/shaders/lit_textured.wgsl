@@ -40,3 +40,41 @@ struct VsOut { @builtin(position) clip: vec4<f32>, @location(0) nrm: vec3<f32>, 
   }
   return color;
 }
+
+// Colour layout (plan 14-03): colour A (alpha = selector) and colour B per vertex instead of a
+// texture lookup. The sRGB bytes are decoded to linear light per vertex and interpolated in
+// linear light; the selector is interpolated and thresholded per fragment, so two surfaces that
+// meet at a vertex (land and water at a coast) keep their own colour. The uv attributes and the
+// texture binding are not used by this entry pair.
+struct VsColorIn { @location(0) pos: vec3<f32>, @location(1) nrm: vec3<f32>, @location(2) uv: vec2<f32>, @location(3) mpos: vec3<f32>, @location(4) muv: vec2<f32>, @location(5) ca: vec4<f32>, @location(6) cb: vec4<f32> };
+struct VsColorOut { @builtin(position) clip: vec4<f32>, @location(0) nrm: vec3<f32>, @location(1) rel: vec3<f32>, @location(2) a: vec3<f32>, @location(3) b: vec3<f32>, @location(4) sel: f32 };
+fn srgb_to_linear(c: vec3<f32>) -> vec3<f32> {
+  let lo = c / 12.92;
+  let hi = pow((c + vec3<f32>(0.055)) / 1.055, vec3<f32>(2.4));
+  return select(hi, lo, c <= vec3<f32>(0.04045));
+}
+@vertex fn vs_morph_color(i: VsColorIn) -> VsColorOut {
+  var o: VsColorOut;
+  let t = draw.params.x;
+  let p = mix(i.pos, i.mpos, t);
+  o.clip = draw.mvp * vec4<f32>(p, 1.0);
+  o.nrm = draw.normal * i.nrm;
+  o.rel = (draw.model * vec4<f32>(p, 1.0)).xyz;
+  o.a = srgb_to_linear(i.ca.rgb);
+  o.b = srgb_to_linear(i.cb.rgb);
+  o.sel = i.ca.a;
+  return o;
+}
+@fragment fn fs_color(i: VsColorOut) -> @location(0) vec4<f32> {
+  let n = normalize(i.nrm);
+  let ndl = max(dot(n, -frame.light_dir.xyz), 0.0);
+  let albedo = select(i.a, i.b, i.sel >= 0.5) * draw.base_color.rgb;
+  var color = vec4<f32>(albedo * (frame.ambient.xyz + frame.light_color.xyz * ndl), 1.0);
+  if (frame.fog.w > 0.0) {
+    let d2 = dot(i.rel, i.rel);
+    let k = frame.fog.w * frame.fog.w;
+    let f = (d2 * k) / (1.0 + d2 * k);
+    color = vec4<f32>(mix(color.rgb, frame.fog.rgb, f), color.a);
+  }
+  return color;
+}

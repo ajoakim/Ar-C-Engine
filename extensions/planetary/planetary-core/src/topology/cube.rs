@@ -10,8 +10,8 @@ use crate::face::{Edge, Face};
 use crate::lod::{Footprint, LodModel, leaves_of, patch_footprint};
 use crate::mapping::{locate, vertex_dir};
 use crate::mesh::{
-    PatchData, build_patch_data, grid_indices, stencil_normal, uv_at_level, uv_sampled,
-    uv_with_normal,
+    PatchData, build_patch_data, grid_indices, mesh_colours, stencil_normal, uv_at_level,
+    uv_sampled, uv_with_normal,
 };
 use crate::morph::{
     EDGE_SNAP_M, MorphHit, MorphStats, MorphTargets, blend_uv, chord_target, identity_morph,
@@ -162,12 +162,34 @@ impl Topology for CubeSphere {
                 mv.uv[1] = v;
             }
         }
+        let n = terrain.cells_per_edge();
+        let skirt_of: Vec<usize> = Edge::ALL
+            .iter()
+            .flat_map(|e| {
+                (0..=n).map(move |t| {
+                    let (i, j) = e.vertex(n, t);
+                    (j * (n + 1) + i) as usize
+                })
+            })
+            .collect();
+        let colours = if terrain.has_colour() {
+            mesh_colours(
+                terrain,
+                c.level(),
+                FRAC_PI_2 / f64::from(n),
+                &data.dirs,
+                &skirt_of,
+            )
+        } else {
+            Vec::new()
+        };
         Some(CellMesh {
             raw: c.raw(),
             vertex_class: 0,
             origin: m.origin,
             vertices: m.vertices,
             morph,
+            colours,
             bound_radius: m.bound_radius,
             skirt_depth: m.skirt_depth,
             height_min: m.height_min,

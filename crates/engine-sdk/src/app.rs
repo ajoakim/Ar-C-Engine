@@ -6,8 +6,8 @@ use engine_render::{
     BufferDesc, BufferUsage, Camera, DirectionalLight, DistanceFog, IndexBufferHandle, Material,
     MaterialId, MaterialTable, MeshHandle, RenderBackend, RenderError, RenderItem, TextureDesc,
     TextureId, VertexLayout, VertexPosColor, VertexPosNormalUv, VertexPosNormalUvMorph,
-    encode_indices, encode_lit_morph_vertices, encode_lit_vertices, encode_vertices,
-    validate_indices,
+    VertexPosNormalUvMorphColor, encode_indices, encode_lit_morph_color_vertices,
+    encode_lit_morph_vertices, encode_lit_vertices, encode_vertices, validate_indices,
 };
 
 use engine_render_wgpu::PresentInfo;
@@ -266,6 +266,36 @@ impl Resources<'_> {
         )?;
         Ok(MeshHandle::new(
             VertexLayout::PosNormalUvMorph,
+            vertex_buffer,
+            vertex_count,
+        ))
+    }
+
+    /// Create a mesh of colour morph vertices (see [`VertexLayout::PosNormalUvMorphColor`]);
+    /// vertex buffer only, like [`Resources::create_lit_morph_vertices`].
+    ///
+    /// # Errors
+    /// Returns an error when the list is empty, too large, or the backend rejects it.
+    pub fn create_lit_morph_color_vertices(
+        &mut self,
+        label: &'static str,
+        vertices: &[VertexPosNormalUvMorphColor],
+    ) -> Result<MeshHandle, SdkError> {
+        let Ok(vertex_count) = u32::try_from(vertices.len()) else {
+            return Err(SdkError::App("mesh has too many vertices".into()));
+        };
+        if vertices.is_empty() {
+            return Err(RenderError::EmptyMesh.into());
+        }
+        let vertex_buffer = self.backend.create_buffer(
+            &BufferDesc {
+                label,
+                usage: BufferUsage::Vertex,
+            },
+            &encode_lit_morph_color_vertices(vertices),
+        )?;
+        Ok(MeshHandle::new(
+            VertexLayout::PosNormalUvMorphColor,
             vertex_buffer,
             vertex_count,
         ))

@@ -199,6 +199,21 @@ pub(crate) fn vertex_attributes(
                 ],
             ))
         }
+        VertexLayout::PosNormalUvMorphColor => {
+            let o = layout.attribute_offsets();
+            Ok((
+                layout.stride(),
+                vec![
+                    attr(wgpu::VertexFormat::Float32x3, o[0], 0),
+                    attr(wgpu::VertexFormat::Float32x3, o[1], 1),
+                    attr(wgpu::VertexFormat::Float32x2, o[2], 2),
+                    attr(wgpu::VertexFormat::Float32x3, o[3], 3),
+                    attr(wgpu::VertexFormat::Float32x2, o[4], 4),
+                    attr(wgpu::VertexFormat::Unorm8x4, o[5], 5),
+                    attr(wgpu::VertexFormat::Unorm8x4, o[6], 6),
+                ],
+            ))
+        }
         #[allow(unreachable_patterns)]
         _ => Err(RenderError::Backend("unsupported vertex layout".into())),
     }
@@ -222,10 +237,20 @@ pub(crate) fn vertex_entry_point(
 ) -> Result<&'static str, RenderError> {
     match (shader, layout) {
         (ShaderId::LitTextured, VertexLayout::PosNormalUvMorph) => Ok("vs_morph"),
-        (_, VertexLayout::PosNormalUvMorph) => Err(RenderError::Backend(
-            "the morph vertex layout requires the lit textured shader".into(),
-        )),
+        (ShaderId::LitTextured, VertexLayout::PosNormalUvMorphColor) => Ok("vs_morph_color"),
+        (_, VertexLayout::PosNormalUvMorph | VertexLayout::PosNormalUvMorphColor) => Err(
+            RenderError::Backend("the morph vertex layout requires the lit textured shader".into()),
+        ),
         _ => Ok("vs_main"),
+    }
+}
+
+/// Fragment entry point for a layout: the colour layout has its own, every other layout keeps
+/// `fs_main` (so existing pipelines and renders are unchanged).
+pub(crate) fn fragment_entry_point(layout: VertexLayout) -> &'static str {
+    match layout {
+        VertexLayout::PosNormalUvMorphColor => "fs_color",
+        _ => "fs_main",
     }
 }
 
@@ -277,7 +302,7 @@ pub(crate) fn create_render_pipeline(
             },
             fragment: Some(wgpu::FragmentState {
                 module: &module,
-                entry_point: Some("fs_main"),
+                entry_point: Some(fragment_entry_point(desc.vertex_layout)),
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
                 targets: &[Some(wgpu::ColorTargetState {
                     format: color_format,

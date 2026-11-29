@@ -17,7 +17,15 @@ pub fn cell_payload_estimate(max_vertex_count: u32) -> u64 {
     (CELL_HEADER_LEN + max_vertex_count as usize * CELL_VERTEX_BYTES) as u64
 }
 
-/// Builds cell meshes on worker threads and encodes them as validated v4 payloads.
+/// Like [`cell_payload_estimate`] for a terrain with per-vertex colour (v5 payload, 8 more bytes
+/// per vertex).
+#[must_use]
+pub fn cell_payload_estimate_coloured(max_vertex_count: u32) -> u64 {
+    cell_payload_estimate(max_vertex_count) + u64::from(max_vertex_count) * 8
+}
+
+/// Builds cell meshes on worker threads and encodes them as validated v4 (palette) or v5 (colour)
+/// payloads.
 pub struct CellSource<T: Topology> {
     topo: Arc<T>,
     terrain: Arc<PlanetTerrain>,
@@ -36,12 +44,17 @@ impl<T: Topology> CellSource<T> {
         debug_cells: bool,
         max_vertex_count: u32,
     ) -> Self {
+        let estimate = if terrain.has_colour() {
+            cell_payload_estimate_coloured(max_vertex_count)
+        } else {
+            cell_payload_estimate(max_vertex_count)
+        };
         Self {
             topo,
             terrain,
             model,
             debug_cells,
-            estimate: cell_payload_estimate(max_vertex_count),
+            estimate,
         }
     }
 }

@@ -233,6 +233,32 @@ pub fn border_normal_at(terrain: &PlanetTerrain, level: u8, d: DVec3, sample_ang
 }
 // BORDER-CRITICAL END
 
+/// Per-vertex colours of a dataset mesh with a colour layer: one per direction in `dirs` (the grid
+/// vertices), then one per entry of `skirt_of`, an index into `dirs` (skirt vertices share the
+/// colour of the grid vertex they hang from). Empty when the terrain has no colour.
+pub(crate) fn mesh_colours(
+    terrain: &PlanetTerrain,
+    level: u8,
+    sample_angle0: f64,
+    dirs: &[DVec3],
+    skirt_of: &[usize],
+) -> Vec<crate::heights::VertexColour> {
+    if !terrain.has_colour() {
+        return Vec::new();
+    }
+    let mut out: Vec<crate::heights::VertexColour> = dirs
+        .iter()
+        .filter_map(|d| terrain.vertex_colour_lv(*d, level, sample_angle0))
+        .collect();
+    if out.len() != dirs.len() {
+        return Vec::new();
+    }
+    for &g in skirt_of {
+        out.push(out[g]);
+    }
+    out
+}
+
 pub(crate) fn uv_of(terrain: &PlanetTerrain, s: TerrainSample) -> [f32; 2] {
     let p = terrain.params();
     let span = p.max_relief() - p.sea_level;

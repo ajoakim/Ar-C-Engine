@@ -55,6 +55,12 @@ impl<B: RenderBackend> Runtime<B> {
             vertex_layout: VertexLayout::PosNormalUvMorph,
         })?;
         pipelines.insert(VertexLayout::PosNormalUvMorph, lit_morph);
+        let lit_morph_color = backend.create_pipeline(&PipelineDesc {
+            label: "lit_color_morph",
+            shader: ShaderId::LitTextured,
+            vertex_layout: VertexLayout::PosNormalUvMorphColor,
+        })?;
+        pipelines.insert(VertexLayout::PosNormalUvMorphColor, lit_morph_color);
         let compiled = RenderGraph::main_p0()
             .compile()
             .map_err(RenderError::from)?;

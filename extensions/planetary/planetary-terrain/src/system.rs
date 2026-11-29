@@ -31,7 +31,7 @@ use crate::palette::{
 use crate::requests::{
     plan_requests_scored, priority_for_level, request_score, stale_requests, wanted_closure,
 };
-use crate::source::{CellSource, cell_payload_estimate};
+use crate::source::{CellSource, cell_payload_estimate, cell_payload_estimate_coloured};
 use crate::uploader::{GpuUploader, HeldCell};
 use crate::{BASE_CLASS, DEMO_SEED, DETAIL_CLASS};
 
@@ -638,7 +638,11 @@ impl<T: Topology> TerrainSystem<T> {
                 .ok_or_else(|| SdkError::App("shared index buffer too large".into()))?;
         }
         let max_vertex_count = vertex_counts.iter().flatten().copied().max().unwrap_or(0);
-        let bytes = cell_payload_estimate(max_vertex_count);
+        let bytes = if terrain.has_colour() {
+            cell_payload_estimate_coloured(max_vertex_count)
+        } else {
+            cell_payload_estimate(max_vertex_count)
+        };
         if cfg.adaptive
             && !(cfg.budget.target_ms.is_finite()
                 && cfg.budget.target_ms > 0.0

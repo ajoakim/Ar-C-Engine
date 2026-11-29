@@ -12,6 +12,7 @@ use std::collections::BTreeSet;
 
 use engine_sdk::{DVec3, VertexPosNormalUv};
 
+use crate::heights::VertexColour;
 use crate::lod::{Footprint, LodModel};
 use crate::morph::MorphVertex;
 use crate::terrain::PlanetTerrain;
@@ -45,6 +46,9 @@ pub struct CellMesh {
     /// at the vertex's direction (see [`crate::morph`]). Identity (position and uv copied) for
     /// roots and for meshes decoded from a v3 payload.
     pub morph: Vec<MorphVertex>,
+    /// Per-vertex colour of a dataset planet with a colour layer (same length and order as
+    /// `vertices`), empty otherwise (palette path, payload v4).
+    pub colours: Vec<VertexColour>,
     pub bound_radius: f32,
     pub skirt_depth: f64,
     /// Min/max of the sample heights (skirts excluded). For a dataset terrain this is the

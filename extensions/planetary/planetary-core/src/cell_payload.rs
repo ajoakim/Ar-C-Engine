@@ -4,12 +4,18 @@
 
 use engine_sdk::{DVec3, VertexPosNormalUv};
 
+use crate::heights::VertexColour;
 use crate::morph::MorphVertex;
 use crate::topology::CellMesh;
 
 /// `b"CELL"` little-endian.
 pub const CELL_PAYLOAD_MAGIC: u32 = 0x4C4C_4543;
 pub const CELL_PAYLOAD_VERSION: u32 = 4;
+/// Version 5 (plan 14-03): v4 plus 8 bytes per vertex of colour (land rgb, water mask, water rgb,
+/// one zero byte). Written only for dataset meshes that carry colours; procedural cells stay v4.
+pub const CELL_PAYLOAD_VERSION_V5: u32 = 5;
+/// Bytes of one v5 vertex.
+pub const CELL_VERTEX_BYTES_V5: usize = CELL_VERTEX_BYTES + 8;
 /// Version 3 (legacy, 8 floats per vertex); only the doc-hidden v3 encoder writes it.
 const CELL_PAYLOAD_VERSION_V3: u32 = 3;
 /// Bytes of one v4 vertex: position(3), normal(3), uv(2), morph_position(3), morph_uv(2) as f32.
@@ -77,8 +83,14 @@ fn write_header(m: &CellMesh, version: u32, vertex_bytes: usize) -> Vec<u8> {
 #[must_use]
 pub fn encode_cell_payload(m: &CellMesh) -> Vec<u8> {
     debug_assert_eq!(m.morph.len(), m.vertices.len());
-    let mut out = write_header(m, CELL_PAYLOAD_VERSION, CELL_VERTEX_BYTES);
-    for (v, t) in m.vertices.iter().zip(&m.morph) {
+    let coloured = !m.colours.is_empty();
+    debug_assert!(!coloured || m.colours.len() == m.vertices.len());
+    let mut out = if coloured {
+        write_header(m, CELL_PAYLOAD_VERSION_V5, CELL_VERTEX_BYTES_V5)
+    } else {
+        write_header(m, CELL_PAYLOAD_VERSION, CELL_VERTEX_BYTES)
+    };
+    for (k, (v, t)) in m.vertices.iter().zip(&m.morph).enumerate() {
         for f in v
             .position
             .iter()
@@ -88,6 +100,11 @@ pub fn encode_cell_payload(m: &CellMesh) -> Vec<u8> {
             .chain(&t.uv)
         {
             out.extend_from_slice(&f.to_le_bytes());
+        }
+        if coloured {
+            let c = m.colours[k];
+            out.extend_from_slice(&[c.land[0], c.land[1], c.land[2], c.mask]);
+            out.extend_from_slice(&[c.water[0], c.water[1], c.water[2], 0]);
         }
     }
     out
@@ -142,9 +159,15 @@ pub fn decode_cell_payload(
         return Err(PayloadError::BadMagic(magic));
     }
     let version = u32_at(bytes, 4).ok_or_else(|| truncated(CELL_HEADER_LEN))?;
-    if version != CELL_PAYLOAD_VERSION {
+    if version != CELL_PAYLOAD_VERSION && version != CELL_PAYLOAD_VERSION_V5 {
         return Err(PayloadError::BadVersion(version));
     }
+    let coloured = version == CELL_PAYLOAD_VERSION_V5;
+    let vbytes = if coloured {
+        CELL_VERTEX_BYTES_V5
+    } else {
+        CELL_VERTEX_BYTES
+    };
     let raw = u64_at(bytes, 8).ok_or_else(|| truncated(CELL_HEADER_LEN))?;
     if raw != expected_raw {
         return Err(PayloadError::IdMismatch {
@@ -164,7 +187,7 @@ pub fn decode_cell_payload(
             indices: 0,
         });
     }
-    let want = CELL_HEADER_LEN + vc as usize * CELL_VERTEX_BYTES;
+    let want = CELL_HEADER_LEN + vc as usize * vbytes;
     if bytes.len() != want {
         return Err(truncated(want));
     }
@@ -191,6 +214,7 @@ pub fn decode_cell_payload(
     }
     let mut vertices = Vec::with_capacity(vc as usize);
     let mut morph = Vec::with_capacity(vc as usize);
+    let mut colours = Vec::with_capacity(if coloured { vc as usize } else { 0 });
     let mut o = CELL_HEADER_LEN;
     for _ in 0..vc {
         let mut f = [0.0f32; 13];
@@ -211,6 +235,18 @@ pub fn decode_cell_payload(
             position: [f[8], f[9], f[10]],
             uv: [f[11], f[12]],
         });
+        if coloured {
+            let b = bytes.get(o..o + 8).ok_or_else(|| truncated(want))?;
+            if b[7] != 0 || (b[3] != 0 && b[3] != 255) {
+                return Err(PayloadError::BadPadding);
+            }
+            colours.push(VertexColour {
+                land: [b[0], b[1], b[2]],
+                mask: b[3],
+                water: [b[4], b[5], b[6]],
+            });
+            o += 8;
+        }
     }
     Ok(CellMesh {
         raw,
@@ -218,6 +254,7 @@ pub fn decode_cell_payload(
         origin,
         vertices,
         morph,
+        colours,
         bound_radius,
         skirt_depth,
         height_min,

@@ -11,7 +11,7 @@ use engine_sdk::procedural::{
     Generator, LayerStack, Params, ProcError, StableId, fbm_3d, layer_seed, splitmix64, unit_f64,
 };
 
-use crate::heights::{DatasetArm, DatasetSource, level_offset};
+use crate::heights::{DatasetArm, DatasetSource, VertexColour, level_offset};
 use crate::mapping::{is_valid_cells_per_edge, vertex_dir};
 use crate::patch_id::PatchId;
 
@@ -1415,6 +1415,26 @@ impl PlanetTerrain {
                 arm.sample(d, level.saturating_add(e))
             }
         }
+    }
+
+    /// Whether the planet has per-vertex colour (a dataset with a colour layer).
+    #[must_use]
+    pub fn has_colour(&self) -> bool {
+        self.dataset.as_ref().is_some_and(DatasetArm::has_colour)
+    }
+
+    /// Per-vertex colour at `d` for a mesh of cell level `level` (see
+    /// [`PlanetTerrain::sample_lv`] for the level rule); `None` unless [`PlanetTerrain::has_colour`].
+    #[must_use]
+    pub fn vertex_colour_lv(
+        &self,
+        d: DVec3,
+        level: u8,
+        sample_angle0: f64,
+    ) -> Option<VertexColour> {
+        let arm = self.dataset.as_ref()?;
+        let (e, _) = level_offset(sample_angle0);
+        arm.vertex_colour(d, level.saturating_add(e))
     }
 
     /// Surface position `d * (radius + height)` at the mesh level of [`PlanetTerrain::sample_lv`].

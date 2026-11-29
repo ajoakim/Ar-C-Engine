@@ -245,6 +245,12 @@ fn assert_shared_borders<T: Topology>(
                         "{name}: normals differ at a shared vertex"
                     );
                     assert_eq!(va.uv, vb.uv, "{name}: uv differ at a shared vertex");
+                    if !a.colours.is_empty() {
+                        assert_eq!(
+                            a.colours[ia], b.colours[ib],
+                            "{name}: colours differ at a shared vertex"
+                        );
+                    }
                     shared += 1;
                 }
             }

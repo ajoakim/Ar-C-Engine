@@ -4,7 +4,9 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use engine_sdk::streaming::Uploader;
-use engine_sdk::{DVec3, MeshHandle, Resources, VertexPosNormalUvMorph};
+use engine_sdk::{
+    DVec3, MeshHandle, Resources, SdkError, VertexPosNormalUvMorph, VertexPosNormalUvMorphColor,
+};
 use planetary_core::lod::HeightRange;
 use planetary_core::{Topology, decode_cell_payload};
 
@@ -63,23 +65,14 @@ impl<T: Topology> Uploader<CellKey<T>> for GpuUploader<'_, '_, T> {
             self.rejected.push(key.clone());
             return true;
         };
-        // decode guarantees `morph.len() == vertices.len()`.
-        let verts: Vec<VertexPosNormalUvMorph> = mesh
-            .vertices
-            .iter()
-            .zip(&mesh.morph)
-            .map(|(v, t)| VertexPosNormalUvMorph {
-                position: v.position,
-                normal: v.normal,
-                uv: v.uv,
-                morph_position: t.position,
-                morph_uv: t.uv,
-            })
-            .collect();
-        match self
-            .resources
-            .create_lit_morph_vertices("terrain-cell", &verts)
-        {
+        // decode guarantees `morph.len() == vertices.len()` and, when present,
+        // `colours.len() == vertices.len()`.
+        let uploaded = if mesh.colours.is_empty() {
+            self.upload_palette(&mesh)
+        } else {
+            self.upload_colour(&mesh)
+        };
+        match uploaded {
             Err(_) => false,
             Ok(h) => {
                 let held = HeldCell {
@@ -98,5 +91,44 @@ impl<T: Topology> Uploader<CellKey<T>> for GpuUploader<'_, '_, T> {
                 true
             }
         }
+    }
+}
+
+impl<T: Topology> GpuUploader<'_, '_, T> {
+    fn upload_palette(&mut self, mesh: &planetary_core::CellMesh) -> Result<MeshHandle, SdkError> {
+        let verts: Vec<VertexPosNormalUvMorph> = mesh
+            .vertices
+            .iter()
+            .zip(&mesh.morph)
+            .map(|(v, t)| VertexPosNormalUvMorph {
+                position: v.position,
+                normal: v.normal,
+                uv: v.uv,
+                morph_position: t.position,
+                morph_uv: t.uv,
+            })
+            .collect();
+        self.resources
+            .create_lit_morph_vertices("terrain-cell", &verts)
+    }
+
+    fn upload_colour(&mut self, mesh: &planetary_core::CellMesh) -> Result<MeshHandle, SdkError> {
+        let verts: Vec<VertexPosNormalUvMorphColor> = mesh
+            .vertices
+            .iter()
+            .zip(&mesh.morph)
+            .zip(&mesh.colours)
+            .map(|((v, t), c)| VertexPosNormalUvMorphColor {
+                position: v.position,
+                normal: v.normal,
+                uv: v.uv,
+                morph_position: t.position,
+                morph_uv: t.uv,
+                color_a: [c.land[0], c.land[1], c.land[2], c.mask],
+                color_b: [c.water[0], c.water[1], c.water[2], 255],
+            })
+            .collect();
+        self.resources
+            .create_lit_morph_color_vertices("terrain-cell-colour", &verts)
     }
 }

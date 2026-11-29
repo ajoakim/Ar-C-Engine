@@ -52,6 +52,25 @@ pub trait HeightProvider: Send + Sync {
 
     /// Radius of the reference sphere the heights refer to (metres).
     fn radius_m(&self) -> f64;
+
+    /// Sample levels `(coarsest, finest)` of the colour layer, `None` when the dataset has no
+    /// colour (the default). Plan 14-03.
+    fn colour_levels(&self) -> Option<(u8, u8)> {
+        None
+    }
+
+    /// sRGB colour (bytes) at unit direction `d`, read at colour sample level `sample_level`
+    /// (clamped to [`HeightProvider::colour_levels`]); `None` without a colour layer or when no
+    /// level has the tile. Must be deterministic like the heights.
+    fn colour_at_dir(&self, _d: DVec3, _sample_level: u8) -> Option<[u8; 3]> {
+        None
+    }
+
+    /// Like [`HeightProvider::colour_at_dir`] for a water vertex: the image with land replaced
+    /// by the nearest water colour. Defaults to the plain colour layer.
+    fn water_colour_at_dir(&self, d: DVec3, sample_level: u8) -> Option<[u8; 3]> {
+        self.colour_at_dir(d, sample_level)
+    }
 }
 
 /// Bounds of one pyramid tile, from the index only (no node is read).
@@ -179,6 +198,72 @@ pub fn depth_tint(depth_m: f64) -> f64 {
     t.sqrt()
 }
 
+/// Per-vertex colour of a dataset mesh (plan 14-03): a land colour, a water colour and a water
+/// mask. The fragment picks `mask >= 128 ? water : land`, so a coast never blends the two
+/// surfaces' colours through intermediate palette entries. All values are sRGB bytes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VertexColour {
+    /// Surface colour when the vertex is land (and the colour a water vertex shows over land).
+    pub land: [u8; 3],
+    /// Open-water colour: bathymetric depth ramp modulated by the image.
+    pub water: [u8; 3],
+    /// 255 when the vertex is water (height at or below sea level), else 0.
+    pub mask: u8,
+}
+
+/// Colour of the uniform deep-ocean fill of the Blue Marble base map (the image carries no
+/// bathymetry there): where the image shows this colour the depth ramp is used alone.
+pub const IMAGE_DEEP_FILL: [u8; 3] = [2, 5, 20];
+
+/// Ocean colour per depth tint `t = r / 7` (shallow turquoise shelf to deep navy), sRGB bytes.
+const OCEAN_RAMP: [[i32; 3]; 8] = [
+    [28, 82, 112],
+    [24, 72, 112],
+    [20, 62, 108],
+    [16, 54, 100],
+    [13, 46, 92],
+    [11, 40, 84],
+    [9, 34, 76],
+    [7, 28, 68],
+];
+
+/// Largest weight of the image colour in a water colour (the rest is the depth ramp): coastal
+/// water in the base map is darker than open shelf water and would otherwise outline coasts.
+pub const IMAGE_WATER_WEIGHT: f64 = 0.6;
+
+/// Ocean ramp colour at depth tint `t` in `[0, 1]` (linear interpolation, bytes).
+#[must_use]
+pub fn ocean_ramp(t: f64) -> [f64; 3] {
+    let x = t.clamp(0.0, 1.0) * 7.0;
+    let i = (x.floor() as usize).min(6);
+    let f = x - i as f64;
+    let (a, b) = (OCEAN_RAMP[i], OCEAN_RAMP[i + 1]);
+    [
+        f64::from(a[0]) * (1.0 - f) + f64::from(b[0]) * f,
+        f64::from(a[1]) * (1.0 - f) + f64::from(b[1]) * f,
+        f64::from(a[2]) * (1.0 - f) + f64::from(b[2]) * f,
+    ]
+}
+
+/// Water colour from the depth tint `t` and the image colour `img` at the vertex: the depth ramp
+/// where the image shows only the deep-ocean fill, the image colour where it departs from it
+/// (shelves, reefs, turbid or inland water).
+#[must_use]
+pub fn water_colour(t: f64, img: [u8; 3]) -> [u8; 3] {
+    let base = ocean_ramp(t);
+    let dev = (0..3)
+        .map(|k| (i32::from(img[k]) - i32::from(IMAGE_DEEP_FILL[k])).abs())
+        .max()
+        .unwrap_or(0);
+    let w = ((f64::from(dev) - 6.0) / 30.0).clamp(0.0, 1.0) * IMAGE_WATER_WEIGHT;
+    let mut out = [0u8; 3];
+    for k in 0..3 {
+        let v = base[k] * (1.0 - w) + f64::from(img[k]) * w;
+        out[k] = (v + 0.5).floor().clamp(0.0, 255.0) as u8;
+    }
+    out
+}
+
 /// The dataset arm of a `PlanetTerrain`.
 pub(crate) struct DatasetArm {
     provider: Arc<dyn HeightProvider>,
@@ -249,6 +334,31 @@ impl DatasetArm {
         } else {
             self.kmax
         }
+    }
+
+    /// Whether the provider has a colour layer.
+    pub(crate) fn has_colour(&self) -> bool {
+        self.provider.colour_levels().is_some()
+    }
+
+    /// Per-vertex colour at `d` for the height sample level `k` (`None` without a colour layer).
+    /// The image is read at `k` clamped to the colour levels; the mask is the same `raw <= 0`
+    /// water rule as [`DatasetArm::sample`].
+    pub(crate) fn vertex_colour(&self, d: DVec3, k: u8) -> Option<VertexColour> {
+        self.provider.colour_levels()?;
+        let land = self.provider.colour_at_dir(d, k).unwrap_or(IMAGE_DEEP_FILL);
+        let wimg = self
+            .provider
+            .water_colour_at_dir(d, k)
+            .unwrap_or(IMAGE_DEEP_FILL);
+        let raw = self.provider.height_at_dir(d, k).unwrap_or(0.0);
+        let water = raw <= 0.0;
+        let t = if water { depth_tint(-raw) } else { 0.0 };
+        Some(VertexColour {
+            land,
+            water: water_colour(t, wimg),
+            mask: if water { 255 } else { 0 },
+        })
     }
 
     /// Height and tint at `d`, read at sample level `k`.
@@ -430,6 +540,35 @@ mod tests {
         let (e, aligned) = level_offset(hex(16.0));
         assert_eq!(e, 5);
         assert!(!aligned);
+    }
+
+    #[test]
+    fn water_colour_uses_the_ramp_over_the_deep_fill_and_the_image_elsewhere() {
+        // The deep fill of the image leaves the depth ramp alone.
+        let deep = water_colour(1.0, IMAGE_DEEP_FILL);
+        assert_eq!(deep, [7, 28, 68]);
+        let shelf = water_colour(0.0, IMAGE_DEEP_FILL);
+        assert_eq!(shelf, [28, 82, 112]);
+        // A turquoise reef pixel pulls the colour toward the image by at most the image weight.
+        let reef = water_colour(0.0, [8, 127, 143]);
+        assert!(reef[1] > shelf[1] && reef[2] > shelf[2], "{reef:?}");
+        let w = IMAGE_WATER_WEIGHT;
+        let want = |k: usize, img: f64| (f64::from(shelf[k]) * (1.0 - w) + img * w).round();
+        for (k, img) in [(0usize, 8.0), (1, 127.0), (2, 143.0)] {
+            // The ramp is the shelf colour at t = 0, so the mix is exactly that (rounded).
+            assert!(
+                (f64::from(reef[k]) - want(k, img)).abs() <= 1.5,
+                "channel {k}"
+            );
+        }
+        // The ramp darkens with depth.
+        let mut prev = u32::MAX;
+        for r in 0..=7 {
+            let c = ocean_ramp(f64::from(r) / 7.0);
+            let luma = (c[0] + c[1] + c[2]) as u32;
+            assert!(luma <= prev);
+            prev = luma;
+        }
     }
 
     #[test]

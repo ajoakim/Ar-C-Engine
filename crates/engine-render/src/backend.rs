@@ -50,6 +50,11 @@ pub enum VertexLayout {
     /// Position, normal, uv (as `PosNormalUv`) followed by a second position (3xf32) and a
     /// second uv (2xf32) that a per-draw blend factor interpolates toward.
     PosNormalUvMorph,
+    /// `PosNormalUvMorph` followed by two RGBA8 colours (unorm, sRGB-encoded rgb): colour A and
+    /// colour B. The fragment shows A's rgb when A's alpha is below one half and B's rgb
+    /// otherwise (a per-vertex selector, interpolated), so two surfaces that meet at a vertex
+    /// keep their own colour instead of blending through intermediate texture entries.
+    PosNormalUvMorphColor,
 }
 
 impl VertexLayout {
@@ -59,6 +64,7 @@ impl VertexLayout {
             VertexLayout::PosColor => 24,
             VertexLayout::PosNormalUv => 32,
             VertexLayout::PosNormalUvMorph => 52,
+            VertexLayout::PosNormalUvMorphColor => 60,
         }
     }
 
@@ -68,6 +74,7 @@ impl VertexLayout {
             VertexLayout::PosColor => &[0, 12],
             VertexLayout::PosNormalUv => &[0, 12, 24],
             VertexLayout::PosNormalUvMorph => &[0, 12, 24, 32, 44],
+            VertexLayout::PosNormalUvMorphColor => &[0, 12, 24, 32, 44, 52, 56],
         }
     }
 }
@@ -143,6 +150,47 @@ pub struct VertexPosNormalUvMorph {
     pub morph_position: [f32; 3],
     /// Texture coordinates at blend 1.
     pub morph_uv: [f32; 2],
+}
+
+/// Morph vertex with two RGBA8 colours (see [`VertexLayout::PosNormalUvMorphColor`]).
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct VertexPosNormalUvMorphColor {
+    /// Position at blend 0.
+    pub position: [f32; 3],
+    /// Unit normal.
+    pub normal: [f32; 3],
+    /// Texture coordinates at blend 0 (unused by the colour fragment shader).
+    pub uv: [f32; 2],
+    /// Position at blend 1.
+    pub morph_position: [f32; 3],
+    /// Texture coordinates at blend 1 (unused by the colour fragment shader).
+    pub morph_uv: [f32; 2],
+    /// Colour A: sRGB rgb and the selector in alpha (below 128 selects A).
+    pub color_a: [u8; 4],
+    /// Colour B: sRGB rgb (alpha unused).
+    pub color_b: [u8; 4],
+}
+
+/// Encode colour morph vertices as 60 bytes each (the 52 bytes of [`encode_lit_morph_vertices`],
+/// then colour A and colour B as RGBA8).
+pub fn encode_lit_morph_color_vertices(vertices: &[VertexPosNormalUvMorphColor]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(vertices.len() * 60);
+    for v in vertices {
+        for f in v
+            .position
+            .iter()
+            .chain(v.normal.iter())
+            .chain(v.uv.iter())
+            .chain(v.morph_position.iter())
+            .chain(v.morph_uv.iter())
+        {
+            out.extend_from_slice(&f.to_le_bytes());
+        }
+        out.extend_from_slice(&v.color_a);
+        out.extend_from_slice(&v.color_b);
+    }
+    out
 }
 
 /// Encode morph vertices as 52 bytes each (position, normal, uv, second position, second uv;
@@ -313,6 +361,24 @@ mod tests {
             VertexLayout::PosNormalUvMorph.attribute_offsets(),
             &[0, 12, 24, 32, 44]
         );
+    }
+
+    #[test]
+    fn vertex_layout_morph_color_stride_60() {
+        assert_eq!(VertexLayout::PosNormalUvMorphColor.stride(), 60);
+        assert_eq!(
+            VertexLayout::PosNormalUvMorphColor.attribute_offsets(),
+            &[0, 12, 24, 32, 44, 52, 56]
+        );
+        let v = [VertexPosNormalUvMorphColor {
+            color_a: [1, 2, 3, 255],
+            color_b: [4, 5, 6, 7],
+            ..Default::default()
+        }];
+        let b = encode_lit_morph_color_vertices(&v);
+        assert_eq!(b.len(), 60);
+        assert_eq!(&b[52..56], &[1, 2, 3, 255]);
+        assert_eq!(&b[56..60], &[4, 5, 6, 7]);
     }
 
     #[test]

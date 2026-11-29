@@ -4,7 +4,8 @@ use engine_render::{
     BufferDesc, BufferId, BufferUsage, DirectionalLight, DistanceFog, DrawCommand, FramePacket,
     Mat3, Mat4, MeshHandle, PassPacket, PipelineDesc, PipelineId, RenderBackend, ShaderId,
     TextureDesc, TextureId, VertexLayout, VertexPosColor, VertexPosNormalUv,
-    VertexPosNormalUvMorph, encode_indices, encode_lit_morph_vertices, encode_lit_vertices,
+    VertexPosNormalUvMorph, VertexPosNormalUvMorphColor, encode_indices,
+    encode_lit_morph_color_vertices, encode_lit_morph_vertices, encode_lit_vertices,
     encode_vertices,
 };
 use engine_render_wgpu::WgpuBackend;
@@ -532,4 +533,72 @@ fn gpu_fog_saturates_and_is_monotone_in_distance() {
     assert!(none[1] <= near[1] && near[1] <= far[1]);
     assert!(none[2] <= near[2] && near[2] <= far[2]);
     assert!(near[2] > none[2] && far[2] > near[2]);
+}
+
+/// Colour-layout quad: the left vertices select colour A (alpha 0), the right vertices colour B
+/// (alpha 255); both colours are per-vertex constants.
+fn color_quad(b: &mut WgpuBackend, a: [u8; 3], bcol: [u8; 3]) -> MeshHandle {
+    let v = |x: f32, y: f32, sel: u8| VertexPosNormalUvMorphColor {
+        position: [x, y, 0.5],
+        normal: [0.0, 0.0, 1.0],
+        morph_position: [x, y, 0.5],
+        color_a: [a[0], a[1], a[2], sel],
+        color_b: [bcol[0], bcol[1], bcol[2], 255],
+        ..Default::default()
+    };
+    let verts = [
+        v(-0.9, -0.5, 0),
+        v(0.9, -0.5, 255),
+        v(0.9, 0.5, 255),
+        v(-0.9, 0.5, 0),
+    ];
+    let vb = b
+        .create_buffer(
+            &BufferDesc {
+                label: "cvb",
+                usage: BufferUsage::Vertex,
+            },
+            &encode_lit_morph_color_vertices(&verts),
+        )
+        .expect("cvb");
+    let ib = index_quad(b);
+    MeshHandle::new(VertexLayout::PosNormalUvMorphColor, vb, 4).with_indices(ib, 6)
+}
+
+#[test]
+#[ignore = "requires a GPU adapter; run with cargo test -p engine-render-wgpu -- --ignored"]
+fn gpu_color_layout_selects_by_the_interpolated_mask_without_blending() {
+    let mut b = backend();
+    let pipe = b
+        .create_pipeline(&PipelineDesc {
+            label: "color",
+            shader: ShaderId::LitTextured,
+            vertex_layout: VertexLayout::PosNormalUvMorphColor,
+        })
+        .expect("colour pipeline");
+    // Colour A pure red and colour B pure green (sRGB 255 decodes to linear 1.0); a surface facing
+    // the light shows light + ambient = 1.1 clamped, so the channels saturate.
+    let mesh = color_quad(&mut b, [255, 0, 0], [0, 255, 0]);
+    let buf = render(&mut b, &packet(vec![draw(pipe, mesh, None, [1.0; 4])]));
+    let (l, r) = (pixel(&buf, 12, 32), pixel(&buf, 52, 32));
+    assert!(l[0] > 200 && l[1] < 30 && l[2] < 30, "left {l:?}");
+    assert!(r[1] > 200 && r[0] < 30 && r[2] < 30, "right {r:?}");
+    // No pixel of the quad is a blend of the two (red and green both well above zero).
+    for y in 20..44 {
+        for x in 8..56 {
+            let p = pixel(&buf, x, y);
+            assert!(!(p[0] > 60 && p[1] > 60), "blended pixel at {x},{y}: {p:?}");
+        }
+    }
+    // The same quad through the plain lit pipeline layout is unaffected (a regression guard for the
+    // shared shader module): a PosNormalUv draw still textures.
+    let lit = lit_pipeline(&mut b);
+    let white = texture(&mut b, [200, 100, 50, 255]);
+    let plain = quad(&mut b, -0.5, 0.5, 0.5, [0.0, 0.0, 1.0]);
+    let buf = render(
+        &mut b,
+        &packet(vec![draw(lit, plain, Some(white), [1.0; 4])]),
+    );
+    let c = pixel(&buf, 32, 32);
+    assert!(c[0] > c[1] && c[1] > c[2], "{c:?}");
 }
