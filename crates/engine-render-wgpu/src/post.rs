@@ -982,6 +982,7 @@ impl PostChain {
 
     /// Record the table, composite, bloom and tone-map passes after the scene has been drawn
     /// into [`PostChain::scene_view`].
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn record(
         &mut self,
         device: &wgpu::Device,
@@ -1211,7 +1212,7 @@ mod tests {
 
     #[test]
     fn post_uniform_size_is_a_multiple_of_16() {
-        assert_eq!(std::mem::size_of::<PostUniform>(), 336);
+        assert_eq!(std::mem::size_of::<PostUniform>(), 432);
         let u = PostUniform::from_settings(&PostSettings::photographic(), (100, 50), false);
         assert_eq!(u.screen, [100.0, 50.0, 0.01, 0.02]);
         assert_eq!(u.p0[0], 1.0);

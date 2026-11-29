@@ -65,7 +65,7 @@ pub fn probe_adapters() -> Vec<AdapterRtReport> {
                 max_blas_geometries: l.max_blas_geometry_count,
                 max_tlas_instances: l.max_tlas_instance_count,
                 max_as_per_stage: l.max_acceleration_structures_per_shader_stage,
-                max_storage_buffer: u64::from(l.max_storage_buffer_binding_size),
+                max_storage_buffer: l.max_storage_buffer_binding_size,
             }
         })
         .collect()
