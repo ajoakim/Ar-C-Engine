@@ -64,6 +64,9 @@ cargo run --release -p planetary-app --example planetary_flight -- --bench-desce
 | `--dump-frames <dir>`, `--dump-every <n>` | PNG dump of replayed frames (default every 30); prints the command of the offscreen `replay_dump` test, which does the rendering |
 | `--no-haze` | Turn the altitude haze and sky colour off |
 | `--no-atmosphere` | Keep the plain haze but drop the sun-tinted sky and the limb ring (ADR-0019) |
+| `--no-post` | Turn the HDR post chain off (default on for windowed flights): the scene otherwise renders into an Rgba16Float target, space is black with a procedural star field, bloom is added and ACES filmic tone mapping applied (plan 15-01) |
+| `--exposure <ev>` | Exposure of the post chain in stops (default 0, range -12 to 12) |
+| `--sun <follow\|fixed:x,y,z\|subsolar:lat,lon>` | Sun placement: `follow` (default) is a headlight sun with no night side; `fixed:x,y,z` is the direction towards the sun in world axes; `subsolar:lat,lon` puts the sun overhead at that point (degrees), giving a day side, a terminator and a night side |
 | `--always-reselect` | Run the LOD selection every frame (same result, slower; for comparisons) |
 | `--lookahead <seconds>` | Longest horizon of the velocity lookahead (default 3; 0 turns it off; off for `--bench-descent` and `--headless`): the terrain also selects for the camera pose predicted that far ahead and requests the cells only that pose needs at the lowest priority |
 | `--upload-kb <kib>` | Cap on bytes uploaded to the GPU per frame (default 384 for flights, 0 = unlimited; unlimited for `--bench-descent` and `--headless`); finished cells beyond it wait for the next frame, current-view cells first |

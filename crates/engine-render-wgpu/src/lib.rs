@@ -8,6 +8,7 @@ mod backend;
 #[cfg(feature = "egui-overlay")]
 mod overlay;
 mod pipeline;
+mod post;
 mod present;
 mod target;
 
@@ -15,6 +16,7 @@ pub use backend::WgpuBackend;
 #[cfg(feature = "egui-overlay")]
 pub use overlay::OverlayData;
 pub use pipeline::DRAW_UNIFORM_STRIDE;
+pub use post::PostTimings;
 pub use present::{
     FrameLatency, PresentConfig, PresentInfo, PresentModeSetting, PresentParseError, Resolved,
     resolve_present_mode,

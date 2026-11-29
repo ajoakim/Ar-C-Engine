@@ -4,8 +4,8 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use engine_render::{
-    BufferDesc, BufferId, BufferUsage, FramePacket, PipelineDesc, PipelineId, RenderBackend,
-    RenderError, RenderTarget, ResourceTable, TextureDesc, TextureId,
+    BufferDesc, BufferId, BufferUsage, FramePacket, PipelineDesc, PipelineId, PostSettings,
+    RenderBackend, RenderError, RenderTarget, ResourceTable, TextureDesc, TextureId,
 };
 use wgpu::util::DeviceExt;
 
@@ -14,8 +14,30 @@ use crate::pipeline::{
     FRAME_UNIFORM_BYTES, FrameUniform, create_bind_group_layouts, create_render_pipeline,
     draw_uniform_offset, uniform_buffer_size, uses_texture,
 };
+use crate::post::{HDR_FORMAT, PostChain};
 use crate::present::{PresentConfig, PresentInfo, resolve_present_mode};
 use crate::target::Target;
+
+/// Decode an IEEE half-precision float.
+fn f16_to_f32(h: u16) -> f32 {
+    let sign = if h & 0x8000 != 0 { -1.0 } else { 1.0 };
+    let exp = i32::from((h >> 10) & 0x1f);
+    let frac = f32::from(h & 0x3ff);
+    match exp {
+        0 => sign * frac * 2.0f32.powi(-24),
+        31 => {
+            if frac == 0.0 {
+                sign * f32::INFINITY
+            } else {
+                f32::NAN
+            }
+        }
+        _ => sign * (1.0 + frac / 1024.0) * 2.0f32.powi(exp - 15),
+    }
+}
+
+/// Transmittance and multiple-scattering tables read back as rgba f32 texels.
+pub type AtmosphereTables = (Vec<[f32; 4]>, Vec<[f32; 4]>);
 
 fn backend_err(e: impl std::fmt::Display) -> RenderError {
     RenderError::Backend(e.to_string())
@@ -35,6 +57,14 @@ fn store_error(slot: &ErrorSlot, err: RenderError) {
 }
 
 type TexView = (wgpu::Texture, wgpu::TextureView);
+
+/// A pipeline in the display format plus, built on first use, one in the HDR scene format.
+struct PipelineEntry {
+    desc: PipelineDesc,
+    textured: bool,
+    ldr: wgpu::RenderPipeline,
+    hdr: Option<wgpu::RenderPipeline>,
+}
 
 struct GpuTexture {
     texture: wgpu::Texture,
@@ -113,7 +143,9 @@ pub struct WgpuBackend {
     size: (u32, u32),
     table: ResourceTable,
     buffers: HashMap<BufferId, wgpu::Buffer>,
-    pipelines: HashMap<PipelineId, (wgpu::RenderPipeline, bool)>,
+    pipelines: HashMap<PipelineId, PipelineEntry>,
+    post: Option<PostSettings>,
+    post_chain: Option<PostChain>,
     layouts: BindGroupLayouts,
     uniform_buffer: wgpu::Buffer,
     frame_buffer: wgpu::Buffer,
@@ -288,9 +320,12 @@ impl WgpuBackend {
         surface: Option<wgpu::Surface<'static>>,
         surface_config: Option<wgpu::SurfaceConfiguration>,
     ) -> Result<Self, RenderError> {
-        let (device, queue) =
-            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))
-                .map_err(backend_err)?;
+        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            // GPU timing of the post passes when the adapter offers it.
+            required_features: adapter.features() & wgpu::Features::TIMESTAMP_QUERY,
+            ..wgpu::DeviceDescriptor::default()
+        }))
+        .map_err(backend_err)?;
         let gpu_error: ErrorSlot = Arc::new(Mutex::new(None));
         let slot = gpu_error.clone();
         device.on_uncaptured_error(Arc::new(move |e: wgpu::Error| {
@@ -372,6 +407,8 @@ impl WgpuBackend {
             table: ResourceTable::new(),
             buffers: HashMap::new(),
             pipelines: HashMap::new(),
+            post: None,
+            post_chain: None,
             layouts,
             uniform_buffer,
             frame_buffer,
@@ -390,6 +427,79 @@ impl WgpuBackend {
     /// The configured present mode, supported modes and frame latency.
     pub fn present_info(&self) -> &PresentInfo {
         &self.present_info
+    }
+
+    /// GPU time of the post passes of the last frame rendered with post; `None` when the device
+    /// has no timestamp queries or no such frame exists yet.
+    pub fn post_timings(&self) -> Option<crate::post::PostTimings> {
+        self.post_chain.as_ref()?.read_timings(&self.device)
+    }
+
+    /// Read the atmosphere tables back (transmittance then multiple scattering, rgba f32 per
+    /// texel, row 0 first), for tests. `None` until a frame with an atmosphere has been
+    /// rendered.
+    pub fn read_atmosphere_tables(&self) -> Option<AtmosphereTables> {
+        let chain = self.post_chain.as_ref()?;
+        let (t, m) = chain.table_textures();
+        Some((self.read_rgba16f(t)?, self.read_rgba16f(m)?))
+    }
+
+    fn read_rgba16f(&self, texture: &wgpu::Texture) -> Option<Vec<[f32; 4]>> {
+        let (w, h) = (texture.width(), texture.height());
+        let unpadded = 8 * w;
+        let align = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+        let padded = unpadded.div_ceil(align) * align;
+        let staging = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("table-readback"),
+            size: u64::from(padded) * u64::from(h),
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("table-readback"),
+            });
+        encoder.copy_texture_to_buffer(
+            texture.as_image_copy(),
+            wgpu::TexelCopyBufferInfo {
+                buffer: &staging,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(padded),
+                    rows_per_image: Some(h),
+                },
+            },
+            wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+        );
+        self.queue.submit(Some(encoder.finish()));
+        let (tx, rx) = std::sync::mpsc::channel();
+        staging.slice(..).map_async(wgpu::MapMode::Read, move |r| {
+            let _ = tx.send(r);
+        });
+        self.device
+            .poll(wgpu::PollType::Wait {
+                submission_index: None,
+                timeout: Some(std::time::Duration::from_secs(10)),
+            })
+            .ok()?;
+        rx.recv().ok()?.ok()?;
+        let mut out = Vec::with_capacity((w * h) as usize);
+        {
+            let view = staging.slice(..).get_mapped_range().ok()?;
+            for row in view.chunks(padded as usize).take(h as usize) {
+                for px in row[..unpadded as usize].as_chunks::<8>().0 {
+                    let c = |i: usize| f16_to_f32(u16::from_le_bytes([px[2 * i], px[2 * i + 1]]));
+                    out.push([c(0), c(1), c(2), c(3)]);
+                }
+            }
+        }
+        staging.unmap();
+        Some(out)
     }
 
     /// Human-readable adapter description: "name (backend)".
@@ -506,8 +616,9 @@ impl WgpuBackend {
         self.depth = Some(self.make_texture(
             "depth",
             DEPTH_FORMAT,
-            wgpu::TextureUsages::RENDER_ATTACHMENT,
+            wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
         ));
+        self.post_chain = None;
         Ok(())
     }
 
@@ -531,11 +642,43 @@ impl WgpuBackend {
         }
     }
 
+    /// Build the post chain for the current size and the HDR variant of every pipeline a draw
+    /// uses (compiled on first use, so apps that never enable post pay nothing).
+    fn prepare_post(&mut self, packet: &FramePacket) -> Result<(), RenderError> {
+        if self.post_chain.as_ref().map(PostChain::size) != Some(self.size) {
+            self.post_chain = Some(PostChain::new(
+                &self.device,
+                &self.queue,
+                self.size,
+                self.color_format,
+            ));
+        }
+        for pass in &packet.passes {
+            for d in &pass.draws {
+                if let Some(entry) = self.pipelines.get_mut(&d.pipeline)
+                    && entry.hdr.is_none()
+                {
+                    entry.hdr = Some(create_render_pipeline(
+                        &self.device,
+                        &entry.desc,
+                        HDR_FORMAT,
+                        &self.layouts,
+                    )?);
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn render(
         &mut self,
         packet: &FramePacket,
         color_view: &wgpu::TextureView,
     ) -> Result<(), RenderError> {
+        let hdr = self.post.is_some();
+        if hdr {
+            self.prepare_post(packet)?;
+        }
         let mut draw_index = 0usize;
         self.queue.write_buffer(
             &self.frame_buffer,
@@ -571,11 +714,16 @@ impl WgpuBackend {
             } else {
                 None
             };
-            let [r, g, b, a] = pass.clear_color;
+            // With post the sky and space are composited later: the scene clears to black.
+            let [r, g, b, a] = if hdr { [0.0; 4] } else { pass.clear_color };
+            let scene_view = match (&self.post_chain, hdr) {
+                (Some(chain), true) => chain.scene_view(),
+                _ => color_view,
+            };
             let mut rp = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some(&pass.name),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: color_view,
+                    view: scene_view,
                     depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations {
@@ -604,10 +752,19 @@ impl WgpuBackend {
             });
             rp.set_bind_group(0, &self.frame_bind_group, &[]);
             for d in &pass.draws {
-                let (pipeline, textured) = self
+                let entry = self
                     .pipelines
                     .get(&d.pipeline)
                     .ok_or_else(|| RenderError::Backend("pipeline missing".into()))?;
+                let textured = &entry.textured;
+                let pipeline = if hdr {
+                    entry
+                        .hdr
+                        .as_ref()
+                        .ok_or_else(|| RenderError::Backend("hdr pipeline missing".into()))?
+                } else {
+                    &entry.ldr
+                };
                 let buffer = self
                     .buffers
                     .get(&d.mesh.vertex_buffer)
@@ -643,6 +800,22 @@ impl WgpuBackend {
                 }
                 index += 1;
             }
+        }
+        if let (Some(chain), Some(post)) = (&mut self.post_chain, &self.post)
+            && hdr
+        {
+            let depth = self
+                .depth
+                .as_ref()
+                .ok_or_else(|| RenderError::Backend("depth target missing".into()))?;
+            chain.record(
+                &self.device,
+                &self.queue,
+                &mut encoder,
+                post,
+                &depth.1,
+                color_view,
+            );
         }
         #[cfg(feature = "egui-overlay")]
         {
@@ -710,8 +883,15 @@ impl RenderBackend for WgpuBackend {
         let pipeline =
             create_render_pipeline(&self.device, desc, self.color_format, &self.layouts)?;
         let id = self.table.alloc_pipeline(desc)?;
-        self.pipelines
-            .insert(id, (pipeline, uses_texture(desc.shader)));
+        self.pipelines.insert(
+            id,
+            PipelineEntry {
+                desc: desc.clone(),
+                textured: uses_texture(desc.shader),
+                ldr: pipeline,
+                hdr: None,
+            },
+        );
         Ok(id)
     }
 
@@ -759,6 +939,10 @@ impl RenderBackend for WgpuBackend {
 
     fn size(&self) -> (u32, u32) {
         self.size
+    }
+
+    fn set_post(&mut self, post: Option<&PostSettings>) {
+        self.post = post.cloned();
     }
 
     fn submit(&mut self, packet: &FramePacket) -> Result<(), RenderError> {

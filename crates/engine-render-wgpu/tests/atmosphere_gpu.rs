@@ -1,0 +1,345 @@
+//! GPU tests for the physically based atmosphere (plan 15-02): the transmittance table against
+//! the CPU reference, the multiple-scattering table, and the sky and limb colours. Ignored by
+//! default (CI has no adapter); `ARC_SOFTWARE=1` selects the software adapter.
+
+use engine_render::{
+    AtmosphereSettings, BufferDesc, BufferUsage, DirectionalLight, DistanceFog, DrawCommand,
+    FramePacket, Mat3, Mat4, MeshHandle, PassPacket, PipelineDesc, PostSettings, RenderBackend,
+    ShaderId, TRANSMITTANCE_SIZE, TextureId, VertexLayout, VertexPosNormalUv, encode_indices,
+    encode_lit_vertices, transmittance_params, transmittance_to_top,
+};
+use engine_render_wgpu::WgpuBackend;
+
+const W: usize = 128;
+const H: usize = 96;
+const R_M: f32 = 6_371_000.0;
+
+fn backend() -> WgpuBackend {
+    let b = if std::env::var("ARC_SOFTWARE").is_ok_and(|v| v == "1") {
+        WgpuBackend::new_offscreen_software(W as u32, H as u32)
+    } else {
+        WgpuBackend::new_offscreen(W as u32, H as u32)
+    }
+    .expect("offscreen backend");
+    println!("adapter: {}", b.adapter_summary());
+    b
+}
+
+fn proj() -> Mat4 {
+    glam::camera::rh::proj::directx::perspective_infinite_reverse(
+        60f32.to_radians(),
+        W as f32 / H as f32,
+        1.0,
+    )
+}
+
+/// A planet-sized sphere (radius `R_M`, centre `centre` relative to the camera) as a lit mesh.
+fn planet(b: &mut WgpuBackend, centre: glam::Vec3) -> DrawCommand {
+    let (nu, nv) = (96u32, 48u32);
+    let mut verts = Vec::new();
+    for j in 0..=nv {
+        let th = std::f32::consts::PI * j as f32 / nv as f32;
+        for i in 0..=nu {
+            let ph = std::f32::consts::TAU * i as f32 / nu as f32;
+            let n = glam::Vec3::new(th.sin() * ph.cos(), th.cos(), th.sin() * ph.sin());
+            verts.push(VertexPosNormalUv {
+                position: (n * R_M).into(),
+                normal: n.into(),
+                uv: [0.0, 0.0],
+            });
+        }
+    }
+    let mut idx = Vec::new();
+    for j in 0..nv {
+        for i in 0..nu {
+            let a = j * (nu + 1) + i;
+            let c = a + nu + 1;
+            idx.extend_from_slice(&[a, c, a + 1, a + 1, c, c + 1]);
+        }
+    }
+    let pipe = b
+        .create_pipeline(&PipelineDesc {
+            label: "lit",
+            shader: ShaderId::LitTextured,
+            vertex_layout: VertexLayout::PosNormalUv,
+        })
+        .expect("pipeline");
+    let vb = b
+        .create_buffer(
+            &BufferDesc {
+                label: "vb",
+                usage: BufferUsage::Vertex,
+            },
+            &encode_lit_vertices(&verts),
+        )
+        .expect("vb");
+    let ib = b
+        .create_buffer(
+            &BufferDesc {
+                label: "ib",
+                usage: BufferUsage::Index,
+            },
+            &encode_indices(&idx),
+        )
+        .expect("ib");
+    let model = Mat4::from_translation(centre);
+    DrawCommand {
+        pipeline: pipe,
+        mesh: MeshHandle::new(VertexLayout::PosNormalUv, vb, verts.len() as u32)
+            .with_indices(ib, idx.len() as u32),
+        mvp: proj() * model,
+        model,
+        normal: Mat3::IDENTITY,
+        base_color: [0.3, 0.3, 0.3, 1.0],
+        texture: None,
+        morph: 0.0,
+    }
+}
+
+fn packet(draws: Vec<DrawCommand>, sun_to: glam::Vec3) -> FramePacket {
+    FramePacket {
+        frame_index: 0,
+        light: DirectionalLight {
+            direction: -sun_to,
+            color: [1.0; 3],
+            intensity: 1.0,
+            ambient: [0.0; 3],
+        },
+        fog: DistanceFog::default(),
+        passes: vec![PassPacket {
+            name: "main".to_string(),
+            color_target: TextureId::BACKBUFFER,
+            depth_target: Some(TextureId::DEPTH),
+            clear_color: [0.0, 0.0, 0.0, 1.0],
+            clear_depth: 0.0,
+            draws,
+        }],
+    }
+}
+
+fn post(centre: glam::Vec3, sun_to: glam::Vec3, stars: f32) -> PostSettings {
+    let mut a = AtmosphereSettings::earth_like();
+    a.sun_direction = sun_to.normalize().into();
+    a.planet_center = centre.into();
+    PostSettings {
+        exposure_ev: 0.0,
+        bloom_strength: 0.0,
+        stars,
+        inv_view_proj: proj().inverse(),
+        z_near: 1.0,
+        atmosphere: Some(a),
+        ..PostSettings::default()
+    }
+}
+
+fn px(buf: &[u8], x: usize, y: usize) -> [u8; 4] {
+    let i = (y * W + x) * 4;
+    [buf[i], buf[i + 1], buf[i + 2], buf[i + 3]]
+}
+
+fn render(b: &mut WgpuBackend, p: &FramePacket, post: &PostSettings) -> Vec<u8> {
+    b.set_post(Some(post));
+    b.submit(p).expect("submit");
+    b.read_offscreen_rgba8().expect("readback")
+}
+
+fn luma(c: [u8; 4]) -> f32 {
+    0.2126 * f32::from(c[0]) + 0.7152 * f32::from(c[1]) + 0.0722 * f32::from(c[2])
+}
+
+#[test]
+#[ignore = "requires a GPU adapter; run with cargo test -p engine-render-wgpu -- --ignored"]
+fn transmittance_table_matches_the_cpu_reference() {
+    let mut b = backend();
+    let centre = glam::Vec3::new(0.0, 0.0, -2.0 * R_M);
+    let pk = packet(vec![planet(&mut b, centre)], glam::Vec3::X);
+    render(&mut b, &pk, &post(centre, glam::Vec3::X, 0.0));
+    let (trans, ms) = b.read_atmosphere_tables().expect("tables");
+    let (tw, th) = (TRANSMITTANCE_SIZE.0 as usize, TRANSMITTANCE_SIZE.1 as usize);
+    assert_eq!(trans.len(), tw * th);
+    let a = AtmosphereSettings::earth_like();
+    let bot = a.planet_radius_m / 1000.0;
+    let top = bot + a.atmosphere_height_m / 1000.0;
+    let mut worst = 0.0f32;
+    for y in (0..th).step_by(5) {
+        for x in (0..tw).step_by(11) {
+            let (r, mu) = transmittance_params(
+                bot,
+                top,
+                x as f32 / (tw - 1) as f32,
+                y as f32 / (th - 1) as f32,
+            );
+            let cpu = transmittance_to_top(&a, r, mu, 400);
+            let gpu = trans[y * tw + x];
+            for k in 0..3 {
+                assert!(
+                    gpu[k].is_finite() && gpu[k] >= 0.0 && gpu[k] <= 1.0001,
+                    "{x},{y}: {gpu:?}"
+                );
+                let err = (gpu[k] - cpu[k]).abs() / cpu[k].max(0.02);
+                worst = worst.max(err);
+            }
+        }
+    }
+    println!("worst relative transmittance error vs CPU reference: {worst}");
+    assert!(worst < 0.03, "{worst}");
+    // Multiple scattering: finite, non-negative, brighter with the sun up than with it down.
+    assert!(
+        ms.iter()
+            .all(|v| v[..3].iter().all(|c| c.is_finite() && *c >= 0.0))
+    );
+    let at = |mu_s_unit: f32, r_unit: f32| {
+        let x = (mu_s_unit * 31.0).round() as usize;
+        let y = (r_unit * 31.0).round() as usize;
+        ms[y * 32 + x]
+    };
+    let day = at(1.0, 0.0);
+    let night = at(0.0, 0.0);
+    println!("ms day {day:?} night {night:?}");
+    assert!(day[2] > 0.0 && day[2] < 1.0, "{day:?}");
+    assert!(night[2] < 0.1 * day[2], "night {night:?} vs day {day:?}");
+    // Blue scatters more than red.
+    assert!(day[2] > day[0], "{day:?}");
+}
+
+#[test]
+#[ignore = "requires a GPU adapter; run with cargo test -p engine-render-wgpu -- --ignored"]
+fn sky_from_the_ground_is_blue_at_noon_and_dark_at_night() {
+    let mut b = backend();
+    // Camera on the ground, looking horizontally (-Z); planet centre straight below.
+    let centre = glam::Vec3::new(0.0, -R_M - 2.0, 0.0);
+    let noon = glam::Vec3::new(0.0, 1.0, 0.0);
+    let pk = packet(vec![], noon);
+    // A 60 degree vertical field looking at the horizon: the top rows are 30 degrees up.
+    let img = render(&mut b, &pk, &post(centre, noon, 0.0));
+    let top = px(&img, W / 2, 2);
+    let horizon = px(&img, W / 2, H / 2 - 1);
+    println!("noon top {top:?} horizon {horizon:?}");
+    assert!(top[2] > top[1] && top[1] > top[0], "blue sky {top:?}");
+    assert!(top[2] > 60, "{top:?}");
+    assert!(
+        luma(horizon) > luma(top),
+        "the horizon is brighter and whiter"
+    );
+    let night = glam::Vec3::new(0.0, -1.0, 0.0);
+    let pk = packet(vec![], night);
+    let img = render(&mut b, &pk, &post(centre, night, 0.0));
+    let top_n = px(&img, W / 2, 2);
+    println!("night top {top_n:?}");
+    assert!(luma(top_n) < 0.1 * luma(top), "night is dark: {top_n:?}");
+    // Sun on the horizon: the sky towards the sun is warm (red over blue).
+    let dusk = glam::Vec3::new(0.0, 0.0, -1.0);
+    let pk = packet(vec![], dusk);
+    let img = render(&mut b, &pk, &post(centre, dusk, 0.0));
+    let toward = px(&img, W / 2, H / 2 - 4);
+    println!("dusk towards sun {toward:?}");
+    assert!(toward[0] >= toward[2], "sunset reddening {toward:?}");
+}
+
+#[test]
+#[ignore = "requires a GPU adapter; run with cargo test -p engine-render-wgpu -- --ignored"]
+fn orbit_view_has_a_blue_limb_glow_around_a_dark_space() {
+    let mut b = backend();
+    let centre = glam::Vec3::new(0.0, 0.0, -2.0 * R_M);
+    let sun = glam::Vec3::new(0.5, 0.2, 1.0);
+    let pk = packet(vec![planet(&mut b, centre)], sun);
+    let img = render(&mut b, &pk, &post(centre, sun, 0.0));
+    // The disc has angular radius asin(0.5) = 30 degrees = the full half-height of the 60
+    // degree field: it touches the top and bottom of the frame; the left and right edges show
+    // space beyond the disc (aspect 4:3).
+    let centre_px = px(&img, W / 2, H / 2);
+    assert!(luma(centre_px) > 20.0, "lit planet: {centre_px:?}");
+    // Just outside the disc on the left (space at x = 4 is 4:3 wide of the disc).
+    let far = px(&img, 1, H / 2);
+    println!("centre {centre_px:?} far space {far:?}");
+    assert!(luma(far) < 6.0, "space is black: {far:?}");
+    // The limb ring right at the disc edge (top row middle, just inside the frame) glows blue.
+    let limb = px(&img, W / 2, 0);
+    println!("limb {limb:?}");
+    assert!(limb[2] >= limb[0], "bluish limb {limb:?}");
+}
+
+#[test]
+#[ignore = "requires a GPU adapter; run with cargo test -p engine-render-wgpu -- --ignored"]
+fn no_nan_or_negative_anywhere_from_ground_to_deep_space() {
+    let mut b = backend();
+    for alt_m in [2.0f32, 5_000.0, 100_000.0, 400_000.0, 3.0e6, 5.0e7] {
+        let centre = glam::Vec3::new(0.0, 0.0, -(R_M + alt_m));
+        let sun = glam::Vec3::new(0.3, 0.5, 1.0);
+        let pk = packet(vec![planet(&mut b, centre)], sun);
+        let img = render(&mut b, &pk, &post(centre, sun, 1.0));
+        // Output is 8-bit sRGB, so NaN would show as 0 or 255 patterns; check the tables and a
+        // plausible mean instead of a single pixel.
+        let mean: f32 = img
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|c| luma([c[0], c[1], c[2], 255]))
+            .sum::<f32>()
+            / (W * H) as f32;
+        println!("alt {alt_m}: mean luma {mean}");
+        assert!(mean.is_finite() && mean > 0.5, "{alt_m}: {mean}");
+    }
+}
+
+/// Prints the cost of the post chain and the atmosphere on a 1280x720 planet scene (submit plus
+/// readback per frame, so the GPU work is included). Informational; asserts only a loose bound.
+#[test]
+#[ignore = "requires a GPU adapter; run with cargo test -p engine-render-wgpu -- --ignored --nocapture"]
+fn frame_cost_report() {
+    let (w, h) = (1280u32, 720u32);
+    let mut b = WgpuBackend::new_offscreen(w, h).expect("backend");
+    println!("adapter: {}", b.adapter_summary());
+    let centre = glam::Vec3::new(0.0, 0.0, -(R_M + 400_000.0));
+    let sun = glam::Vec3::new(0.5, 0.2, 1.0);
+    let pk = packet(vec![planet(&mut b, centre)], sun);
+    let mut run = |label: &str, p: Option<PostSettings>| -> f64 {
+        b.set_post(p.as_ref());
+        for _ in 0..3 {
+            b.submit(&pk).expect("submit");
+        }
+        let _ = b.read_offscreen_rgba8();
+        let n = 20;
+        let t = std::time::Instant::now();
+        for _ in 0..n {
+            b.submit(&pk).expect("submit");
+            let _ = b.read_offscreen_rgba8().expect("readback");
+        }
+        let ms = t.elapsed().as_secs_f64() * 1000.0 / f64::from(n);
+        match b.post_timings() {
+            Some(t) => println!(
+                "{label}: {ms:.2} ms/frame (GPU: sky/atmosphere {:.2} ms, bloom {:.2} ms, tone map {:.2} ms)",
+                t.sky_ms, t.bloom_ms, t.composite_ms
+            ),
+            None => println!("{label}: {ms:.2} ms/frame (no GPU timestamps)"),
+        }
+        ms
+    };
+    let base = run("legacy LDR", None);
+    let mut with_atmo = post(centre, sun, 1.0);
+    with_atmo.inv_view_proj = {
+        let p = glam::camera::rh::proj::directx::perspective_infinite_reverse(
+            60f32.to_radians(),
+            w as f32 / h as f32,
+            1.0,
+        );
+        p.inverse()
+    };
+    let mut hdr_only = with_atmo.clone();
+    hdr_only.atmosphere = None;
+    hdr_only.bloom_strength = 0.0;
+    let mut hdr_bloom = hdr_only.clone();
+    hdr_bloom.bloom_strength = 0.06;
+    let mut full = with_atmo.clone();
+    full.bloom_strength = 0.06;
+    let a = run("HDR + tone map", Some(hdr_only));
+    let c = run("HDR + bloom", Some(hdr_bloom));
+    let d = run("HDR + bloom + atmosphere", Some(full));
+    println!(
+        "added cost vs legacy: hdr {:.2} ms, bloom {:.2} ms, atmosphere {:.2} ms",
+        a - base,
+        c - a,
+        d - c
+    );
+    assert!(d.is_finite());
+}

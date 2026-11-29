@@ -1,0 +1,802 @@
+//! HDR scene target, sky/space/atmosphere composite, bloom chain and tone-map composite
+//! (plans 15-01 and 15-02).
+//!
+//! The chain owns the Rgba16Float scene target (`hdr_a`), a second target (`hdr_b`) the
+//! composite pass writes, a mip-like pyramid for bloom and the precomputed atmosphere tables.
+//! All passes are full-screen triangles so the chain runs on any adapter that renders (software
+//! adapters included).
+
+use engine_render::{AtmosphereSettings, MULTISCATTER_SIZE, PostSettings, TRANSMITTANCE_SIZE};
+
+pub(crate) const HDR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+const SHADER_ATMOSPHERE: &str = include_str!("shaders/atmosphere.wgsl");
+const SHADER_POST: &str = include_str!("shaders/post.wgsl");
+const SHADER_LUT: &str = include_str!("shaders/atmo_lut.wgsl");
+/// Largest number of bloom levels (each is half the size of the previous).
+const MAX_BLOOM_LEVELS: u32 = 6;
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+pub(crate) struct PostUniform {
+    pub inv_view_proj: [[f32; 4]; 4],
+    pub p0: [f32; 4],
+    pub p1: [f32; 4],
+    pub screen: [f32; 4],
+    pub a_planet: [f32; 4],
+    pub a_radii: [f32; 4],
+    pub a_ray: [f32; 4],
+    pub a_mie: [f32; 4],
+    pub a_ozone: [f32; 4],
+    pub a_ozone2: [f32; 4],
+    pub a_sun: [f32; 4],
+    pub a_ground: [f32; 4],
+}
+
+impl PostUniform {
+    pub(crate) fn from_settings(p: &PostSettings, size: (u32, u32)) -> Self {
+        let (w, h) = (size.0.max(1) as f32, size.1.max(1) as f32);
+        let mut u = Self {
+            inv_view_proj: p.inv_view_proj.to_cols_array_2d(),
+            p0: [
+                p.exposure_scale(),
+                p.bloom_strength,
+                p.stars,
+                p.tonemap.id() as f32,
+            ],
+            p1: [p.saturation, p.contrast, p.z_near, 0.0],
+            screen: [w, h, 1.0 / w, 1.0 / h],
+            ..bytemuck::Zeroable::zeroed()
+        };
+        if let Some(a) = &p.atmosphere {
+            u.set_atmosphere(a);
+        }
+        u
+    }
+
+    /// Atmosphere block of the uniform (lengths in km, coefficients per km).
+    fn set_atmosphere(&mut self, a: &AtmosphereSettings) {
+        let km = 1.0e-3;
+        let per_km = 1.0e3;
+        let bot = a.planet_radius_m * km;
+        let top = bot + a.atmosphere_height_m * km;
+        let c = a.planet_center;
+        self.a_planet = [c[0] * km, c[1] * km, c[2] * km, 1.0];
+        self.a_radii = [bot, top, a.sun_angular_radius, a.sun_irradiance];
+        let r = a.rayleigh_scattering;
+        self.a_ray = [
+            r[0] * per_km,
+            r[1] * per_km,
+            r[2] * per_km,
+            a.rayleigh_scale_height_m * km,
+        ];
+        self.a_mie = [
+            a.mie_scattering * per_km,
+            a.mie_absorption * per_km,
+            a.mie_scale_height_m * km,
+            a.mie_g,
+        ];
+        let o = a.ozone_absorption;
+        self.a_ozone = [
+            o[0] * per_km,
+            o[1] * per_km,
+            o[2] * per_km,
+            a.ozone_center_m * km,
+        ];
+        self.a_ozone2 = [a.ozone_half_width_m * km, 0.0, 0.0, 0.0];
+        let s = a.sun_direction;
+        let l = (s[0] * s[0] + s[1] * s[1] + s[2] * s[2]).sqrt().max(1.0e-9);
+        self.a_sun = [s[0] / l, s[1] / l, s[2] / l, 0.0];
+        let g = a.ground_albedo;
+        self.a_ground = [g[0], g[1], g[2], 0.0];
+    }
+}
+
+type TexView = (wgpu::Texture, wgpu::TextureView);
+
+fn make_target(device: &wgpu::Device, label: &str, w: u32, h: u32) -> TexView {
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some(label),
+        size: wgpu::Extent3d {
+            width: w.max(1),
+            height: h.max(1),
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: HDR_FORMAT,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+            | wgpu::TextureUsages::TEXTURE_BINDING
+            | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+    (texture, view)
+}
+
+/// Number of bloom levels for a target size: halve until a side would drop below 8 texels.
+pub(crate) fn bloom_levels(w: u32, h: u32) -> u32 {
+    let mut n = 0;
+    let (mut a, mut b) = (w / 2, h / 2);
+    while n < MAX_BLOOM_LEVELS && a >= 8 && b >= 8 {
+        n += 1;
+        a /= 2;
+        b /= 2;
+    }
+    n.max(1)
+}
+
+/// Precomputed atmosphere tables and the groups that bind them.
+struct AtmoTables {
+    trans: TexView,
+    ms: TexView,
+    /// Group of the sky pass: both tables.
+    group_sky: wgpu::BindGroup,
+    /// Group of the sky pass when the atmosphere is off: two dummy texels.
+    group_dummy: wgpu::BindGroup,
+    /// Group of the multiple-scattering pass: the transmittance table and a dummy (the
+    /// multiple-scattering table is that pass's own target).
+    group_ms: wgpu::BindGroup,
+    /// Table parameters the tables were built for.
+    key: Option<Vec<f32>>,
+}
+
+/// GPU timestamps around the post passes (present when the device supports timestamp queries).
+struct Timing {
+    set: wgpu::QuerySet,
+    resolve: wgpu::Buffer,
+    read: wgpu::Buffer,
+    /// Nanoseconds per timestamp tick.
+    period: f32,
+}
+
+/// Indices into the timestamp set: sky pass begin/end, bloom begin/end, composite begin/end.
+const TS_COUNT: u32 = 6;
+
+/// GPU time of the post passes in milliseconds.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct PostTimings {
+    /// Sky, space and atmosphere composite pass.
+    pub sky_ms: f64,
+    /// Bloom chain (0 when bloom is off).
+    pub bloom_ms: f64,
+    /// Tone map and grade pass.
+    pub composite_ms: f64,
+}
+
+pub(crate) struct PostChain {
+    timing: Option<Timing>,
+    /// Whether the last recorded frame ran the bloom chain.
+    bloom_on: bool,
+    size: (u32, u32),
+    hdr_a: TexView,
+    hdr_b: TexView,
+    bloom: Vec<TexView>,
+    uniform: wgpu::Buffer,
+    layout: wgpu::BindGroupLayout,
+    layout_u: wgpu::BindGroupLayout,
+    sampler: wgpu::Sampler,
+    tables: AtmoTables,
+    sky: wgpu::RenderPipeline,
+    lut_trans: wgpu::RenderPipeline,
+    lut_ms: wgpu::RenderPipeline,
+    down_first: wgpu::RenderPipeline,
+    down: wgpu::RenderPipeline,
+    up: wgpu::RenderPipeline,
+    composite: wgpu::RenderPipeline,
+}
+
+impl PostChain {
+    pub(crate) fn new(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        size: (u32, u32),
+        out_format: wgpu::TextureFormat,
+    ) -> Self {
+        let timing = device
+            .features()
+            .contains(wgpu::Features::TIMESTAMP_QUERY)
+            .then(|| Timing {
+                set: device.create_query_set(&wgpu::QuerySetDescriptor {
+                    label: Some("post-timestamps"),
+                    ty: wgpu::QueryType::Timestamp,
+                    count: TS_COUNT,
+                }),
+                resolve: device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("post-timestamps-resolve"),
+                    size: u64::from(TS_COUNT) * 8,
+                    usage: wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC,
+                    mapped_at_creation: false,
+                }),
+                read: device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("post-timestamps-read"),
+                    size: u64::from(TS_COUNT) * 8,
+                    usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                    mapped_at_creation: false,
+                }),
+                period: queue.get_timestamp_period(),
+            });
+        let (w, h) = size;
+        let hdr_a = make_target(device, "hdr-scene", w, h);
+        let hdr_b = make_target(device, "hdr-composite", w, h);
+        let n = bloom_levels(w, h);
+        let bloom = (1..=n)
+            .map(|k| make_target(device, "bloom", w >> k, h >> k))
+            .collect();
+        let uniform = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("post-uniform"),
+            size: std::mem::size_of::<PostUniform>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let uniform_entry = wgpu::BindGroupLayoutEntry {
+            binding: 0,
+            visibility: wgpu::ShaderStages::FRAGMENT | wgpu::ShaderStages::VERTEX,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Uniform,
+                has_dynamic_offset: false,
+                min_binding_size: wgpu::BufferSize::new(std::mem::size_of::<PostUniform>() as u64),
+            },
+            count: None,
+        };
+        let tex = |binding| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                view_dimension: wgpu::TextureViewDimension::D2,
+                multisampled: false,
+            },
+            count: None,
+        };
+        let smp_entry = |binding| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+            count: None,
+        };
+        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("post-layout"),
+            entries: &[
+                uniform_entry,
+                tex(1),
+                tex(2),
+                smp_entry(3),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 4,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Depth,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+            ],
+        });
+        let layout_u = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("post-uniform-layout"),
+            entries: &[uniform_entry],
+        });
+        let layout_atmo = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("atmosphere-layout"),
+            entries: &[tex(0), tex(1), smp_entry(2)],
+        });
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("post-sampler"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            ..Default::default()
+        });
+        let post_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("post"),
+            source: wgpu::ShaderSource::Wgsl(format!("{SHADER_ATMOSPHERE}{SHADER_POST}").into()),
+        });
+        let lut_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("atmosphere-tables"),
+            source: wgpu::ShaderSource::Wgsl(format!("{SHADER_ATMOSPHERE}{SHADER_LUT}").into()),
+        });
+        let pl = |label: &str, groups: &[Option<&wgpu::BindGroupLayout>]| {
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some(label),
+                bind_group_layouts: groups,
+                immediate_size: 0,
+            })
+        };
+        // Passes that do not read the tables need only group 0 in their layout (the shader
+        // module declares group 1 but only the entry points that use it need it).
+        let pl_sky = pl("post-sky-layout", &[Some(&layout), Some(&layout_atmo)]);
+        let pl_plain = pl("post-plain-layout", &[Some(&layout)]);
+        let pl_trans = pl("atmosphere-trans-layout", &[Some(&layout_u)]);
+        let pl_ms = pl(
+            "atmosphere-ms-layout",
+            &[Some(&layout_u), Some(&layout_atmo)],
+        );
+        let add = wgpu::BlendComponent {
+            src_factor: wgpu::BlendFactor::One,
+            dst_factor: wgpu::BlendFactor::One,
+            operation: wgpu::BlendOperation::Add,
+        };
+        let make = |label: &str,
+                    module: &wgpu::ShaderModule,
+                    layout: &wgpu::PipelineLayout,
+                    fs: &str,
+                    format: wgpu::TextureFormat,
+                    blend: Option<wgpu::BlendState>| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(label),
+                layout: Some(layout),
+                vertex: wgpu::VertexState {
+                    module,
+                    entry_point: Some("vs_full"),
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                    buffers: &[],
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module,
+                    entry_point: Some(fs),
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format,
+                        blend,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                primitive: wgpu::PrimitiveState::default(),
+                depth_stencil: None,
+                multisample: wgpu::MultisampleState::default(),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
+        let sky = make(
+            "post-sky",
+            &post_module,
+            &pl_sky,
+            "fs_sky",
+            HDR_FORMAT,
+            None,
+        );
+        let down_first = make(
+            "post-down-first",
+            &post_module,
+            &pl_plain,
+            "fs_down_first",
+            HDR_FORMAT,
+            None,
+        );
+        let down = make(
+            "post-down",
+            &post_module,
+            &pl_plain,
+            "fs_down",
+            HDR_FORMAT,
+            None,
+        );
+        let up = make(
+            "post-up",
+            &post_module,
+            &pl_plain,
+            "fs_up",
+            HDR_FORMAT,
+            Some(wgpu::BlendState {
+                color: add,
+                alpha: add,
+            }),
+        );
+        let composite = make(
+            "post-composite",
+            &post_module,
+            &pl_plain,
+            "fs_composite",
+            out_format,
+            None,
+        );
+        let lut_trans = make(
+            "atmosphere-trans",
+            &lut_module,
+            &pl_trans,
+            "fs_trans",
+            HDR_FORMAT,
+            None,
+        );
+        let lut_ms = make(
+            "atmosphere-ms",
+            &lut_module,
+            &pl_ms,
+            "fs_ms",
+            HDR_FORMAT,
+            None,
+        );
+        let trans = make_target(
+            device,
+            "atmosphere-transmittance",
+            TRANSMITTANCE_SIZE.0,
+            TRANSMITTANCE_SIZE.1,
+        );
+        let ms = make_target(
+            device,
+            "atmosphere-multiscatter",
+            MULTISCATTER_SIZE.0,
+            MULTISCATTER_SIZE.1,
+        );
+        let dummy = make_target(device, "atmosphere-dummy", 1, 1);
+        let atmo_group = |a: &wgpu::TextureView, b: &wgpu::TextureView| {
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("atmosphere-group"),
+                layout: &layout_atmo,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(a),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::TextureView(b),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: wgpu::BindingResource::Sampler(&sampler),
+                    },
+                ],
+            })
+        };
+        let tables = AtmoTables {
+            group_sky: atmo_group(&trans.1, &ms.1),
+            group_dummy: atmo_group(&dummy.1, &dummy.1),
+            group_ms: atmo_group(&trans.1, &dummy.1),
+            trans,
+            ms,
+            key: None,
+        };
+        Self {
+            timing,
+            bloom_on: false,
+            size,
+            hdr_a,
+            hdr_b,
+            bloom,
+            uniform,
+            layout,
+            layout_u,
+            sampler,
+            tables,
+            sky,
+            lut_trans,
+            lut_ms,
+            down_first,
+            down,
+            up,
+            composite,
+        }
+    }
+
+    pub(crate) fn size(&self) -> (u32, u32) {
+        self.size
+    }
+
+    /// The target the scene passes render into.
+    pub(crate) fn scene_view(&self) -> &wgpu::TextureView {
+        &self.hdr_a.1
+    }
+
+    /// The transmittance and multiple-scattering tables (for tests).
+    pub(crate) fn table_textures(&self) -> (&wgpu::Texture, &wgpu::Texture) {
+        (&self.tables.trans.0, &self.tables.ms.0)
+    }
+
+    fn group(
+        &self,
+        device: &wgpu::Device,
+        src: &wgpu::TextureView,
+        aux: &wgpu::TextureView,
+        depth: &wgpu::TextureView,
+    ) -> wgpu::BindGroup {
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("post-group"),
+            layout: &self.layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: self.uniform.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(src),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(aux),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::Sampler(&self.sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wgpu::BindingResource::TextureView(depth),
+                },
+            ],
+        })
+    }
+
+    /// Group 0 of the table passes: the uniform only.
+    fn uniform_group(&self, device: &wgpu::Device) -> wgpu::BindGroup {
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("atmosphere-uniform-group"),
+            layout: &self.layout_u,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: self.uniform.as_entire_binding(),
+            }],
+        })
+    }
+
+    fn pass(
+        encoder: &mut wgpu::CommandEncoder,
+        label: &str,
+        target: &wgpu::TextureView,
+        load: wgpu::LoadOp<wgpu::Color>,
+        pipeline: &wgpu::RenderPipeline,
+        groups: &[&wgpu::BindGroup],
+    ) {
+        Self::pass_timed(encoder, label, target, load, pipeline, groups, None);
+    }
+
+    /// Like `pass`, writing a begin and/or end timestamp (`(set, begin, end)`) when given.
+    fn pass_timed(
+        encoder: &mut wgpu::CommandEncoder,
+        label: &str,
+        target: &wgpu::TextureView,
+        load: wgpu::LoadOp<wgpu::Color>,
+        pipeline: &wgpu::RenderPipeline,
+        groups: &[&wgpu::BindGroup],
+        ts: Option<(&wgpu::QuerySet, Option<u32>, Option<u32>)>,
+    ) {
+        let mut rp = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some(label),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: target,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load,
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: None,
+            timestamp_writes: ts.map(|(set, b, e)| wgpu::RenderPassTimestampWrites {
+                query_set: set,
+                beginning_of_pass_write_index: b,
+                end_of_pass_write_index: e,
+            }),
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+        rp.set_pipeline(pipeline);
+        for (i, g) in groups.iter().enumerate() {
+            rp.set_bind_group(i as u32, *g, &[]);
+        }
+        rp.draw(0..3, 0..1);
+    }
+
+    /// Rebuild the transmittance and multiple-scattering tables when the atmosphere's table
+    /// parameters changed since they were last built.
+    fn ensure_tables(
+        &mut self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        a: &AtmosphereSettings,
+    ) {
+        let key = a.table_key();
+        if self.tables.key.as_ref() == Some(&key) {
+            return;
+        }
+        let ug = self.uniform_group(device);
+        let clear = wgpu::LoadOp::Clear(wgpu::Color::BLACK);
+        Self::pass(
+            encoder,
+            "atmosphere-transmittance",
+            &self.tables.trans.1,
+            clear,
+            &self.lut_trans,
+            &[&ug],
+        );
+        Self::pass(
+            encoder,
+            "atmosphere-multiscatter",
+            &self.tables.ms.1,
+            clear,
+            &self.lut_ms,
+            &[&ug, &self.tables.group_ms],
+        );
+        self.tables.key = Some(key);
+    }
+
+    /// Record the table, composite, bloom and tone-map passes after the scene has been drawn
+    /// into [`PostChain::scene_view`].
+    pub(crate) fn record(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        post: &PostSettings,
+        depth: &wgpu::TextureView,
+        out: &wgpu::TextureView,
+    ) {
+        queue.write_buffer(
+            &self.uniform,
+            0,
+            bytemuck::bytes_of(&PostUniform::from_settings(post, self.size)),
+        );
+        if let Some(a) = &post.atmosphere {
+            self.ensure_tables(device, encoder, a);
+        }
+        self.bloom_on = post.bloom_strength > 0.0;
+        let clear = wgpu::LoadOp::Clear(wgpu::Color::BLACK);
+        // 1. sky, space and atmosphere composite: hdr_a (+ depth) -> hdr_b.
+        let g = self.group(device, &self.hdr_a.1, &self.bloom[0].1, depth);
+        let atmo = if post.atmosphere.is_some() {
+            &self.tables.group_sky
+        } else {
+            &self.tables.group_dummy
+        };
+        Self::pass_timed(
+            encoder,
+            "post-sky",
+            &self.hdr_b.1,
+            clear,
+            &self.sky,
+            &[&g, atmo],
+            self.timing.as_ref().map(|t| (&t.set, Some(0), Some(1))),
+        );
+        // 2. bloom: hdr_b -> level 0 -> ... -> last, then back up with a tent filter.
+        if post.bloom_strength > 0.0 {
+            let n = self.bloom.len();
+            for k in 0..n {
+                let src = if k == 0 {
+                    &self.hdr_b.1
+                } else {
+                    &self.bloom[k - 1].1
+                };
+                let g = self.group(device, src, &self.hdr_a.1, depth);
+                let pipe = if k == 0 { &self.down_first } else { &self.down };
+                let begin = (k == 0).then_some(2);
+                // With a single level the down pass is also the last pass of the chain.
+                let end = (n == 1).then_some(3);
+                Self::pass_timed(
+                    encoder,
+                    "post-down",
+                    &self.bloom[k].1,
+                    clear,
+                    pipe,
+                    &[&g],
+                    self.timing
+                        .as_ref()
+                        .filter(|_| begin.is_some() || end.is_some())
+                        .map(|t| (&t.set, begin, end)),
+                );
+            }
+            for k in (1..n).rev() {
+                let g = self.group(device, &self.bloom[k].1, &self.hdr_a.1, depth);
+                let end = (k == 1).then_some(3);
+                Self::pass_timed(
+                    encoder,
+                    "post-up",
+                    &self.bloom[k - 1].1,
+                    wgpu::LoadOp::Load,
+                    &self.up,
+                    &[&g],
+                    self.timing
+                        .as_ref()
+                        .filter(|_| end.is_some())
+                        .map(|t| (&t.set, None, end)),
+                );
+            }
+        }
+        // 3. tone map and grade into the display target.
+        let g = self.group(device, &self.hdr_b.1, &self.bloom[0].1, depth);
+        Self::pass_timed(
+            encoder,
+            "post-composite",
+            out,
+            clear,
+            &self.composite,
+            &[&g],
+            self.timing.as_ref().map(|t| (&t.set, Some(4), Some(5))),
+        );
+        if let Some(t) = &self.timing {
+            encoder.resolve_query_set(&t.set, 0..TS_COUNT, &t.resolve, 0);
+            encoder.copy_buffer_to_buffer(&t.resolve, 0, &t.read, 0, u64::from(TS_COUNT) * 8);
+        }
+    }
+
+    /// GPU time of the post passes of the last recorded frame; `None` without timestamp
+    /// support. Blocks until the GPU is done.
+    pub(crate) fn read_timings(&self, device: &wgpu::Device) -> Option<PostTimings> {
+        let t = self.timing.as_ref()?;
+        let (tx, rx) = std::sync::mpsc::channel();
+        t.read.slice(..).map_async(wgpu::MapMode::Read, move |r| {
+            let _ = tx.send(r);
+        });
+        device
+            .poll(wgpu::PollType::Wait {
+                submission_index: None,
+                timeout: Some(std::time::Duration::from_secs(10)),
+            })
+            .ok()?;
+        rx.recv().ok()?.ok()?;
+        let ticks: Vec<u64> = {
+            let view = t.read.slice(..).get_mapped_range().ok()?;
+            view.as_chunks::<8>()
+                .0
+                .iter()
+                .map(|c| u64::from_le_bytes(*c))
+                .collect()
+        };
+        t.read.unmap();
+        let ms = |a: usize, b: usize| {
+            ticks[b].saturating_sub(ticks[a]) as f64 * f64::from(t.period) * 1.0e-6
+        };
+        Some(PostTimings {
+            sky_ms: ms(0, 1),
+            bloom_ms: if self.bloom_on { ms(2, 3) } else { 0.0 },
+            composite_ms: ms(4, 5),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bloom_level_counts() {
+        assert_eq!(bloom_levels(1920, 1080), 6);
+        assert_eq!(bloom_levels(64, 64), 3);
+        assert_eq!(bloom_levels(8, 8), 1);
+        assert_eq!(bloom_levels(1, 1), 1);
+    }
+
+    #[test]
+    fn post_uniform_size_is_a_multiple_of_16() {
+        assert_eq!(std::mem::size_of::<PostUniform>(), 240);
+        let u = PostUniform::from_settings(&PostSettings::photographic(), (100, 50));
+        assert_eq!(u.screen, [100.0, 50.0, 0.01, 0.02]);
+        assert_eq!(u.p0[0], 1.0);
+        assert_eq!(u.p0[3], 0.0);
+        assert_eq!(u.a_planet[3], 0.0, "no atmosphere unless set");
+    }
+
+    #[test]
+    fn atmosphere_uniform_is_in_kilometres() {
+        let mut p = PostSettings::photographic();
+        p.atmosphere = Some(AtmosphereSettings::earth_like());
+        let u = PostUniform::from_settings(&p, (10, 10));
+        assert_eq!(u.a_planet[3], 1.0);
+        assert!((u.a_planet[1] + 6371.0).abs() < 1e-3);
+        assert!((u.a_radii[0] - 6371.0).abs() < 1e-3 && (u.a_radii[1] - 6471.0).abs() < 1e-3);
+        assert!((u.a_ray[2] - 0.0331).abs() < 1e-6, "per km: {:?}", u.a_ray);
+        assert!((u.a_ray[3] - 8.0).abs() < 1e-6);
+        assert!((u.a_mie[2] - 1.2).abs() < 1e-6);
+    }
+
+    #[test]
+    fn shader_has_entry_points() {
+        let src = format!("{SHADER_ATMOSPHERE}{SHADER_POST}{SHADER_LUT}");
+        for e in [
+            "fn vs_full",
+            "fn fs_trans",
+            "fn fs_ms",
+            "fn fs_sky",
+            "fn fs_down_first",
+            "fn fs_down",
+            "fn fs_up",
+            "fn fs_composite",
+        ] {
+            assert!(src.contains(e), "{e}");
+        }
+    }
+}

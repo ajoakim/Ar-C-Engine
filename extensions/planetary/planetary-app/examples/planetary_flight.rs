@@ -39,7 +39,12 @@
 //! fifo; an unsupported mode falls back to fifo with a warning) and `--frame-latency <1|2|3>`
 //! the maximum frames in flight (default 2); other values are usage errors. `--no-haze` turns
 //! the altitude haze off and `--no-atmosphere` keeps the plain haze but drops the sun-tinted sky
-//! and the limb ring (ADR-0019). `--always-reselect` runs the LOD selection every frame instead of reusing a
+//! and the limb ring (ADR-0019). `--no-post` turns the HDR chain off (plan 15-01: scene-referred Rgba16Float target, black space
+//! with stars, bloom, ACES filmic tone mapping); `--exposure <ev>` sets its exposure in stops
+//! (default 0); `--sun <follow|fixed:x,y,z|subsolar:lat,lon>` fixes the sun (`fixed` is the
+//! direction towards the sun in world axes, `subsolar` the point where it stands overhead) so the
+//! planet shows a day side, a terminator and a night side; the default `follow` keeps the
+//! headlight sun. `--always-reselect` runs the LOD selection every frame instead of reusing a
 //! selection that provably still holds (same result, only slower; for comparisons). The startup line prints the generator version, topology, sun elevation at the camera, the adapter, requested and active mode,
 //! supported modes, latency and monitor refresh rate; the window title shows altitude, speed
 //! and level.
@@ -108,7 +113,7 @@ use planetary_app::{
 /// Default `--upload-kb` of a flight: about six cells of the default hex planet.
 const DEFAULT_UPLOAD_KB: u64 = 384;
 
-const USAGE: &str = "usage: planetary_flight [--topology <hex|cube>] [--debug-cells] [--headless <frames>] [--descent] [--ascent] [--frames <n>] [--perf-log <file.csv>] [--record-path <file>] [--replay-path <file>] [--replay-step <s>] [--dump-frames <dir>] [--dump-every <n>] [--no-console] [--bench-descent] [--budget-ms <ms>] [--strict] [--bench-stream] [--fast] [--settle] [--no-adaptive] [--frame-ms <ms>] [--out <file.csv>] [--diagnostics] [--retain-frames <n>] [--present-mode <fifo|mailbox|immediate|auto>] [--frame-latency <1|2|3>] [--no-haze] [--no-atmosphere] [--always-reselect] [--generator <1|2|3>] [--relief <scale>] [--lookahead <seconds>] [--upload-kb <kib>] [--dataset <dir>] [--dataset-detail <metres>] [--target <lat,lon>]";
+const USAGE: &str = "usage: planetary_flight [--topology <hex|cube>] [--debug-cells] [--headless <frames>] [--descent] [--ascent] [--frames <n>] [--perf-log <file.csv>] [--record-path <file>] [--replay-path <file>] [--replay-step <s>] [--dump-frames <dir>] [--dump-every <n>] [--no-console] [--bench-descent] [--budget-ms <ms>] [--strict] [--bench-stream] [--fast] [--settle] [--no-adaptive] [--frame-ms <ms>] [--out <file.csv>] [--diagnostics] [--retain-frames <n>] [--present-mode <fifo|mailbox|immediate|auto>] [--frame-latency <1|2|3>] [--no-haze] [--no-atmosphere] [--always-reselect] [--generator <1|2|3>] [--relief <scale>] [--lookahead <seconds>] [--upload-kb <kib>] [--dataset <dir>] [--dataset-detail <metres>] [--target <lat,lon>] [--no-post] [--exposure <ev>] [--sun <follow|fixed:x,y,z|subsolar:lat,lon>]";
 
 #[derive(Default, Clone, Copy)]
 struct BandMax {
@@ -322,6 +327,9 @@ fn main() -> Result<(), SdkError> {
     let mut present = PresentConfig::default();
     let mut haze = true;
     let mut atmosphere = true;
+    let mut post = true;
+    let mut exposure_ev = 0.0_f32;
+    let mut sun = planetary_app::SunSetting::Follow;
     let mut always_reselect = false;
     let mut lookahead: Option<f64> = None;
     let mut upload_kb: Option<u64> = None;
@@ -399,6 +407,20 @@ fn main() -> Result<(), SdkError> {
             }
             "--no-haze" => haze = false,
             "--no-atmosphere" => atmosphere = false,
+            "--no-post" => post = false,
+            "--exposure" => {
+                exposure_ev = args
+                    .next()
+                    .and_then(|v| v.parse::<f32>().ok())
+                    .filter(|v| v.is_finite() && v.abs() <= 12.0)
+                    .ok_or_else(usage)?;
+            }
+            "--sun" => {
+                sun = args
+                    .next()
+                    .and_then(|v| planetary_app::SunSetting::parse(&v))
+                    .ok_or_else(usage)?;
+            }
             "--always-reselect" => always_reselect = true,
             "--lookahead" => {
                 lookahead = Some(
@@ -591,6 +613,9 @@ fn main() -> Result<(), SdkError> {
     settings.diagnostics = diagnostics;
     settings.haze = haze;
     settings.atmosphere = atmosphere;
+    settings.post = post && headless.is_none() && !bench_descent && !bench_stream_flag;
+    settings.exposure_ev = exposure_ev;
+    settings.sun = sun;
     settings.terrain.always_reselect = always_reselect;
     // Lookahead is on for flights (windowed and --bench-stream); the descent gate and the headless
     // smoke run keep the plain behaviour unless `--lookahead` is given. 0 turns it off.
@@ -760,6 +785,9 @@ mod tests {
             "--frame-latency",
             "--no-haze",
             "--no-atmosphere",
+            "--no-post",
+            "--exposure",
+            "--sun",
             "--always-reselect",
             "--topology",
         ] {

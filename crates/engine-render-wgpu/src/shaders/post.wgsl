@@ -1,0 +1,323 @@
+// Post-processing passes (plans 15-01, 15-02): sky/space/atmosphere composite, bloom chain,
+// tone-map composite. Prepended with atmosphere.wgsl (the Post uniform, the tables, FsIn, vs_full).
+//
+// All passes draw one full-screen triangle. Scene-referred units: a white Lambertian surface
+// facing the sun reads about 1.0 before exposure.
+//
+// Bloom: 13-tap downsample and 3x3 tent upsample (Jimenez, SIGGRAPH 2014 Advances in Real-Time
+// Rendering course), Karis-style luminance weighting on the first level against fireflies.
+// Tone curve: Narkowicz fit of the ACES filmic curve.
+
+@group(0) @binding(1) var src: texture_2d<f32>;
+@group(0) @binding(2) var aux: texture_2d<f32>;
+@group(0) @binding(3) var smp: sampler;
+@group(0) @binding(4) var depth_tex: texture_depth_2d;
+
+fn pcg(v: u32) -> u32 {
+  let s = v * 747796405u + 2891336453u;
+  let w = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u;
+  return (w >> 22u) ^ w;
+}
+fn hash3(p: vec3<i32>) -> u32 {
+  return pcg(u32(p.x) + pcg(u32(p.y) + pcg(u32(p.z))));
+}
+fn u01(h: u32) -> f32 {
+  return f32(h >> 8u) * (1.0 / 16777216.0);
+}
+
+// World direction of a pixel (camera-relative space, the camera sits at the origin).
+fn pixel_dir(uv: vec2<f32>) -> vec3<f32> {
+  let ndc = vec2<f32>(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
+  let p = post.inv_view_proj * vec4<f32>(ndc, 1.0, 1.0);
+  return normalize(p.xyz / p.w);
+}
+
+// Procedural star field (unrolled: the software-adapter shader compiler crashes on loops here): point stars in cells of the unit direction sphere. Brightness follows a
+// steep power law (few bright stars), colour a rough temperature range, and each star is a
+// Gaussian of about 0.6 pixel so it does not alias when the view moves.
+fn star_cell(c: vec3<i32>, d: vec3<f32>, ang_px: f32) -> vec3<f32> {
+  let h = hash3(c);
+  let h1 = pcg(h ^ 0x9e3779b9u);
+  let h2 = pcg(h1);
+  let h3 = pcg(h2);
+  let h4 = pcg(h3);
+  let s = vec3<f32>(c) + vec3<f32>(u01(h1), u01(h2), u01(h3));
+  let sep = length(normalize(s) - d);
+  let r = sep / max(ang_px, 1.0e-7);
+  let w = exp(-0.5 * r * r / 0.36);
+  let m = u01(h4);
+  let m2 = m * m;
+  let m4 = m2 * m2;
+  let amp = 0.05 + 0.95 * m4 * m4 * m;
+  let t = u01(pcg(h4));
+  let tint = mix(vec3<f32>(1.0, 0.82, 0.62), vec3<f32>(0.70, 0.80, 1.0), t);
+  // About one cell in six holds a star.
+  let present = select(0.0, 1.0, u01(h) <= 0.17);
+  return tint * (amp * w * present);
+}
+
+fn star_field(d: vec3<f32>, ang_px: f32) -> vec3<f32> {
+  let n = 56.0;
+  let base = vec3<i32>(floor(d * n));
+  var acc = vec3<f32>(0.0);
+  acc = acc + star_cell(base + vec3<i32>(-1, -1, -1), d, ang_px);
+  acc = acc + star_cell(base + vec3<i32>(0, -1, -1), d, ang_px);
+  acc = acc + star_cell(base + vec3<i32>(1, -1, -1), d, ang_px);
+  acc = acc + star_cell(base + vec3<i32>(-1, 0, -1), d, ang_px);
+  acc = acc + star_cell(base + vec3<i32>(0, 0, -1), d, ang_px);
+  acc = acc + star_cell(base + vec3<i32>(1, 0, -1), d, ang_px);
+  acc = acc + star_cell(base + vec3<i32>(-1, 1, -1), d, ang_px);
+  acc = acc + star_cell(base + vec3<i32>(0, 1, -1), d, ang_px);
+  acc = acc + star_cell(base + vec3<i32>(1, 1, -1), d, ang_px);
+  acc = acc + star_cell(base + vec3<i32>(-1, -1, 0), d, ang_px);
+  acc = acc + star_cell(base + vec3<i32>(0, -1, 0), d, ang_px);
+  acc = acc + star_cell(base + vec3<i32>(1, -1, 0), d, ang_px);
+  acc = acc + star_cell(base + vec3<i32>(-1, 0, 0), d, ang_px);
+  acc = acc + star_cell(base + vec3<i32>(0, 0, 0), d, ang_px);
+  acc = acc + star_cell(base + vec3<i32>(1, 0, 0), d, ang_px);
+  acc = acc + star_cell(base + vec3<i32>(-1, 1, 0), d, ang_px);
+  acc = acc + star_cell(base + vec3<i32>(0, 1, 0), d, ang_px);
+  acc = acc + star_cell(base + vec3<i32>(1, 1, 0), d, ang_px);
+  acc = acc + star_cell(base + vec3<i32>(-1, -1, 1), d, ang_px);
+  acc = acc + star_cell(base + vec3<i32>(0, -1, 1), d, ang_px);
+  acc = acc + star_cell(base + vec3<i32>(1, -1, 1), d, ang_px);
+  acc = acc + star_cell(base + vec3<i32>(-1, 0, 1), d, ang_px);
+  acc = acc + star_cell(base + vec3<i32>(0, 0, 1), d, ang_px);
+  acc = acc + star_cell(base + vec3<i32>(1, 0, 1), d, ang_px);
+  acc = acc + star_cell(base + vec3<i32>(-1, 1, 1), d, ang_px);
+  acc = acc + star_cell(base + vec3<i32>(0, 1, 1), d, ang_px);
+  acc = acc + star_cell(base + vec3<i32>(1, 1, 1), d, ang_px);
+  return acc;
+}
+
+struct Scat { l: vec3<f32>, t: vec3<f32> };
+
+// Integrate in-scattering and transmittance along o + d t for t in [t_start, t_end] (km, planet
+// centred). The 4 to 12 samples (by length) are spaced quadratically, dense at the end of the segment when
+// `dense_end` (the near side of the tangent point) and at its start otherwise, so a limb ray
+// from orbit resolves the thin dense layer around its closest approach to the ground.
+fn march(o: vec3<f32>, d: vec3<f32>, t_start: f32, t_end: f32, dense_end: bool, cos_vs: f32) -> Scat {
+  var res: Scat;
+  res.l = vec3<f32>(0.0);
+  res.t = vec3<f32>(1.0);
+  let len = t_end - t_start;
+  if (len <= 1.0e-5) {
+    return res;
+  }
+  let sun = post.a_sun.xyz;
+  let bot = bot_km();
+  let ph_r = rayleigh_phase(cos_vs);
+  let ph_m = mie_phase(cos_vs, post.a_mie.w);
+  // Short rays need few samples; the limb rays from orbit need the most.
+  let n = clamp(ceil(len / 30.0), 4.0, 12.0);
+  for (var k = 0.0; k < n; k = k + 1.0) {
+    let y0 = k / n;
+    let y1 = (k + 1.0) / n;
+    var ta = t_start + len * y0 * y0;
+    var tb = t_start + len * y1 * y1;
+    if (dense_end) {
+      ta = t_end - len * (1.0 - y0) * (1.0 - y0);
+      tb = t_end - len * (1.0 - y1) * (1.0 - y1);
+    }
+    let ds = tb - ta;
+    let p = o + d * (0.5 * (ta + tb));
+    let r = length(p);
+    let m = sample_medium(r - bot);
+    let step_t = exp(-m.ext * ds);
+    let mus = dot(p, sun) / r;
+    let tsun = trans_lookup(r, mus) * sun_visibility(r, mus);
+    let ms = ms_lookup(mus, r);
+    let s = tsun * (m.sr * ph_r + vec3<f32>(m.sm * ph_m)) + ms * (m.sr + vec3<f32>(m.sm));
+    let integ = (vec3<f32>(1.0) - step_t) / max(m.ext, vec3<f32>(1.0e-9));
+    res.l = res.l + res.t * s * integ;
+    res.t = res.t * step_t;
+  }
+  return res;
+}
+
+// In-scattering and transmittance of the atmosphere between the camera and the distance t_max
+// (km) along d; the segment starts where the ray enters the atmosphere.
+fn atmosphere_ray(o: vec3<f32>, d: vec3<f32>, t_max: f32) -> Scat {
+  var none: Scat;
+  none.l = vec3<f32>(0.0);
+  none.t = vec3<f32>(1.0);
+  let top = top_km();
+  let r0 = length(o);
+  let mu0 = dot(o, d) / r0;
+  let disc = r0 * r0 * (mu0 * mu0 - 1.0) + top * top;
+  if (disc <= 0.0) {
+    return none;
+  }
+  let sq = sqrt(disc);
+  var t0 = 0.0;
+  if (r0 > top) {
+    if (mu0 >= 0.0) {
+      return none;
+    }
+    t0 = -r0 * mu0 - sq;
+  }
+  var t1 = min(t_max, -r0 * mu0 + sq);
+  if (t1 <= t0) {
+    return none;
+  }
+  // The closest approach to the planet centre splits the segment: samples gather there.
+  let tc = clamp(-r0 * mu0, t0, t1);
+  let cos_vs = dot(d, post.a_sun.xyz);
+  let a = march(o, d, t0, tc, true, cos_vs);
+  let b = march(o, d, tc, t1, false, cos_vs);
+  var res: Scat;
+  res.l = (a.l + a.t * b.l) * post.a_radii.w;
+  res.t = a.t * b.t;
+  return res;
+}
+
+// Pass 1: sky, space and atmosphere composite. Where nothing was drawn (depth 0 under reverse-Z)
+// the ray shows the sky (or black space with stars and the sun disc); where geometry was drawn
+// its colour is attenuated by the atmosphere between it and the camera and the in-scattered
+// light is added (aerial perspective), so one integrator covers the sky, the terrain and the
+// ocean from the ground to orbit with no seam.
+@fragment fn fs_sky(i: FsIn) -> @location(0) vec4<f32> {
+  let ip = vec2<i32>(i.pos.xy);
+  let scene = textureLoad(src, ip, 0);
+  let depth = textureLoad(depth_tex, ip, 0);
+  let d = pixel_dir(i.uv);
+  let ang_px = length(pixel_dir(i.uv + vec2<f32>(post.screen.z, 0.0)) - d);
+  let atmo_on = post.a_planet.w > 0.5;
+  let o = -post.a_planet.xyz;
+  var out = scene;
+  if (depth > 0.0) {
+    if (atmo_on) {
+      let ndc = vec2<f32>(i.uv.x * 2.0 - 1.0, 1.0 - i.uv.y * 2.0);
+      let wp = post.inv_view_proj * vec4<f32>(ndc, depth, 1.0);
+      let dist_km = length(wp.xyz / wp.w) * 0.001;
+      let sc = atmosphere_ray(o, d, dist_km);
+      out = vec4<f32>(scene.rgb * sc.t + sc.l, scene.a);
+    }
+  } else {
+    var col = vec3<f32>(0.0);
+    var tr = vec3<f32>(1.0);
+    var hits_planet = false;
+    if (atmo_on) {
+      let r0 = length(o);
+      let mu0 = dot(o, d) / r0;
+      let gd = dist_to_ground(r0, mu0);
+      var tmax = 1.0e9;
+      if (gd > 0.0) {
+        tmax = gd;
+        hits_planet = true;
+      }
+      let sc = atmosphere_ray(o, d, tmax);
+      col = sc.l;
+      tr = sc.t;
+      let ca = dot(d, post.a_sun.xyz);
+      if (!hits_planet && ca > cos(post.a_radii.z * 3.0)) {
+        let ang = acos(clamp(ca, -1.0, 1.0));
+        let edge = 1.0 - smoothstep(post.a_radii.z - 0.5 * ang_px, post.a_radii.z + 0.5 * ang_px, ang);
+        // Sun radiance: irradiance over the solid angle of the disc.
+        let l_sun = post.a_radii.w / (PI * post.a_radii.z * post.a_radii.z);
+        col = col + tr * (l_sun * edge);
+      }
+    }
+    if (post.p0.z > 0.0 && !hits_planet) {
+      // Stars fade out against a bright sky (daylight, the limb glow).
+      let fade = 1.0 / (1.0 + 120.0 * luma(col));
+      col = col + star_field(d, ang_px) * (0.4 * post.p0.z * fade) * tr;
+    }
+    out = vec4<f32>(col, 0.0);
+  }
+  return out;
+}
+
+fn luma(c: vec3<f32>) -> f32 {
+  return dot(c, vec3<f32>(0.2126, 0.7152, 0.0722));
+}
+
+fn karis(c: vec3<f32>) -> vec3<f32> {
+  return c / (1.0 + luma(c));
+}
+
+// 13 taps around uv; (texel) is the source texel size.
+fn down13(uv: vec2<f32>, t: vec2<f32>, first: bool) -> vec3<f32> {
+  let a = textureSampleLevel(src, smp, uv + t * vec2<f32>(-2.0, -2.0), 0.0).rgb;
+  let b = textureSampleLevel(src, smp, uv + t * vec2<f32>(0.0, -2.0), 0.0).rgb;
+  let c = textureSampleLevel(src, smp, uv + t * vec2<f32>(2.0, -2.0), 0.0).rgb;
+  let d = textureSampleLevel(src, smp, uv + t * vec2<f32>(-2.0, 0.0), 0.0).rgb;
+  let e = textureSampleLevel(src, smp, uv, 0.0).rgb;
+  let f = textureSampleLevel(src, smp, uv + t * vec2<f32>(2.0, 0.0), 0.0).rgb;
+  let g = textureSampleLevel(src, smp, uv + t * vec2<f32>(-2.0, 2.0), 0.0).rgb;
+  let h = textureSampleLevel(src, smp, uv + t * vec2<f32>(0.0, 2.0), 0.0).rgb;
+  let i = textureSampleLevel(src, smp, uv + t * vec2<f32>(2.0, 2.0), 0.0).rgb;
+  let j = textureSampleLevel(src, smp, uv + t * vec2<f32>(-1.0, -1.0), 0.0).rgb;
+  let k = textureSampleLevel(src, smp, uv + t * vec2<f32>(1.0, -1.0), 0.0).rgb;
+  let l = textureSampleLevel(src, smp, uv + t * vec2<f32>(-1.0, 1.0), 0.0).rgb;
+  let m = textureSampleLevel(src, smp, uv + t * vec2<f32>(1.0, 1.0), 0.0).rgb;
+  if (first) {
+    let g0 = (a + b + d + e) * 0.25;
+    let g1 = (b + c + e + f) * 0.25;
+    let g2 = (d + e + g + h) * 0.25;
+    let g3 = (e + f + h + i) * 0.25;
+    let g4 = (j + k + l + m) * 0.25;
+    var r = karis(g0) * 0.125 + karis(g1) * 0.125 + karis(g2) * 0.125 + karis(g3) * 0.125 + karis(g4) * 0.5;
+    // Undo the weight with the luminance of the result so energy is roughly preserved.
+    return r * (1.0 + luma(r));
+  }
+  return e * 0.125 + (a + c + g + i) * 0.03125 + (b + d + f + h) * 0.0625 + (j + k + l + m) * 0.125;
+}
+
+@fragment fn fs_down_first(i: FsIn) -> @location(0) vec4<f32> {
+  let dim = vec2<f32>(textureDimensions(src));
+  return vec4<f32>(down13(i.uv, 1.0 / dim, true), 1.0);
+}
+@fragment fn fs_down(i: FsIn) -> @location(0) vec4<f32> {
+  let dim = vec2<f32>(textureDimensions(src));
+  return vec4<f32>(down13(i.uv, 1.0 / dim, false), 1.0);
+}
+
+// Tent upsample (3x3), added onto the larger level by the blend state.
+@fragment fn fs_up(i: FsIn) -> @location(0) vec4<f32> {
+  let dim = vec2<f32>(textureDimensions(src));
+  let t = 1.0 / dim;
+  var c = textureSampleLevel(src, smp, i.uv + t * vec2<f32>(-1.0, -1.0), 0.0).rgb;
+  c = c + 2.0 * textureSampleLevel(src, smp, i.uv + t * vec2<f32>(0.0, -1.0), 0.0).rgb;
+  c = c + textureSampleLevel(src, smp, i.uv + t * vec2<f32>(1.0, -1.0), 0.0).rgb;
+  c = c + 2.0 * textureSampleLevel(src, smp, i.uv + t * vec2<f32>(-1.0, 0.0), 0.0).rgb;
+  c = c + 4.0 * textureSampleLevel(src, smp, i.uv, 0.0).rgb;
+  c = c + 2.0 * textureSampleLevel(src, smp, i.uv + t * vec2<f32>(1.0, 0.0), 0.0).rgb;
+  c = c + textureSampleLevel(src, smp, i.uv + t * vec2<f32>(-1.0, 1.0), 0.0).rgb;
+  c = c + 2.0 * textureSampleLevel(src, smp, i.uv + t * vec2<f32>(0.0, 1.0), 0.0).rgb;
+  c = c + textureSampleLevel(src, smp, i.uv + t * vec2<f32>(1.0, 1.0), 0.0).rgb;
+  return vec4<f32>(c * (1.0 / 16.0) * 0.55, 1.0);
+}
+
+fn aces(x: vec3<f32>) -> vec3<f32> {
+  let y = x * (2.51 * x + vec3<f32>(0.03)) / (x * (2.43 * x + vec3<f32>(0.59)) + vec3<f32>(0.14));
+  return clamp(y, vec3<f32>(0.0), vec3<f32>(1.0));
+}
+
+fn tonemap(x: vec3<f32>, mode: u32) -> vec3<f32> {
+  if (mode == 0u) {
+    return aces(x);
+  }
+  if (mode == 1u) {
+    return clamp(x * (vec3<f32>(1.0) + x / 64.0) / (vec3<f32>(1.0) + x), vec3<f32>(0.0), vec3<f32>(1.0));
+  }
+  return clamp(x, vec3<f32>(0.0), vec3<f32>(1.0));
+}
+
+// Final pass: add bloom, exposure, tone curve, grading; writes the display target (the hardware
+// encodes to sRGB).
+@fragment fn fs_composite(i: FsIn) -> @location(0) vec4<f32> {
+  let ip = vec2<i32>(i.pos.xy);
+  let scene = textureLoad(src, ip, 0).rgb;
+  let bloom = textureSampleLevel(aux, smp, i.uv, 0.0).rgb;
+  var c = (scene + bloom * post.p0.y) * post.p0.x;
+  c = max(c, vec3<f32>(0.0));
+  var t = tonemap(c, u32(post.p0.w));
+  let lum = luma(t);
+  t = vec3<f32>(lum) + (t - vec3<f32>(lum)) * post.p1.x;
+  t = clamp(t, vec3<f32>(0.0), vec3<f32>(1.0));
+  if (abs(post.p1.y - 1.0) > 1.0e-4) {
+    t = clamp(0.18 * pow(t / 0.18, vec3<f32>(post.p1.y)), vec3<f32>(0.0), vec3<f32>(1.0));
+  }
+  return vec4<f32>(t, 1.0);
+}

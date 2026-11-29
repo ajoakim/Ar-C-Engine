@@ -4,10 +4,11 @@ use engine_math::{FrameRegistry, WorldPos};
 use engine_platform::InputEvent;
 use engine_render::{
     BufferDesc, BufferUsage, Camera, DirectionalLight, DistanceFog, IndexBufferHandle, Material,
-    MaterialId, MaterialTable, MeshHandle, RenderBackend, RenderError, RenderItem, TextureDesc,
-    TextureId, VertexLayout, VertexPosColor, VertexPosNormalUv, VertexPosNormalUvMorph,
-    VertexPosNormalUvMorphColor, encode_indices, encode_lit_morph_color_vertices,
-    encode_lit_morph_vertices, encode_lit_vertices, encode_vertices, validate_indices,
+    MaterialId, MaterialTable, MeshHandle, PostSettings, RenderBackend, RenderError, RenderItem,
+    TextureDesc, TextureId, VertexLayout, VertexPosColor, VertexPosNormalUv,
+    VertexPosNormalUvMorph, VertexPosNormalUvMorphColor, encode_indices,
+    encode_lit_morph_color_vertices, encode_lit_morph_vertices, encode_lit_vertices,
+    encode_vertices, validate_indices,
 };
 
 use engine_render_wgpu::PresentInfo;
@@ -52,6 +53,9 @@ pub struct SceneState {
     pub light: DirectionalLight,
     /// Distance fog (density 0, the default, disables it).
     pub fog: DistanceFog,
+    /// Post-processing (HDR scene, sky and space composite, bloom, tone mapping); `None`, the
+    /// default, renders straight to the target as before.
+    pub post: Option<PostSettings>,
     /// Startup information (adapter, present mode, refresh), set by the host.
     pub startup: StartupInfo,
     /// Window title requested by the app; the host applies it after the frame and clears it.
@@ -72,6 +76,7 @@ impl SceneState {
             materials: MaterialTable::new(),
             light: DirectionalLight::default(),
             fog: DistanceFog::default(),
+            post: None,
             startup: StartupInfo::default(),
             window_title: None,
         }

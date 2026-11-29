@@ -1,0 +1,349 @@
+//! Atmosphere description and the CPU reference of its precomputed tables (no GPU types).
+//!
+//! The model is the single-plus-multiple scattering atmosphere of Bruneton and Neyret,
+//! "Precomputed Atmospheric Scattering" (2008), with the parameterisation and the
+//! multiple-scattering approximation of Hillaire, "A Scalable and Production Ready Sky and
+//! Atmosphere Rendering Technique" (2020): Rayleigh and Mie scattering with exponential density
+//! profiles, ozone absorption with a tent profile, a transmittance table over (height, view
+//! zenith) and a small multiple-scattering table over (height, sun zenith). The GPU builds the
+//! tables from the same formulas (`shaders/atmosphere.wgsl`); this module is the reference the
+//! tests check them against.
+//!
+//! Lengths in [`AtmosphereSettings`] are metres and coefficients are per metre; the reference
+//! functions below work in kilometres like the shader (f32 keeps full precision at planet scale
+//! that way).
+
+use crate::error::RenderError;
+
+/// Number of table texels (width, height) of the transmittance table.
+pub const TRANSMITTANCE_SIZE: (u32, u32) = (256, 64);
+/// Number of table texels of the multiple-scattering table.
+pub const MULTISCATTER_SIZE: (u32, u32) = (32, 32);
+
+/// A planet atmosphere and where the sun and the planet are for one frame.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AtmosphereSettings {
+    /// Ground (sea level) radius in metres.
+    pub planet_radius_m: f32,
+    /// Height of the top of the atmosphere above the ground in metres.
+    pub atmosphere_height_m: f32,
+    /// Rayleigh scattering coefficient per metre (rgb).
+    pub rayleigh_scattering: [f32; 3],
+    /// Rayleigh density scale height in metres.
+    pub rayleigh_scale_height_m: f32,
+    /// Mie scattering coefficient per metre.
+    pub mie_scattering: f32,
+    /// Mie absorption coefficient per metre.
+    pub mie_absorption: f32,
+    /// Mie density scale height in metres.
+    pub mie_scale_height_m: f32,
+    /// Mie phase asymmetry (Cornette-Shanks).
+    pub mie_g: f32,
+    /// Ozone absorption coefficient per metre (rgb) at the density peak.
+    pub ozone_absorption: [f32; 3],
+    /// Height of the ozone density peak in metres.
+    pub ozone_center_m: f32,
+    /// Half width of the ozone tent profile in metres.
+    pub ozone_half_width_m: f32,
+    /// Albedo of the ground seen by the multiple-scattering table.
+    pub ground_albedo: [f32; 3],
+    /// Unit vector towards the sun in the camera-relative world frame.
+    pub sun_direction: [f32; 3],
+    /// Solar irradiance in the scene-referred units of the frame (a white Lambertian surface
+    /// facing the sun reads `sun_irradiance / pi`).
+    pub sun_irradiance: f32,
+    /// Angular radius of the sun disc in radians (about 0.00465 for the real sun).
+    pub sun_angular_radius: f32,
+    /// Planet centre relative to the camera in the camera-relative world frame (metres); the app
+    /// refreshes it every frame.
+    pub planet_center: [f32; 3],
+}
+
+impl AtmosphereSettings {
+    /// Earth-like atmosphere: the coefficients of Hillaire (2020) table 1 (Rayleigh
+    /// 5.802, 13.558, 33.1 per megametre, Mie 3.996 scattering and 4.4 absorption, ozone 0.65,
+    /// 1.881, 0.085), scale heights 8 km and 1.2 km, ground 6371 km, atmosphere 100 km.
+    pub fn earth_like() -> Self {
+        Self {
+            planet_radius_m: 6_371_000.0,
+            atmosphere_height_m: 100_000.0,
+            rayleigh_scattering: [5.802e-6, 13.558e-6, 33.1e-6],
+            rayleigh_scale_height_m: 8_000.0,
+            mie_scattering: 3.996e-6,
+            mie_absorption: 4.4e-6,
+            mie_scale_height_m: 1_200.0,
+            mie_g: 0.8,
+            ozone_absorption: [0.650e-6, 1.881e-6, 0.085e-6],
+            ozone_center_m: 25_000.0,
+            ozone_half_width_m: 15_000.0,
+            ground_albedo: [0.3, 0.3, 0.3],
+            sun_direction: [0.0, 1.0, 0.0],
+            sun_irradiance: std::f32::consts::PI,
+            sun_angular_radius: 0.004_65,
+            planet_center: [0.0, -6_371_000.0, 0.0],
+        }
+    }
+
+    /// Check every value is finite and physically sensible.
+    pub fn validate(&self) -> Result<(), RenderError> {
+        let pos = |v: f32| v.is_finite() && v > 0.0;
+        let nonneg = |v: f32| v.is_finite() && v >= 0.0;
+        let ok = pos(self.planet_radius_m)
+            && pos(self.atmosphere_height_m)
+            && self.atmosphere_height_m < self.planet_radius_m
+            && self.rayleigh_scattering.iter().all(|v| nonneg(*v))
+            && pos(self.rayleigh_scale_height_m)
+            && nonneg(self.mie_scattering)
+            && nonneg(self.mie_absorption)
+            && pos(self.mie_scale_height_m)
+            && self.mie_g.is_finite()
+            && self.mie_g.abs() < 1.0
+            && self.ozone_absorption.iter().all(|v| nonneg(*v))
+            && nonneg(self.ozone_center_m)
+            && pos(self.ozone_half_width_m)
+            && self.ground_albedo.iter().all(|v| (0.0..=1.0).contains(v))
+            && self.sun_direction.iter().all(|v| v.is_finite())
+            && self.sun_direction.iter().map(|v| v * v).sum::<f32>() > 0.5
+            && nonneg(self.sun_irradiance)
+            && self.sun_irradiance <= 1.0e3
+            && pos(self.sun_angular_radius)
+            && self.sun_angular_radius < 0.2
+            && self.planet_center.iter().all(|v| v.is_finite());
+        if ok {
+            Ok(())
+        } else {
+            Err(RenderError::InvalidLight("atmosphere setting out of range"))
+        }
+    }
+
+    /// The part of the settings the precomputed tables depend on (everything except the
+    /// per-frame sun and planet placement); the backend rebuilds the tables when it changes.
+    pub fn table_key(&self) -> Vec<f32> {
+        let mut k = vec![
+            self.planet_radius_m,
+            self.atmosphere_height_m,
+            self.rayleigh_scale_height_m,
+            self.mie_scattering,
+            self.mie_absorption,
+            self.mie_scale_height_m,
+            self.ozone_center_m,
+            self.ozone_half_width_m,
+        ];
+        k.extend_from_slice(&self.rayleigh_scattering);
+        k.extend_from_slice(&self.ozone_absorption);
+        k.extend_from_slice(&self.ground_albedo);
+        k
+    }
+}
+
+/// Extinction (rgb, per km), Rayleigh scattering (rgb, per km) and Mie scattering (per km) at
+/// `h_km` above the ground (reference of the shader's `sample_medium`).
+pub fn medium(a: &AtmosphereSettings, h_km: f32) -> ([f32; 3], [f32; 3], f32) {
+    let h = h_km.max(0.0);
+    let dr = (-h * 1000.0 / a.rayleigh_scale_height_m).exp();
+    let dm = (-h * 1000.0 / a.mie_scale_height_m).exp();
+    let doz = (1.0 - (h * 1000.0 - a.ozone_center_m).abs() / a.ozone_half_width_m).max(0.0);
+    let sr = a.rayleigh_scattering.map(|v| v * 1000.0 * dr);
+    let sm = a.mie_scattering * 1000.0 * dm;
+    let am = a.mie_absorption * 1000.0 * dm;
+    let ext = [
+        sr[0] + sm + am + a.ozone_absorption[0] * 1000.0 * doz,
+        sr[1] + sm + am + a.ozone_absorption[1] * 1000.0 * doz,
+        sr[2] + sm + am + a.ozone_absorption[2] * 1000.0 * doz,
+    ];
+    (ext, sr, sm)
+}
+
+/// Distance in km from height `r` (km from the planet centre) along a ray with zenith cosine
+/// `mu` to the top of the atmosphere (`top` km from the centre).
+pub fn distance_to_top(r: f32, mu: f32, top: f32) -> f32 {
+    let disc = r * r * mu * mu - r * r + top * top;
+    (-r * mu + disc.max(0.0).sqrt()).max(0.0)
+}
+
+/// Transmittance (rgb) from radius `r` km along zenith cosine `mu` to the top of the atmosphere,
+/// by midpoint integration with `steps` samples (reference of the shader's table).
+pub fn transmittance_to_top(a: &AtmosphereSettings, r: f32, mu: f32, steps: u32) -> [f32; 3] {
+    let bot = a.planet_radius_m / 1000.0;
+    let top = bot + a.atmosphere_height_m / 1000.0;
+    let d = distance_to_top(r, mu, top);
+    let ds = d / steps as f32;
+    let mut tau = [0.0f32; 3];
+    for i in 0..steps {
+        let t = (i as f32 + 0.5) * ds;
+        let ri = (t * t + 2.0 * r * mu * t + r * r).max(0.0).sqrt();
+        let (ext, _, _) = medium(a, ri - bot);
+        for k in 0..3 {
+            tau[k] += ext[k] * ds;
+        }
+    }
+    tau.map(|v| (-v).exp())
+}
+
+/// Transmittance table coordinates `(x_mu, x_r)` in `[0, 1]` for a radius and zenith cosine
+/// (Bruneton and Neyret 2008 section 4, as used by Hillaire 2020).
+pub fn transmittance_uv(bot: f32, top: f32, r: f32, mu: f32) -> (f32, f32) {
+    let h = (top * top - bot * bot).sqrt();
+    let rho = (r * r - bot * bot).max(0.0).sqrt();
+    let d = distance_to_top(r, mu, top);
+    let d_min = top - r;
+    let d_max = rho + h;
+    (
+        ((d - d_min) / (d_max - d_min)).clamp(0.0, 1.0),
+        (rho / h).clamp(0.0, 1.0),
+    )
+}
+
+/// Inverse of [`transmittance_uv`]: `(r, mu)` for table coordinates.
+pub fn transmittance_params(bot: f32, top: f32, x_mu: f32, x_r: f32) -> (f32, f32) {
+    let h = (top * top - bot * bot).sqrt();
+    let rho = h * x_r;
+    let r = (rho * rho + bot * bot).sqrt();
+    let d_min = top - r;
+    let d_max = rho + h;
+    let d = d_min + x_mu * (d_max - d_min);
+    let mu = if d <= 0.0 {
+        1.0
+    } else {
+        ((h * h - rho * rho - d * d) / (2.0 * r * d)).clamp(-1.0, 1.0)
+    };
+    (r, mu)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn earth() -> AtmosphereSettings {
+        AtmosphereSettings::earth_like()
+    }
+
+    #[test]
+    fn earth_settings_validate_and_garbage_does_not() {
+        assert!(earth().validate().is_ok());
+        let mut a = earth();
+        a.mie_g = 1.0;
+        assert!(a.validate().is_err());
+        a = earth();
+        a.atmosphere_height_m = f32::NAN;
+        assert!(a.validate().is_err());
+        a = earth();
+        a.sun_direction = [0.0; 3];
+        assert!(a.validate().is_err());
+        a = earth();
+        a.ground_albedo = [2.0, 0.0, 0.0];
+        assert!(a.validate().is_err());
+    }
+
+    #[test]
+    fn table_key_ignores_the_per_frame_placement() {
+        let a = earth();
+        let mut b = earth();
+        b.sun_direction = [1.0, 0.0, 0.0];
+        b.planet_center = [1.0, 2.0, 3.0];
+        b.sun_irradiance = 2.0;
+        assert_eq!(a.table_key(), b.table_key());
+        b.rayleigh_scattering[0] *= 2.0;
+        assert_ne!(a.table_key(), b.table_key());
+    }
+
+    #[test]
+    fn medium_decays_with_height_and_ozone_peaks_at_its_centre() {
+        let a = earth();
+        let mut last = f32::INFINITY;
+        for h in [0.0, 1.0, 5.0, 10.0, 30.0, 60.0, 100.0] {
+            let (ext, sr, sm) = medium(&a, h);
+            let total = sr[0] + sm;
+            assert!(ext.iter().all(|v| v.is_finite() && *v > 0.0), "{h}");
+            assert!(total <= last + 1e-9, "{h}");
+            last = total;
+        }
+        // Sea-level Rayleigh blue coefficient per km (Hillaire 2020: 33.1 per Mm).
+        let (_, sr, _) = medium(&a, 0.0);
+        assert!((sr[2] - 0.0331).abs() < 1e-6);
+        // Ozone absorption of the red channel is largest at its centre.
+        let (e_c, _, _) = medium(&a, 25.0);
+        let (e_lo, _, _) = medium(&a, 5.0);
+        let (e_hi, _, _) = medium(&a, 50.0);
+        let oz = |e: [f32; 3], h: f32| {
+            let (_, sr, sm) = medium(&a, h);
+            e[0] - sr[0] - sm - a.mie_absorption * 1000.0 * (-h * 1000.0 / 1200.0).exp()
+        };
+        assert!(oz(e_c, 25.0) > oz(e_lo, 5.0) && oz(e_c, 25.0) > oz(e_hi, 50.0));
+    }
+
+    #[test]
+    fn transmittance_is_in_unit_interval_and_monotone_in_path_length() {
+        let a = earth();
+        let bot = a.planet_radius_m / 1000.0;
+        let top = bot + a.atmosphere_height_m / 1000.0;
+        // Looking up from the ground: more slant (lower mu) means a longer path and less light.
+        let mut last = [1.0f32; 3];
+        for i in 0..=20 {
+            let mu = 1.0 - i as f32 * 0.0475; // 1.0 down to 0.05
+            let t = transmittance_to_top(&a, bot, mu, 200);
+            for k in 0..3 {
+                assert!(t[k] > 0.0 && t[k] <= 1.0 && t[k].is_finite(), "{mu}");
+                assert!(t[k] <= last[k] + 1e-6, "not monotone at mu {mu}");
+            }
+            last = t;
+        }
+        // Blue is scattered out more than red.
+        let t = transmittance_to_top(&a, bot, 0.3, 200);
+        assert!(t[0] > t[1] && t[1] > t[2], "{t:?}");
+        // From the top of the atmosphere looking out: nothing in the way.
+        assert_eq!(transmittance_to_top(&a, top, 1.0, 50), [1.0; 3]);
+        // The zenith column of Earth is mostly transparent (about 0.9 in red, 0.55..0.8 blue
+        // with the ozone and Mie terms of the table).
+        let z = transmittance_to_top(&a, bot, 1.0, 400);
+        assert!(
+            z[0] > 0.85 && z[0] < 0.99 && z[2] > 0.5 && z[2] < 0.9,
+            "{z:?}"
+        );
+    }
+
+    #[test]
+    fn transmittance_decreases_when_a_ray_starts_lower() {
+        let a = earth();
+        let bot = a.planet_radius_m / 1000.0;
+        let mut last = [0.0f32; 3];
+        for h in [60.0, 30.0, 15.0, 5.0, 0.0] {
+            let t = transmittance_to_top(&a, bot + h, 0.5, 200);
+            // Lower start = longer, denser path = smaller transmittance, so walk upward and
+            // expect the values to be reversed: collect and compare after the loop.
+            if h < 60.0 {
+                for k in 0..3 {
+                    assert!(t[k] <= last[k] + 1e-6, "h {h}");
+                }
+            }
+            last = t;
+        }
+    }
+
+    #[test]
+    fn table_parameterisation_round_trips() {
+        let a = earth();
+        let bot = a.planet_radius_m / 1000.0;
+        let top = bot + a.atmosphere_height_m / 1000.0;
+        for ir in 0..=10 {
+            for im in 1..10 {
+                let (x_mu, x_r) = (im as f32 / 10.0, ir as f32 / 10.0);
+                let (r, mu) = transmittance_params(bot, top, x_mu, x_r);
+                assert!(r >= bot - 1e-3 && r <= top + 1e-3, "{r}");
+                assert!((-1.0..=1.0).contains(&mu));
+                let (u2, v2) = transmittance_uv(bot, top, r, mu);
+                assert!((u2 - x_mu).abs() < 2e-3, "{x_mu} {x_r} -> {u2}");
+                assert!((v2 - x_r).abs() < 2e-3, "{x_mu} {x_r} -> {v2}");
+            }
+        }
+    }
+
+    #[test]
+    fn distance_to_top_matches_the_pythagorean_cases() {
+        // Straight up from radius r reaches the top after top - r.
+        assert!((distance_to_top(6371.0, 1.0, 6471.0) - 100.0).abs() < 1e-3);
+        // A horizontal ray from the ground (mu = 0) exits at sqrt(top^2 - r^2).
+        let d = distance_to_top(6371.0, 0.0, 6471.0);
+        assert!((d - (6471.0f32 * 6471.0 - 6371.0 * 6371.0).sqrt()).abs() < 1e-2);
+    }
+}

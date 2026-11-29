@@ -5,6 +5,7 @@ use raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 use crate::error::RenderError;
 use crate::handles::{BufferId, MeshHandle, PipelineId, TextureId};
 use crate::material::{DirectionalLight, DistanceFog, TextureDesc};
+use crate::post::PostSettings;
 
 /// Anything that exposes raw-window-handle 0.6 window and display handles.
 pub trait RenderTarget: HasWindowHandle + HasDisplayHandle + Send + Sync + 'static {}
@@ -344,6 +345,9 @@ pub trait RenderBackend {
     fn size(&self) -> (u32, u32);
     /// Validate and execute a frame packet.
     fn submit(&mut self, packet: &FramePacket) -> Result<(), RenderError>;
+    /// Set the post-processing configuration used by following submits (`None` renders straight
+    /// to the target exactly as before). Backends without post support ignore it.
+    fn set_post(&mut self, _post: Option<&PostSettings>) {}
 }
 
 #[cfg(test)]

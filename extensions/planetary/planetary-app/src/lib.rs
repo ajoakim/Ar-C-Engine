@@ -173,6 +173,60 @@ impl TopologyKind {
     }
 }
 
+/// Where the sun stands.
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+pub enum SunSetting {
+    /// Headlight-style sun that follows the camera at a fixed elevation (default: the ground
+    /// under the camera is always lit; there is no night side).
+    #[default]
+    Follow,
+    /// Fixed light travel direction in world axes (unit vector, from the sun towards the planet),
+    /// so the planet has a day side, a terminator and a night side.
+    Fixed(Vec3),
+}
+
+impl SunSetting {
+    /// Parses `follow`, `fixed:x,y,z` (direction towards the sun, any length) or
+    /// `subsolar:lat,lon` (the sun stands overhead at that latitude and longitude in degrees,
+    /// engine axes: polar axis +Y, longitude 0 at +X, east towards -Z). `None` for anything else
+    /// (non-finite numbers, a zero vector, latitude beyond 90 degrees).
+    #[must_use]
+    pub fn parse(s: &str) -> Option<Self> {
+        let s = s.trim();
+        if s == "follow" {
+            return Some(Self::Follow);
+        }
+        let nums = |rest: &str, n: usize| -> Option<Vec<f64>> {
+            let v: Vec<f64> = rest
+                .split(',')
+                .map(|t| t.trim().parse::<f64>().ok().filter(|x| x.is_finite()))
+                .collect::<Option<_>>()?;
+            (v.len() == n).then_some(v)
+        };
+        if let Some(rest) = s.strip_prefix("fixed:") {
+            let v = nums(rest, 3)?;
+            let to_sun = DVec3::new(v[0], v[1], v[2]);
+            let l = to_sun.length();
+            if l <= 1.0e-9 {
+                return None;
+            }
+            let t = -to_sun / l;
+            return Some(Self::Fixed(Vec3::new(t.x as f32, t.y as f32, t.z as f32)));
+        }
+        if let Some(rest) = s.strip_prefix("subsolar:") {
+            let v = nums(rest, 2)?;
+            if v[0].abs() > 90.0 || v[1].abs() > 360.0 {
+                return None;
+            }
+            let (la, lo) = (v[0].to_radians(), v[1].to_radians());
+            let to_sun = DVec3::new(la.cos() * lo.cos(), la.sin(), -la.cos() * lo.sin());
+            let t = -to_sun;
+            return Some(Self::Fixed(Vec3::new(t.x as f32, t.y as f32, t.z as f32)));
+        }
+        None
+    }
+}
+
 /// Planetary app settings.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AppSettings {
@@ -213,6 +267,13 @@ pub struct AppSettings {
     /// Baked dataset pack the planet was loaded from (`--dataset`); `None` is the procedural
     /// planet. Set by [`AppSettings::set_dataset`].
     pub dataset_dir: Option<std::path::PathBuf>,
+    /// HDR scene, tone mapping, bloom, black space with stars (plan 15-01; default off so the
+    /// headless runs and goldens are unchanged, the flight example turns it on).
+    pub post: bool,
+    /// Exposure in stops applied by the post chain (default 0).
+    pub exposure_ev: f32,
+    /// Where the sun stands (default: follows the camera).
+    pub sun: SunSetting,
 }
 
 impl AppSettings {
@@ -305,6 +366,9 @@ impl Default for AppSettings {
             replay: None,
             lookahead: lookahead::LookaheadParams::off(),
             dataset_dir: None,
+            post: false,
+            exposure_ev: 0.0,
+            sun: SunSetting::Follow,
         }
     }
 }
@@ -472,6 +536,10 @@ pub struct PlanetaryApp {
     adaptive_streaming: bool,
     haze: bool,
     atmosphere: bool,
+    /// Post-processing settings sent to the scene every frame (`None`: render straight).
+    post: Option<engine_sdk::PostSettings>,
+    /// Fixed light travel direction overriding the follow-the-camera sun.
+    sun_fixed: Option<Vec3>,
     /// Outer radius of the planet for the ring: nominal radius plus maximum relief.
     ring_radius: f64,
     /// Ring mesh uploaded last frame, destroyed before the next one is built.
@@ -562,6 +630,14 @@ impl PlanetaryApp {
             adaptive_streaming: settings.adaptive_streaming,
             haze: settings.haze,
             atmosphere: settings.atmosphere,
+            post: settings.post.then(|| engine_sdk::PostSettings {
+                exposure_ev: settings.exposure_ev,
+                ..engine_sdk::PostSettings::photographic()
+            }),
+            sun_fixed: match settings.sun {
+                SunSetting::Fixed(d) => Some(d),
+                SunSetting::Follow => None,
+            },
             ring_radius: radius
                 + settings.terrain.dataset.as_ref().map_or_else(
                     || settings.terrain.terrain.max_relief(),
@@ -608,6 +684,12 @@ impl PlanetaryApp {
             #[cfg(feature = "debug-overlay")]
             overlay_visible: false,
         })
+    }
+
+    /// Fix the sun (light travel direction) for review renders; `None` restores the configured
+    /// sun. Takes effect at the next update.
+    pub fn set_sun_override(&mut self, travel: Option<Vec3>) {
+        self.sun_fixed = travel;
     }
 
     /// Light travel direction currently sent to the scene.
@@ -922,7 +1004,10 @@ impl PlanetaryApp {
         {
             tracing::warn!(error = %e, "ring mesh destroy failed");
         }
-        if !(self.haze && self.atmosphere) || scene.items.len() >= MAX_DRAWS_PER_FRAME {
+        if !(self.haze && self.atmosphere)
+            || self.post.is_some()
+            || scene.items.len() >= MAX_DRAWS_PER_FRAME
+        {
             return;
         }
         let Some(ring) = atmosphere::ring_frame(
@@ -949,6 +1034,19 @@ impl PlanetaryApp {
         }
     }
 
+    /// Earth-like atmosphere for the frame: the planet's nominal radius, the current sun and the
+    /// planet centre relative to the camera.
+    fn atmosphere_settings(&self) -> engine_sdk::AtmosphereSettings {
+        let pos = self.camera.position();
+        let d = self.light.direction;
+        engine_sdk::AtmosphereSettings {
+            planet_radius_m: self.nominal_radius as f32,
+            sun_direction: [-d.x, -d.y, -d.z],
+            planet_center: [-pos.x as f32, -pos.y as f32, -pos.z as f32],
+            ..engine_sdk::AtmosphereSettings::earth_like()
+        }
+    }
+
     fn apply_camera(&self, scene: &mut SceneState) {
         let alt = self.camera.altitude(&|d| self.terrain.surface_radius_at(d));
         if let Err(e) = self
@@ -958,7 +1056,22 @@ impl PlanetaryApp {
             tracing::warn!(error = %e, "camera pose rejected, keeping previous camera");
         }
         scene.light = self.light;
-        if self.haze {
+        scene.post = self.post.clone();
+        let physical_sky = self.post.is_some() && self.atmosphere;
+        if let Some(post) = &mut scene.post
+            && self.atmosphere
+        {
+            post.atmosphere = Some(self.atmosphere_settings());
+        }
+        if self.post.is_some() {
+            // Scene-referred light for the HDR chain: a white surface facing the sun reads 1.
+            scene.light.intensity = 1.0;
+            scene.light.ambient = [0.02; 3];
+        }
+        if physical_sky {
+            // The atmosphere pass supplies the haze, the sky and the limb glow.
+            scene.fog = engine_sdk::DistanceFog::default();
+        } else if self.haze {
             let haze = if self.atmosphere {
                 atmosphere::atmosphere_for_view(alt, self.light.direction, self.camera.position())
             } else {
@@ -1073,6 +1186,9 @@ impl App for PlanetaryApp {
                 rot: self.camera.orientation(),
             });
         }
+        if let Some(d) = self.sun_fixed {
+            self.light.direction = d;
+        }
         self.apply_camera(scene);
         self.update_title(dt, scene);
         if let Some(view) = View::new(self.camera.position(), self.viewport_h, TAN_HALF_FOV_Y) {
@@ -1182,6 +1298,36 @@ impl App for PlanetaryApp {
 #[cfg(test)]
 mod look_tests {
     use super::*;
+
+    #[test]
+    fn sun_setting_parses_and_rejects() {
+        assert_eq!(SunSetting::parse("follow"), Some(SunSetting::Follow));
+        let SunSetting::Fixed(t) = SunSetting::parse("fixed:0,2,0").unwrap() else {
+            panic!("fixed");
+        };
+        assert_eq!(t, Vec3::new(0.0, -1.0, 0.0), "travel is away from the sun");
+        let SunSetting::Fixed(t) = SunSetting::parse("subsolar:0,0").unwrap() else {
+            panic!("subsolar");
+        };
+        assert!((t - Vec3::new(-1.0, 0.0, 0.0)).length() < 1e-6);
+        let SunSetting::Fixed(t) = SunSetting::parse("subsolar:90,0").unwrap() else {
+            panic!("subsolar");
+        };
+        assert!((t - Vec3::new(0.0, -1.0, 0.0)).length() < 1e-6);
+        for bad in [
+            "",
+            "sun",
+            "fixed:",
+            "fixed:1,2",
+            "fixed:0,0,0",
+            "fixed:nan,0,1",
+            "subsolar:91,0",
+            "subsolar:0",
+            "subsolar:0,inf",
+        ] {
+            assert_eq!(SunSetting::parse(bad), None, "{bad}");
+        }
+    }
 
     #[test]
     fn haze_density_endpoints_and_monotone() {

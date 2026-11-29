@@ -3,6 +3,7 @@
 //! Tier 3 crate. Allowed dependencies and layering rules are documented in
 //! `docs/architecture/dependency-direction.md`.
 
+mod atmosphere;
 mod backend;
 mod camera;
 mod error;
@@ -10,9 +11,14 @@ mod graph;
 mod handles;
 mod material;
 mod null;
+mod post;
 mod resources;
 mod scene;
 
+pub use atmosphere::{
+    AtmosphereSettings, MULTISCATTER_SIZE, TRANSMITTANCE_SIZE, distance_to_top, medium,
+    transmittance_params, transmittance_to_top, transmittance_uv,
+};
 pub use backend::{
     BufferDesc, BufferUsage, DrawCommand, FramePacket, MAX_BUFFER_BYTES, MAX_DRAWS_PER_FRAME,
     PassPacket, PipelineDesc, REVERSE_Z_CLEAR_DEPTH, RenderBackend, RenderTarget, ShaderId,
@@ -32,5 +38,6 @@ pub use material::{
     MaterialTable, TextureDesc, fog_factor,
 };
 pub use null::NullBackend;
+pub use post::{PostSettings, Tonemap, aces_channel, grade_rgb, reinhard_channel, tonemap_rgb};
 pub use resources::{BufferInfo, ResourceTable, TextureInfo, validate_texture_data};
 pub use scene::{DrawItem, RenderItem, RenderScene, extract};

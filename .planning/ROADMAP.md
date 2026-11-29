@@ -5,6 +5,7 @@
 - ✅ **v1.0 Engine Prototype** — Phases 1-8 incl. 7.1 (shipped 2026-11-27) — [archive](milestones/v1.0-ROADMAP.md)
 - 🚧 **v1.1 Visual Fidelity & Flight** — Phases 9-13 (in progress)
 - ⭐ **Phase 14 Real Earth: dataset-backed planet** — user-prioritised next (decided 2026-11-28); see below
+- ⭐ **Phase 15 Atmosphere, lighting and post (photographic orbit look)** - user-prioritised (decided 2026-11-28, after the user could not see a credible orbit view); see below
 
 ## Phases
 
@@ -25,6 +26,7 @@ Phases 1-8 plus inserted Phase 7.1, 90 plans, 45/45 requirements. Full details: 
 - [ ] **Phase 12: LOD Detail Transition** - Remove the blur-then-sharpen pop at level changes with a blended colour/detail transition
 - [ ] **Phase 13: Validation & CI Debt Closure** - 03-VALIDATION, Nyquist for phases 1-5, macOS goldens decision, bench job decision
 - [ ] **Phase 14: Real Earth: dataset-backed planet** - USER-PRIORITISED NEXT: real elevation, bathymetry and colour baked into a cube-face tile pyramid and streamed through the existing LOD path
+- [ ] **Phase 15: Atmosphere, lighting and post (photographic orbit look)** - USER-PRIORITISED: HDR pipeline with filmic tone mapping and bloom, physically based atmosphere (LUTs, aerial perspective, limb glow), sun and ocean shading, clouds, grading
 
 ## Phase Details
 
@@ -144,6 +146,26 @@ Plans:
 - [ ] 14-07-PLAN.md - Coast refinement from public-domain vector data (rivers and borders deferred past the first public milestone)
 - [ ] 14-08-PLAN.md - Validation, licences (`THIRD_PARTY_DATA.md`), hypsometric test, goldens, ADR-0021 acceptance, human flight
 
+### Phase 15: Atmosphere, lighting and post (photographic orbit look) (USER-PRIORITISED)
+**Goal**: The orbit, limb and ground views read as photographs of Earth rather than 1990s 3D models: black space with stars, a thin luminous atmosphere band at the limb, a sun with a soft terminator and a dark night side, aerial perspective at every altitude, shaded ocean with sun glint, cloud layers with shadows, and a scene-referred HDR pipeline with exposure, filmic tone mapping, bloom and grading. Generic effects live in `engine-render` / `engine-render-wgpu`; planet parameters (radii, scattering coefficients, cloud source) live in the planetary extension.
+**Depends on**: Phase 14 (dataset Earth) for the review scenes; independent of the other open phases.
+**User feedback (2026-11-28)**: "we still can't see the basic orbit view, it all looks very 1990s 3D models"; six reference photographs of Earth from orbit are used for visual comparison only (never copied into the repository).
+**Techniques**: published literature only: Bruneton and Neyret, Precomputed Atmospheric Scattering (2008); Hillaire, A Scalable and Production Ready Sky and Atmosphere Rendering Technique (2020); Schneider, Real-time volumetric cloudscapes; Jimenez, SIGGRAPH 2014 Advances in Real-Time Rendering course (bloom down/up filter); Narkowicz, ACES filmic curve fit.
+**Success Criteria** (what must be TRUE):
+  1. With `post` on, the scene renders into an Rgba16Float target, is tone mapped and bloomed, and space is black with stars; with it off every existing golden is bit-identical
+  2. The atmosphere is physically derived (Rayleigh, Mie, ozone, multiple-scattering LUT), seamless from ground to 12000 km, replaces the ring heuristic (kept behind `--no-atmosphere`) and fits the frame budget
+  3. Sun extinction, sky ambient, soft terminator, dark night side and ocean Fresnel and glint are visible in inspected renders next to the reference photographs
+  4. Clouds with weather structure and soft surface shadows exist for the planet
+  5. Reviewed renders at ground sunrise/sunset, 100, 400, 1500, 12000 km, night side, sun glint and oblique Sahara/Himalaya views, saved as contact sheets, with the remaining fakeness stated plainly
+**Plans**: 5 plans
+
+Plans:
+- [ ] 15-01-PLAN.md - HDR pipeline (Rgba16Float scene target, depth-aware composite pass), exposure, filmic tone mapping, bloom, black space and stars, sun-mode flag, offscreen review harness; no-HDR path and all goldens unchanged
+- [ ] 15-02-PLAN.md - Physically based atmosphere: transmittance and multiple-scattering LUTs, per-pixel sky and aerial perspective from any altitude, limb glow, terminator softening; ring and haze kept as a cheap fallback
+- [ ] 15-03-PLAN.md - Lighting and ocean: sun extinction and sky ambient in the lit shaders, dark night side, ocean Fresnel, glint and depth colour, night lights if a licensed dataset is available
+- [ ] 15-04-PLAN.md - Clouds: procedural global cloud cover with weather structure, shell compositing, soft surface shadows, optional real cloud image
+- [ ] 15-05-PLAN.md - Polish and comparison: grading, limb darkening, sun disc and flare, regression sheets
+
 ## Progress
 
 | Phase | Milestone | Plans Complete | Status | Completed |
@@ -155,6 +177,7 @@ Plans:
 | 12. LOD Detail Transition | v1.1 | 0/TBD | Not started | - |
 | 13. Validation & CI Debt Closure | v1.1 | 0/TBD | Not started | - |
 | 14. Real Earth: dataset-backed planet (user-prioritised next) | v1.1 | 4/8 | In progress | - |
+| 15. Atmosphere, lighting and post (user-prioritised) | v1.1 | 0/5 | In progress | - |
 
 ## Backlog
 

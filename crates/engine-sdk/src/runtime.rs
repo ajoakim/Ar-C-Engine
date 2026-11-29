@@ -146,6 +146,17 @@ impl<B: RenderBackend> Runtime<B> {
         let packet =
             self.compiled
                 .build_frame_packet(&scene, &self.pipelines, self.scene.clear_color)?;
+        let post = match &self.scene.post {
+            Some(p) => {
+                p.validate()?;
+                let mut p = p.clone();
+                p.inv_view_proj = scene.view_proj.inverse();
+                p.z_near = self.scene.camera.z_near;
+                Some(p)
+            }
+            None => None,
+        };
+        self.backend.set_post(post.as_ref());
         before_submit(&mut self.backend, app);
         self.backend.submit(&packet)?;
         self.frame_index += 1;
