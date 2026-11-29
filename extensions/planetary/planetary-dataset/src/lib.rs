@@ -12,10 +12,13 @@
 //! geographic rasters into this layout offline (`planetary-bake`).
 //!
 //! Layout on disk: `index.bin` (see [`Index`]) and `tiles.pack` (concatenated tile payloads, see
-//! [`codec`]).
+//! [`codec`]). Plan 14-03 adds an optional colour sidecar beside them (`colour.idx`, `colour.pack`,
+//! `colour_water.idx`, `colour_water.pack`, see [`colour`]): RGB8 tiles on the same lattice, written
+//! by `planetary-bake bake-colour` without touching the height files.
 
 pub mod build;
 pub mod codec;
+pub mod colour;
 pub mod error;
 pub mod index;
 pub mod reader;
@@ -23,6 +26,11 @@ pub mod tile;
 
 pub use build::{BuildConfig, TileSource, build_pyramid, tile_from_fn, write_pyramid_dir};
 pub use codec::{decode_tile, encode_tile};
+pub use colour::{
+    COLOUR_INDEX_FILE, COLOUR_PACK_FILE, COLOUR_WATER_INDEX_FILE, COLOUR_WATER_PACK_FILE,
+    ColourBuildConfig, ColourIndex, ColourLayer, ColourTile, ColourTileSource, write_colour_dir,
+    write_colour_files,
+};
 pub use error::DatasetError;
 pub use index::{Index, IndexEntry, IndexHeader};
 pub use reader::{ByteSource, Dataset, HeightProvider};

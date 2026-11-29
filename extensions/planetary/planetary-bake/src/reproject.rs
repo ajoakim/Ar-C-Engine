@@ -37,7 +37,7 @@ pub fn lat_lon_to_dir(lat_deg: f64, lon_deg: f64) -> (f64, f64, f64) {
 }
 
 /// Orthonormal tangent basis at unit direction `d`, a pure function of `d`.
-fn tangent_basis(d: DVec3) -> (DVec3, DVec3) {
+pub(crate) fn tangent_basis(d: DVec3) -> (DVec3, DVec3) {
     let (ax, ay, az) = (d.x.abs(), d.y.abs(), d.z.abs());
     let helper = if ax <= ay && ax <= az {
         DVec3::new(1.0, 0.0, 0.0)

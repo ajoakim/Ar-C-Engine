@@ -10,6 +10,7 @@
 
 pub mod bake;
 pub mod catalog;
+pub mod colour_bake;
 pub mod error;
 pub mod fetch;
 pub mod hash;

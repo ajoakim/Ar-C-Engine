@@ -18,6 +18,9 @@ use planetary_core::{Face, PatchId, equal_angle_t, face_of_dir, locate};
 pub use planetary_core::{HeightProvider, LocalBound};
 
 use crate::codec::decode_tile;
+use crate::colour::{
+    COLOUR_INDEX_FILE, COLOUR_WATER_INDEX_FILE, COLOUR_WATER_PACK_FILE, ColourLayer,
+};
 use crate::error::DatasetError;
 use crate::index::Index;
 use crate::tile::Tile;
@@ -79,6 +82,10 @@ pub struct Dataset {
     read_errors: AtomicU64,
     /// Per-tile bounds parallel to the index entries (computed from the index alone).
     bounds: Vec<LocalBound>,
+    /// Optional colour sidecar (plan 14-03).
+    colour: Option<ColourLayer>,
+    /// Optional water colour layer (falls back to `colour`).
+    water_colour: Option<ColourLayer>,
 }
 
 /// `|f - 0.5|` of the tangent-space interpolation fraction of a level-`j` midpoint node inside
@@ -155,13 +162,60 @@ impl Dataset {
         let index = Index::from_bytes(&std::fs::read(dir.join(INDEX_FILE))?)?;
         let file = File::open(dir.join(PACK_FILE))?;
         let len = file.metadata()?.len();
-        Dataset::from_parts(
+        let mut ds = Dataset::from_parts(
             index,
             Box::new(FileSource {
                 file: Mutex::new(file),
                 len,
             }),
-        )
+        )?;
+        // A pack baked before plan 14-03 has no colour sidecar and loads exactly as before.
+        if dir.join(COLOUR_INDEX_FILE).exists() {
+            ds.set_colour(ColourLayer::open(dir)?)?;
+            if dir.join(COLOUR_WATER_INDEX_FILE).exists() {
+                ds.set_water_colour(ColourLayer::open_files(
+                    dir,
+                    COLOUR_WATER_INDEX_FILE,
+                    COLOUR_WATER_PACK_FILE,
+                )?)?;
+            }
+        }
+        Ok(ds)
+    }
+
+    /// Attaches a colour layer; its tile lattice must match the heights'.
+    pub fn set_colour(&mut self, layer: ColourLayer) -> Result<(), DatasetError> {
+        let (ct, ht) = (
+            layer.index().header().tile_intervals,
+            self.index.header().tile_intervals,
+        );
+        if ct != ht {
+            return Err(DatasetError::BadIndex(format!(
+                "colour tiles have {ct} intervals but the height tiles have {ht}"
+            )));
+        }
+        self.colour = Some(layer);
+        Ok(())
+    }
+
+    /// Attaches the water colour layer (same tile lattice as the heights).
+    pub fn set_water_colour(&mut self, layer: ColourLayer) -> Result<(), DatasetError> {
+        let (ct, ht) = (
+            layer.index().header().tile_intervals,
+            self.index.header().tile_intervals,
+        );
+        if ct != ht {
+            return Err(DatasetError::BadIndex(format!(
+                "water colour tiles have {ct} intervals but the height tiles have {ht}"
+            )));
+        }
+        self.water_colour = Some(layer);
+        Ok(())
+    }
+
+    /// The colour layer, when the pack has one.
+    pub fn colour(&self) -> Option<&ColourLayer> {
+        self.colour.as_ref()
     }
 
     /// Opens a pyramid held in memory.
@@ -186,6 +240,8 @@ impl Dataset {
             cache: Mutex::new(VecDeque::new()),
             read_errors: AtomicU64::new(0),
             bounds,
+            colour: None,
+            water_colour: None,
         })
     }
 
@@ -311,5 +367,22 @@ impl HeightProvider for Dataset {
 
     fn radius_m(&self) -> f64 {
         self.index.header().radius_m
+    }
+
+    fn colour_levels(&self) -> Option<(u8, u8)> {
+        self.colour
+            .as_ref()
+            .map(|c| (c.min_sample_level(), c.max_sample_level()))
+    }
+
+    fn colour_at_dir(&self, d: DVec3, sample_level: u8) -> Option<[u8; 3]> {
+        self.colour.as_ref()?.colour_at_dir(d, sample_level)
+    }
+
+    fn water_colour_at_dir(&self, d: DVec3, sample_level: u8) -> Option<[u8; 3]> {
+        match &self.water_colour {
+            Some(w) => w.colour_at_dir(d, sample_level),
+            None => self.colour_at_dir(d, sample_level),
+        }
     }
 }
