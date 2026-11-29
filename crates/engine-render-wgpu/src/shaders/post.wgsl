@@ -219,7 +219,12 @@ fn light_surface(albedo: vec3<f32>, n_in: vec3<f32>, water: bool, rough: f32, po
   let e_h = t_sun * max(mu_s, 0.0) + irr;
   let incident = t_sun * ndl + irr * hemi + post.a_ground.xyz * e_h * (1.0 - hemi);
   // Starlight and airglow floor so the night side is dark, not void.
-  let night = vec3<f32>(0.0035, 0.0050, 0.0095);
+  var night = vec3<f32>(0.0035, 0.0050, 0.0095);
+  if (post.m0.w > 0.0) {
+    // Moonlight (ADR-0027): a faint blue-grey fill from the moon while it stands above the horizon.
+    let md = post.m0.xyz;
+    night = night + vec3<f32>(0.45, 0.55, 0.8) * (post.m1.y * max(dot(n, md), 0.0) * smoothstep(-0.03, 0.08, dot(up, md)));
+  }
   var alb = albedo;
   if (!water) {
     // Land: the dataset colours are a Blue Marble style composite (haze already baked in, pale
@@ -352,6 +357,7 @@ fn apply_clouds_half(base: vec3<f32>, uv: vec2<f32>) -> vec3<f32> {
     var col = vec3<f32>(0.0);
     var tr = vec3<f32>(1.0);
     var hits_planet = false;
+    var moon_edge = 0.0;
     if (atmo_on) {
       let r0 = length(o);
       let mu0 = dot(o, d) / r0;
@@ -372,11 +378,41 @@ fn apply_clouds_half(base: vec3<f32>, uv: vec2<f32>) -> vec3<f32> {
         let l_sun = post.a_radii.w / (PI * post.a_radii.z * post.a_radii.z);
         col = col + tr * (l_sun * edge);
       }
+      if (!hits_planet && post.m0.w > 0.0) {
+        // The moon (ADR-0027): a lit sphere at infinity, Lommel-Seeliger shading (flat at full
+        // moon), grey albedo with soft procedural maria, seen through the atmosphere like the sun.
+        let md = post.m0.xyz;
+        let rm = post.m0.w;
+        let cm = dot(d, md);
+        if (cm > cos(rm * 2.0)) {
+          let ang = acos(clamp(cm, -1.0, 1.0));
+          moon_edge = 1.0 - smoothstep(rm - 0.5 * ang_px, rm + 0.5 * ang_px, ang);
+          if (moon_edge > 0.0) {
+            let x = (d - md * cm) / sin(rm);
+            let z = sqrt(max(1.0 - dot(x, x), 0.0));
+            let mn = normalize(x - md * z);
+            let ndl = max(dot(mn, post.a_sun.xyz), 0.0);
+            let ndv = max(z, 0.05);
+            let mar = smoothstep(0.42, 0.58, 0.7 * vn3(mn * 2.2, 101u) + 0.3 * vn3(mn * 5.3, 103u));
+            let alb = post.m1.x * mix(1.0, 0.55, mar) * (1.0 + 0.3 * (vn3(mn * 14.0, 107u) - 0.5));
+            let rad = alb * (post.a_radii.w / PI) * (2.0 * ndl / (ndl + ndv));
+            col = col + tr * (vec3<f32>(1.0, 0.98, 0.94) * rad * moon_edge);
+          }
+        }
+      }
     }
     if (post.p0.z > 0.0 && !hits_planet) {
       // Stars fade out against a bright sky (daylight, the limb glow).
       let fade = 1.0 / (1.0 + 120.0 * luma(col));
-      col = col + star_field(d, ang_px) * (0.4 * post.p0.z * fade) * tr;
+      var sd = d;
+      if (post.m1.z != 0.0) {
+        // Stars are fixed in inertial space: turn the view direction back by the sidereal angle.
+        let cs = cos(post.m1.z);
+        let sn = sin(post.m1.z);
+        let be = -d.z;
+        sd = vec3<f32>(d.x * cs - be * sn, d.y, -(d.x * sn + be * cs));
+      }
+      col = col + star_field(sd, ang_px) * (0.4 * post.p0.z * fade * (1.0 - moon_edge)) * tr;
     }
     if (atmo_on && cloud_on()) {
       col = apply_clouds_half(col, i.uv);

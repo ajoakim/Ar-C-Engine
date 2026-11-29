@@ -5,8 +5,10 @@
 //! right mouse button to look, Esc quits. Free-flight (full 6DOF, quaternion orientation, roll
 //! about the view axis) is the default; F levels the horizon and switches to planet-aligned
 //! flight (planet-up yaw, vertical thrust along planet up, pitch clamped near the surface).
-//! In free flight the sun follows the camera (fixed 35 degree elevation, no day/night cycle), so the ground under the
-//! camera is always lit; scripted descents keep the fixed sun. `--descent`/`--ascent` scripted flights are always planet-aligned and ignore these keys. With `--features debug-overlay` (windowed), F3
+//! The sun is the real one for a dataset planet: it and the moon stand where they do in the sky at the current UTC
+//! time (`--sun utc`, advancing in real time; `--utc <ISO-8601>` and `--time-scale <x>` set the start and the speed).
+//! `--sun follow` is the headlight sun (fixed 35 degree elevation, no day/night cycle) that follows the camera,
+//! so the ground under the camera is always lit; scripted descents keep the fixed sun. `--descent`/`--ascent` scripted flights are always planet-aligned and ignore these keys. With `--features debug-overlay` (windowed), F3
 //! toggles a read-only overlay: LOD histograms, streaming queue, memory and upload budgets,
 //! frame and prepare times.
 //!
@@ -43,8 +45,10 @@
 //! with stars, bloom, ACES filmic tone mapping); `--exposure <ev>` sets its exposure in stops
 //! (default -0.7); `--sun <follow|fixed:x,y,z|subsolar:lat,lon>` fixes the sun (`fixed` is the
 //! direction towards the sun in world axes, `subsolar` the point where it stands overhead) so the
-//! planet shows a day side, a terminator and a night side; the default `follow` keeps the
-//! headlight sun. `--always-reselect` runs the LOD selection every frame instead of reusing a
+//! planet shows a day side, a terminator and a night side; `cycle[:minutes]` turns the planet once
+//! per that many real minutes (default 24); `utc` is the real-time sky (ADR-0027), the default for
+//! a dataset planet (`auto`; a procedural planet with the HDR chain gets a fixed sun, without it the
+//! headlight `follow` sun). `--always-reselect` runs the LOD selection every frame instead of reusing a
 //! selection that provably still holds (same result, only slower; for comparisons). The startup line prints the generator version, topology, sun elevation at the camera, the adapter, requested and active mode,
 //! supported modes, latency and monitor refresh rate; the window title shows altitude, speed
 //! and level.
@@ -113,7 +117,7 @@ use planetary_app::{
 /// Default `--upload-kb` of a flight: about six cells of the default hex planet.
 const DEFAULT_UPLOAD_KB: u64 = 384;
 
-const USAGE: &str = "usage: planetary_flight [--topology <hex|cube>] [--debug-cells] [--headless <frames>] [--descent] [--ascent] [--frames <n>] [--perf-log <file.csv>] [--record-path <file>] [--replay-path <file>] [--replay-step <s>] [--dump-frames <dir>] [--dump-every <n>] [--no-console] [--bench-descent] [--budget-ms <ms>] [--strict] [--bench-stream] [--fast] [--settle] [--no-adaptive] [--frame-ms <ms>] [--out <file.csv>] [--diagnostics] [--retain-frames <n>] [--present-mode <fifo|mailbox|immediate|auto>] [--frame-latency <1|2|3>] [--no-haze] [--no-atmosphere] [--always-reselect] [--generator <1|2|3>] [--relief <scale>] [--lookahead <seconds>] [--upload-kb <kib>] [--dataset <dir>] [--dataset-detail <metres>] [--target <lat,lon>] [--no-post] [--no-clouds] [--cloud-quality <low|medium|high>] [--cloud-map <file.pgm>] [--exposure <ev>] [--no-auto-exposure] [--no-orbit-detail] [--sun <follow|fixed:x,y,z|subsolar:lat,lon>]";
+const USAGE: &str = "usage: planetary_flight [--topology <hex|cube>] [--debug-cells] [--headless <frames>] [--descent] [--ascent] [--frames <n>] [--perf-log <file.csv>] [--record-path <file>] [--replay-path <file>] [--replay-step <s>] [--dump-frames <dir>] [--dump-every <n>] [--no-console] [--bench-descent] [--budget-ms <ms>] [--strict] [--bench-stream] [--fast] [--settle] [--no-adaptive] [--frame-ms <ms>] [--out <file.csv>] [--diagnostics] [--retain-frames <n>] [--present-mode <fifo|mailbox|immediate|auto>] [--frame-latency <1|2|3>] [--no-haze] [--no-atmosphere] [--always-reselect] [--generator <1|2|3>] [--relief <scale>] [--lookahead <seconds>] [--upload-kb <kib>] [--dataset <dir>] [--dataset-detail <metres>] [--target <lat,lon>] [--no-post] [--no-clouds] [--cloud-quality <low|medium|high>] [--cloud-map <file.pgm>] [--exposure <ev>] [--no-auto-exposure] [--no-orbit-detail] [--sun <auto|utc|follow|fixed:x,y,z|subsolar:lat,lon|cycle[:minutes]>] [--utc <YYYY-MM-DDThh:mm:ssZ>] [--time-scale <x>]";
 
 #[derive(Default, Clone, Copy)]
 struct BandMax {
@@ -304,6 +308,14 @@ fn parse_frame_latency(v: Option<String>) -> Option<FrameLatency> {
 /// Runtime controls line printed at startup.
 const CONTROLS: &str = "Controls: WASD/arrows move (A/D strafe), E/Space up, Q/Ctrl down (along the camera up axis in free mode), Z/X roll left/right, F toggles free-flight / planet-aligned, Shift boost, right mouse look, Esc exit";
 
+/// Current UTC time as Unix seconds: the only wall-clock read of the app (the start instant of the
+/// real-time sky, ADR-0027). The library never reads a clock; a clock before 1970 gives 0.
+fn system_unix_seconds() -> f64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0.0, |d| d.as_secs_f64())
+}
+
 fn main() -> Result<(), SdkError> {
     let mut headless: Option<u32> = None;
     let mut descent = false;
@@ -334,7 +346,9 @@ fn main() -> Result<(), SdkError> {
     let mut exposure_ev = -0.7_f32;
     let mut auto_exposure = true;
     let mut orbit_detail = true;
-    let mut sun = planetary_app::SunSetting::Follow;
+    let mut sun = planetary_app::SunSetting::Auto;
+    let mut utc_arg: Option<f64> = None;
+    let mut time_scale: Option<f64> = None;
     let mut always_reselect = false;
     let mut lookahead: Option<f64> = None;
     let mut upload_kb: Option<u64> = None;
@@ -437,6 +451,21 @@ fn main() -> Result<(), SdkError> {
                     .next()
                     .and_then(|v| planetary_app::SunSetting::parse(&v))
                     .ok_or_else(usage)?;
+            }
+            "--utc" => {
+                utc_arg = Some(
+                    args.next()
+                        .and_then(|v| planetary_app::ephemeris::parse_iso_utc(&v))
+                        .ok_or_else(usage)?,
+                );
+            }
+            "--time-scale" => {
+                time_scale = Some(
+                    args.next()
+                        .and_then(|v| v.parse::<f64>().ok())
+                        .filter(|v| v.is_finite() && (0.0..=1.0e7).contains(v))
+                        .ok_or_else(usage)?,
+                );
             }
             "--always-reselect" => always_reselect = true,
             "--lookahead" => {
@@ -646,6 +675,19 @@ fn main() -> Result<(), SdkError> {
         }
     }
     settings.sun = sun;
+    // `--utc` and `--time-scale` only mean something for the real-time sky: they select it unless
+    // another sun was asked for.
+    if (utc_arg.is_some() || time_scale.is_some()) && sun == planetary_app::SunSetting::Auto {
+        settings.sun = planetary_app::SunSetting::Utc;
+    }
+    settings.time_scale = time_scale.unwrap_or(1.0);
+    // The one place the system clock is read: the start instant of the real-time sky. Headless and
+    // benchmark runs keep the library default (a fixed instant) so they stay reproducible.
+    settings.utc_start = if headless.is_some() || bench_descent || bench_stream_flag {
+        utc_arg
+    } else {
+        Some(utc_arg.unwrap_or_else(system_unix_seconds))
+    };
     settings.terrain.always_reselect = always_reselect;
     // Lookahead is on for flights (windowed and --bench-stream); the descent gate and the headless
     // smoke run keep the plain behaviour unless `--lookahead` is given. 0 turns it off.
@@ -823,6 +865,8 @@ mod tests {
             "--no-auto-exposure",
             "--no-orbit-detail",
             "--sun",
+            "--utc",
+            "--time-scale",
             "--always-reselect",
             "--topology",
         ] {

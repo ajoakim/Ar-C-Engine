@@ -42,6 +42,10 @@ pub(crate) struct PostUniform {
     pub x0: [f32; 4],
     /// Auto exposure: adaptation per frame.
     pub x1: [f32; 4],
+    /// Moon: xyz unit vector towards it, w angular radius (0 radius: no moon).
+    pub m0: [f32; 4],
+    /// Moon: albedo, moonlight strength, sidereal angle of the star field.
+    pub m1: [f32; 4],
 }
 
 impl PostUniform {
@@ -104,6 +108,13 @@ impl PostUniform {
         self.a_sun = [s[0] / l, s[1] / l, s[2] / l, 0.0];
         let g = a.ground_albedo;
         self.a_ground = [g[0], g[1], g[2], a.ocean_wind_mps];
+        if let Some(m) = &a.moon {
+            let d = m.direction;
+            self.m0 = [d[0], d[1], d[2], m.angular_radius];
+            self.m1[0] = m.albedo;
+            self.m1[1] = m.moonlight;
+        }
+        self.m1[2] = a.sidereal_angle;
         if let Some(c) = &a.clouds {
             self.c0 = [1.0, c.base_m * km, c.top_m * km, c.quality.steps()];
             self.c1 = [
@@ -1092,7 +1103,7 @@ mod tests {
 
     #[test]
     fn post_uniform_size_is_a_multiple_of_16() {
-        assert_eq!(std::mem::size_of::<PostUniform>(), 304);
+        assert_eq!(std::mem::size_of::<PostUniform>(), 336);
         let u = PostUniform::from_settings(&PostSettings::photographic(), (100, 50));
         assert_eq!(u.screen, [100.0, 50.0, 0.01, 0.02]);
         assert_eq!(u.p0[0], 1.0);

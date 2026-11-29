@@ -26,6 +26,8 @@ struct Post {
   c1: vec4<f32>, // clouds: drift angle, coverage, extinction per km, gain
   x0: vec4<f32>, // auto exposure: enabled, min EV, max EV, key luminance
   x1: vec4<f32>, // auto exposure: adaptation per frame
+  m0: vec4<f32>, // moon: xyz unit vector towards it, w angular radius (0: no moon)
+  m1: vec4<f32>, // moon: albedo, moonlight strength, sidereal angle of the star field
 };
 @group(0) @binding(0) var<uniform> post: Post;
 @group(1) @binding(0) var trans_lut: texture_2d<f32>;

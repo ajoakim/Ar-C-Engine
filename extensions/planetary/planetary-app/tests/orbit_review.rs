@@ -93,6 +93,22 @@ const POSES: &[Pose] = &[
     Pose { name: "sahara_3km_noon", lat: 27.0, lon: 20.0, alt_km: 3.0, aim: Aim::Heading(200.0, -35.0), sun: "local:60,100", frames: 80, square: false },
     Pose { name: "ground_sunrise_sahara", lat: 27.0, lon: 20.0, alt_km: 1.5, aim: Aim::Heading(88.0, 3.0), sun: "local:3,88", frames: 80, square: false },
     Pose { name: "ground_sunset_ocean", lat: 12.0, lon: -40.0, alt_km: 0.05, aim: Aim::Heading(268.0, 2.0), sun: "local:2,268", frames: 80, square: false },
+    // Sun and moon of the real-time sky (quick task 17): the sun-follow report over Antarctica at two
+    // altitudes, both poles from above, a full moon night, a young moon at dusk and a midsummer sunrise.
+    Pose { name: "sun17_antarctica_6982", lat: -78.0, lon: 160.0, alt_km: 6982.0, aim: Aim::At(-85.0, 160.0), sun: "utc:2026-11-29T12:00:00Z", frames: 40, square: true },
+    Pose { name: "sun17_antarctica_6891", lat: -78.0, lon: 160.0, alt_km: 6891.6, aim: Aim::At(-85.0, 160.0), sun: "utc:2026-11-29T12:00:00Z", frames: 40, square: true },
+    Pose { name: "sun17_north_a", lat: 88.0, lon: 0.0, alt_km: 3000.0, aim: Aim::At(90.0, 0.0), sun: "utc:2026-11-29T12:00:00Z", frames: 40, square: true },
+    Pose { name: "sun17_north_b", lat: 89.5, lon: 90.0, alt_km: 3000.0, aim: Aim::At(90.0, 0.0), sun: "utc:2026-11-29T12:00:00Z", frames: 40, square: true },
+    Pose { name: "sun17_north_c", lat: 89.95, lon: 180.0, alt_km: 3000.0, aim: Aim::At(90.0, 0.0), sun: "utc:2026-11-29T12:00:00Z", frames: 40, square: true },
+    Pose { name: "sun17_north_d", lat: 88.5, lon: 270.0, alt_km: 3000.0, aim: Aim::At(90.0, 0.0), sun: "utc:2026-11-29T12:00:00Z", frames: 40, square: true },
+    Pose { name: "sun17_south_a", lat: -88.0, lon: 0.0, alt_km: 3000.0, aim: Aim::At(-90.0, 0.0), sun: "utc:2026-11-29T12:00:00Z", frames: 40, square: true },
+    Pose { name: "sun17_south_b", lat: -89.5, lon: 90.0, alt_km: 3000.0, aim: Aim::At(-90.0, 0.0), sun: "utc:2026-11-29T12:00:00Z", frames: 40, square: true },
+    Pose { name: "sun17_south_c", lat: -89.95, lon: 180.0, alt_km: 3000.0, aim: Aim::At(-90.0, 0.0), sun: "utc:2026-11-29T12:00:00Z", frames: 40, square: true },
+    Pose { name: "sun17_south_d", lat: -88.5, lon: 270.0, alt_km: 3000.0, aim: Aim::At(-90.0, 0.0), sun: "utc:2026-11-29T12:00:00Z", frames: 40, square: true },
+    Pose { name: "sun17_full_moon_night", lat: -6.0, lon: 80.0, alt_km: 2.0, aim: Aim::Heading(90.0, 72.0), sun: "utc:2025-09-07T18:11:00Z", frames: 60, square: false },
+    Pose { name: "sun17_crescent_dusk", lat: 10.0, lon: 0.0, alt_km: 0.5, aim: Aim::Heading(293.0, 30.0), sun: "utc:2024-04-11T18:20:00Z", frames: 60, square: false },
+    Pose { name: "sun17_reykjavik_sunrise", lat: 64.15, lon: -21.9, alt_km: 0.6, aim: Aim::Heading(15.0, 3.0), sun: "utc:2026-06-21T03:05:00Z", frames: 60, square: false },
+    Pose { name: "sun17_reykjavik_0500", lat: 64.15, lon: -21.9, alt_km: 0.6, aim: Aim::Heading(60.0, 6.0), sun: "utc:2026-06-21T05:00:00Z", frames: 60, square: false },
 ];
 
 fn lat_lon_dir(lat: f64, lon: f64) -> DVec3 {
@@ -163,6 +179,26 @@ fn pose_sun(p: &Pose) -> SunSetting {
         return SunSetting::Fixed(engine_sdk::Vec3::new(t.x as f32, t.y as f32, t.z as f32));
     }
     SunSetting::parse(p.sun).expect("sun")
+}
+
+/// Sets the pose's sun on the settings: `utc:<ISO-8601>` freezes the real-time sky at that instant,
+/// anything else is [`pose_sun`]. `ARC_ORBIT_SUN` replaces the pose's sun string for every pose.
+fn apply_sun(s: &mut AppSettings, p: &Pose) {
+    let text = std::env::var("ARC_ORBIT_SUN").unwrap_or_else(|_| p.sun.to_string());
+    if let Some(iso) = text.strip_prefix("utc:") {
+        s.sun = SunSetting::Utc;
+        s.utc_start = Some(planetary_app::ephemeris::parse_iso_utc(iso).expect("ISO-8601 UTC"));
+        s.time_scale = 0.0;
+    } else if text == "follow" {
+        // A pose override freezes the headlight sun, so evaluate it for the camera of the pose.
+        let (pos, _) = pose_camera(p);
+        s.sun = SunSetting::Fixed(planetary_app::sun_direction_for_target(pos));
+    } else {
+        s.sun = pose_sun(&Pose {
+            sun: Box::leak(text.into_boxed_str()),
+            ..*p
+        });
+    }
 }
 
 fn write_png(path: &Path, rgba: &[u8], w: u32, h: u32) {
@@ -245,7 +281,7 @@ fn orbit_review() {
         {
             s.terrain.lod.tau_px = t;
         }
-        s.sun = pose_sun(p);
+        apply_sun(&mut s, p);
         let backend = if software {
             WgpuBackend::new_offscreen_software(w, h)
         } else {
@@ -437,7 +473,7 @@ fn cloud_pass_does_not_stripe_at_any_size_or_after_resize() {
     s.viewport_height = sizes[0].1;
     s.post = true;
     s.clouds = true;
-    s.sun = pose_sun(&pose);
+    apply_sun(&mut s, &pose);
     let backend = WgpuBackend::new_offscreen(sizes[0].0, sizes[0].1).expect("offscreen backend");
     let mut rt = Runtime::new(Engine::new(EngineConfig::default()), backend).expect("runtime");
     let mut app = PlanetaryApp::new(s).expect("app");
@@ -552,7 +588,7 @@ fn shoreline_is_smooth_at_300_m() {
         s.viewport_height = h;
         s.post = true;
         s.clouds = false;
-        s.sun = pose_sun(&pose);
+        apply_sun(&mut s, &pose);
         let backend = WgpuBackend::new_offscreen(w, h).expect("offscreen backend");
         let mut rt = Runtime::new(Engine::new(EngineConfig::default()), backend).expect("runtime");
         let mut app = PlanetaryApp::new(s).expect("app");

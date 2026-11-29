@@ -223,7 +223,7 @@ fn free_flight_sun_follows_the_camera_at_the_configured_elevation() {
     for pos_sign in [
         DVec3::X,
         -DVec3::X,
-        DVec3::Y,
+        DVec3::new(0.8, 0.5, 0.3).normalize(),
         DVec3::new(0.3, -0.5, 0.8).normalize(),
     ] {
         let (mut app, mut rt) = setup(settings());
@@ -308,4 +308,36 @@ fn relief_scale_setter_validates_and_commutes_with_the_generator() {
     let (app, _rt) = setup(a);
     let line = app.look_line();
     assert!(line.contains("generator: v3 | relief scale: 2 |"), "{line}");
+}
+
+#[test]
+fn real_time_sky_advances_with_simulation_time_and_is_deterministic() {
+    use planetary_app::ephemeris;
+    let start = ephemeris::parse_iso_utc("2026-11-29T12:00:00Z").expect("iso");
+    let run = |frames_n: usize, scale: f64| {
+        let mut s = settings();
+        s.sun = planetary_app::SunSetting::Utc;
+        s.utc_start = Some(start);
+        s.time_scale = scale;
+        let (mut app, mut rt) = setup(s);
+        frames(&mut rt, &mut app, frames_n);
+        (app.light_direction(), app.sky_readout())
+    };
+    // 120 frames of 1/60 s at scale 1800 is exactly one hour of sky.
+    let (d1, readout) = run(120, 1800.0);
+    let (d2, _) = run(120, 1800.0);
+    assert_eq!(d1, d2, "same settings, same light");
+    let want = -ephemeris::sky_at(start + 3600.0).sun_dir;
+    let got = d1.as_dvec3();
+    // The app clock includes the first frame, so allow one step (1/60 s * 1800 = 30 s of sky).
+    assert!((got - want).length() < 2.0e-3, "{got:?} vs {want:?}");
+    let readout = readout.expect("readout in the real-time mode");
+    assert!(readout.starts_with("UTC 2026-11-29T1"), "{readout}");
+    assert!(readout.contains("moon"), "{readout}");
+    // Paused sky: no motion; the other modes have no readout.
+    let (p0, _) = run(1, 0.0);
+    let (p1, _) = run(100, 0.0);
+    assert_eq!(p0, p1);
+    let (app, _rt) = setup(settings());
+    assert!(app.sky_readout().is_none());
 }

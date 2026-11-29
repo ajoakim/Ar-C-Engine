@@ -26,8 +26,13 @@ pub const DEFAULT_REPLAY_STEP: f64 = 1.0 / 30.0;
 pub enum SunMode {
     /// Headlight-style sun that follows the camera (free flight).
     Follow,
-    /// Fixed light travel direction (scripted flights).
+    /// Fixed light travel direction (scripted flights, `--sun fixed` and `subsolar`).
     Fixed(Vec3),
+    /// Day and night cycle (`--sun cycle`): minutes per day; the sun is a function of sim time.
+    Cycle { day_minutes: f64 },
+    /// Real-time sky (`--sun utc`): UTC start instant (Unix seconds) and sky seconds per sim
+    /// second; the sun and the moon are a function of sim time, so replays reproduce them.
+    Utc { start_unix: f64, scale: f64 },
 }
 
 /// Settings the path was recorded with; the replay uses them as defaults.
@@ -77,6 +82,12 @@ impl FlightPath {
             }
             SunMode::Fixed(v) => {
                 let _ = writeln!(s, "sun={},{},{}", v.x, v.y, v.z);
+            }
+            SunMode::Cycle { day_minutes } => {
+                let _ = writeln!(s, "sun=cycle:{day_minutes}");
+            }
+            SunMode::Utc { start_unix, scale } => {
+                let _ = writeln!(s, "sun=utc:{start_unix},{scale}");
             }
         }
         let _ = writeln!(s, "samples");
@@ -153,6 +164,21 @@ impl FlightPath {
                     "sun" => {
                         sun = Some(if v == "follow" {
                             SunMode::Follow
+                        } else if let Some(m) = v.strip_prefix("cycle:") {
+                            let m = m
+                                .parse::<f64>()
+                                .ok()
+                                .filter(|m| m.is_finite() && *m > 0.0)
+                                .ok_or_else(|| format!("line {n}: bad sun `{v}`"))?;
+                            SunMode::Cycle { day_minutes: m }
+                        } else if let Some(u) = v.strip_prefix("utc:") {
+                            let f = floats::<2>(u)
+                                .filter(|f| f[1] >= 0.0)
+                                .ok_or_else(|| format!("line {n}: bad sun `{v}`"))?;
+                            SunMode::Utc {
+                                start_unix: f[0],
+                                scale: f[1],
+                            }
                         } else {
                             let f =
                                 floats::<3>(v).ok_or_else(|| format!("line {n}: bad sun `{v}`"))?;
@@ -236,6 +262,12 @@ impl FlightPath {
 }
 
 impl Replay {
+    /// Sim time of the 0-based replay `frame` (the sample time it reproduces).
+    #[must_use]
+    pub fn frame_time(&self, frame: u64) -> f64 {
+        self.path.time_span().0 + self.step * frame as f64
+    }
+
     /// Pose for the 0-based replay `frame` and whether it is the last one.
     #[must_use]
     pub fn frame_pose(&self, frame: u64) -> Option<((DVec3, DQuat), bool)> {
@@ -291,6 +323,27 @@ mod tests {
         let mut q = path();
         q.header.sun = SunMode::Follow;
         assert_eq!(FlightPath::parse(&q.to_text()).expect("parse"), q);
+        for sun in [
+            SunMode::Cycle { day_minutes: 7.5 },
+            SunMode::Utc {
+                start_unix: 1_795_953_600.25,
+                scale: 3600.0,
+            },
+            SunMode::Utc {
+                start_unix: 946_728_000.0,
+                scale: 0.0,
+            },
+        ] {
+            q.header.sun = sun;
+            assert_eq!(FlightPath::parse(&q.to_text()).expect("parse"), q);
+        }
+        // Files written before the sky modes existed (`sun=follow`, `sun=x,y,z`) still read.
+        let old = path().to_text().replace("sun=-0.3,-0.5,-0.8", "sun=follow");
+        assert!(FlightPath::parse(&old).is_ok());
+        for bad in ["sun=utc:1,-2", "sun=utc:1", "sun=cycle:0", "sun=cycle:x"] {
+            let t = path().to_text().replace("sun=-0.3,-0.5,-0.8", bad);
+            assert!(FlightPath::parse(&t).is_err(), "{bad}");
+        }
     }
 
     #[test]

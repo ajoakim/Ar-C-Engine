@@ -6,6 +6,7 @@
 
 pub mod atmosphere;
 pub mod descent;
+pub mod ephemeris;
 pub mod flight_path;
 pub mod free_flight;
 pub mod lookahead;
@@ -114,10 +115,19 @@ pub(crate) fn haze_with_sky(altitude: f64, sky_color: [f32; 3]) -> Haze {
     }
 }
 
+/// Angular radius (degrees) of the polar caps inside which the follow sun climbs to the zenith.
+const SUN_POLE_CAP_DEG: f64 = 20.0;
+
 /// Light travel direction (unit, from the sun towards the planet) such that the sun stands
 /// [`SUN_ELEVATION_DEG`] above the local horizon at `target_dir`. The sun's azimuth is fixed by
-/// the world `Y` axis (`Z` when the target is near it). Deterministic; a degenerate target gives
-/// the default light direction.
+/// the world `Y` axis (towards the north pole). Deterministic; a degenerate target gives the
+/// default light direction.
+///
+/// A fixed elevation with a continuous azimuth is impossible on a whole sphere (a sphere has no
+/// continuous nonzero tangent field), so inside [`SUN_POLE_CAP_DEG`] of either pole the horizontal
+/// part of the sun shrinks smoothly to zero and the sun climbs to the zenith exactly at the pole.
+/// The direction is continuous everywhere; the elevation is exactly [`SUN_ELEVATION_DEG`] outside
+/// the caps and rises towards 90 degrees inside them.
 #[must_use]
 pub fn sun_direction_for_target(target_dir: DVec3) -> Vec3 {
     let len = target_dir.length();
@@ -125,17 +135,69 @@ pub fn sun_direction_for_target(target_dir: DVec3) -> Vec3 {
         return DirectionalLight::default().direction;
     }
     let up = target_dir / len;
-    let reference = if up.y.abs() > 0.99 {
-        DVec3::Z
-    } else {
-        DVec3::Y
-    };
-    let east = reference.cross(up).normalize();
-    let north = up.cross(east);
     let e = SUN_ELEVATION_DEG.to_radians();
-    let to_sun = up * e.sin() + north * e.cos();
+    // Sine of the angle between `up` and the polar axis: the length of the tangent part of Y.
+    let s = DVec3::Y.cross(up).length();
+    let s0 = SUN_POLE_CAP_DEG.to_radians().sin();
+    let to_sun = if s >= s0 {
+        let east = DVec3::Y.cross(up).normalize();
+        let north = up.cross(east);
+        up * e.sin() + north * e.cos()
+    } else {
+        // Inside a cap: smoothstep weight on the horizontal part, zero at the pole itself.
+        let u = s / s0;
+        let w = u * u * (3.0 - 2.0 * u);
+        let north = if s > 0.0 {
+            up.cross(DVec3::Y.cross(up) / s)
+        } else {
+            DVec3::ZERO
+        };
+        (up * e.sin() + north * (e.cos() * w)).normalize()
+    };
     let travel = -to_sun;
     Vec3::new(travel.x as f32, travel.y as f32, travel.z as f32)
+}
+
+/// Start of the real-time sky when no instant is given: J2000 noon UTC (Unix seconds).
+pub const DEFAULT_UTC_START: f64 = 946_728_000.0;
+
+/// Default subsolar latitude (degrees) of the fixed and the cycling sun (the orbit review sheets).
+pub const DEFAULT_SUBSOLAR_LAT_DEG: f64 = 10.0;
+/// Default subsolar longitude (degrees) of the fixed sun, and of the cycling sun at time zero.
+pub const DEFAULT_SUBSOLAR_LON_DEG: f64 = -5.0;
+/// Real minutes per planet day when `--sun cycle` gives no number.
+pub const DEFAULT_DAY_MINUTES: f64 = 24.0;
+/// Mean albedo of the moon surface (the real moon reflects about 12 percent).
+const MOON_ALBEDO: f32 = 0.12;
+/// Moonlight added to the night-side ambient of lit surfaces at full moon (scene units, where the
+/// sun on a white surface reads 1 and the night floor is about 0.005).
+const MOONLIGHT_FULL: f64 = 0.02;
+
+/// Light travel direction when the sun stands overhead at `lat_deg`, `lon_deg` (engine axes:
+/// polar axis +Y, longitude 0 at +X, east towards -Z).
+fn subsolar_travel(lat_deg: f64, lon_deg: f64) -> Vec3 {
+    let (la, lo) = (lat_deg.to_radians(), lon_deg.to_radians());
+    let to_sun = DVec3::new(la.cos() * lo.cos(), la.sin(), -la.cos() * lo.sin());
+    let t = -to_sun;
+    Vec3::new(t.x as f32, t.y as f32, t.z as f32)
+}
+
+/// Light travel direction of the cycling sun after `t_s` seconds of simulation time, with one full
+/// planet rotation every `day_minutes` minutes: the subsolar latitude is fixed and the subsolar
+/// longitude walks west from [`DEFAULT_SUBSOLAR_LON_DEG`]. A pure function of `t_s`, so recorded
+/// flights replay identically.
+#[must_use]
+pub fn cycle_travel(day_minutes: f64, t_s: f64) -> Vec3 {
+    let day_s = day_minutes * 60.0;
+    let frac = if day_s > 0.0 && t_s.is_finite() {
+        (t_s / day_s).rem_euclid(1.0)
+    } else {
+        0.0
+    };
+    subsolar_travel(
+        DEFAULT_SUBSOLAR_LAT_DEG,
+        DEFAULT_SUBSOLAR_LON_DEG - 360.0 * frac,
+    )
 }
 
 /// Elevation in degrees of the sun above the local horizon at `pos` for light travel `dir`.
@@ -193,25 +255,62 @@ impl TopologyKind {
 /// Where the sun stands.
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
 pub enum SunSetting {
-    /// Headlight-style sun that follows the camera at a fixed elevation (default: the ground
-    /// under the camera is always lit; there is no night side).
+    /// Default: a real fixed sun (subsolar point 10 N, 5 W, giving a day side, a terminator and a
+    /// night side) for a dataset planet or when the HDR post chain is on, the headlight sun
+    /// otherwise.
     #[default]
+    Auto,
+    /// Headlight-style sun that follows the camera at a fixed elevation (the ground under the
+    /// camera is always lit; there is no night side).
     Follow,
     /// Fixed light travel direction in world axes (unit vector, from the sun towards the planet),
     /// so the planet has a day side, a terminator and a night side.
     Fixed(Vec3),
+    /// Day and night cycle: the subsolar longitude advances with simulation time, one full
+    /// rotation every `day_minutes` minutes.
+    Cycle {
+        /// Minutes per planet day (finite, positive).
+        day_minutes: f64,
+    },
+    /// Real-time sky (ADR-0027): the sun and the moon stand where they do in the sky at the
+    /// UTC instant `AppSettings::utc_start` plus `time_scale` times the simulation time. The
+    /// default for a dataset planet.
+    Utc,
+}
+
+/// The sun a running app uses, after `Auto` and a replayed path's header are resolved.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum SunRun {
+    Follow,
+    Fixed(Vec3),
+    Cycle { day_minutes: f64 },
+    Utc { start_unix: f64, scale: f64 },
 }
 
 impl SunSetting {
-    /// Parses `follow`, `fixed:x,y,z` (direction towards the sun, any length) or
-    /// `subsolar:lat,lon` (the sun stands overhead at that latitude and longitude in degrees,
-    /// engine axes: polar axis +Y, longitude 0 at +X, east towards -Z). `None` for anything else
-    /// (non-finite numbers, a zero vector, latitude beyond 90 degrees).
+    /// Parses `auto`, `follow`, `cycle[:minutes]`, `fixed:x,y,z` (direction towards the sun, any
+    /// length) or `subsolar:lat,lon` (the sun stands overhead at that latitude and longitude in
+    /// degrees, engine axes: polar axis +Y, longitude 0 at +X, east towards -Z). `None` for
+    /// anything else (non-finite numbers, a zero vector, latitude beyond 90 degrees, a day length
+    /// that is not positive).
     #[must_use]
     pub fn parse(s: &str) -> Option<Self> {
         let s = s.trim();
-        if s == "follow" {
-            return Some(Self::Follow);
+        match s {
+            "auto" => return Some(Self::Auto),
+            "follow" => return Some(Self::Follow),
+            "utc" => return Some(Self::Utc),
+            "cycle" => {
+                return Some(Self::Cycle {
+                    day_minutes: DEFAULT_DAY_MINUTES,
+                });
+            }
+            _ => {}
+        }
+        if let Some(rest) = s.strip_prefix("cycle:") {
+            let m = rest.trim().parse::<f64>().ok()?;
+            return (m.is_finite() && m > 0.0 && m <= 1.0e6)
+                .then_some(Self::Cycle { day_minutes: m });
         }
         let nums = |rest: &str, n: usize| -> Option<Vec<f64>> {
             let v: Vec<f64> = rest
@@ -235,10 +334,7 @@ impl SunSetting {
             if v[0].abs() > 90.0 || v[1].abs() > 360.0 {
                 return None;
             }
-            let (la, lo) = (v[0].to_radians(), v[1].to_radians());
-            let to_sun = DVec3::new(la.cos() * lo.cos(), la.sin(), -la.cos() * lo.sin());
-            let t = -to_sun;
-            return Some(Self::Fixed(Vec3::new(t.x as f32, t.y as f32, t.z as f32)));
+            return Some(Self::Fixed(subsolar_travel(v[0], v[1])));
         }
         None
     }
@@ -298,8 +394,15 @@ pub struct AppSettings {
     /// value between 500 and 3000 km altitude, so coasts and colour at orbital distance are
     /// not whole hexagons. Has no effect on the procedural planet or below 500 km.
     pub orbit_detail: bool,
-    /// Where the sun stands (default: follows the camera).
+    /// Where the sun stands (default: [`SunSetting::Auto`]).
     pub sun: SunSetting,
+    /// Start instant of the real-time sky as Unix seconds in UTC (`--utc`; the example fills it
+    /// from the system clock). `None` starts at J2000 noon, so library and test runs never read
+    /// a clock.
+    pub utc_start: Option<f64>,
+    /// Simulated seconds of sky time per second of simulation time (`--time-scale`; default 1,
+    /// 0 pauses the sky).
+    pub time_scale: f64,
     /// Global cloud layer in the physical atmosphere (plan 15-04; default on, only seen when
     /// `post` and `atmosphere` are on).
     pub clouds: bool,
@@ -404,7 +507,9 @@ impl Default for AppSettings {
             exposure_ev: -0.7,
             auto_exposure: true,
             orbit_detail: true,
-            sun: SunSetting::Follow,
+            sun: SunSetting::Auto,
+            utc_start: None,
+            time_scale: 1.0,
             clouds: true,
             cloud_quality: engine_sdk::CloudQuality::Medium,
             cloud_map: None,
@@ -585,8 +690,11 @@ pub struct PlanetaryApp {
     post: Option<engine_sdk::PostSettings>,
     /// Cloud layer template (time is filled per frame); `None` is a clear sky.
     clouds: Option<engine_sdk::CloudSettings>,
-    /// Fixed light travel direction overriding the follow-the-camera sun.
-    sun_fixed: Option<Vec3>,
+    /// The sun in use now, and the configured one (what `set_sun_override(None)` restores).
+    sun_run: SunRun,
+    sun_cfg: SunRun,
+    /// Sky (sun, moon, sidereal time) of the current frame in the real-time sun mode.
+    sky: Option<ephemeris::SkyState>,
     /// Outer radius of the planet for the ring: nominal radius plus maximum relief.
     ring_radius: f64,
     /// Ring mesh uploaded last frame, destroyed before the next one is built.
@@ -606,6 +714,51 @@ pub struct PlanetaryApp {
     /// F3 toggles the read-only debug overlay (hidden at start).
     #[cfg(feature = "debug-overlay")]
     overlay_visible: bool,
+}
+
+/// Light travel direction for a sun run at sim time `t`, or `None` for the follow sun.
+fn sun_travel_at(run: SunRun, t: f64) -> Option<Vec3> {
+    match run {
+        SunRun::Follow => None,
+        SunRun::Fixed(d) => Some(d),
+        SunRun::Cycle { day_minutes } => Some(cycle_travel(day_minutes, t)),
+        SunRun::Utc { start_unix, scale } => {
+            let d = -ephemeris::sky_at(start_unix + scale * t).sun_dir;
+            Some(Vec3::new(d.x as f32, d.y as f32, d.z as f32))
+        }
+    }
+}
+
+fn initial_sun_direction(run: SunRun) -> Option<Vec3> {
+    sun_travel_at(run, 0.0)
+}
+
+/// The sun a run uses: an explicit setting, else the header of a replayed path, else by planet:
+/// the real-time sky for a dataset (real Earth) planet, a fixed sun at the default subsolar point
+/// when the HDR post chain is on, the headlight sun otherwise (so procedural goldens are unchanged).
+fn resolve_sun(settings: &AppSettings) -> SunRun {
+    let utc = |_: ()| SunRun::Utc {
+        start_unix: settings.utc_start.unwrap_or(DEFAULT_UTC_START),
+        scale: settings.time_scale,
+    };
+    match settings.sun {
+        SunSetting::Follow => SunRun::Follow,
+        SunSetting::Fixed(d) => SunRun::Fixed(d),
+        SunSetting::Cycle { day_minutes } => SunRun::Cycle { day_minutes },
+        SunSetting::Utc => utc(()),
+        SunSetting::Auto => match settings.replay.as_ref().map(|r| r.path.header.sun) {
+            Some(SunMode::Follow) => SunRun::Follow,
+            Some(SunMode::Fixed(d)) => SunRun::Fixed(d),
+            Some(SunMode::Cycle { day_minutes }) => SunRun::Cycle { day_minutes },
+            Some(SunMode::Utc { start_unix, scale }) => SunRun::Utc { start_unix, scale },
+            None if settings.terrain.dataset.is_some() => utc(()),
+            None if settings.post => SunRun::Fixed(subsolar_travel(
+                DEFAULT_SUBSOLAR_LAT_DEG,
+                DEFAULT_SUBSOLAR_LON_DEG,
+            )),
+            None => SunRun::Follow,
+        },
+    }
 }
 
 /// Direction of the point the sun is anchored to: the end of the descent script, or the end of
@@ -650,6 +803,7 @@ impl PlanetaryApp {
             }
         };
         let radius = settings.terrain.terrain.radius;
+        let sun_run = resolve_sun(&settings);
         let surface = |d: DVec3| terrain.surface_radius_at(d);
         let (pos, orient) = match settings.script {
             Some(s) => {
@@ -692,10 +846,9 @@ impl PlanetaryApp {
                 map: settings.cloud_map.clone(),
                 ..engine_sdk::CloudSettings::earth_like()
             }),
-            sun_fixed: match settings.sun {
-                SunSetting::Fixed(d) => Some(d),
-                SunSetting::Follow => None,
-            },
+            sun_run,
+            sun_cfg: sun_run,
+            sky: None,
             ring_radius: radius
                 + settings.terrain.dataset.as_ref().map_or_else(
                     || settings.terrain.terrain.max_relief(),
@@ -704,20 +857,8 @@ impl PlanetaryApp {
             ring_mesh: None,
             light: {
                 let mut l = relief_light(sun_target(settings.script.as_ref(), radius));
-                if let Some(Replay {
-                    path:
-                        FlightPath {
-                            header:
-                                PathHeader {
-                                    sun: SunMode::Fixed(d),
-                                    ..
-                                },
-                            ..
-                        },
-                    ..
-                }) = &settings.replay
-                {
-                    l.direction = *d;
+                if let Some(d) = initial_sun_direction(sun_run) {
+                    l.direction = d;
                 }
                 l
             },
@@ -747,7 +888,7 @@ impl PlanetaryApp {
     /// Fix the sun (light travel direction) for review renders; `None` restores the configured
     /// sun. Takes effect at the next update.
     pub fn set_sun_override(&mut self, travel: Option<Vec3>) {
-        self.sun_fixed = travel;
+        self.sun_run = travel.map_or(self.sun_cfg, SunRun::Fixed);
     }
 
     /// Light travel direction currently sent to the scene.
@@ -767,7 +908,10 @@ impl PlanetaryApp {
     /// elevation at the camera (the sun follows the camera from the first update of a free flight).
     #[must_use]
     pub fn look_line(&self) -> String {
-        let dir = if self.script.is_none() && self.pose_override.is_none() {
+        let dir = if matches!(self.sun_run, SunRun::Follow)
+            && self.script.is_none()
+            && self.pose_override.is_none()
+        {
             sun_direction_for_target(self.camera.position())
         } else {
             self.light.direction
@@ -960,10 +1104,14 @@ impl PlanetaryApp {
                 generator: self.generator_version,
                 relief: self.relief_scale,
                 topology: self.kind,
-                sun: if self.script.is_none() && self.pose_override.is_none() {
-                    SunMode::Follow
-                } else {
-                    SunMode::Fixed(self.light.direction)
+                sun: match self.sun_run {
+                    SunRun::Follow if self.script.is_none() && self.pose_override.is_none() => {
+                        SunMode::Follow
+                    }
+                    SunRun::Follow => SunMode::Fixed(self.light.direction),
+                    SunRun::Fixed(d) => SunMode::Fixed(d),
+                    SunRun::Cycle { day_minutes } => SunMode::Cycle { day_minutes },
+                    SunRun::Utc { start_unix, scale } => SunMode::Utc { start_unix, scale },
                 },
             },
             samples: samples.clone(),
@@ -990,6 +1138,20 @@ impl PlanetaryApp {
 
     /// Window-title readout (altitude, speed, level) on throttle frames. Counts frames only,
     /// never reads a clock; the host ignores it for headless runs.
+    /// UTC time, sun elevation at the camera and moon phase of the real-time sky (the window title
+    /// readout); `None` in the other sun modes.
+    #[must_use]
+    pub fn sky_readout(&self) -> Option<String> {
+        let sky = self.sky?;
+        Some(format!(
+            "UTC {} | sun {:.0} deg | moon {:.0}% {}",
+            ephemeris::format_iso_utc(sky.unix_s),
+            elevation_deg(self.camera.position(), self.light.direction),
+            sky.moon_illuminated * 100.0,
+            if sky.moon_waxing { "waxing" } else { "waning" }
+        ))
+    }
+
     fn update_title(&mut self, dt: f64, scene: &mut SceneState) {
         let pos = self.camera.position();
         let moved = self.prev_pos.map_or(0.0, |p| (pos - p).length());
@@ -1007,12 +1169,17 @@ impl PlanetaryApp {
         } else {
             (0.0, None)
         };
-        scene.window_title = Some(title::format_title(
+        let mut t = title::format_title(
             alt,
             title::speed_from_displacement(moved, dt),
             self.kind.name(),
             level,
-        ));
+        );
+        if let Some(sky) = self.sky_readout() {
+            t.push_str(" | ");
+            t.push_str(&sky);
+        }
+        scene.window_title = Some(t);
     }
 
     /// The selection view for the camera pose a short horizon ahead (see [`lookahead`]), or `None`
@@ -1101,12 +1268,32 @@ impl PlanetaryApp {
             planet_radius_m: self.nominal_radius as f32,
             sun_direction: [-d.x, -d.y, -d.z],
             planet_center: [-pos.x as f32, -pos.y as f32, -pos.z as f32],
+            moon: self.moon_settings(pos),
+            sidereal_angle: self.sky.map_or(0.0, |s| s.gmst as f32),
             clouds: self.clouds.clone().map(|c| engine_sdk::CloudSettings {
                 time_s: self.time as f32,
                 ..c
             }),
             ..engine_sdk::AtmosphereSettings::earth_like()
         }
+    }
+
+    /// The moon as seen from the camera (topocentric: the parallax of up to a degree from the
+    /// ground is applied), `None` outside the real-time sky mode.
+    fn moon_settings(&self, cam: DVec3) -> Option<engine_sdk::MoonSettings> {
+        let sky = self.sky?;
+        let v = sky.moon_dir * sky.moon_dist_m - cam;
+        let dist = v.length();
+        if !(dist.is_finite() && dist > ephemeris::MOON_RADIUS_KM * 1.0e3) {
+            return None;
+        }
+        let d = v / dist;
+        Some(engine_sdk::MoonSettings {
+            direction: [d.x as f32, d.y as f32, d.z as f32],
+            angular_radius: (ephemeris::MOON_RADIUS_KM * 1.0e3 / dist).asin() as f32,
+            albedo: MOON_ALBEDO,
+            moonlight: (MOONLIGHT_FULL * sky.moon_illuminated) as f32,
+        })
     }
 
     fn apply_camera(&self, scene: &mut SceneState) {
@@ -1208,6 +1395,7 @@ impl App for PlanetaryApp {
             self.time += dt;
         }
         let mut replay_done = false;
+        let mut sun_t = self.time;
         if let Some((pos, rot)) = self.pose_override {
             self.camera.set_pose(pos, rot);
             self.free.set_pose(pos, rot);
@@ -1216,7 +1404,8 @@ impl App for PlanetaryApp {
                 self.camera.set_pose(pos, rot);
                 self.free.set_pose(pos, rot);
                 replay_done = last;
-                if matches!(replay.path.header.sun, SunMode::Follow) {
+                sun_t = replay.frame_time(*n);
+                if matches!(self.sun_run, SunRun::Follow) {
                     self.light.direction = sun_direction_for_target(pos);
                 }
             }
@@ -1248,9 +1437,15 @@ impl App for PlanetaryApp {
                 rot: self.camera.orientation(),
             });
         }
-        if let Some(d) = self.sun_fixed {
+        if let Some(d) = sun_travel_at(self.sun_run, sun_t) {
             self.light.direction = d;
         }
+        self.sky = match self.sun_run {
+            SunRun::Utc { start_unix, scale } => {
+                Some(ephemeris::sky_at(start_unix + scale * sun_t))
+            }
+            _ => None,
+        };
         self.apply_camera(scene);
         self.update_title(dt, scene);
         if let Some(view) = View::new(self.camera.position(), self.viewport_h, TAN_HALF_FOV_Y) {
@@ -1487,15 +1682,270 @@ mod look_tests {
         for t in [
             end,
             DVec3::new(1.0, 0.8, 0.6),
-            DVec3::new(-0.3, 0.9, 0.1),
-            DVec3::Y,
-            DVec3::NEG_Y,
+            DVec3::new(-0.3, 0.5, 0.1),
             DVec3::new(0.0, 0.0, -2.0),
+            DVec3::new(1.0, 2.0, 3.0),
         ] {
             let e = elevation_deg(t);
             assert!((e - SUN_ELEVATION_DEG).abs() < 0.5, "{t:?}: {e}");
             assert_eq!(sun_direction_for_target(t), sun_direction_for_target(t));
         }
+    }
+
+    /// Angle in degrees between two light directions.
+    fn angle_deg(a: Vec3, b: Vec3) -> f64 {
+        let (a, b) = (a.as_dvec3(), b.as_dvec3());
+        a.dot(b).clamp(-1.0, 1.0).acos().to_degrees()
+    }
+
+    /// Deterministic quasi-random unit vectors (no rand dependency).
+    fn spiral(n: usize) -> impl Iterator<Item = DVec3> {
+        (0..n).map(move |i| {
+            let k = (i as f64 + 0.5) / n as f64;
+            let z = 1.0 - 2.0 * k;
+            let r = (1.0 - z * z).sqrt();
+            let a = i as f64 * 2.399_963_229_728_653;
+            DVec3::new(r * a.cos(), z, r * a.sin())
+        })
+    }
+
+    #[test]
+    fn follow_sun_is_continuous_everywhere_including_both_poles() {
+        // Camera positions on and around both poles and over the whole sphere: for two directions
+        // `dist` radians apart the sun moves by at most a small multiple of `dist` (the old
+        // reference-axis switch jumped by up to 90 degrees for a step of a hundredth of a degree).
+        let mut worst: f64 = 0.0;
+        let mut check = |a: DVec3, b: DVec3| {
+            let dist = a.normalize().dot(b.normalize()).clamp(-1.0, 1.0).acos();
+            if dist < 1e-9 {
+                return;
+            }
+            let da = angle_deg(
+                sun_direction_for_target(a * 6.4e6),
+                sun_direction_for_target(b * 6.4e6),
+            );
+            worst = worst.max(da.to_radians() / dist);
+        };
+        for s in [1.0, -1.0] {
+            for k in 0..4000 {
+                // Rings round the pole from 1e-4 to 30 degrees, every azimuth.
+                let scale = if k % 7 == 0 { 1e-4 } else { 1.0 };
+                let colat = 30.0_f64.to_radians() * (f64::from(k % 40) + 1.0) / 40.0 * scale;
+                let az = f64::from(k) * 0.754_877_666;
+                let p = DVec3::new(
+                    colat.sin() * az.cos(),
+                    s * colat.cos(),
+                    colat.sin() * az.sin(),
+                );
+                let step = 3e-4 + 2e-3 * f64::from(k % 5);
+                let q = DVec3::new(p.x + step * az.sin(), p.y, p.z - step * az.cos()).normalize();
+                check(p, q);
+                check(p, DVec3::new(0.0, s, 0.0));
+                check(p, DVec3::new(p.x, p.y + s * 1e-3, p.z));
+            }
+        }
+        let pts: Vec<DVec3> = spiral(6000).collect();
+        for w in pts.windows(2) {
+            if w[0].dot(w[1]) > 0.9999 {
+                check(w[0], w[1]);
+            }
+        }
+        // Neighbours across the old switch (|y| = 0.99) and the cap edge.
+        for y in [0.989, 0.99, 0.991, 0.9397, 0.9398] {
+            let r = (1.0_f64 - y * y).sqrt();
+            for k in 0..720 {
+                let a = f64::from(k).to_radians() * 0.5;
+                let p = DVec3::new(r * a.cos(), y, r * a.sin());
+                let q = DVec3::new(r * (a + 1e-3).cos(), y + 1e-3, r * (a + 1e-3).sin());
+                check(p, q);
+            }
+        }
+        assert!(
+            worst < 12.0,
+            "worst ratio of sun angle to camera angle: {worst}"
+        );
+    }
+
+    #[test]
+    fn follow_sun_keeps_its_elevation_outside_the_polar_caps_and_rises_inside() {
+        let cap = SUN_POLE_CAP_DEG.to_radians().sin();
+        for p in spiral(5000) {
+            let e = elevation_deg(p);
+            if DVec3::Y.cross(p).length() >= cap {
+                assert!((e - SUN_ELEVATION_DEG).abs() < 1e-3, "{p:?}: {e}");
+            } else {
+                assert!(
+                    (SUN_ELEVATION_DEG - 1e-3..=90.0 + 1e-3).contains(&e),
+                    "{p:?}: {e}"
+                );
+            }
+        }
+        for pole in [DVec3::Y, DVec3::NEG_Y] {
+            assert!(
+                (elevation_deg(pole) - 90.0).abs() < 1e-3,
+                "overhead at the pole"
+            );
+        }
+    }
+
+    #[test]
+    fn sun_setting_parses_the_cycle_and_real_time_modes() {
+        assert_eq!(SunSetting::parse("auto"), Some(SunSetting::Auto));
+        assert_eq!(SunSetting::parse("utc"), Some(SunSetting::Utc));
+        assert_eq!(
+            SunSetting::parse("cycle"),
+            Some(SunSetting::Cycle {
+                day_minutes: DEFAULT_DAY_MINUTES
+            })
+        );
+        assert_eq!(
+            SunSetting::parse("cycle:6.5"),
+            Some(SunSetting::Cycle { day_minutes: 6.5 })
+        );
+        for bad in [
+            "cycle:",
+            "cycle:0",
+            "cycle:-3",
+            "cycle:abc",
+            "cycle:nan",
+            "cycle:inf",
+            "utc:1",
+            "cycles",
+        ] {
+            assert_eq!(SunSetting::parse(bad), None, "{bad}");
+        }
+        assert_eq!(SunSetting::default(), SunSetting::Auto);
+    }
+
+    #[test]
+    fn cycle_sun_is_a_deterministic_day_night_cycle() {
+        assert_eq!(cycle_travel(24.0, 100.0), cycle_travel(24.0, 100.0));
+        // Back to the start after one planet day; half a day later the sun is on the far side.
+        assert!(angle_deg(cycle_travel(24.0, 0.0), cycle_travel(24.0, 24.0 * 60.0)) < 1e-3);
+        assert!(angle_deg(cycle_travel(24.0, 0.0), cycle_travel(24.0, 12.0 * 60.0)) > 150.0);
+        // The start is the default subsolar point and a quarter day moves it 90 degrees west.
+        let Some(SunSetting::Fixed(f)) = SunSetting::parse(&format!(
+            "subsolar:{DEFAULT_SUBSOLAR_LAT_DEG},{DEFAULT_SUBSOLAR_LON_DEG}"
+        )) else {
+            panic!("subsolar parses")
+        };
+        assert_eq!(cycle_travel(24.0, 0.0), f);
+        let to_sun = -cycle_travel(24.0, 6.0 * 60.0).as_dvec3();
+        let lon = (-to_sun.z).atan2(to_sun.x).to_degrees();
+        assert!(
+            (lon - (DEFAULT_SUBSOLAR_LON_DEG - 90.0)).abs() < 1e-3,
+            "{lon}"
+        );
+        // Shorter days turn faster; a bad time falls back to the start.
+        assert!(angle_deg(cycle_travel(1.0, 0.0), cycle_travel(1.0, 15.0)) > 80.0);
+        assert_eq!(cycle_travel(24.0, f64::NAN), cycle_travel(24.0, 0.0));
+    }
+
+    #[test]
+    fn default_sun_is_the_real_time_sky_for_a_dataset_planet_and_fixed_with_post() {
+        let mut s = AppSettings::default();
+        assert_eq!(
+            resolve_sun(&s),
+            SunRun::Follow,
+            "procedural, no post: the old headlight"
+        );
+        s.post = true;
+        let SunRun::Fixed(d) = resolve_sun(&s) else {
+            panic!("fixed with post")
+        };
+        assert_eq!(
+            d,
+            subsolar_travel(DEFAULT_SUBSOLAR_LAT_DEG, DEFAULT_SUBSOLAR_LON_DEG)
+        );
+        s.sun = SunSetting::Follow;
+        assert_eq!(
+            resolve_sun(&s),
+            SunRun::Follow,
+            "explicit follow stays available"
+        );
+        s.sun = SunSetting::Utc;
+        s.utc_start = Some(1_795_953_600.0);
+        s.time_scale = 60.0;
+        assert_eq!(
+            resolve_sun(&s),
+            SunRun::Utc {
+                start_unix: 1_795_953_600.0,
+                scale: 60.0
+            }
+        );
+        s.utc_start = None;
+        assert_eq!(
+            resolve_sun(&s),
+            SunRun::Utc {
+                start_unix: DEFAULT_UTC_START,
+                scale: 60.0
+            }
+        );
+        s.sun = SunSetting::Cycle { day_minutes: 3.0 };
+        assert_eq!(resolve_sun(&s), SunRun::Cycle { day_minutes: 3.0 });
+    }
+
+    #[test]
+    fn replayed_header_sets_the_auto_sun() {
+        let mut s = AppSettings::default();
+        let path = |sun| {
+            let mut p = flight_path::FlightPath::parse(
+                "arc-flight-path v1\ngenerator=3\nrelief=1\ntopology=hex\nsun=follow\nsamples\n1,7000000,0,0,0,0,0,1\n",
+            )
+            .unwrap();
+            p.header.sun = sun;
+            Replay { path: p, step: 0.1 }
+        };
+        s.replay = Some(path(SunMode::Utc {
+            start_unix: 5.0,
+            scale: 2.0,
+        }));
+        assert_eq!(
+            resolve_sun(&s),
+            SunRun::Utc {
+                start_unix: 5.0,
+                scale: 2.0
+            }
+        );
+        s.replay = Some(path(SunMode::Cycle { day_minutes: 9.0 }));
+        assert_eq!(resolve_sun(&s), SunRun::Cycle { day_minutes: 9.0 });
+        s.replay = Some(path(SunMode::Follow));
+        s.post = true;
+        assert_eq!(
+            resolve_sun(&s),
+            SunRun::Follow,
+            "the header wins over the post default"
+        );
+        s.sun = SunSetting::Cycle { day_minutes: 2.0 };
+        assert_eq!(
+            resolve_sun(&s),
+            SunRun::Cycle { day_minutes: 2.0 },
+            "an explicit flag wins over the header"
+        );
+    }
+
+    #[test]
+    fn utc_sun_advances_with_sim_time_and_pauses_at_scale_zero() {
+        let run = SunRun::Utc {
+            start_unix: 1_795_953_600.0,
+            scale: 3600.0,
+        };
+        let a = sun_travel_at(run, 0.0).unwrap();
+        assert_eq!(a, sun_travel_at(run, 0.0).unwrap());
+        // One sim second is one hour of sky: the subsolar longitude moves 15 degrees west.
+        let b = sun_travel_at(run, 1.0).unwrap();
+        let lon = |t: Vec3| {
+            let d = -t.as_dvec3();
+            (-d.z).atan2(d.x).to_degrees()
+        };
+        let dl = (lon(a) - lon(b)).rem_euclid(360.0);
+        assert!((dl - 15.0).abs() < 0.1, "{dl}");
+        let p = SunRun::Utc {
+            start_unix: 1_795_953_600.0,
+            scale: 0.0,
+        };
+        assert_eq!(sun_travel_at(p, 0.0), sun_travel_at(p, 1.0e6));
+        assert_eq!(sun_travel_at(SunRun::Follow, 3.0), None);
     }
 
     #[test]

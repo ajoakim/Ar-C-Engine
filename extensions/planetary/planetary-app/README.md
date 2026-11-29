@@ -27,9 +27,16 @@ A release build reuses `target/release` and needs about 3 GB of free disk. Keep 
 
 ### Lighting
 
-In free flight the sun follows the camera: the light direction is recomputed every frame so the
-sun stands at the fixed 35 degree elevation over the camera (a headlight-style sun, not a
-day/night cycle). Scripted `--descent` / `--ascent` flights and test pose overrides keep the
+On a dataset (real Earth) planet the sun and the moon are the real ones (`--sun utc`, the default): they
+stand where they do in the sky at the current UTC time, advance with simulation time (`--time-scale`),
+and `--utc <ISO-8601>` picks another instant (ADR-0027). The moon is drawn at its true direction, size
+and phase, the stars turn with sidereal time and the night side gets a faint moonlight. The window title
+shows the UTC time, the sun elevation at the camera and the moon phase. `--sun cycle[:minutes]` is a
+simple day/night cycle, `--sun subsolar:lat,lon` a fixed sun. `--sun follow` is the headlight sun: the
+light direction is recomputed every frame so the sun stands at the fixed 35 degree elevation over the
+camera (no night side); it is continuous everywhere, and inside 20 degrees of a pole it rises smoothly
+to the zenith (a fixed elevation with a continuous direction is impossible on a whole sphere). A
+procedural planet without the HDR chain keeps `follow` as its default. Scripted `--descent` / `--ascent` flights and test pose overrides keep the
 fixed sun so runs stay deterministic. The startup line prints the generator version, topology
 and the sun elevation at the camera.
 
@@ -96,7 +103,9 @@ replay offscreen to PNGs (`ARC_REPLAY_PATH=flight.path ARC_DUMP_DIR=frames cargo
 | `--no-orbit-detail` | Keep the configured terrain refinement threshold at every altitude (default on for `--dataset` planets, plan 15-05: the threshold falls smoothly to 0.35 of its value between 500 and 3000 km altitude so coasts and land colour from orbit are not whole hexagons; about 4 times more cells on the disc at 9000 km) |
 | `--cloud-map <file.pgm>` | Use a real cloud cover map (8-bit binary PGM, equirectangular, 0 clear to 255 overcast, north at the top, longitude -180 to 180 left to right) instead of the procedural one |
 | `--exposure <ev>` | Exposure of the post chain in stops (default -0.7, range -12 to 12) |
-| `--sun <follow\|fixed:x,y,z\|subsolar:lat,lon>` | Sun placement: `follow` (default) is a headlight sun with no night side; `fixed:x,y,z` is the direction towards the sun in world axes; `subsolar:lat,lon` puts the sun overhead at that point (degrees), giving a day side, a terminator and a night side |
+| `--sun <auto\|utc\|follow\|fixed:x,y,z\|subsolar:lat,lon\|cycle[:minutes]>` | Sun placement. `auto` (default): a dataset (real Earth) planet gets the real-time sky, a procedural planet with the HDR chain a fixed sun at the subsolar point 10 N, 5 W, and a procedural planet without it the headlight sun. `utc`: the sun and the moon stand where they do at the current UTC time and move with simulation time (ADR-0027). `follow` is a headlight sun with no night side (continuous over the poles, rising to the zenith inside 20 degrees of a pole); `fixed:x,y,z` is the direction towards the sun in world axes; `subsolar:lat,lon` puts the sun overhead at that point (degrees), giving a day side, a terminator and a night side; `cycle[:minutes]` turns the planet once every that many real minutes (default 24) from the subsolar point 10 N, 5 W |
+| `--utc <YYYY-MM-DDThh:mm:ssZ>` | Start instant (UTC, ISO-8601) of the real-time sky instead of the current time; selects `--sun utc` unless another sun is given. Recorded paths store the sun mode, the start instant and the time scale, so replays reproduce the same sun and moon |
+| `--time-scale <x>` | Sky seconds per second of simulation time for `--sun utc` (default 1; 3600 is one hour per second, 0 pauses the sky); selects `--sun utc` unless another sun is given |
 | `--always-reselect` | Run the LOD selection every frame. By default a selection is reused while the previous one was a fixed point of the hysteresis, hit no budget, no mesh was uploaded or destroyed since, and the eye and frustum moved less than the recorded margins (07.1-27); the result is identical either way (`tests/reselect_equality.rs`). The `reselect_skipped` CSV column and the per-scope `prep_*_ms` columns show the effect |
 | `--lookahead <seconds>` | Velocity lookahead (default 3 s longest horizon, 0 = off; off for `--bench-descent` and `--headless`). The camera motion is smoothed (velocity, acceleration, turn rate); the terrain also selects for the pose `H` seconds ahead, `H` = 1.5 s at constant speed, up to 2x while accelerating and down to 0.5x while braking, capped at the flag. Cells only that pose needs are requested at the lowest priority with leftover capacity (at most 4 per frame, 24 outstanding), kept while predicted (8 frames of grace), raised to normal when the current view needs them and cancelled when the prediction drops them. Rendering is unchanged: only resident cells are drawn. `tests/lookahead.rs` |
 | `--upload-kb <kib>` | Per-frame GPU upload byte cap (default 384 for flights, 0 = unlimited; unlimited for `--bench-descent` and `--headless`; the library default `TerrainConfig::upload_bytes_per_frame` is 0). Cells of the base levels are never held back. The first upload of a frame is always admitted; the rest wait in request order (current-view cells before predicted ones), so a burst of finished cells is spread over frames |

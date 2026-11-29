@@ -86,6 +86,7 @@ None yet.
 | 2026-11-28 | 20261128-streaming-lookahead | e8370ac | velocity lookahead prefetch (low priority) and per-frame upload byte cap; replay `drawn != wanted` 30% to 6% (GPU) |
 | 2026-11-28 | 20261128-fetch-partial-download | (this commit) | planetary-bake fetch: .part + resume + size check, never hash a partial file |
 | 2026-11-29 | 20261129-shoreline-cloud-bands | (this commit) | smooth shorelines (per-vertex shoreline field, payload v7, ADR-0026) and cloud stripes at some window sizes (integer depth texel in the half-resolution cloud pass) |
+| 2026-11-29 | 20261129-sun-follow-pole | (this commit) | follow sun continuous over the poles; real-time sun and moon ephemeris (`--sun utc`, `--utc`, `--time-scale`), `--sun cycle`, moon disc and moonlight, ADR-0027 |
 
 ### Blockers/Concerns
 

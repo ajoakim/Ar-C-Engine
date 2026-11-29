@@ -178,6 +178,26 @@ pub struct AtmosphereSettings {
     pub ocean_wind_mps: f32,
     /// Cloud layer (plan 15-04); `None` draws a clear sky.
     pub clouds: Option<CloudSettings>,
+    /// The moon as a sky-layer disc (ADR-0027); `None` draws none.
+    pub moon: Option<MoonSettings>,
+    /// Greenwich sidereal angle in radians: the star field turns with it, so the stars agree with
+    /// the sun and the moon over time. 0 keeps the stars fixed in world axes.
+    pub sidereal_angle: f32,
+}
+
+/// The moon for one frame: a disc at infinity (the parallax across the camera positions of one
+/// frame is nil), lit by the sun, with a faint moonlight on the night side of the planet.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MoonSettings {
+    /// Unit vector towards the moon centre from the camera, in the camera-relative world frame.
+    pub direction: [f32; 3],
+    /// Angular radius of the disc in radians (about 0.0045 for the real moon).
+    pub angular_radius: f32,
+    /// Mean albedo of the surface (about 0.12 for the real moon).
+    pub albedo: f32,
+    /// Strength of the moonlight added to the night-side ambient of lit surfaces (scene units,
+    /// 0 for none); the caller scales it by the illuminated fraction.
+    pub moonlight: f32,
 }
 
 impl AtmosphereSettings {
@@ -204,6 +224,8 @@ impl AtmosphereSettings {
             planet_center: [0.0, -6_371_000.0, 0.0],
             ocean_wind_mps: 3.0,
             clouds: None,
+            moon: None,
+            sidereal_angle: 0.0,
         }
     }
 
@@ -234,6 +256,16 @@ impl AtmosphereSettings {
             && self.planet_center.iter().all(|v| v.is_finite())
             && nonneg(self.ocean_wind_mps)
             && self.ocean_wind_mps <= 60.0
+            && self.sidereal_angle.is_finite()
+            && self.moon.is_none_or(|m| {
+                m.direction.iter().all(|v| v.is_finite())
+                    && (m.direction.iter().map(|v| v * v).sum::<f32>() - 1.0).abs() < 0.01
+                    && m.angular_radius > 0.0
+                    && m.angular_radius < 0.2
+                    && (0.0..=1.0).contains(&m.albedo)
+                    && m.moonlight.is_finite()
+                    && (0.0..=1.0).contains(&m.moonlight)
+            })
             && self.clouds.as_ref().is_none_or(|c| c.validate().is_ok());
         if ok {
             Ok(())
