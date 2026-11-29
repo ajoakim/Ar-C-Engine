@@ -384,6 +384,7 @@ fn downloads_need_an_explicit_flag_and_tests_never_start_one() {
         cache_dir: cache.clone(),
         download: false,
         sha256: None,
+        exact_size: None,
     };
     match run_fetch(&req).expect("dry run") {
         FetchOutcome::DryRun { text } => {
@@ -396,17 +397,29 @@ fn downloads_need_an_explicit_flag_and_tests_never_start_one() {
         !cache.exists(),
         "a dry run must not even create the cache directory"
     );
-    let args = curl_args(spec.url, &cache.join("x.zip"));
+    let args = curl_args(spec.url, &cache.join("x.zip"), true);
     assert!(args.iter().any(|a| a == "--fail") && args.iter().any(|a| a == "--continue-at"));
+    assert!(args.iter().any(|a| a == "--retry-all-errors"));
     assert_eq!(args.last().map(String::as_str), Some(spec.url));
-    // An already present file is verified, not re-fetched, even with download enabled.
+    assert!(
+        !curl_args(spec.url, &cache.join("x.zip"), false)
+            .iter()
+            .any(|a| a == "--continue-at")
+    );
+    // An already present complete file is verified, not re-fetched. A tiny file is only complete
+    // for a spec with a tiny lower bound; the real spec would treat it as partial.
+    let small: &'static catalog::DatasetSpec = Box::leak(Box::new(catalog::DatasetSpec {
+        min_bytes: 3,
+        ..*spec
+    }));
     std::fs::create_dir_all(&cache).expect("cache");
     std::fs::write(cache.join(spec.file_name), b"abc").expect("file");
     let req = FetchRequest {
-        spec,
+        spec: small,
         cache_dir: cache,
         download: true,
         sha256: Some(sha256_hex(b"abc")),
+        exact_size: Some(3),
     };
     assert!(matches!(
         run_fetch(&req).expect("present"),

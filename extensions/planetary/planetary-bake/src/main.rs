@@ -143,6 +143,7 @@ fn run(raw: Vec<String>) -> Result<(), BakeError> {
                 cache_dir: PathBuf::from(a.one("cache").unwrap_or("target/earth-cache")),
                 download: a.flag("download"),
                 sha256: a.one("sha256").map(str::to_string),
+                exact_size: None,
             };
             match run_fetch(&req)? {
                 FetchOutcome::DryRun { text } => println!("{text}"),

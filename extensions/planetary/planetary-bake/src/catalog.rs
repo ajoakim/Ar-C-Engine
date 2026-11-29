@@ -11,6 +11,9 @@ pub struct DatasetSpec {
     pub url: &'static str,
     /// Approximate download size in bytes (publisher figure, not a pin).
     pub approx_bytes: u64,
+    /// Lower bound on the complete file size, used to reject partial downloads when the exact
+    /// size is unknown. The server's Content-Length (HEAD request) is used when available.
+    pub min_bytes: u64,
     /// Pinned SHA-256 of the downloaded file, when verified.
     pub sha256: Option<&'static str>,
     /// File name inside the cache directory.
@@ -27,6 +30,8 @@ pub const CATALOG: &[DatasetSpec] = &[DatasetSpec {
     title: "GEBCO 2026 grid, ice-surface elevation, GeoTIFF",
     url: "https://dap.ceda.ac.uk/bodc/gebco/global/gebco_2026/ice_surface_elevation/geotiff/gebco_2026_geotiff.zip?download=1",
     approx_bytes: 4_000_000_000,
+    // Lower bound until the exact size is recorded from a verified download.
+    min_bytes: 3_500_000_000,
     sha256: None,
     file_name: "gebco_2026_geotiff.zip",
     licence: "Public domain (GEBCO terms of use: credit the source, do not imply endorsement, not for navigation)",
