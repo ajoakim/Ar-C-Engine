@@ -302,6 +302,10 @@ pub struct VertexColour {
     pub rough: u8,
 }
 
+/// Land colour of a depression shore vertex that has none in either colour layer (see
+/// `DatasetArm::colour_parts`): a pale dry-ground tone.
+const SHORE_FALLBACK: [u8; 3] = [150, 132, 104];
+
 /// Colour of the uniform deep-ocean fill of the Blue Marble base map (the image carries no
 /// bathymetry there): where the image shows this colour the depth ramp is used alone.
 pub const IMAGE_DEEP_FILL: [u8; 3] = [2, 5, 20];
@@ -602,9 +606,22 @@ impl DatasetArm {
         // radius, the fill colour. Land there (a depression the sea does not reach) shows the
         // base map's own pixels, which the water layer keeps (they are not blue); an island that the
         // coarse height smoothing sank to sea level keeps its land colour (the water layer is
-        // the dilated sea colour there, which is blue).
-        let land = if self.water && !water && raw <= 0.0 && !blue_dominant(water_layer) {
+        // the dilated sea colour there, which is blue). A hill inside such a depression (above
+        // sea level, surrounded by pixels the old rule called water) has the fill colour in the
+        // land layer too: a dark blue spot, replaced the same way.
+        let fill =
+            blue_dominant(land_layer) && land_layer.iter().map(|c| u32::from(*c)).sum::<u32>() < 90;
+        let land = if self.water
+            && !water
+            && (raw <= 0.0 || blue_dominant(land_layer))
+            && !blue_dominant(water_layer)
+        {
             water_layer
+        } else if self.water && !water && fill {
+            // A shore vertex of a depression lake whose pixel is water-coloured in both layers
+            // (no land colour within the land layer's dilation radius): a dry-ground tone
+            // instead of a black halo around the lake.
+            SHORE_FALLBACK
         } else {
             land_layer
         };

@@ -10,8 +10,8 @@ use engine_sdk::DVec3;
 use planetary_bake::water_bake::{classify, open_pack_input, write_records};
 use planetary_core::lod::{DEFAULT_KAPPA, HeightRange, LodModel};
 use planetary_core::{
-    CellMesh, CubeSphere, DatasetHeights, DatasetSource, DetailConfig, Edge, Neighbor, PatchId,
-    PlanetTerrain, SurfaceClass, TerrainParams, Topology, neighbor,
+    CellMesh, CubeSphere, DatasetHeights, DatasetSource, DetailConfig, Edge, HexSphere, Neighbor,
+    PatchId, PlanetTerrain, SurfaceClass, TerrainParams, Topology, neighbor,
 };
 use planetary_dataset::build::{BuildConfig, tile_from_fn, write_pyramid_dir};
 use planetary_dataset::{Dataset, HeightProvider};
@@ -217,26 +217,125 @@ fn cube_mesh(t: &PlanetTerrain, model: &LodModel, c: PatchId) -> CellMesh {
         .expect("mesh")
 }
 
-/// True surface heights at the exact grid directions of cube cell `c`.
-fn exact_range(t: &PlanetTerrain, topo: &CubeSphere, c: PatchId, level: u8) -> (f64, f64) {
+/// Exact f64 directions of every grid vertex of a cell (the directions the mesh builders sample).
+trait ExactGrid: Topology {
+    fn grid_dirs(&self, c: Self::Cell, n: u32) -> Vec<DVec3>;
+}
+
+impl ExactGrid for CubeSphere {
+    fn grid_dirs(&self, c: PatchId, n: u32) -> Vec<DVec3> {
+        let mut v = Vec::new();
+        for j in 0..=n {
+            for i in 0..=n {
+                v.push(planetary_core::vertex_dir(c, n, i, j));
+            }
+        }
+        v
+    }
+}
+
+impl ExactGrid for HexSphere {
+    fn grid_dirs(&self, c: planetary_core::hex::CellId, n: u32) -> Vec<DVec3> {
+        let frame = planetary_core::hex::CellFrame::new(c, n);
+        let mut v = Vec::new();
+        for k in 0..frame.sectors() {
+            for s in 0..=n {
+                for t in 0..=(n - s) {
+                    v.push(planetary_core::hex::sample_dir(frame.sample(k, s, t)));
+                }
+            }
+        }
+        v
+    }
+}
+
+/// True surface heights at the exact grid directions of cell `c` of `level`.
+fn exact_range<T: ExactGrid>(t: &PlanetTerrain, topo: &T, c: T::Cell, level: u8) -> (f64, f64) {
     let a0 = topo.sample_angle0();
     let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
-    for j in 0..=N {
-        for i in 0..=N {
-            let d = planetary_core::vertex_dir(c, N, i, j);
-            let h = t.sample_lv(d, level, a0).height;
-            lo = lo.min(h);
-            hi = hi.max(h);
-        }
+    for d in topo.grid_dirs(c, N) {
+        let h = t.sample_lv(d, level, a0).height;
+        lo = lo.min(h);
+        hi = hi.max(h);
     }
     (lo, hi)
 }
 
+fn aim(rng: &mut Rng, trial: usize) -> DVec3 {
+    // A third of the trials aim at the shallow depression, a third at the deep one (the sea
+    // band's edge is hit by the random third), each jittered.
+    let c = match trial % 3 {
+        0 => basin(),
+        1 => deep(),
+        _ => return rng.dir(),
+    };
+    let j = DVec3::new(
+        rng.unit() * 0.3 - 0.15,
+        rng.unit() * 0.3 - 0.15,
+        rng.unit() * 0.3 - 0.15,
+    );
+    unit(c.x + j.x, c.y + j.y, c.z + j.z)
+}
+
+fn check_bounds<T: ExactGrid>(name: &str, t: &PlanetTerrain, topo: &T, trials: usize) -> usize {
+    let model = LodModel::for_topology(t, DEFAULT_KAPPA, topo.sample_angle0());
+    let mut rng = Rng(11);
+    let tol = 1e-6;
+    let (mut checked, mut negative) = (0, 0);
+    for trial in 0..trials {
+        let extra = 1 + (rng.next() % 3) as u8;
+        let level = 1 + (rng.next() % 5) as u8;
+        let dir = aim(&mut rng, trial);
+        // A descendant cell and its ancestor through the primary-parent chain, the relation the
+        // selection uses (a hex descendant can stick out of the ancestor's footprint).
+        let b = topo.locate(dir, level + extra);
+        let mut a = b;
+        for _ in 0..extra {
+            a = topo.primary_parent(a).expect("ancestor");
+        }
+        let ma = topo
+            .build_mesh(a, t, &model, false, &|| false)
+            .expect("mesh");
+        let own = exact_range(t, topo, a, level);
+        assert!(
+            ma.height_min <= own.0 + tol && ma.height_max >= own.1 - tol,
+            "{name}: cell range [{}, {}] does not hold its own samples {own:?}",
+            ma.height_min,
+            ma.height_max
+        );
+        let range = model.derived_range(
+            HeightRange {
+                min: ma.height_min,
+                max: ma.height_max,
+            },
+            level,
+        );
+        let (lo, hi) = exact_range(t, topo, b, level + extra);
+        assert!(
+            lo >= range.min - tol && hi <= range.max + tol,
+            "{name}: level {level}+{extra}: descendant [{lo}, {hi}] outside the ancestor              bound [{}, {}] (own {own:?})",
+            range.min,
+            range.max
+        );
+        assert!(lo >= model.height.min - tol && hi <= model.height.max + tol);
+        if own.0 < 0.0 || lo < 0.0 {
+            negative += 1;
+        }
+        checked += 1;
+    }
+    assert!(
+        negative > 10,
+        "{name}: the sample must include cells with negative heights ({negative})"
+    );
+    checked
+}
+
 #[test]
-fn lod_bounds_hold_for_negative_land_and_flat_water() {
+fn lod_bounds_hold_for_negative_land_and_flat_water_on_both_topologies() {
     let dir = TempDir::new("bounds");
     let ds = pack(dir.path(), true);
-    let topo = CubeSphere::new(N);
+    let cube = CubeSphere::new(N);
+    let hex = HexSphere::new(N).expect("hex");
     for relief in [1.0, 3.0] {
         for detail in [
             DetailConfig::default(),
@@ -246,69 +345,9 @@ fn lod_bounds_hold_for_negative_land_and_flat_water() {
             },
         ] {
             let t = terrain(&ds, relief, detail);
-            let model = LodModel::for_topology(&t, DEFAULT_KAPPA, topo.sample_angle0());
-            let mut rng = Rng(11);
-            let tol = 1e-6;
-            let mut checked = 0;
-            let mut over_class_edges = 0;
-            for trial in 0..220 {
-                let extra = 1 + (rng.next() % 3) as u8;
-                let level = 1 + (rng.next() % 5) as u8;
-                // A third of the trials aim at the depressions, the rest anywhere.
-                let dir = match trial % 3 {
-                    0 => basin(),
-                    1 => deep(),
-                    _ => rng.dir(),
-                };
-                let dir = if trial % 3 == 2 {
-                    dir
-                } else {
-                    let j = DVec3::new(
-                        rng.unit() * 0.3 - 0.15,
-                        rng.unit() * 0.3 - 0.15,
-                        rng.unit() * 0.3 - 0.15,
-                    );
-                    unit(dir.x + j.x, dir.y + j.y, dir.z + j.z)
-                };
-                let b = topo.locate(dir, level + extra);
-                let mut a = b;
-                for _ in 0..extra {
-                    a = topo.primary_parent(a).expect("ancestor");
-                }
-                let ma = cube_mesh(&t, &model, a);
-                let own = exact_range(&t, &topo, a, level);
-                assert!(
-                    ma.height_min <= own.0 + tol && ma.height_max >= own.1 - tol,
-                    "cell range [{}, {}] does not hold its own samples {own:?}",
-                    ma.height_min,
-                    ma.height_max
-                );
-                let range = model.derived_range(
-                    HeightRange {
-                        min: ma.height_min,
-                        max: ma.height_max,
-                    },
-                    level,
-                );
-                let (lo, hi) = exact_range(&t, &topo, b, level + extra);
-                assert!(
-                    lo >= range.min - tol && hi <= range.max + tol,
-                    "relief {relief}: level {level}+{extra}: descendant [{lo}, {hi}] outside \
-                     the ancestor bound [{}, {}] (own {own:?})",
-                    range.min,
-                    range.max
-                );
-                assert!(lo >= model.height.min - tol && hi <= model.height.max + tol);
-                if own.0 < 0.0 && own.1 > 0.0 || own.0 < 0.0 && lo < own.0 {
-                    over_class_edges += 1;
-                }
-                checked += 1;
-            }
-            assert!(checked >= 200);
-            assert!(
-                over_class_edges > 5,
-                "the sample must include cells with negative heights ({over_class_edges})"
-            );
+            let label = format!("relief {relief} detail {}", detail.enabled);
+            assert!(check_bounds(&format!("{label} cube"), &t, &cube, 220) >= 200);
+            assert!(check_bounds(&format!("{label} hex"), &t, &hex, 120) >= 100);
         }
     }
 }

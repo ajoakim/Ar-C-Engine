@@ -35,7 +35,7 @@ subtree is at or below sea level has no payload (the index keeps its bounds; rea
 nearest present ancestor). Colour sidecars are not copied: run `bake-colour` on the new pack.
 
 `bake-water` adds the surface class layer (water.idx, water.pack) beside an existing pack, read from
-the pack's own heights and colour layers (no source raster, minutes, about 22 GB of memory for the
+the pack's own heights and colour layers (no source raster, minutes, about 12 GB of memory for the
 0.6 km Earth pack): the ocean is the below-sea-level region connected to the global ocean, a
 depression that is not connected stays land with its real negative heights, and inland water
 (lakes, the Caspian, the Dead Sea) is found by its colour and flattened at its shoreline level.

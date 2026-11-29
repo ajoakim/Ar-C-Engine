@@ -2,7 +2,7 @@
 //! pack, written as the sidecar `water.idx` and `water.pack` (plan 14-05b, ADR-0021).
 //!
 //! The pack's own heights and colour layers are read, never the source rasters, so a bake is a
-//! matter of minutes. The whole finest lattice is held in memory (about 13 bytes per node, 22 GB
+//! matter of minutes. The whole finest lattice is held in memory (about 7 bytes per node, 12 GB
 //! for the 0.6 km Earth pack) as six face grids; the algorithm is exact at the finest level:
 //!
 //! 1. Nodes at or below sea level are labelled into 4-connected components, face by face, and
@@ -15,10 +15,12 @@
 //!    layers (the land layer above sea level, where lakes keep their pixels; the water layer at
 //!    or below it, where the depression's pixels are kept). The candidate set is opened (eroded
 //!    and dilated by one node) so a river or a stripe of dark rock is not a lake, then labelled.
-//! 3. The level of an inland body is the 95th percentile of its own node heights (plus at most 20 m toward the 99th) (bathymetric
-//!    lakes hold their bed, the shallowest nodes sit at the surface; flat-surface lakes hold the
-//!    level itself); a body is kept when it is large enough and that level does not stand above
-//!    the median height of the land around it (a dark plateau is not a lake).
+//! 3. The level of an inland body is the 95th percentile of its own node heights (plus at most
+//!    20 m toward the 99th): a lake with bathymetry holds its bed and its shallowest nodes sit at
+//!    the surface. A lake whose nodes lie within 4 m of each other in the middle half is a flat
+//!    surface (Victoria, the Dead Sea) and its median is the level. A body is kept when it is
+//!    large enough and its level does not stand above the median height of the land around it (a
+//!    dark plateau is not a lake).
 //!
 //! Output is a pure function of the pack: workers only partition independent tiles and faces.
 
@@ -48,9 +50,9 @@ const MIN_LAKE_NODES: usize = 12;
 const LAKE_OWN_SLACK_M: i16 = 25;
 
 /// Nodes at or below this height (metres) that the sea does not reach are inland water: no dry
-/// land on Earth is this low (the lowest, the Dead Sea shore, is at about -430 m but it is a
-/// lake; the deepest dry depressions are about -150 m).
-const DEEP_WATER_M: i16 = -200;
+/// land on Earth is this low (the lowest dry ground, the Jordan valley and the Dead Sea shore, is
+/// at about -430 m; the Dead Sea itself and Lake Baikal have beds below it).
+const DEEP_WATER_M: i16 = -450;
 
 const BELOW: u8 = 1;
 const WLIKE: u8 = 2;
@@ -551,11 +553,16 @@ pub fn classify(
         rg.sort_unstable();
         ow.sort_unstable();
         // The surface of a lake whose nodes carry bathymetry is the height of its shallowest
-        // nodes (the 95th percentile of its own heights (plus at most 20 m toward the 99th); a flat-surface lake has one height);
-        // the shore ring cannot give it, because shore pixels the base map does not paint as
-        // water still hold lake-bed heights there.
+        // nodes (the 95th percentile of its own heights, plus at most 20 m toward the 99th); the
+        // shore ring cannot give it, because shore pixels the base map does not paint blue still
+        // hold lake-bed heights there.
         let p95 = percentile(ow, 0.95);
-        let lvl = p95 + (percentile(ow, 0.99) - p95).min(20);
+        let mut lvl = p95 + (percentile(ow, 0.99) - p95).min(20);
+        // A lake whose nodes are (almost) all at one height is a flat surface (Victoria, the
+        // Dead Sea): that height is the level, the shore marshes above it do not count.
+        if percentile(ow, 0.75) - percentile(ow, 0.25) <= 4 {
+            lvl = percentile(ow, 0.5);
+        }
         let own75 = percentile(rg, 0.5);
         if lake_size[l] >= MIN_LAKE_NODES && lvl < NODE_OCEAN - 1 && lvl <= own75 + LAKE_OWN_SLACK_M
         {
@@ -824,9 +831,20 @@ pub fn probe(pack: &Path, points: &[String]) -> Result<Vec<String>, BakeError> {
         let raw = ds.height_at_dir(d, k).unwrap_or(0.0);
         let class = ds.surface_at_dir(d, raw);
         let (lc, wc) = (ds.colour_at_dir(d, k), ds.water_colour_at_dir(d, k));
+        let (x, y) = planetary_core::locate(d, k).xy();
+        let shift = ds.min_sample_level();
+        let absent = planetary_core::PatchId::new(
+            planetary_core::face_of_dir(d),
+            k - shift,
+            x >> shift,
+            y >> shift,
+        )
+        .ok()
+        .and_then(|id| ds.index().find(id).copied())
+        .is_some_and(|e| e.flags & planetary_dataset::codec::FLAG_ABSENT != 0);
         out.push(format!(
-            "{la:.2},{lo:.2}: height {raw:.0} m, land colour {lc:?} water colour {wc:?} water-like {}, {class:?}",
-            lc.is_some_and(water_like) as u8 + 2 * wc.is_some_and(water_like) as u8
+            "{la:.2},{lo:.2}: height {raw:.0} m, finest tile absent {absent}, land colour {lc:?} water colour {wc:?} water-like {}, {class:?}",
+            u8::from(lc.is_some_and(water_like)) + 2 * u8::from(wc.is_some_and(water_like))
         ));
     }
     Ok(out)
