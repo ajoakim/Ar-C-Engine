@@ -1,0 +1,40 @@
+//! Known source datasets. URLs and sizes come from the publishers' pages read on 2026-11-28
+//! (see `.planning/research/real-earth-data.md`). A pinned SHA-256 is recorded only when it has
+//! been verified against a real download; until then it is `None` and the tool refuses to treat
+//! a download as verified unless the user supplies the hash (`--sha256`).
+
+/// One downloadable dataset.
+#[derive(Clone, Copy, Debug)]
+pub struct DatasetSpec {
+    pub id: &'static str,
+    pub title: &'static str,
+    pub url: &'static str,
+    /// Approximate download size in bytes (publisher figure, not a pin).
+    pub approx_bytes: u64,
+    /// Pinned SHA-256 of the downloaded file, when verified.
+    pub sha256: Option<&'static str>,
+    /// File name inside the cache directory.
+    pub file_name: &'static str,
+    pub licence: &'static str,
+    pub attribution: &'static str,
+    /// True when baked tiles may be redistributed with the attribution.
+    pub redistributable: bool,
+    pub notes: &'static str,
+}
+
+pub const CATALOG: &[DatasetSpec] = &[DatasetSpec {
+    id: "gebco2026-ice",
+    title: "GEBCO 2026 grid, ice-surface elevation, GeoTIFF",
+    url: "https://dap.ceda.ac.uk/bodc/gebco/global/gebco_2026/ice_surface_elevation/geotiff/gebco_2026_geotiff.zip?download=1",
+    approx_bytes: 4_000_000_000,
+    sha256: None,
+    file_name: "gebco_2026_geotiff.zip",
+    licence: "Public domain (GEBCO terms of use: credit the source, do not imply endorsement, not for navigation)",
+    attribution: "GEBCO Compilation Group (2026) GEBCO 2026 Grid. Use the citation and DOI published at https://www.gebco.net/data-products/gridded-bathymetry-data",
+    redistributable: true,
+    notes: "A zip of GeoTIFF tiles; unzip it and pass every .tif to `bake --source`. Run `inspect` on one tile first to confirm the layout.",
+}];
+
+pub fn find(id: &str) -> Option<&'static DatasetSpec> {
+    CATALOG.iter().find(|d| d.id == id)
+}

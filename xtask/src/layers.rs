@@ -74,11 +74,19 @@ pub const LAYERS: &[Layer] = &[
         tier: 6,
     },
     Layer {
+        name: "planetary-dataset",
+        tier: 7,
+    },
+    Layer {
         name: "planetary-terrain",
         tier: 7,
     },
     Layer {
         name: "planetary-app",
+        tier: 8,
+    },
+    Layer {
+        name: "planetary-bake",
         tier: 8,
     },
 ];

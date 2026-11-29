@@ -135,7 +135,7 @@ Plans:
 **Plans**: 8 plans
 
 Plans:
-- [ ] 14-01-PLAN.md - Format and bake skeleton: `planetary-dataset` (int16 tile pyramid, index with per-tile min/max and mip-error, LZ4, `HeightProvider` reader) and `planetary-bake` (lat/lon to cube-face reprojection, area-correct downsampling, checksummed `--download`), synthetic fixture and tests
+- [x] 14-01-PLAN.md - Format and bake skeleton: `planetary-dataset` (int16 tile pyramid, index with per-tile min/max and mip-error, LZ4, `HeightProvider` reader) and `planetary-bake` (lat/lon to cube-face reprojection, area-correct downsampling, checksummed `--download`), synthetic fixture and tests
 - [ ] 14-02-PLAN.md - Height provider integrated into `PlanetTerrain` (dataset arm), cube and hex sampling by direction, `--planet earth:<dir>`, residual and cell range from the index, seam and determinism tests on the fixture
 - [ ] 14-03-PLAN.md - First slice: GEBCO bake to about 1-2 km, ocean mask, sea level 0, flat water with depth tint, class-palette colour (per-vertex RGB if not recognisable), offscreen orbit renders inspected before any user flight
 - [ ] 14-04-PLAN.md - Streaming integration and tile cache (bounded LRU, telemetry, missing-tile fallback), descent benchmark gate on the dataset arm
@@ -154,7 +154,7 @@ Plans:
 | 11. Terrain Relief & Normals | v1.1 | 5/15 | In progress | - |
 | 12. LOD Detail Transition | v1.1 | 0/TBD | Not started | - |
 | 13. Validation & CI Debt Closure | v1.1 | 0/TBD | Not started | - |
-| 14. Real Earth: dataset-backed planet (user-prioritised next) | v1.1 | 0/8 | Planned | - |
+| 14. Real Earth: dataset-backed planet (user-prioritised next) | v1.1 | 1/8 | In progress | - |
 
 ## Backlog
 

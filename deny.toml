@@ -42,6 +42,8 @@ deny = [
     { crate = "egui", wrappers = ["debug-ui", "engine-render-wgpu", "engine-sdk"], reason = "egui confined to the debug overlay path: debug-ui, the wgpu backend and the optional SDK feature (ADR-0018)" },
     { crate = "egui-wgpu", wrappers = ["engine-render-wgpu"], reason = "egui painter confined to the backend crate (ADR-0018)" },
     { crate = "hecs", wrappers = ["ecs-bench"], reason = "ECS candidate confined to the ecs-bench spike (ADR-0017)" },
+    { crate = "tiff", wrappers = ["planetary-bake"], reason = "GeoTIFF reading confined to the offline bake tool (ADR-0021)" },
+    { crate = "lz4_flex", wrappers = ["planetary-dataset"], reason = "Tile compression confined to the dataset pyramid crate (ADR-0021)" },
 ]
 
 [sources]

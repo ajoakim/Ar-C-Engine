@@ -20,8 +20,10 @@ Dependencies flow downward only: a crate may depend only on crates of a strictly
 | `engine-sdk` | crates/engine-sdk | 5 | all engine-* crates above |
 | `conventional-3d` | extensions/conventional-3d | 6 | `engine-sdk` |
 | `planetary-core` | extensions/planetary/planetary-core | 6 | `engine-sdk` |
+| `planetary-dataset` | extensions/planetary/planetary-dataset | 7 | `engine-sdk`, `planetary-core`; external `lz4_flex` (the only crate allowed to use it, ADR-0021) |
 | `planetary-terrain` | extensions/planetary/planetary-terrain | 7 | `engine-sdk`, `planetary-core` |
 | `planetary-app` | extensions/planetary/planetary-app | 8 | `engine-sdk`, `planetary-core`, `planetary-terrain`; dev-only: `engine-render`, `engine-render-wgpu` (atmosphere image-scene test, ADR-0019) |
+| `planetary-bake` | extensions/planetary/planetary-bake | 8 | `engine-sdk`, `planetary-core`, `planetary-dataset`; external `tiff` and `sha2`; the only crate allowed to use trigonometry on geographic coordinates (ADR-0021) |
 | `xtask` | xtask | tooling (exempt from tiers) | none (uses cargo_metadata) |
 | `ecs-bench` | spikes/ecs-bench | tooling (exempt from tiers) | `engine-math`, `engine-world`; the only crate allowed to depend on `hecs` (ADR-0017) |
 
@@ -92,4 +94,9 @@ graph TD
     planetary-app --> engine-sdk
     planetary-app --> planetary-core
     planetary-app --> planetary-terrain
+    planetary-dataset --> engine-sdk
+    planetary-dataset --> planetary-core
+    planetary-bake --> engine-sdk
+    planetary-bake --> planetary-core
+    planetary-bake --> planetary-dataset
 ```

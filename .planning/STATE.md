@@ -24,10 +24,10 @@ See: .planning/PROJECT.md (updated 2026-11-27)
 
 ## Current Position
 
-Phase: 11 (Terrain Relief & Normals) - in progress (5/15 plans)
+Phase: 14 (Real Earth: dataset-backed planet) - user-prioritised next, 14-01 complete (1/8 plans). Phase 11 (Terrain Relief & Normals) is paused at 5/15 plans
 Plan: 11-06G complete (gap fix: irregular clustered belts, continents, plateaus, drainage valleys and a v3 land-cover palette; realism measured against published Earth statistics; LodModel re-proved; bands recalibrated and documented in ADR-0020 item 12; remaining gaps recorded for 11-06H); terrain.rs changed again, so the user must re-fly the 11-06 checkpoint (--generator 3 --relief 1, 2, 3)
-Status: Executing Phase 11
-Last activity: 2026-11-28 - Completed 11-06G (v3 irregular belts, continents, colour; render-reviewed at 5000 km to 0.3 km, relief 1/2/3, hex and cube)
+Status: Executing Phase 14 (user decision 2026-11-28: real Earth goes ahead of further procedural terrain tuning)
+Last activity: 2026-11-28 - Completed 14-01 (planetary-dataset and planetary-bake; synthetic-data tests only, no real dataset fetched); before that 11-06G (v3 irregular belts, continents, colour; render-reviewed at 5000 km to 0.3 km, relief 1/2/3, hex and cube)
 
 ## Performance Metrics
 
@@ -66,6 +66,7 @@ Last activity: 2026-11-28 - Completed 11-06G (v3 irregular belts, continents, co
 
 - 07.1-26: present mode setting (default Fifo/2) with pure fallback selection; startup info and title via SDK host; windowed run: Fifo frames 31 ms with 11 ms CPU (present-bound), Immediate 4.6 ms, Mailbox unsupported on the Arc B580; default unchanged (ADR-0016).
 - 07.1-27: hex prepare profiled per scope (footprint 2.8 us/call was the cost); per-thread footprint memo, range memo, faster pieces and request planning, provably safe selection reuse (SelectSlack), all output-identical with equality tests; hex worst-band prepare p95 9.8-11.1 -> 3.6-3.75 ms, descent p95 10.9 -> 4.1 ms; no bound or default changed; frames-to-detail gain on adaptive runs only (generator-bound otherwise).
+- 14-01: Real-Earth pyramid format and bake tool built (ADR-0021, still proposed). Accepted user decisions 2026-11-28 recorded in ADR-0021 and ROADMAP Phase 14 (GEBCO base, 1-2 km first, sphere datum, flat water, LZ4, build-locally, no packs in git). Next: 14-02 PlanetTerrain dataset arm. User must run the first real bake (instructions in 14-01-SUMMARY.md).
 - 10-free-flight: free-flight is the PlanetaryApp default, F toggles planet-aligned, Z/X roll, controller lives in planetary-app (no generic-crate change).
 
 ### Pending Todos
@@ -88,7 +89,7 @@ None yet.
 ## Session Continuity
 
 Last session: 2026-11-26T23:59:00.000Z
-Stopped at: Completed 11-06G-PLAN.md; awaiting user re-flight of 11-06
+Stopped at: Completed 14-01-PLAN.md; 11-06 re-flight still pending but Phase 14 is user-prioritised next
 Resume file: None
 
 ## Deferred Items

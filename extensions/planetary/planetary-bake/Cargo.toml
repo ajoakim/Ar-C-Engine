@@ -1,0 +1,23 @@
+[package]
+name = "planetary-bake"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Offline bake tool: reprojects latitude/longitude rasters into the planetary-dataset cube-face pyramid. Trigonometry is allowed here only (ADR-0008, ADR-0021)."
+
+[[bin]]
+name = "planetary-bake"
+path = "src/main.rs"
+
+[dependencies]
+engine-sdk.workspace = true
+planetary-core = { path = "../planetary-core" }
+planetary-dataset = { path = "../planetary-dataset" }
+sha2.workspace = true
+tiff.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

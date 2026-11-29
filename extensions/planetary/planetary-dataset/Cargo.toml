@@ -1,0 +1,17 @@
+[package]
+name = "planetary-dataset"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Planetary dataset pyramid: cube-face int16 height tiles, index, LZ4 codec, reader and deterministic builder (no trigonometry). Nothing in the engine depends on it."
+
+[dependencies]
+engine-sdk.workspace = true
+planetary-core = { path = "../planetary-core" }
+lz4_flex.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

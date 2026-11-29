@@ -2,3 +2,6 @@
 *.bat text eol=crlf
 *.glb binary
 *.png binary
+*.bin binary
+*.pack binary
+*.tif binary

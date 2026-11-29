@@ -1,0 +1,251 @@
+//! Pyramid reader and the [`HeightProvider`] trait.
+//!
+//! Sampling by direction uses only `+ - * /`, `sqrt` and the exact-op mapping of planetary-core
+//! (`locate`, `equal_angle_t`); there is no inverse tangent. Inside a lattice cell the value is
+//! interpolated bilinearly in the cube-face tangent coordinates `(a, b)` (the coordinates in which
+//! the node positions are defined), so lattice nodes return their stored value and the result is
+//! continuous across tiles and faces.
+
+use std::collections::VecDeque;
+use std::fs::File;
+use std::io::{Read, Seek, SeekFrom};
+use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+
+use engine_sdk::DVec3;
+use planetary_core::{Face, PatchId, equal_angle_t, face_of_dir, locate};
+
+use crate::codec::decode_tile;
+use crate::error::DatasetError;
+use crate::index::Index;
+use crate::tile::Tile;
+use crate::{INDEX_FILE, PACK_FILE};
+
+/// Random-access byte source of the pack file.
+pub trait ByteSource: Send + Sync {
+    fn len(&self) -> u64;
+    fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+    fn read_at(&self, offset: u64, len: usize) -> std::io::Result<Vec<u8>>;
+}
+
+impl ByteSource for Vec<u8> {
+    fn len(&self) -> u64 {
+        self.as_slice().len() as u64
+    }
+
+    fn read_at(&self, offset: u64, len: usize) -> std::io::Result<Vec<u8>> {
+        let start =
+            usize::try_from(offset).map_err(|_| std::io::Error::other("offset out of range"))?;
+        let end = start
+            .checked_add(len)
+            .filter(|e| *e <= self.as_slice().len())
+            .ok_or_else(|| std::io::Error::other("read past end of pack"))?;
+        Ok(self[start..end].to_vec())
+    }
+}
+
+/// Pack file read with seek and read (no memory mapping: the workspace forbids `unsafe`).
+struct FileSource {
+    file: Mutex<File>,
+    len: u64,
+}
+
+impl ByteSource for FileSource {
+    fn len(&self) -> u64 {
+        self.len
+    }
+
+    fn read_at(&self, offset: u64, len: usize) -> std::io::Result<Vec<u8>> {
+        let mut f = self.file.lock().unwrap_or_else(|p| p.into_inner());
+        f.seek(SeekFrom::Start(offset))?;
+        let mut buf = vec![0u8; len];
+        f.read_exact(&mut buf)?;
+        Ok(buf)
+    }
+}
+
+/// Height source consumed by the planetary terrain (plan 14-02 wires it into `PlanetTerrain`).
+pub trait HeightProvider: Send + Sync {
+    /// Deepest sample level (`finest tile level + log2(tile intervals)`).
+    fn max_sample_level(&self) -> u8;
+
+    /// Height in metres above the reference sphere at unit direction `d`, sampled from the
+    /// pyramid at lattice level `sample_level` (clamped to the available range). A missing tile
+    /// falls back to the nearest coarser level that has one; `None` only if no level has it.
+    fn height_at_dir(&self, d: DVec3, sample_level: u8) -> Option<f64>;
+
+    /// Exact stored minimum and maximum node height of tile `id`.
+    fn tile_height_range(&self, id: PatchId) -> Option<(i16, i16)>;
+
+    /// Largest `mip_error` of any tile of `tile_level` (metres).
+    fn mip_residual(&self, tile_level: u8) -> f64;
+}
+
+const CACHE_TILES: usize = 16;
+
+/// An opened pyramid.
+pub struct Dataset {
+    index: Index,
+    source: Box<dyn ByteSource>,
+    shift: u8,
+    cache: Mutex<VecDeque<(u64, Arc<Tile>)>>,
+    read_errors: AtomicU64,
+}
+
+fn dot(d: DVec3, b: [i32; 3]) -> f64 {
+    d.x * f64::from(b[0]) + d.y * f64::from(b[1]) + d.z * f64::from(b[2])
+}
+
+/// Fraction of `a` between the tangent coordinates of lattice lines `x` and `x + 1` at level `k`.
+fn axis_frac(a: f64, x: u32, k: u8) -> f64 {
+    let g = (1u64 << k) as f64;
+    let lo = equal_angle_t((2.0 * f64::from(x) - g) / g);
+    let hi = equal_angle_t((2.0 * (f64::from(x) + 1.0) - g) / g);
+    let f = (a - lo) / (hi - lo);
+    f.clamp(0.0, 1.0)
+}
+
+impl Dataset {
+    /// Opens `dir/index.bin` and `dir/tiles.pack`.
+    pub fn open(dir: &Path) -> Result<Dataset, DatasetError> {
+        let index = Index::from_bytes(&std::fs::read(dir.join(INDEX_FILE))?)?;
+        let file = File::open(dir.join(PACK_FILE))?;
+        let len = file.metadata()?.len();
+        Dataset::from_parts(
+            index,
+            Box::new(FileSource {
+                file: Mutex::new(file),
+                len,
+            }),
+        )
+    }
+
+    /// Opens a pyramid held in memory.
+    pub fn from_memory(index_bytes: &[u8], pack: Vec<u8>) -> Result<Dataset, DatasetError> {
+        Dataset::from_parts(Index::from_bytes(index_bytes)?, Box::new(pack))
+    }
+
+    pub fn from_parts(index: Index, source: Box<dyn ByteSource>) -> Result<Dataset, DatasetError> {
+        if source.len() != index.header().pack_len {
+            return Err(DatasetError::BadIndex(format!(
+                "pack length {} does not match index ({})",
+                source.len(),
+                index.header().pack_len
+            )));
+        }
+        let shift = index.header().tile_intervals.trailing_zeros() as u8;
+        Ok(Dataset {
+            index,
+            source,
+            shift,
+            cache: Mutex::new(VecDeque::new()),
+            read_errors: AtomicU64::new(0),
+        })
+    }
+
+    pub fn index(&self) -> &Index {
+        &self.index
+    }
+
+    /// Number of tile reads or decodes that failed (each served by a coarser level instead).
+    pub fn read_errors(&self) -> u64 {
+        self.read_errors.load(Ordering::Relaxed)
+    }
+
+    /// Decodes tile `id` (cached); `None` if absent or unreadable.
+    pub fn tile(&self, id: PatchId) -> Option<Arc<Tile>> {
+        let entry = *self.index.find(id)?;
+        {
+            let c = self.cache.lock().unwrap_or_else(|p| p.into_inner());
+            if let Some((_, t)) = c.iter().find(|(r, _)| *r == id.raw()) {
+                return Some(Arc::clone(t));
+            }
+        }
+        let decoded = (|| {
+            let bytes = if entry.len == 0 {
+                Vec::new()
+            } else {
+                self.source.read_at(entry.offset, entry.len as usize)?
+            };
+            decode_tile(self.index.header().tile_intervals, &entry, &bytes)
+        })();
+        match decoded {
+            Ok(t) => {
+                let t = Arc::new(t);
+                let mut c = self.cache.lock().unwrap_or_else(|p| p.into_inner());
+                if c.len() >= CACHE_TILES {
+                    c.pop_front();
+                }
+                c.push_back((id.raw(), Arc::clone(&t)));
+                Some(t)
+            }
+            Err(_) => {
+                self.read_errors.fetch_add(1, Ordering::Relaxed);
+                None
+            }
+        }
+    }
+
+    /// Stored height of lattice node `(gu, gv)` of `face` at sample level `k` (0..=2^k), exactly,
+    /// with no interpolation; `None` if the tile is absent.
+    pub fn node_height(&self, face: Face, gu: u64, gv: u64, k: u8) -> Option<f64> {
+        let shift = u32::from(self.shift);
+        let t = k.checked_sub(self.shift)?;
+        if t > self.index.header().finest_level {
+            return None;
+        }
+        let last = (1u64 << t) - 1;
+        let tx = (gu >> shift).min(last);
+        let ty = (gv >> shift).min(last);
+        let id = PatchId::new(face, t, tx as u32, ty as u32).ok()?;
+        let tile = self.tile(id)?;
+        let i = (gu - (tx << shift)) as u32;
+        let j = (gv - (ty << shift)) as u32;
+        Some(f64::from(tile.get(i, j)))
+    }
+}
+
+impl HeightProvider for Dataset {
+    fn max_sample_level(&self) -> u8 {
+        self.index.header().finest_level + self.shift
+    }
+
+    fn height_at_dir(&self, d: DVec3, sample_level: u8) -> Option<f64> {
+        let k = sample_level.clamp(self.shift, self.max_sample_level());
+        let face = face_of_dir(d);
+        let basis = face.basis();
+        let dn = dot(d, basis.n);
+        let a = dot(d, basis.u) / dn;
+        let b = dot(d, basis.v) / dn;
+        let (x, y) = locate(d, k).xy();
+        let shift = u32::from(self.shift);
+        for kk in (self.shift..=k).rev() {
+            let dl = u32::from(k - kk);
+            let (cx, cy) = (x >> dl, y >> dl);
+            let t = kk - self.shift;
+            let Ok(id) = PatchId::new(face, t, cx >> shift, cy >> shift) else {
+                continue;
+            };
+            let Some(tile) = self.tile(id) else { continue };
+            let mask = (1u32 << shift) - 1;
+            let (i, j) = (cx & mask, cy & mask);
+            let (fu, fv) = (axis_frac(a, cx, kk), axis_frac(b, cy, kk));
+            let h = |di: u32, dj: u32| f64::from(tile.get(i + di, j + dj));
+            let bottom = h(0, 0) * (1.0 - fu) + h(1, 0) * fu;
+            let top = h(0, 1) * (1.0 - fu) + h(1, 1) * fu;
+            return Some(bottom * (1.0 - fv) + top * fv);
+        }
+        None
+    }
+
+    fn tile_height_range(&self, id: PatchId) -> Option<(i16, i16)> {
+        self.index.find(id).map(|e| (e.min, e.max))
+    }
+
+    fn mip_residual(&self, tile_level: u8) -> f64 {
+        f64::from(self.index.level_mip_error(tile_level))
+    }
+}

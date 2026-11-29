@@ -49,6 +49,9 @@ These answer the open questions of the research document (section 6). The ADR st
 - Tile size is a header field (a power of two from 4 to 256, 256 by default) so tiny fixtures stay small; the sample level of a tile at level `t` is `t + log2(tile size)`.
 - Within a lattice cell the runtime interpolates linearly in the cube-face tangent coordinate (exact-op, no inverse tangent); at lattice nodes the stored value is returned bit for bit.
 - Coarse levels are built by a separable [1 2 1] low-pass of the finer level on the vertex-registered lattice, with tile-edge and tile-corner nodes filtered along the edge only (corners copied), so nodes shared by neighbouring tiles and faces stay bit-identical at every level.
+- Earth axes for the bake: polar axis +Y (the engine climate axis), longitude 0 at +X, east towards -Z, right-handed. Trigonometry is used only in `planetary-bake`.
+- Reprojection averages over the node footprint by supersampling the source in the tangent plane at the node direction (footprint a pure function of direction and level), not over a latitude/longitude box, so shared nodes agree across faces and the polar caps need no special case; a global source continues across the poles on the opposite meridian.
+- Not done in 14-01: regional (hole) bakes (the builder requires every finest tile; sources must cover the globe or `--fill-missing` is used), NetCDF input, a pinned GEBCO checksum, tiled-TIFF and compressed-TIFF reads against real files (only the strip layout is covered by synthetic tests).
 - The bake tool uses the system `curl` for `--download` (no pure-Rust TLS stack passes the licence and pure-Rust constraints without a scoped exception) and `sha2` for checksums. GeoTIFF and raw rasters are read; NetCDF-4 (HDF5) is not (no pure-Rust reader), so the GeoTIFF GEBCO distribution is used.
 
 ## Alternatives Considered
