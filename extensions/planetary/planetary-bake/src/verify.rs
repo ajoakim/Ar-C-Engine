@@ -148,6 +148,19 @@ pub fn verify_dir(dir: &Path) -> Result<VerifyReport, BakeError> {
             if id.level() != level {
                 continue;
             }
+            if e.flags & planetary_dataset::codec::FLAG_ABSENT != 0 {
+                // Sparse pyramid: the tile carries no payload, only bounds (all at or below sea
+                // level); the index range still has to be a sane range.
+                if e.len != 0 || e.max > 0 {
+                    return Err(BakeError::Verify(format!(
+                        "absent tile {:#x} has a payload or land",
+                        e.raw
+                    )));
+                }
+                gmin = gmin.min(e.min);
+                gmax = gmax.max(e.max);
+                continue;
+            }
             let tile = ds
                 .tile(id)
                 .ok_or_else(|| BakeError::Verify(format!("tile {:#x} unreadable", e.raw)))?;

@@ -18,16 +18,23 @@ USAGE
   planetary-bake bake --out DIR --finest-level N (--source FILE.tif ... | --raw FILE --raw-size WxH --raw-extent W,S,E,N)
         [--extent W,S,E,N] [--raw-type i16|f32] [--nodata V] [--tile-intervals 256] [--workers N]
         [--fill-missing METRES] [--hash-sources] [--dataset ID] [--attribution TEXT]
-  planetary-bake bake-colour --pack DIR --source IMAGE.tif [--extent W,S,E,N] [--finest-level 4] [--workers N]
-        [--hash-source] [--dataset ID] [--attribution TEXT]
+  planetary-bake bake-colour --pack DIR --source IMAGE.tif [--source IMAGE2.tif ...] [--extent W,S,E,N] [--finest-level 4] [--workers N]
+        [--hash-source] [--dataset ID] [--attribution TEXT] [--time-tiles N [--time-threads T]]
+  planetary-bake sparsify --pack DIR --out DIR --from-level N
   planetary-bake inspect FILE.tif [--extent W,S,E,N]
   planetary-bake verify DIR
   planetary-bake hash FILE
   planetary-bake fetch --dataset ID [--cache DIR] [--sha256 HEX] [--download]
   planetary-bake list
 
+`sparsify` writes a sparse copy of a height pack in which every tile at level N or finer whose
+subtree is at or below sea level has no payload (the index keeps its bounds; readers use the
+nearest present ancestor). Colour sidecars are not copied: run `bake-colour` on the new pack.
+
 `bake-colour` adds an RGB colour layer (colour.idx, colour.pack) beside an existing height pack
-without touching the height files; the source must be a global 8-bit RGB GeoTIFF.
+without touching the height files; the source must be a global 8-bit RGB GeoTIFF, or several
+GeoTIFFs that tile the globe (the eight 500 m Blue Marble pieces). Sources are streamed window by
+window: memory does not grow with the image.
 
 Nothing is downloaded unless `fetch` is given --download. NetCDF is not read (no pure-Rust HDF5
 reader); use the GeoTIFF distribution of a dataset. Sources must cover the whole globe or
@@ -112,6 +119,27 @@ fn run(raw: Vec<String>) -> Result<(), BakeError> {
                 .ok_or_else(|| BakeError::Config("hash needs a file".into()))?;
             println!("{}  {f}", sha256_file(&PathBuf::from(f))?);
         }
+        "sparsify" => {
+            let pack = PathBuf::from(
+                a.one("pack")
+                    .ok_or_else(|| BakeError::Config("sparsify needs --pack DIR".into()))?,
+            );
+            let out = PathBuf::from(
+                a.one("out")
+                    .ok_or_else(|| BakeError::Config("sparsify needs --out DIR".into()))?,
+            );
+            let level: u8 = a
+                .parsed("from-level")?
+                .ok_or_else(|| BakeError::Config("sparsify needs --from-level N".into()))?;
+            let r = planetary_bake::sparsify::run_sparsify(&pack, &out, level)?;
+            println!(
+                "done: {} tiles, {} absent ({:.1} MB not stored), tiles.pack {:.1} MB",
+                r.tiles,
+                r.dropped,
+                r.dropped_bytes as f64 / 1e6,
+                r.pack_bytes as f64 / 1e6
+            );
+        }
         "inspect" => {
             let f = a
                 .pos
@@ -186,13 +214,15 @@ fn run(raw: Vec<String>) -> Result<(), BakeError> {
                 a.one("pack")
                     .ok_or_else(|| BakeError::Config("bake-colour needs --pack DIR".into()))?,
             );
-            let source =
-                PathBuf::from(a.one("source").ok_or_else(|| {
-                    BakeError::Config("bake-colour needs --source FILE.tif".into())
-                })?);
+            let sources: Vec<PathBuf> = a.all("source").into_iter().map(PathBuf::from).collect();
+            if sources.is_empty() {
+                return Err(BakeError::Config(
+                    "bake-colour needs --source FILE.tif (repeat it for a mosaic)".into(),
+                ));
+            }
             let opts = ColourBakeOptions {
                 pack,
-                source,
+                sources,
                 extent: a.one("extent").map(GridExtent::parse).transpose()?,
                 finest_level: a.parsed("finest-level")?.unwrap_or(4),
                 workers: a
@@ -202,9 +232,18 @@ fn run(raw: Vec<String>) -> Result<(), BakeError> {
                 dataset_id: a.one("dataset").unwrap_or("unnamed").to_string(),
                 attribution: a.one("attribution").unwrap_or("").to_string(),
             };
+            if let Some(n) = a.parsed::<usize>("time-tiles")? {
+                let t = planetary_bake::colour_bake::time_tiles(
+                    &opts,
+                    n,
+                    a.parsed("time-threads")?.unwrap_or(1),
+                )?;
+                println!("{t}");
+                return Ok(());
+            }
             println!(
-                "baking colour from {} into {} (finest colour level {})",
-                opts.source.display(),
+                "baking colour from {} source file(s) into {} (finest colour level {})",
+                opts.sources.len(),
                 opts.pack.display(),
                 opts.finest_level
             );

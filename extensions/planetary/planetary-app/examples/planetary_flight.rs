@@ -27,9 +27,8 @@
 //! `--dataset <dir>` loads a baked dataset pack (`index.bin` and `tiles.pack`, written by
 //! `planetary-bake`) and replaces the procedural terrain by it: real heights, flat water with a
 //! depth tint, the same streaming and LOD path, both topologies. It cannot be combined with
-//! `--generator`; `--relief` still applies to land. `--dataset-detail <metres>` adds invented
-//! zero-mean fine detail (capped at that many metres) on mesh levels finer than the data; default
-//! off.
+//! `--generator`; `--relief` still applies to land. `--dataset-detail <metres>` sets the cap of the
+//! invented zero-mean fine detail on mesh levels finer than the data (default 120 m, on; 0 is off).
 //!
 //! `--topology` selects the planet: `hex` (default, icosahedral hexagonal cells, 16 cells per
 //! cell edge) or `cube` (cube-sphere reference, 32 cells per edge); any other value is a usage
@@ -564,14 +563,15 @@ fn main() -> Result<(), SdkError> {
                 "--dataset replaces the generator: do not combine it with --generator".into(),
             ));
         }
-        let cap = dataset_detail.unwrap_or(0.0);
-        let detail = planetary_core::DetailConfig {
-            enabled: cap > 0.0,
-            cap_m: if cap > 0.0 {
-                cap
-            } else {
-                planetary_core::DetailConfig::default().cap_m
+        // Invented fine detail is on by default for a dataset planet (plan 14-05);
+        // `--dataset-detail 0` turns it off, any other value sets the cap.
+        let detail = match dataset_detail {
+            None => planetary_core::DetailConfig::recommended(),
+            Some(cap) if cap > 0.0 => planetary_core::DetailConfig {
+                enabled: true,
+                cap_m: cap,
             },
+            Some(_) => planetary_core::DetailConfig::default(),
         };
         settings.set_dataset(dir, detail).map_err(SdkError::App)?;
         println!(

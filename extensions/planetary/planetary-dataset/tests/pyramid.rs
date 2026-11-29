@@ -224,9 +224,15 @@ fn index_bounds_each_tile_and_mip_error_is_sound() {
             let h = ds.height_at_dir(d, k).expect("sample");
             let id = planetary_core::locate(d, k - 4);
             let (lo, hi) = ds.tile_height_range(id).expect("range");
+            // Catmull-Rom may overshoot the stored extremes of the covering tile; the runtime
+            // bound `local_bound` (the one the cell ranges use) must contain every sample, and
+            // for the tile itself the stored extremes hold up to the cubic deviation.
+            let b = ds.local_bound(d, k).expect("bound");
             assert!(
-                h >= f64::from(lo) - 1e-9 && h <= f64::from(hi) + 1e-9,
-                "level {k}: {h} outside [{lo}, {hi}]"
+                h >= b.lo - 1e-9 && h <= b.hi + 1e-9,
+                "level {k}: {h} outside the local bound [{}, {}] (tile [{lo}, {hi}])",
+                b.lo,
+                b.hi
             );
         }
     }
@@ -428,4 +434,82 @@ fn committed_fixture_matches_builder_and_reads_back() {
     let d = lattice_dir(Face::PosZ, 5, 9, 16);
     let got = ds.height_at_dir(d, 4).expect("sample");
     assert!((got - field(d)).abs() < 8.0, "{got} vs {}", field(d));
+}
+
+fn step_dir(d: DVec3, t: DVec3, delta: f64) -> DVec3 {
+    let q = DVec3::new(d.x + delta * t.x, d.y + delta * t.y, d.z + delta * t.z);
+    let l = (q.x * q.x + q.y * q.y + q.z * q.z).sqrt();
+    DVec3::new(q.x / l, q.y / l, q.z / l)
+}
+
+/// The bicubic surface is continuous across lattice lines: tile boundaries inside a face and face
+/// edges (where the missing stencil nodes are extrapolated along the row).
+#[test]
+fn bicubic_reads_are_continuous_across_tile_and_face_edges() {
+    let ds = dataset();
+    let k = ds.max_sample_level();
+    let g = 1u64 << k;
+    let tile = u64::from(T);
+    let mut rng = Lcg(31);
+    let mut checked = 0;
+    for face in Face::ALL {
+        let b = face.basis();
+        let (u, v) = (
+            DVec3::new(f64::from(b.u[0]), f64::from(b.u[1]), f64::from(b.u[2])),
+            DVec3::new(f64::from(b.v[0]), f64::from(b.v[1]), f64::from(b.v[2])),
+        );
+        for _ in 0..60 {
+            // A lattice line on a tile boundary (or a face edge), an interior point along it.
+            let line = (rng.next_f64() * (g / tile) as f64) as u64 * tile;
+            let along = (rng.next_f64() * (g - 1) as f64) as u64;
+            for (a, b2, across) in [
+                (
+                    lattice_dir(face, line, along, g),
+                    lattice_dir(face, line, along + 1, g),
+                    u,
+                ),
+                (
+                    lattice_dir(face, along, line, g),
+                    lattice_dir(face, along + 1, line, g),
+                    v,
+                ),
+            ] {
+                let m = DVec3::new(a.x + b2.x, a.y + b2.y, a.z + b2.z);
+                let l = (m.x * m.x + m.y * m.y + m.z * m.z).sqrt();
+                let mid = DVec3::new(m.x / l, m.y / l, m.z / l);
+                let (lo, hi) = (step_dir(mid, across, -1e-9), step_dir(mid, across, 1e-9));
+                let (h0, h1) = (
+                    ds.height_at_dir(lo, k).expect("lo"),
+                    ds.height_at_dir(hi, k).expect("hi"),
+                );
+                // The field changes by at most ~1e4 m per radian: 2e-9 rad is far below 1 mm.
+                assert!(
+                    (h0 - h1).abs() < 1e-3,
+                    "jump {h0} vs {h1} at line {line} along {along}"
+                );
+                checked += 1;
+            }
+        }
+    }
+    assert!(checked > 300);
+}
+
+/// A read never depends on the state of the tile cache or its size.
+#[test]
+fn reads_are_bit_identical_for_any_cache_size() {
+    let (index, pack) = build(1, field);
+    let big = Dataset::from_memory(&index, pack.clone()).expect("open");
+    let mut tiny = Dataset::from_memory(&index, pack).expect("open");
+    tiny.set_cache_bytes(1);
+    let mut rng = Lcg(77);
+    for _ in 0..3000 {
+        let d = rng.dir();
+        for k in [4u8, 5, 6, 7] {
+            assert_eq!(
+                big.height_at_dir(d, k).map(f64::to_bits),
+                tiny.height_at_dir(d, k).map(f64::to_bits)
+            );
+        }
+    }
+    assert!(tiny.cache_stats().misses > big.cache_stats().misses);
 }

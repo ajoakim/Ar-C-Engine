@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use engine_sdk::DVec3;
 use planetary_bake::bake::{BakeOptions, run_bake, tiff_spec};
 use planetary_bake::colour_bake::{
-    ColourBakeOptions, RgbImage, RgbTileSource, run_bake_colour, water_mask,
+    ColourBakeOptions, RgbImage, RgbTileSource, land_water_images, run_bake_colour, water_mask,
 };
 use planetary_bake::raster::GridExtent;
 use planetary_bake::reproject::{dir_to_lat_lon, lat_lon_to_dir};
@@ -130,7 +130,7 @@ fn height_pack(dir: &Path, workers: usize) {
 fn colour_opts(pack: &Path, src: &Path, workers: usize) -> ColourBakeOptions {
     ColourBakeOptions {
         pack: pack.to_path_buf(),
-        source: src.to_path_buf(),
+        sources: vec![src.to_path_buf()],
         extent: None,
         finest_level: 2,
         workers,
@@ -324,4 +324,115 @@ fn a_height_only_pack_still_verifies() {
     assert!(r.colour.is_none());
     let ds = Dataset::open(&t.path().join("pack")).expect("open");
     assert!(ds.colour().is_none());
+}
+
+/// Writes the sub-rectangle `[col0, col0 + w) x [row0, row0 + h)` of a global image as its own
+/// georeferenced GeoTIFF.
+#[allow(clippy::too_many_arguments)]
+fn write_piece(
+    path: &Path,
+    global: &[u8],
+    gw: usize,
+    gh: usize,
+    row0: usize,
+    col0: usize,
+    w: usize,
+    h: usize,
+) {
+    let (dx, dy) = (360.0 / gw as f64, 180.0 / gh as f64);
+    let mut data = Vec::with_capacity(w * h * 3);
+    for r in row0..row0 + h {
+        data.extend_from_slice(&global[(r * gw + col0) * 3..(r * gw + col0 + w) * 3]);
+    }
+    let file = std::io::BufWriter::new(std::fs::File::create(path).expect("create"));
+    let mut enc = TiffEncoder::new(file).expect("encoder");
+    let mut img = enc.new_image::<RGB8>(w as u32, h as u32).expect("image");
+    img.rows_per_strip(5).expect("rps");
+    img.encoder()
+        .write_tag(Tag::ModelPixelScaleTag, &[dx, dy, 0.0][..])
+        .expect("scale");
+    img.encoder()
+        .write_tag(
+            Tag::ModelTiepointTag,
+            &[
+                0.0,
+                0.0,
+                0.0,
+                -180.0 + col0 as f64 * dx,
+                90.0 - row0 as f64 * dy,
+                0.0,
+            ][..],
+        )
+        .expect("tiepoint");
+    img.write_data(&data).expect("data");
+}
+
+/// The streaming bake of a four-piece mosaic equals a whole-image reference: windows with their
+/// margin reproduce the global classification and dilation, so the output does not depend on how
+/// the source is cut or read. The image is a hash of the pixel, so any window mismatch shows.
+#[test]
+fn streaming_mosaic_bake_equals_the_in_memory_bake() {
+    let t = TempDir::new("stream");
+    height_pack(t.path(), 2);
+    let (w, h) = (240usize, 120usize);
+    let mut data = Vec::with_capacity(w * h * 3);
+    for i in 0..w * h {
+        let mut x = (i as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 0xA5A5;
+        x ^= x >> 29;
+        x = x.wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        // Mostly bright with some almost-black and grey pixels so every cleaning rule fires.
+        let pick = (x >> 8) % 7;
+        let px = match pick {
+            0 => [3, 4, 5],
+            1 => [90, 95, 100],
+            _ => [
+                (x >> 16) as u8 | 0x40,
+                (x >> 24) as u8 | 0x20,
+                (x >> 32) as u8,
+            ],
+        };
+        data.extend_from_slice(&px);
+    }
+    let pieces = t.path().join("pieces");
+    std::fs::create_dir_all(&pieces).expect("dir");
+    let mut sources = Vec::new();
+    for (name, r0, c0) in [("a1", 0, 0), ("b1", 0, 120), ("a2", 60, 0), ("b2", 60, 120)] {
+        let p = pieces.join(format!("{name}.tif"));
+        write_piece(&p, &data, w, h, r0, c0, 120, 60);
+        sources.push(p);
+    }
+    let pack = t.path().join("pack");
+    let mut o = colour_opts(&pack, &sources[0], 3);
+    o.sources = sources;
+    run_bake_colour(&o).expect("streaming bake");
+    // Reference: whole image, whole-image mask, plain reprojection of each layer.
+    let image = RgbImage::from_rgb(w, h, GLOBE, data).expect("image");
+    let mask = water_mask(&image, &pack, 2).expect("mask");
+    let (land, water) = land_water_images(&image, &mask);
+    let land_src = RgbTileSource::new(land, 16).expect("land source");
+    let water_src = RgbTileSource::new(water, 16).expect("water source");
+    let layer =
+        |f: &str, p: &str| planetary_dataset::ColourLayer::open_files(&pack, f, p).expect("layer");
+    let land_layer = layer(COLOUR_INDEX_FILE, COLOUR_PACK_FILE);
+    let water_layer = layer(
+        planetary_dataset::COLOUR_WATER_INDEX_FILE,
+        planetary_dataset::COLOUR_WATER_PACK_FILE,
+    );
+    let mut compared = 0;
+    for id in PatchId::level_iter(2) {
+        let want_land = land_src.finest_tile(id).expect("ref land");
+        let want_water = water_src.finest_tile(id).expect("ref water");
+        assert!(
+            *land_layer.tile(id).expect("tile") == want_land,
+            "land tile {:#x} differs from the whole-image reference",
+            id.raw()
+        );
+        assert!(
+            *water_layer.tile(id).expect("tile") == want_water,
+            "water tile {:#x} differs from the whole-image reference",
+            id.raw()
+        );
+        compared += 1;
+    }
+    assert_eq!(compared, 96);
 }

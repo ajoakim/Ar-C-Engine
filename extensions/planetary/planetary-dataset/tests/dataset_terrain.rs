@@ -25,6 +25,11 @@ fn real_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../target/earth/gebco-l5")
 }
 
+/// The level 6 sparse pack of plan 14-05 (heights plus the 500 m colour layers), when baked.
+fn real_l6_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../target/earth/gebco-l6s")
+}
+
 struct Case {
     name: &'static str,
     ds: Arc<Dataset>,
@@ -48,6 +53,13 @@ fn cases() -> Vec<Case> {
             "SKIP real pack: {} not available ({e}); run planetary-bake to build target/earth/gebco-l5",
             real_dir().display()
         ),
+    }
+    if let Ok(ds) = Dataset::open(&real_l6_dir()) {
+        v.push(Case {
+            name: "gebco-l6s",
+            ds: Arc::new(ds),
+            n: 16,
+        });
     }
     v
 }

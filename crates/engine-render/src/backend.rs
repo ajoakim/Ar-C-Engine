@@ -54,6 +54,13 @@ pub enum VertexLayout {
     /// colour B. The fragment shows A's rgb when A's alpha is below one half and B's rgb
     /// otherwise (a per-vertex selector, interpolated), so two surfaces that meet at a vertex
     /// keep their own colour instead of blending through intermediate texture entries.
+    ///
+    /// Plan 14-05 appends, for the same pipeline: an `anchor` (3xf32, a stable noise coordinate
+    /// base: the draw's origin modulo a large power of two, so fragment detail is world-fixed
+    /// with centimetre precision), the colours A and B at blend 1 (the geomorph target of the
+    /// colour: the vertex shader mixes the colours by the draw's morph factor like the positions)
+    /// and one RGBA8 `surface` word (relief character, slope, detail strength, unused). The uv
+    /// fields are not read by the colour shader.
     PosNormalUvMorphColor,
 }
 
@@ -64,7 +71,7 @@ impl VertexLayout {
             VertexLayout::PosColor => 24,
             VertexLayout::PosNormalUv => 32,
             VertexLayout::PosNormalUvMorph => 52,
-            VertexLayout::PosNormalUvMorphColor => 60,
+            VertexLayout::PosNormalUvMorphColor => 84,
         }
     }
 
@@ -74,7 +81,7 @@ impl VertexLayout {
             VertexLayout::PosColor => &[0, 12],
             VertexLayout::PosNormalUv => &[0, 12, 24],
             VertexLayout::PosNormalUvMorph => &[0, 12, 24, 32, 44],
-            VertexLayout::PosNormalUvMorphColor => &[0, 12, 24, 32, 44, 52, 56],
+            VertexLayout::PosNormalUvMorphColor => &[0, 12, 24, 32, 44, 52, 56, 60, 72, 76, 80],
         }
     }
 }
@@ -170,12 +177,23 @@ pub struct VertexPosNormalUvMorphColor {
     pub color_a: [u8; 4],
     /// Colour B: sRGB rgb (alpha unused).
     pub color_b: [u8; 4],
+    /// Noise coordinate base (see [`VertexLayout::PosNormalUvMorphColor`]): world position of the
+    /// draw origin modulo a large power of two; the shader adds the interpolated local position.
+    pub anchor: [f32; 3],
+    /// Colour A at blend 1 (geomorph target); alpha is the selector at blend 1.
+    pub morph_color_a: [u8; 4],
+    /// Colour B at blend 1.
+    pub morph_color_b: [u8; 4],
+    /// Surface word: relief character, slope, detail strength (0 disables the fragment detail),
+    /// unused.
+    pub surface: [u8; 4],
 }
 
-/// Encode colour morph vertices as 60 bytes each (the 52 bytes of [`encode_lit_morph_vertices`],
-/// then colour A and colour B as RGBA8).
+/// Encode colour morph vertices as 84 bytes each (the 52 bytes of [`encode_lit_morph_vertices`],
+/// colour A and colour B as RGBA8, the anchor as 3 x f32, the two geomorph colours and the surface
+/// word as RGBA8).
 pub fn encode_lit_morph_color_vertices(vertices: &[VertexPosNormalUvMorphColor]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(vertices.len() * 60);
+    let mut out = Vec::with_capacity(vertices.len() * 84);
     for v in vertices {
         for f in v
             .position
@@ -189,6 +207,12 @@ pub fn encode_lit_morph_color_vertices(vertices: &[VertexPosNormalUvMorphColor])
         }
         out.extend_from_slice(&v.color_a);
         out.extend_from_slice(&v.color_b);
+        for f in &v.anchor {
+            out.extend_from_slice(&f.to_le_bytes());
+        }
+        out.extend_from_slice(&v.morph_color_a);
+        out.extend_from_slice(&v.morph_color_b);
+        out.extend_from_slice(&v.surface);
     }
     out
 }
@@ -364,21 +388,31 @@ mod tests {
     }
 
     #[test]
-    fn vertex_layout_morph_color_stride_60() {
-        assert_eq!(VertexLayout::PosNormalUvMorphColor.stride(), 60);
+    fn vertex_layout_morph_color_stride_84() {
+        assert_eq!(VertexLayout::PosNormalUvMorphColor.stride(), 84);
         assert_eq!(
             VertexLayout::PosNormalUvMorphColor.attribute_offsets(),
-            &[0, 12, 24, 32, 44, 52, 56]
+            &[0, 12, 24, 32, 44, 52, 56, 60, 72, 76, 80]
         );
         let v = [VertexPosNormalUvMorphColor {
             color_a: [1, 2, 3, 255],
             color_b: [4, 5, 6, 7],
+            anchor: [1.5, -2.0, 3.25],
+            morph_color_a: [8, 9, 10, 0],
+            morph_color_b: [11, 12, 13, 14],
+            surface: [15, 16, 17, 18],
             ..Default::default()
         }];
         let b = encode_lit_morph_color_vertices(&v);
-        assert_eq!(b.len(), 60);
+        assert_eq!(b.len(), 84);
         assert_eq!(&b[52..56], &[1, 2, 3, 255]);
         assert_eq!(&b[56..60], &[4, 5, 6, 7]);
+        assert_eq!(&b[60..64], &1.5f32.to_le_bytes());
+        assert_eq!(&b[64..68], &(-2.0f32).to_le_bytes());
+        assert_eq!(&b[68..72], &3.25f32.to_le_bytes());
+        assert_eq!(&b[72..76], &[8, 9, 10, 0]);
+        assert_eq!(&b[76..80], &[11, 12, 13, 14]);
+        assert_eq!(&b[80..84], &[15, 16, 17, 18]);
     }
 
     #[test]

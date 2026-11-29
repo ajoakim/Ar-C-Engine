@@ -211,6 +211,10 @@ pub(crate) fn vertex_attributes(
                     attr(wgpu::VertexFormat::Float32x2, o[4], 4),
                     attr(wgpu::VertexFormat::Unorm8x4, o[5], 5),
                     attr(wgpu::VertexFormat::Unorm8x4, o[6], 6),
+                    attr(wgpu::VertexFormat::Float32x3, o[7], 7),
+                    attr(wgpu::VertexFormat::Unorm8x4, o[8], 8),
+                    attr(wgpu::VertexFormat::Unorm8x4, o[9], 9),
+                    attr(wgpu::VertexFormat::Unorm8x4, o[10], 10),
                 ],
             ))
         }

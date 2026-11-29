@@ -23,8 +23,8 @@ pub mod mesh;
 pub mod morph;
 pub use cell_payload::{
     CELL_HEADER_LEN, CELL_PAYLOAD_MAGIC, CELL_PAYLOAD_VERSION, CELL_PAYLOAD_VERSION_V5,
-    CELL_VERTEX_BYTES, CELL_VERTEX_BYTES_V5, PayloadError, decode_cell_payload,
-    encode_cell_payload, encode_cell_payload_v3,
+    CELL_PAYLOAD_VERSION_V6, CELL_VERTEX_BYTES, CELL_VERTEX_BYTES_V5, CELL_VERTEX_BYTES_V6,
+    PayloadError, decode_cell_payload, encode_cell_payload, encode_cell_payload_v3,
 };
 pub use mesh::{
     PatchMesh, ROCK_SLOPE_HI, ROCK_SLOPE_HI_V3, ROCK_SLOPE_LO, ROCK_SLOPE_LO_V3, SKIRT_MARGIN,
@@ -37,8 +37,9 @@ pub use hex::HexSphere;
 pub use topology::{CellMesh, IndexVariant, Piece, Topology, cube::CubeSphere};
 pub mod heights;
 pub use heights::{
-    DatasetHeights, DatasetSource, DetailConfig, HeightProvider, IMAGE_DEEP_FILL, LocalBound,
-    VertexColour, depth_tint, level_offset, ocean_ramp, water_colour,
+    CUBIC_DEVIATION, DETAIL_DEFAULT_CAP_M, DatasetHeights, DatasetSource, DetailConfig,
+    HeightProvider, IMAGE_DEEP_FILL, LocalBound, VertexColour, depth_tint, level_offset,
+    ocean_ramp, water_colour,
 };
 pub mod terrain;
 pub use terrain::{

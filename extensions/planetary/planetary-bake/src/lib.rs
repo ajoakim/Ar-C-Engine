@@ -16,6 +16,7 @@ pub mod fetch;
 pub mod hash;
 pub mod raster;
 pub mod reproject;
+pub mod sparsify;
 pub mod verify;
 
 pub use error::BakeError;

@@ -602,3 +602,119 @@ fn gpu_color_layout_selects_by_the_interpolated_mask_without_blending() {
     let c = pixel(&buf, 32, 32);
     assert!(c[0] > c[1] && c[1] > c[2], "{c:?}");
 }
+
+/// A forest-green colour quad (land) with the given surface word and anchor, drawn with the model
+/// scaled to `scale` metres per clip unit so a pixel spans a few metres.
+fn surface_quad(b: &mut WgpuBackend, anchor: [f32; 3], surface: [u8; 4]) -> MeshHandle {
+    let v = |x: f32, y: f32| VertexPosNormalUvMorphColor {
+        position: [x, y, 0.5],
+        normal: [0.0, 0.0, 1.0],
+        morph_position: [x, y, 0.5],
+        color_a: [24, 52, 28, 0],
+        color_b: [0, 0, 0, 255],
+        morph_color_a: [24, 52, 28, 0],
+        morph_color_b: [0, 0, 0, 255],
+        anchor,
+        surface,
+        ..Default::default()
+    };
+    let verts = [v(-1.0, -1.0), v(1.0, -1.0), v(1.0, 1.0), v(-1.0, 1.0)];
+    let vb = b
+        .create_buffer(
+            &BufferDesc {
+                label: "svb",
+                usage: BufferUsage::Vertex,
+            },
+            &encode_lit_morph_color_vertices(&verts),
+        )
+        .expect("svb");
+    let ib = index_quad(b);
+    MeshHandle::new(VertexLayout::PosNormalUvMorphColor, vb, 4).with_indices(ib, 6)
+}
+
+/// Fragment detail (plan 14-05): zero strength draws the plain colour, full strength modulates it
+/// around the same mean with bounded excursions, the same anchor always draws the same pixels, and
+/// a different anchor draws different pixels (the noise is a function of the world coordinate).
+#[test]
+#[ignore = "requires a GPU adapter; run with cargo test -p engine-render-wgpu -- --ignored"]
+fn gpu_surface_detail_is_mean_preserving_bounded_and_anchored() {
+    let mut b = backend();
+    let pipe = b
+        .create_pipeline(&PipelineDesc {
+            label: "colour",
+            shader: ShaderId::LitTextured,
+            vertex_layout: VertexLayout::PosNormalUvMorphColor,
+        })
+        .expect("pipeline");
+    // 400 m per clip unit: a pixel spans about 12 m, so the octaves with wavelengths of 70 m and
+    // more are on; the control (strength 0) is flat.
+    let model = Mat4::from_scale(glam::Vec3::splat(400.0));
+    let lin = |c: u8| {
+        let c = f32::from(c) / 255.0;
+        if c <= 0.04045 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    let mut run = |anchor: [f32; 3], strength: u8| -> Vec<f32> {
+        let mesh = surface_quad(&mut b, anchor, [128, 40, strength, 0]);
+        let buf = render(
+            &mut b,
+            &packet(vec![with_model(draw(pipe, mesh, None, [1.0; 4]), model)]),
+        );
+        let mut v = Vec::new();
+        for y in 8..W - 8 {
+            for x in 8..W - 8 {
+                v.push(lin(pixel(&buf, x, y)[1]));
+            }
+        }
+        v
+    };
+    let control = run([100.0; 3], 0);
+    let c0 = control[0];
+    assert!(
+        control.iter().all(|v| (*v - c0).abs() < 1e-4),
+        "control is flat"
+    );
+    // The soft knee of the detail path is the identity at this brightness (well below 0.6).
+    let shoulder = 1.0;
+    let (mut sum, mut n) = (0.0f64, 0usize);
+    let (mut lo, mut hi) = (f32::MAX, f32::MIN);
+    let mut last: Vec<f32> = Vec::new();
+    for i in 0..48u32 {
+        let f = i as f32;
+        let anchor = [
+            (f * 7919.0 + 31.0) % 131_072.0,
+            (f * 104_729.0 + 17.0) % 131_072.0,
+            (f * 1_299_709.0 + 5.0) % 131_072.0,
+        ];
+        let v = run(anchor, 255);
+        for x in &v {
+            let r = x / (c0 * shoulder);
+            lo = lo.min(r);
+            hi = hi.max(r);
+            sum += f64::from(r);
+            n += 1;
+        }
+        last = v;
+    }
+    let mean = sum / n as f64;
+    assert!((mean - 1.0).abs() < 0.1, "mean ratio {mean}");
+    assert!(lo > 0.3 && hi < 2.3, "ratio range {lo}..{hi}");
+    assert!(hi - lo > 0.2, "no variation at all: {lo}..{hi}");
+    // Same anchor, same pixels; another anchor, other pixels.
+    let again = run(
+        [
+            (47.0 * 7919.0 + 31.0) % 131_072.0,
+            (47.0 * 104_729.0 + 17.0) % 131_072.0,
+            (47.0 * 1_299_709.0 + 5.0) % 131_072.0,
+        ],
+        255,
+    );
+    assert_eq!(last, again);
+    assert_ne!(
+        run([5000.0, 6000.0, 7000.0], 255),
+        run([9000.0, 1000.0, 3000.0], 255)
+    );
+}

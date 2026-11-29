@@ -94,6 +94,9 @@ impl<T: Topology> Uploader<CellKey<T>> for GpuUploader<'_, '_, T> {
     }
 }
 
+/// Period (metres) of the fragment-detail noise lattice, a power of two shared with the shader.
+pub const DETAIL_PERIOD_M: f64 = 131_072.0;
+
 impl<T: Topology> GpuUploader<'_, '_, T> {
     fn upload_palette(&mut self, mesh: &planetary_core::CellMesh) -> Result<MeshHandle, SdkError> {
         let verts: Vec<VertexPosNormalUvMorph> = mesh
@@ -113,19 +116,51 @@ impl<T: Topology> GpuUploader<'_, '_, T> {
     }
 
     fn upload_colour(&mut self, mesh: &planetary_core::CellMesh) -> Result<MeshHandle, SdkError> {
+        // World-fixed noise base of the fragment detail: the cell origin modulo 2^17 m (the
+        // period of the shader's lattice), exact in f64 and then rounded once to f32 (under 1 cm).
+        let o = mesh.origin;
+        let anchor = [
+            o.x.rem_euclid(DETAIL_PERIOD_M) as f32,
+            o.y.rem_euclid(DETAIL_PERIOD_M) as f32,
+            o.z.rem_euclid(DETAIL_PERIOD_M) as f32,
+        ];
         let verts: Vec<VertexPosNormalUvMorphColor> = mesh
             .vertices
             .iter()
             .zip(&mesh.morph)
             .zip(&mesh.colours)
-            .map(|((v, t), c)| VertexPosNormalUvMorphColor {
-                position: v.position,
-                normal: v.normal,
-                uv: v.uv,
-                morph_position: t.position,
-                morph_uv: t.uv,
-                color_a: [c.land[0], c.land[1], c.land[2], c.mask],
-                color_b: [c.water[0], c.water[1], c.water[2], 255],
+            .map(|((v, t), c)| {
+                // Slope of the surface against the local vertical, `sin` of the inclination
+                // (`sqrt(2 (1 - n . up))`, exact for small angles and 1 at 90 degrees).
+                let p = DVec3::new(
+                    o.x + f64::from(v.position[0]),
+                    o.y + f64::from(v.position[1]),
+                    o.z + f64::from(v.position[2]),
+                );
+                let len = p.length().max(1.0);
+                let up = p / len;
+                let nd = f64::from(v.normal[0]) * up.x
+                    + f64::from(v.normal[1]) * up.y
+                    + f64::from(v.normal[2]) * up.z;
+                let slope = (2.0 * (1.0 - nd).max(0.0)).sqrt().min(1.0);
+                VertexPosNormalUvMorphColor {
+                    position: v.position,
+                    normal: v.normal,
+                    uv: v.uv,
+                    morph_position: t.position,
+                    morph_uv: t.uv,
+                    color_a: [c.land[0], c.land[1], c.land[2], c.mask],
+                    color_b: [c.water[0], c.water[1], c.water[2], 255],
+                    anchor,
+                    morph_color_a: [
+                        c.morph_land[0],
+                        c.morph_land[1],
+                        c.morph_land[2],
+                        c.morph_mask,
+                    ],
+                    morph_color_b: [c.morph_water[0], c.morph_water[1], c.morph_water[2], 255],
+                    surface: [c.rough, (slope * 255.0 + 0.5) as u8, 255, 0],
+                }
             })
             .collect();
         self.resources

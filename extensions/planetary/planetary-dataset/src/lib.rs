@@ -17,19 +17,22 @@
 //! by `planetary-bake bake-colour` without touching the height files.
 
 pub mod build;
+pub mod cache;
 pub mod codec;
 pub mod colour;
 pub mod error;
 pub mod index;
+pub mod interp;
 pub mod reader;
+pub mod sparse;
 pub mod tile;
 
 pub use build::{BuildConfig, TileSource, build_pyramid, tile_from_fn, write_pyramid_dir};
 pub use codec::{decode_tile, encode_tile};
 pub use colour::{
     COLOUR_INDEX_FILE, COLOUR_PACK_FILE, COLOUR_WATER_INDEX_FILE, COLOUR_WATER_PACK_FILE,
-    ColourBuildConfig, ColourIndex, ColourLayer, ColourTile, ColourTileSource, write_colour_dir,
-    write_colour_files,
+    ColourBuildConfig, ColourIndex, ColourLayer, ColourTile, ColourTileSource, LayeredColourSource,
+    write_colour_dir, write_colour_files, write_colour_layers,
 };
 pub use error::DatasetError;
 pub use index::{Index, IndexEntry, IndexHeader};

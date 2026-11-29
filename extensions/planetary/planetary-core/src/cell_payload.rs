@@ -1,4 +1,4 @@
-//! Topology-agnostic cell payload (version 4): vertices with morph targets, vertex class and height
+//! Topology-agnostic cell payload (version 4; dataset cells with colour use 6): vertices with morph targets, vertex class and height
 //! range, no indices (those are shared per [`crate::IndexVariant`]). Little-endian, fully
 //! validated. Version 3 (no morph targets) is rejected by the decoder.
 
@@ -16,6 +16,12 @@ pub const CELL_PAYLOAD_VERSION: u32 = 4;
 pub const CELL_PAYLOAD_VERSION_V5: u32 = 5;
 /// Bytes of one v5 vertex.
 pub const CELL_VERTEX_BYTES_V5: usize = CELL_VERTEX_BYTES + 8;
+/// Version 6 (plan 14-05): v5 plus 8 bytes per vertex: the geomorph colour (land rgb, morph mask,
+/// water rgb) and the relief character byte. Written for dataset meshes that carry colours; the
+/// decoder still accepts v5 (the morph colour then equals the colour, the character is zero).
+pub const CELL_PAYLOAD_VERSION_V6: u32 = 6;
+/// Bytes of one v6 vertex.
+pub const CELL_VERTEX_BYTES_V6: usize = CELL_VERTEX_BYTES + 16;
 /// Version 3 (legacy, 8 floats per vertex); only the doc-hidden v3 encoder writes it.
 const CELL_PAYLOAD_VERSION_V3: u32 = 3;
 /// Bytes of one v4 vertex: position(3), normal(3), uv(2), morph_position(3), morph_uv(2) as f32.
@@ -86,7 +92,7 @@ pub fn encode_cell_payload(m: &CellMesh) -> Vec<u8> {
     let coloured = !m.colours.is_empty();
     debug_assert!(!coloured || m.colours.len() == m.vertices.len());
     let mut out = if coloured {
-        write_header(m, CELL_PAYLOAD_VERSION_V5, CELL_VERTEX_BYTES_V5)
+        write_header(m, CELL_PAYLOAD_VERSION_V6, CELL_VERTEX_BYTES_V6)
     } else {
         write_header(m, CELL_PAYLOAD_VERSION, CELL_VERTEX_BYTES)
     };
@@ -105,6 +111,18 @@ pub fn encode_cell_payload(m: &CellMesh) -> Vec<u8> {
             let c = m.colours[k];
             out.extend_from_slice(&[c.land[0], c.land[1], c.land[2], c.mask]);
             out.extend_from_slice(&[c.water[0], c.water[1], c.water[2], 0]);
+            out.extend_from_slice(&[
+                c.morph_land[0],
+                c.morph_land[1],
+                c.morph_land[2],
+                c.morph_mask,
+            ]);
+            out.extend_from_slice(&[
+                c.morph_water[0],
+                c.morph_water[1],
+                c.morph_water[2],
+                c.rough,
+            ]);
         }
     }
     out
@@ -159,14 +177,18 @@ pub fn decode_cell_payload(
         return Err(PayloadError::BadMagic(magic));
     }
     let version = u32_at(bytes, 4).ok_or_else(|| truncated(CELL_HEADER_LEN))?;
-    if version != CELL_PAYLOAD_VERSION && version != CELL_PAYLOAD_VERSION_V5 {
+    if version != CELL_PAYLOAD_VERSION
+        && version != CELL_PAYLOAD_VERSION_V5
+        && version != CELL_PAYLOAD_VERSION_V6
+    {
         return Err(PayloadError::BadVersion(version));
     }
-    let coloured = version == CELL_PAYLOAD_VERSION_V5;
-    let vbytes = if coloured {
-        CELL_VERTEX_BYTES_V5
-    } else {
-        CELL_VERTEX_BYTES
+    let coloured = version != CELL_PAYLOAD_VERSION;
+    let v6 = version == CELL_PAYLOAD_VERSION_V6;
+    let vbytes = match version {
+        CELL_PAYLOAD_VERSION_V6 => CELL_VERTEX_BYTES_V6,
+        CELL_PAYLOAD_VERSION_V5 => CELL_VERTEX_BYTES_V5,
+        _ => CELL_VERTEX_BYTES,
     };
     let raw = u64_at(bytes, 8).ok_or_else(|| truncated(CELL_HEADER_LEN))?;
     if raw != expected_raw {
@@ -240,12 +262,28 @@ pub fn decode_cell_payload(
             if b[7] != 0 || (b[3] != 0 && b[3] != 255) {
                 return Err(PayloadError::BadPadding);
             }
-            colours.push(VertexColour {
+            let mut vc = VertexColour {
                 land: [b[0], b[1], b[2]],
                 mask: b[3],
                 water: [b[4], b[5], b[6]],
-            });
+                morph_land: [b[0], b[1], b[2]],
+                morph_water: [b[4], b[5], b[6]],
+                morph_mask: b[3],
+                rough: 0,
+            };
             o += 8;
+            if v6 {
+                let m = bytes.get(o..o + 8).ok_or_else(|| truncated(want))?;
+                if m[3] != 0 && m[3] != 255 {
+                    return Err(PayloadError::BadPadding);
+                }
+                vc.morph_land = [m[0], m[1], m[2]];
+                vc.morph_mask = m[3];
+                vc.morph_water = [m[4], m[5], m[6]];
+                vc.rough = m[7];
+                o += 8;
+            }
+            colours.push(vc);
         }
     }
     Ok(CellMesh {

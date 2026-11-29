@@ -6,23 +6,24 @@
 //! the node positions are defined), so lattice nodes return their stored value and the result is
 //! continuous across tiles and faces.
 
-use std::collections::VecDeque;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use engine_sdk::DVec3;
 use planetary_core::{Face, PatchId, equal_angle_t, face_of_dir, locate};
 pub use planetary_core::{HeightProvider, LocalBound};
 
-use crate::codec::decode_tile;
+use crate::cache::{CacheStats, DEFAULT_CACHE_BYTES, TileCache};
+use crate::codec::{FLAG_ABSENT, decode_tile};
 use crate::colour::{
     COLOUR_INDEX_FILE, COLOUR_WATER_INDEX_FILE, COLOUR_WATER_PACK_FILE, ColourLayer,
 };
 use crate::error::DatasetError;
 use crate::index::Index;
+use crate::interp::{CUBIC_DEVIATION, bicubic, stencil};
 use crate::tile::Tile;
 use crate::{INDEX_FILE, PACK_FILE};
 
@@ -71,15 +72,16 @@ impl ByteSource for FileSource {
     }
 }
 
-const CACHE_TILES: usize = 16;
-
 /// An opened pyramid.
 pub struct Dataset {
     index: Index,
     source: Box<dyn ByteSource>,
     shift: u8,
-    cache: Mutex<VecDeque<(u64, Arc<Tile>)>>,
+    cache: TileCache<Tile>,
     read_errors: AtomicU64,
+    /// Lookups that found no tile at any level (served as height 0).
+    missing: AtomicU64,
+    warned: AtomicBool,
     /// Per-tile bounds parallel to the index entries (computed from the index alone).
     bounds: Vec<LocalBound>,
     /// Optional colour sidecar (plan 14-03).
@@ -129,16 +131,36 @@ fn compute_bounds(index: &Index, shift: u8) -> Vec<LocalBound> {
             out[i].grad = out[i].grad.min(g);
         }
     }
+    // Largest node difference anywhere in the subtree (a child can exceed its parent's bound
+    // when its mip error is large), bottom-up: the cubic overshoot of a whole subtree is
+    // bounded by this, not by the tile's own value.
+    let mut gsub: Vec<f64> = out.iter().map(|b| b.grad).collect();
+    for &i in order.iter().rev() {
+        if let Some(p) = parent_of(i) {
+            gsub[p] = gsub[p].max(gsub[i]);
+        }
+    }
     for &i in order.iter().rev() {
         let Some(p) = parent_of(i) else { continue };
         let level = level_of(&entries[i]);
         let skew = tangent_midpoint_skew(level + shift);
-        let term = f64::from(entries[i].mip_error) + 4.0 * skew * out[p].grad + out[i].err_sub;
+        // The reader interpolates bicubically: between two levels the surfaces can differ by the
+        // bilinear difference (mip error, skew) plus the cubic deviation of each level from its
+        // own bilinear surface, `CUBIC_DEVIATION` times the adjacent-node difference of the
+        // level, which halves from level to level (plus twice the mip error).
+        let cubic = 2.0 * CUBIC_DEVIATION * (out[p].grad + 2.0 * f64::from(entries[i].mip_error));
+        let term =
+            f64::from(entries[i].mip_error) + 4.0 * skew * out[p].grad + cubic + out[i].err_sub;
         let c = out[i];
         let parent = &mut out[p];
         parent.err_sub = parent.err_sub.max(term);
         parent.lo = parent.lo.min(c.lo);
         parent.hi = parent.hi.max(c.hi);
+    }
+    // Catmull-Rom overshoots the stored extremes by a fraction of the local node difference.
+    for (b, g) in out.iter_mut().zip(&gsub) {
+        b.lo -= CUBIC_DEVIATION * g;
+        b.hi += CUBIC_DEVIATION * g;
     }
     out
 }
@@ -157,8 +179,18 @@ fn axis_frac(a: f64, x: u32, k: u8) -> f64 {
 }
 
 impl Dataset {
-    /// Opens `dir/index.bin` and `dir/tiles.pack`.
+    /// Opens `dir/index.bin` and `dir/tiles.pack` and attaches the colour sidecar when present.
     pub fn open(dir: &Path) -> Result<Dataset, DatasetError> {
+        Dataset::open_with(dir, true)
+    }
+
+    /// Opens only the height files (the colour bake classifies pixels with them while it
+    /// rewrites the sidecar).
+    pub fn open_heights(dir: &Path) -> Result<Dataset, DatasetError> {
+        Dataset::open_with(dir, false)
+    }
+
+    fn open_with(dir: &Path, with_colour: bool) -> Result<Dataset, DatasetError> {
         let index = Index::from_bytes(&std::fs::read(dir.join(INDEX_FILE))?)?;
         let file = File::open(dir.join(PACK_FILE))?;
         let len = file.metadata()?.len();
@@ -170,7 +202,7 @@ impl Dataset {
             }),
         )?;
         // A pack baked before plan 14-03 has no colour sidecar and loads exactly as before.
-        if dir.join(COLOUR_INDEX_FILE).exists() {
+        if with_colour && dir.join(COLOUR_INDEX_FILE).exists() {
             ds.set_colour(ColourLayer::open(dir)?)?;
             if dir.join(COLOUR_WATER_INDEX_FILE).exists() {
                 ds.set_water_colour(ColourLayer::open_files(
@@ -237,8 +269,10 @@ impl Dataset {
             index,
             source,
             shift,
-            cache: Mutex::new(VecDeque::new()),
+            cache: TileCache::new(DEFAULT_CACHE_BYTES),
             read_errors: AtomicU64::new(0),
+            missing: AtomicU64::new(0),
+            warned: AtomicBool::new(false),
             bounds,
             colour: None,
             water_colour: None,
@@ -254,14 +288,14 @@ impl Dataset {
         self.read_errors.load(Ordering::Relaxed)
     }
 
-    /// Decodes tile `id` (cached); `None` if absent or unreadable.
+    /// Decodes tile `id` (cached); `None` if absent (sparse pyramid) or unreadable.
     pub fn tile(&self, id: PatchId) -> Option<Arc<Tile>> {
         let entry = *self.index.find(id)?;
-        {
-            let c = self.cache.lock().unwrap_or_else(|p| p.into_inner());
-            if let Some((_, t)) = c.iter().find(|(r, _)| *r == id.raw()) {
-                return Some(Arc::clone(t));
-            }
+        if entry.flags & FLAG_ABSENT != 0 {
+            return None;
+        }
+        if let Some(t) = self.cache.get(id.raw()) {
+            return Some(t);
         }
         let decoded = (|| {
             let bytes = if entry.len == 0 {
@@ -274,11 +308,8 @@ impl Dataset {
         match decoded {
             Ok(t) => {
                 let t = Arc::new(t);
-                let mut c = self.cache.lock().unwrap_or_else(|p| p.into_inner());
-                if c.len() >= CACHE_TILES {
-                    c.pop_front();
-                }
-                c.push_back((id.raw(), Arc::clone(&t)));
+                let n = t.nodes();
+                self.cache.insert(id.raw(), Arc::clone(&t), n * n * 2 + 64);
                 Some(t)
             }
             Err(_) => {
@@ -286,6 +317,30 @@ impl Dataset {
                 None
             }
         }
+    }
+
+    fn note_missing(&self) {
+        self.missing.fetch_add(1, Ordering::Relaxed);
+        if !self.warned.swap(true, Ordering::Relaxed) {
+            eprintln!(
+                "planetary-dataset: no tile at any level for a height lookup (served as 0 m);                  the pack is incomplete or unreadable (this warning is printed once, see                  Dataset::missing_lookups)"
+            );
+        }
+    }
+
+    /// Sets the byte budget of the decoded-tile cache (default [`DEFAULT_CACHE_BYTES`]).
+    pub fn set_cache_bytes(&mut self, bytes: usize) {
+        self.cache = TileCache::new(bytes);
+    }
+
+    /// Cache hit and miss counters.
+    pub fn cache_stats(&self) -> CacheStats {
+        self.cache.stats()
+    }
+
+    /// Number of lookups that found no tile at any level and were served as height 0.
+    pub fn missing_lookups(&self) -> u64 {
+        self.missing.load(Ordering::Relaxed)
     }
 
     /// Stored height of lattice node `(gu, gv)` of `face` at sample level `k` (0..=2^k), exactly,
@@ -325,6 +380,12 @@ impl HeightProvider for Dataset {
         let b = dot(d, basis.v) / dn;
         let (x, y) = locate(d, k).xy();
         let shift = u32::from(self.shift);
+        // Walk up to the nearest ancestor level whose tile is present (a sparse pyramid, a
+        // tile that failed to read): a pure function of the pack, never of the cache. A skipped
+        // tile that is absent by design is all water (its whole subtree is at or below sea
+        // level), so the coarser surface served in its place is cut at sea level: it must not
+        // show a coastal fringe of land that only the coarser nodes next to the coast imply.
+        let mut absent = false;
         for kk in (self.shift..=k).rev() {
             let dl = u32::from(k - kk);
             let (cx, cy) = (x >> dl, y >> dl);
@@ -332,15 +393,55 @@ impl HeightProvider for Dataset {
             let Ok(id) = PatchId::new(face, t, cx >> shift, cy >> shift) else {
                 continue;
             };
-            let Some(tile) = self.tile(id) else { continue };
+            let Some(tile) = self.tile(id) else {
+                absent |= self
+                    .index
+                    .find(id)
+                    .is_some_and(|e| e.flags & FLAG_ABSENT != 0);
+                continue;
+            };
             let mask = (1u32 << shift) - 1;
-            let (i, j) = (cx & mask, cy & mask);
             let (fu, fv) = (axis_frac(a, cx, kk), axis_frac(b, cy, kk));
-            let h = |di: u32, dj: u32| f64::from(tile.get(i + di, j + dj));
-            let bottom = h(0, 0) * (1.0 - fu) + h(1, 0) * fu;
-            let top = h(0, 1) * (1.0 - fu) + h(1, 1) * fu;
-            return Some(bottom * (1.0 - fv) + top * fv);
+            let last = 1u64 << kk;
+            let mut near: [Option<(u64, Arc<Tile>)>; 3] = [None, None, None];
+            let own = id.raw();
+            let mut fetch = |gx: u64, gy: u64| -> Option<f64> {
+                let lt = (1u64 << t) - 1;
+                let (tx, ty) = ((gx >> shift).min(lt), (gy >> shift).min(lt));
+                let i = (gx - (tx << shift)) as u32;
+                let j = (gy - (ty << shift)) as u32;
+                if tx == u64::from(cx >> shift) && ty == u64::from(cy >> shift) {
+                    return Some(f64::from(tile.get(i, j)));
+                }
+                let nid = PatchId::new(face, t, tx as u32, ty as u32).ok()?;
+                debug_assert_ne!(nid.raw(), own);
+                for slot in near.iter().flatten() {
+                    if slot.0 == nid.raw() {
+                        return Some(f64::from(slot.1.get(i, j)));
+                    }
+                }
+                let nt = self.tile(nid)?;
+                let v = f64::from(nt.get(i, j));
+                if let Some(free) = near.iter_mut().find(|s| s.is_none()) {
+                    *free = Some((nid.raw(), nt));
+                }
+                Some(v)
+            };
+            let own_nodes =
+                |di: u32, dj: u32| f64::from(tile.get((cx & mask) + di, (cy & mask) + dj));
+            let p = stencil(u64::from(cx), u64::from(cy), last, &mut fetch);
+            let h = match p {
+                Some(p) => bicubic(&p, fu, fv),
+                None => {
+                    // A neighbouring tile is not available: bilinear on this tile's own nodes.
+                    let bottom = own_nodes(0, 0) * (1.0 - fu) + own_nodes(1, 0) * fu;
+                    let top = own_nodes(0, 1) * (1.0 - fu) + own_nodes(1, 1) * fu;
+                    bottom * (1.0 - fv) + top * fv
+                }
+            };
+            return Some(if absent { h.min(0.0) } else { h });
         }
+        self.note_missing();
         None
     }
 

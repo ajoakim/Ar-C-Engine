@@ -41,13 +41,32 @@ struct VsOut { @builtin(position) clip: vec4<f32>, @location(0) nrm: vec3<f32>, 
   return color;
 }
 
-// Colour layout (plan 14-03): colour A (alpha = selector) and colour B per vertex instead of a
-// texture lookup. The sRGB bytes are decoded to linear light per vertex and interpolated in
-// linear light; the selector is interpolated and thresholded per fragment, so two surfaces that
-// meet at a vertex (land and water at a coast) keep their own colour. The uv attributes and the
-// texture binding are not used by this entry pair.
-struct VsColorIn { @location(0) pos: vec3<f32>, @location(1) nrm: vec3<f32>, @location(2) uv: vec2<f32>, @location(3) mpos: vec3<f32>, @location(4) muv: vec2<f32>, @location(5) ca: vec4<f32>, @location(6) cb: vec4<f32> };
-struct VsColorOut { @builtin(position) clip: vec4<f32>, @location(0) nrm: vec3<f32>, @location(1) rel: vec3<f32>, @location(2) a: vec3<f32>, @location(3) b: vec3<f32>, @location(4) sel: f32 };
+// Colour layout (plans 14-03 and 14-05): colour A (alpha = selector) and colour B per vertex
+// instead of a texture lookup, each with a geomorph target that the draw's morph factor blends
+// toward exactly like the positions (so a level change moves neither the surface nor its colour
+// in a step). The sRGB bytes are decoded to linear light per vertex and interpolated in linear
+// light; the selector is interpolated and thresholded per fragment, so two surfaces that meet at
+// a vertex (land and water at a coast) keep their own colour. The uv attributes and the texture
+// binding are not used by this entry pair.
+//
+// Fragment detail (plan 14-05) lives below the resolution of the vertex colour. It is generated
+// analytically from a world-fixed coordinate (the draw's origin modulo 2^17 m, carried per
+// vertex, plus the local position), so it does not swim and needs no texture asset:
+//  - eight octaves of periodic gradient-capable value noise, wavelengths 2 km down to 3 m, each
+//    weighted by how many pixels its wavelength spans (fully on above six pixels, off below one
+//    and a half), so scales cross-fade with distance and nothing pops or aliases;
+//  - the albedo is multiplied by 1 + k n with zero-mean n (the mean colour is the vertex colour),
+//    k depending on a cover class read from the colour itself (snow, sand, vegetation, rock) and
+//    on the relief character carried per vertex; a hue term shifts red against blue by a small,
+//    zero-mean amount;
+//  - slope-dependent rock exposure replaces snow (and some vegetation) on steep ground;
+//  - sand gets wind ripples (a noise-warped sinusoid);
+//  - the same noise's analytic gradient perturbs the normal (bump), so the surface catches light
+//    below the mesh resolution;
+//  - a soft knee keeps lit snow from clipping to flat white.
+// The word `aux.z` (detail strength) is 0 for meshes without detail, which skips all of it.
+struct VsColorIn { @location(0) pos: vec3<f32>, @location(1) nrm: vec3<f32>, @location(2) uv: vec2<f32>, @location(3) mpos: vec3<f32>, @location(4) muv: vec2<f32>, @location(5) ca: vec4<f32>, @location(6) cb: vec4<f32>, @location(7) base: vec3<f32>, @location(8) mca: vec4<f32>, @location(9) mcb: vec4<f32>, @location(10) aux: vec4<f32> };
+struct VsColorOut { @builtin(position) clip: vec4<f32>, @location(0) nrm: vec3<f32>, @location(1) rel: vec3<f32>, @location(2) a: vec3<f32>, @location(3) b: vec3<f32>, @location(4) sel: f32, @location(5) anch: vec3<f32>, @location(6) aux: vec3<f32> };
 fn srgb_to_linear(c: vec3<f32>) -> vec3<f32> {
   let lo = c / 12.92;
   let hi = pow((c + vec3<f32>(0.055)) / 1.055, vec3<f32>(2.4));
@@ -60,16 +79,148 @@ fn srgb_to_linear(c: vec3<f32>) -> vec3<f32> {
   o.clip = draw.mvp * vec4<f32>(p, 1.0);
   o.nrm = draw.normal * i.nrm;
   o.rel = (draw.model * vec4<f32>(p, 1.0)).xyz;
-  o.a = srgb_to_linear(i.ca.rgb);
-  o.b = srgb_to_linear(i.cb.rgb);
-  o.sel = i.ca.a;
+  o.a = srgb_to_linear(mix(i.ca.rgb, i.mca.rgb, t));
+  o.b = srgb_to_linear(mix(i.cb.rgb, i.mcb.rgb, t));
+  o.sel = mix(i.ca.a, i.mca.a, t);
+  o.anch = i.base + p;
+  o.aux = i.aux.xyz;
   return o;
 }
+
+const PERIOD: f32 = 131072.0;
+fn pcg(v: u32) -> u32 {
+  let s = v * 747796405u + 2891336453u;
+  let w = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u;
+  return (w >> 22u) ^ w;
+}
+fn lattice(p: vec3<i32>, n: i32, salt: u32) -> f32 {
+  let q = ((p % vec3<i32>(n)) + vec3<i32>(n)) % vec3<i32>(n);
+  let h = pcg(u32(q.x) + pcg(u32(q.y) + pcg(u32(q.z) + salt)));
+  return f32(h >> 8u) * (1.0 / 16777216.0);
+}
+// Value noise in [0, 1] on a lattice that repeats every `n` cells (n cells span PERIOD metres),
+// returned with its analytic gradient per lattice cell: (value, d/dx, d/dy, d/dz).
+fn vnoise(x: vec3<f32>, n: i32, salt: u32) -> vec4<f32> {
+  let ip = floor(x);
+  let f = x - ip;
+  let i0 = vec3<i32>(ip);
+  let a = lattice(i0, n, salt);
+  let b = lattice(i0 + vec3<i32>(1, 0, 0), n, salt);
+  let c = lattice(i0 + vec3<i32>(0, 1, 0), n, salt);
+  let d = lattice(i0 + vec3<i32>(1, 1, 0), n, salt);
+  let e = lattice(i0 + vec3<i32>(0, 0, 1), n, salt);
+  let g = lattice(i0 + vec3<i32>(1, 0, 1), n, salt);
+  let h = lattice(i0 + vec3<i32>(0, 1, 1), n, salt);
+  let k = lattice(i0 + vec3<i32>(1, 1, 1), n, salt);
+  let u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+  let du = 30.0 * f * f * (f - vec3<f32>(1.0)) * (f - vec3<f32>(1.0));
+  let k1 = b - a;
+  let k2 = c - a;
+  let k3 = e - a;
+  let k4 = a - b - c + d;
+  let k5 = a - c - e + h;
+  let k6 = a - b - e + g;
+  let k7 = -a + b + c - d + e - g - h + k;
+  let v = a + k1 * u.x + k2 * u.y + k3 * u.z + k4 * u.x * u.y + k5 * u.y * u.z + k6 * u.z * u.x + k7 * u.x * u.y * u.z;
+  let gr = du * vec3<f32>(
+    k1 + k4 * u.y + k6 * u.z + k7 * u.y * u.z,
+    k2 + k4 * u.x + k5 * u.z + k7 * u.z * u.x,
+    k3 + k5 * u.y + k6 * u.x + k7 * u.x * u.y);
+  return vec4<f32>(v, gr);
+}
+fn octave_cells(k: i32) -> i32 {
+  var t = array<i32, 8>(64, 160, 400, 1000, 2500, 6250, 15625, 39062);
+  return t[k];
+}
+fn octave_gain(k: i32) -> f32 {
+  var t = array<f32, 8>(1.0, 0.85, 0.7, 0.6, 0.5, 0.42, 0.35, 0.3);
+  return t[k];
+}
+
 @fragment fn fs_color(i: VsColorOut) -> @location(0) vec4<f32> {
-  let n = normalize(i.nrm);
+  // Derivatives first: they need uniform control flow.
+  let px = max(length(dpdx(i.rel)), length(dpdy(i.rel)));
+  var n = normalize(i.nrm);
+  var alb = select(i.a, i.b, i.sel >= 0.5) * draw.base_color.rgb;
+  let strength = i.aux.z;
+  if (strength > 0.0 && i.sel < 0.5) {
+    let rough = i.aux.x;
+    let slope = i.aux.y;
+    let lum = dot(alb, vec3<f32>(0.2126, 0.7152, 0.0722));
+    let mx = max(alb.r, max(alb.g, alb.b));
+    let mn = min(alb.r, min(alb.g, alb.b));
+    let sat = (mx - mn) / max(mx, 0.0001);
+    let snow = smoothstep(0.35, 0.65, lum) * (1.0 - smoothstep(0.08, 0.25, sat));
+    let sand = smoothstep(0.08, 0.25, (alb.r - alb.b) / (mx + 0.01)) * smoothstep(0.15, 0.4, lum) * (1.0 - snow);
+    let veg = smoothstep(0.0, 0.12, (alb.g - alb.r) / (mx + 0.01)) * (1.0 - snow) * (1.0 - sand);
+    let rock = clamp(1.0 - snow - sand - veg, 0.0, 1.0);
+    var nl = 0.0;
+    var nh = 0.0;
+    var nlo = 0.0;
+    var grad = vec3<f32>(0.0);
+    for (var k = 0; k < 8; k = k + 1) {
+      let cells = octave_cells(k);
+      let wave = PERIOD / f32(cells);
+      let w = smoothstep(1.5 * px, 6.0 * px, wave);
+      if (w <= 0.002) {
+        continue;
+      }
+      let r = vnoise(i.anch * (f32(cells) / PERIOD), cells, u32(k) * 2u + 1u);
+      // Fine octaves matter most on vegetation (canopy) and rock (grain): tilt the gains.
+      let fine = f32(k) / 7.0;
+      let wa = w * octave_gain(k) * (1.0 + 1.6 * veg * fine + 0.8 * rock * fine);
+      nl = nl + wa * (2.0 * r.x - 1.0);
+      grad = grad + wa * 2.0 * r.yzw;
+      if (k == 3) {
+        nh = 2.0 * r.x - 1.0;
+      }
+      if (k == 1) {
+        nlo = 2.0 * r.x - 1.0;
+      }
+    }
+    nl = nl / 1.2;
+    // Sand ripples: a noise-warped sinusoid, three metre wavelength, across a fixed wind axis.
+    let wind = vec3<f32>(0.8, 0.0, 0.6);
+    let rw = smoothstep(1.5 * px, 6.0 * px, 3.2);
+    let phase = dot(i.anch, wind) / 3.2 + 3.0 * nl;
+    let ripple = sin(6.2831853 * phase);
+    // Dune lines on sand: parallel ridges 256 m apart (a sinusoid of one world axis, warped by
+    // the coarse noise so the lines wander), the lattice period is a multiple of the wavelength.
+    let dwave = PERIOD / 512.0;
+    let dw = smoothstep(1.5 * px, 6.0 * px, dwave) * sand * strength;
+    let dphase = i.anch.x * (512.0 / PERIOD) + 1.6 * nlo;
+    let dune = sin(6.2831853 * dphase);
+    let dgrad = vec3<f32>(1.0, 0.0, 0.0) * (0.16 * dw * cos(6.2831853 * dphase));
+    // Albedo: multiplicative zero-mean variation, amplitude by cover class and relief.
+    let amp = strength * (0.18 * snow + 0.18 * sand + 0.38 * veg + 0.38 * rock) * (0.7 + 0.6 * rough);
+    alb = alb * clamp(1.0 + amp * nl + 0.07 * sand * strength * rw * ripple + 0.1 * dw * dune, 0.45, 1.6);
+    let hue = strength * (0.04 + 0.10 * rock + 0.05 * veg) * nh;
+    alb = alb * vec3<f32>(1.0 + hue, 1.0, 1.0 - hue);
+    // Steep ground sheds snow and thins vegetation: bare rock shows through.
+    let rock_col = vec3<f32>(0.34, 0.31, 0.28) * (0.6 + 0.8 * (0.5 + 0.5 * nl)) * vec3<f32>(1.0 + 0.12 * nh, 1.0, 1.0 - 0.12 * nh);
+    let steep = smoothstep(0.62, 0.92, slope + 0.12 * nl) * strength;
+    alb = mix(alb, rock_col, steep * (0.55 * snow + 0.3 * veg));
+    // Bump: the noise gradient tilts the normal; rock is rougher than snow or sand.
+    let bump = strength * (0.9 * rock + 0.3 * veg + 0.14 * sand + 0.32 * snow) * (0.5 + 0.9 * rough);
+    let rip = vec3<f32>(0.8, 0.0, 0.6) * (0.12 * rw * sand * strength * cos(6.2831853 * phase));
+    let g = (grad + rip) * bump * 0.5;
+    let gd = g + dgrad;
+    var tg = gd - n * dot(gd, n);
+    let tl = length(tg);
+    if (tl > 0.9) {
+      tg = tg * (0.9 / tl);
+    }
+    n = normalize(n - tg);
+  }
   let ndl = max(dot(n, -frame.light_dir.xyz), 0.0);
-  let albedo = select(i.a, i.b, i.sel >= 0.5) * draw.base_color.rgb;
-  var color = vec4<f32>(albedo * (frame.ambient.xyz + frame.light_color.xyz * ndl), 1.0);
+  var lit = alb * (frame.ambient.xyz + frame.light_color.xyz * ndl);
+  if (strength > 0.0) {
+    // Soft knee: linear below 0.6, then an exponential approach to 1, so lit snow keeps its
+    // shading instead of clipping to flat white.
+    let over = max(lit - vec3<f32>(0.6), vec3<f32>(0.0));
+    lit = min(lit, vec3<f32>(0.6)) + 0.4 * (vec3<f32>(1.0) - exp(-over / 0.4));
+  }
+  var color = vec4<f32>(lit, 1.0);
   if (frame.fog.w > 0.0) {
     let d2 = dot(i.rel, i.rel);
     let k = frame.fog.w * frame.fog.w;

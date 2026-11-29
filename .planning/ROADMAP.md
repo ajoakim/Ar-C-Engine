@@ -154,7 +154,7 @@ Plans:
 | 11. Terrain Relief & Normals | v1.1 | 5/15 | In progress | - |
 | 12. LOD Detail Transition | v1.1 | 0/TBD | Not started | - |
 | 13. Validation & CI Debt Closure | v1.1 | 0/TBD | Not started | - |
-| 14. Real Earth: dataset-backed planet (user-prioritised next) | v1.1 | 2/8 | In progress | - |
+| 14. Real Earth: dataset-backed planet (user-prioritised next) | v1.1 | 4/8 | In progress | - |
 
 ## Backlog
 
@@ -175,6 +175,7 @@ Detail: `.planning/todos/pending/2026-11-27-planet-generator-from-seed.md`
 Milestone C (real Earth, dataset-backed planet) has been promoted out of this backlog item to Phase 14, user-prioritised next (2026-11-28). Milestones A and B remain here; the on-disk tile cache built in Phase 14 is a shared prerequisite for them.
 Detail: `.planning/todos/pending/2026-11-28-multi-scale-universe-and-strategy-versatility.md`
 
+- [x] 14-05-PLAN.md - Credible close-up surface: GEBCO level 6 (sparse in the open ocean), bicubic sampling, data-driven fine detail on by default, 500 m Blue Marble colour via a streaming bake, colour morph, fragment albedo and bump detail; reviewed on hex and cube from 100 km to 100 m (flat water, rounded peaks and the 43 minute colour bake remain)
 
 ### Phase 999.3: Compute framework, capability negotiation and GPU profiler (GPU foundation) (BACKLOG)
 

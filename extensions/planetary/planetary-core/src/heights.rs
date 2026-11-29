@@ -140,16 +140,36 @@ impl Default for DetailConfig {
     }
 }
 
+impl DetailConfig {
+    /// The setting the flight example and the app use for a dataset planet unless told otherwise:
+    /// on, capped at [`DETAIL_DEFAULT_CAP_M`] metres.
+    #[must_use]
+    pub fn recommended() -> Self {
+        Self {
+            enabled: true,
+            cap_m: DETAIL_DEFAULT_CAP_M,
+        }
+    }
+}
+
+/// Cap of [`DetailConfig::recommended`] (metres).
+pub const DETAIL_DEFAULT_CAP_M: f64 = 120.0;
 /// Largest accepted [`DetailConfig::cap_m`].
 pub const DETAIL_CAP_MAX_M: f64 = 500.0;
 /// Number of detail octaves (wavelengths native / 1 down to native / 2^(N-1)).
 pub const DETAIL_OCTAVES: u32 = 6;
-/// Local roughness (m, difference of two neighbouring pyramid levels) at which the detail is
-/// fully on; flatter ground gets proportionally less.
-pub const DETAIL_ROUGH_REF_M: f64 = 25.0;
+/// Local slope variation at which the detail is fully on: the difference of two neighbouring
+/// pyramid levels over the node spacing (a dimensionless slope, about 2.3 degrees). Flatter
+/// ground gets proportionally less, down to [`DETAIL_LAND_FLOOR`].
+pub const DETAIL_SLOPE_REF: f64 = 0.04;
+/// Share of the detail amplitude that flat land keeps (open water gets none).
+pub const DETAIL_LAND_FLOOR: f64 = 0.12;
 /// Layer name and version of the detail noise seed.
 pub const DETAIL_NOISE_LAYER: &str = "planet.dataset.detail";
 pub const DETAIL_NOISE_VERSION: u32 = 1;
+/// Upper bound of `|bicubic - bilinear|` as a multiple of the largest difference between two
+/// adjacent nodes of the stencil (Catmull-Rom, tensor product); see `planetary_dataset::interp`.
+pub const CUBIC_DEVIATION: f64 = 0.5;
 /// Ocean depth (m) at which the depth tint saturates.
 pub const OCEAN_DEPTH_FULL_M: f64 = 6000.0;
 
@@ -209,6 +229,14 @@ pub struct VertexColour {
     pub water: [u8; 3],
     /// 255 when the vertex is water (height at or below sea level), else 0.
     pub mask: u8,
+    /// The same three values read one pyramid level coarser (the geomorph target of the colour,
+    /// plan 14-05): a vertex that morphs to its parent's surface morphs to its parent's colour.
+    pub morph_land: [u8; 3],
+    pub morph_water: [u8; 3],
+    pub morph_mask: u8,
+    /// Local relief character 0..=255 (see `DETAIL_SLOPE_REF`): how rugged the ground is at the
+    /// scale of this mesh level. Drives the fragment detail (rock exposure, bump strength).
+    pub rough: u8,
 }
 
 /// Colour of the uniform deep-ocean fill of the Blue Marble base map (the image carries no
@@ -262,6 +290,40 @@ pub fn water_colour(t: f64, img: [u8; 3]) -> [u8; 3] {
         out[k] = (v + 0.5).floor().clamp(0.0, 255.0) as u8;
     }
     out
+}
+
+/// Mean of `|a|` for the signed value noise `a = 2 n - 1` of the detail octaves (measured over
+/// 400 000 samples, see the test `detail_octave_terms_are_zero_mean_and_bounded`).
+const NOISE_MEAN_ABS: f64 = 0.303;
+
+/// Ridged variant of the signed octave noise `a` in `[-1, 1]`: sharp crests where `a` crosses
+/// zero, centred (mean about zero) and scaled so that `|r| <= 1`.
+#[must_use]
+fn ridged_term(a: f64) -> f64 {
+    (NOISE_MEAN_ABS - a.abs()) * 1.43
+}
+
+/// Smooth step from 0 at `a` to 1 at `b` (exact-op).
+#[must_use]
+pub fn sstep(a: f64, b: f64, x: f64) -> f64 {
+    let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// How much fine relief a surface of this colour carries, in `[0.3, 1]`: glacier ice and snow
+/// fields (bright, nearly grey) and sand (red-yellow, bright) are smooth, vegetation slightly
+/// smoothed, bare rock and everything else rugged. Smooth weights, no hard class edges.
+#[must_use]
+pub fn cover_factor(rgb: [u8; 3]) -> f64 {
+    let (r, g, b) = (f64::from(rgb[0]), f64::from(rgb[1]), f64::from(rgb[2]));
+    let mx = r.max(g).max(b);
+    let mn = r.min(g).min(b);
+    let lum = (r + g + b) / 3.0;
+    let sat = if mx > 0.0 { (mx - mn) / mx } else { 0.0 };
+    let snow = sstep(150.0, 200.0, lum) * (1.0 - sstep(0.12, 0.3, sat));
+    let sand = sstep(0.12, 0.35, (r - b) / (mx + 1.0)) * sstep(100.0, 160.0, lum) * (1.0 - snow);
+    let veg = sstep(0.0, 0.12, (g - r) / (mx + 1.0)) * (1.0 - snow) * (1.0 - sand);
+    (1.0 - 0.7 * snow - 0.45 * sand - 0.2 * veg).clamp(0.3, 1.0)
 }
 
 /// The dataset arm of a `PlanetTerrain`.
@@ -341,11 +403,8 @@ impl DatasetArm {
         self.provider.colour_levels().is_some()
     }
 
-    /// Per-vertex colour at `d` for the height sample level `k` (`None` without a colour layer).
-    /// The image is read at `k` clamped to the colour levels; the mask is the same `raw <= 0`
-    /// water rule as [`DatasetArm::sample`].
-    pub(crate) fn vertex_colour(&self, d: DVec3, k: u8) -> Option<VertexColour> {
-        self.provider.colour_levels()?;
+    /// Land colour, water colour, water mask and raw height at `d` for sample level `k`.
+    fn colour_parts(&self, d: DVec3, k: u8) -> ([u8; 3], [u8; 3], u8, f64) {
         let land = self.provider.colour_at_dir(d, k).unwrap_or(IMAGE_DEEP_FILL);
         let wimg = self
             .provider
@@ -354,10 +413,54 @@ impl DatasetArm {
         let raw = self.provider.height_at_dir(d, k).unwrap_or(0.0);
         let water = raw <= 0.0;
         let t = if water { depth_tint(-raw) } else { 0.0 };
+        (
+            land,
+            water_colour(t, wimg),
+            if water { 255 } else { 0 },
+            raw,
+        )
+    }
+
+    /// Local relief character in `[0, 1]` at `d` for sample level `k`: the difference of two
+    /// neighbouring pyramid levels over the node spacing, relative to [`DETAIL_SLOPE_REF`]. Zero
+    /// over water. Levels beyond the finest data level use the finest pair.
+    pub(crate) fn local_rough(&self, d: DVec3, k: u8, raw_at_k: f64) -> f64 {
+        if raw_at_k <= 0.0 {
+            return 0.0;
+        }
+        let kk = k.clamp(self.kmin.saturating_add(1), self.kmax);
+        let hk = if kk == k {
+            raw_at_k
+        } else {
+            self.provider.height_at_dir(d, kk).unwrap_or(0.0)
+        };
+        let hc = self.provider.height_at_dir(d, kk - 1).unwrap_or(0.0);
+        let spacing = FRAC_PI_2 * self.provider.radius_m() / (1u64 << kk) as f64;
+        ((hk - hc).abs() / (spacing * DETAIL_SLOPE_REF)).min(1.0)
+    }
+
+    /// Per-vertex colour at `d` for the height sample level `k` (`None` without a colour layer).
+    /// The image is read at `k` clamped to the colour levels; the mask is the same `raw <= 0`
+    /// water rule as [`DatasetArm::sample`]. The geomorph colour is the same read at `k - 1`
+    /// (copied when both levels clamp to the same data level).
+    pub(crate) fn vertex_colour(&self, d: DVec3, k: u8) -> Option<VertexColour> {
+        let (_, ck) = self.provider.colour_levels()?;
+        let (land, water, mask, raw) = self.colour_parts(d, k);
+        let top = ck.max(self.kmax);
+        let (mland, mwater, mmask) = if k > top {
+            (land, water, mask)
+        } else {
+            let (l, w, m, _) = self.colour_parts(d, k.saturating_sub(1).max(self.kmin));
+            (l, w, m)
+        };
         Some(VertexColour {
             land,
-            water: water_colour(t, wimg),
-            mask: if water { 255 } else { 0 },
+            water,
+            mask,
+            morph_land: mland,
+            morph_water: mwater,
+            morph_mask: mmask,
+            rough: (self.local_rough(d, k, raw) * 255.0 + 0.5).floor() as u8,
         })
     }
 
@@ -380,31 +483,37 @@ impl DatasetArm {
         TerrainSample { height, mask: 0.0 }
     }
 
-    /// Invented detail at `d` for sample level `k > kmax` over land of height `h` (m): zero-mean,
-    /// `|detail| <= cap_m * min(1, h / cap_m)`, so the surface never drops below sea level.
+    /// Invented detail at `d` for sample level `k > kmax` over land of height `h` (m): zero-mean
+    /// noise, `|detail| <= cap_m * min(1, h / cap_m)`, so the surface never drops below sea level.
+    ///
+    /// Amplitude and character follow the data: the relief character (neighbouring pyramid
+    /// levels over the node spacing) scales the amplitude from [`DETAIL_LAND_FLOOR`] on flat
+    /// ground up to the cap on rugged ground, the land cover read from the colour layer damps
+    /// glacier ice and sand (smooth surfaces) and the ruggedness blends plain value noise into
+    /// ridged noise (sharp crests, an erosion-like look). Octave `o` has wavelength
+    /// `native / 2^o` and only appears on mesh levels that resolve it. The sum of the octave
+    /// weights is below one, so the cap holds for any input.
     fn detail_at(&self, d: DVec3, k: u8, h: f64) -> f64 {
         let cap = self.detail.cap_m;
         if cap <= 0.0 {
             return 0.0;
         }
         let alt = (h / cap).min(1.0);
-        // Roughness proxy: how much the two finest pyramid levels disagree here.
-        let hk = self.provider.height_at_dir(d, self.kmax).unwrap_or(0.0);
-        let hc = self
-            .provider
-            .height_at_dir(d, self.kmax.saturating_sub(1).max(self.kmin))
-            .unwrap_or(0.0);
-        let rough = ((hk - hc).abs() / DETAIL_ROUGH_REF_M).min(1.0);
-        let damp = alt * rough;
+        let rough = self.local_rough(d, k, h);
+        let cover = match self.provider.colour_at_dir(d, self.kmax) {
+            Some(rgb) => cover_factor(rgb),
+            None => 1.0,
+        };
+        let character = DETAIL_LAND_FLOOR + (1.0 - DETAIL_LAND_FLOOR) * rough;
+        let damp = alt * character * cover;
         if damp <= 0.0 {
             return 0.0;
         }
+        let ridge = sstep(0.4, 0.9, rough);
         let mut sum = 0.0;
         let mut amp = 0.5;
         let mut freq = (1u64 << self.kmax) as f64 / FRAC_PI_2;
         for o in 0..DETAIL_OCTAVES {
-            // Octave `o` has wavelength `native / 2^o`; keep it only when the mesh spacing at
-            // level `k` resolves it (at least two samples per wavelength).
             if u32::from(k) > u32::from(self.kmax) + o {
                 let n = fast_noise_3d(
                     self.octave_seeds[o as usize],
@@ -412,12 +521,16 @@ impl DatasetArm {
                     d.y * freq,
                     d.z * freq,
                 );
-                sum += amp * (2.0 * n - 1.0);
+                let a = 2.0 * n - 1.0;
+                // Ridged variant: crests where the signed noise crosses zero, centred so it is
+                // zero-mean like the plain term.
+                let r = ridged_term(a);
+                sum += amp * (a * (1.0 - ridge) + r * ridge);
             }
             amp *= 0.5;
             freq *= 2.0;
         }
-        cap * damp * sum
+        cap * damp * sum.clamp(-1.0, 1.0)
     }
 
     /// Height range of a mesh cell of `level` and of all its descendants, given the min/max of
@@ -475,7 +588,9 @@ impl DatasetArm {
         // resolve) measures its range between nodes: add the variation over a few lattice steps.
         let exact = aligned && k_raw == u32::from(kc);
         let slack = if exact { 0.0 } else { 4.0 * grad };
-        let widen = (err + slack) * self.relief + 2.0 * self.detail_cap();
+        // The pyramid is read bicubically: between nodes (every finer mesh level) the surface
+        // can differ from the nodes' bilinear surface by `CUBIC_DEVIATION` times the node difference.
+        let widen = (err + slack + CUBIC_DEVIATION * grad) * self.relief + 2.0 * self.detail_cap();
         // The widened own range, cut by the stored extremes of the touched tiles (so a deep ocean
         // cell with a steep seabed stays at sea level).
         let cap = self.detail_cap();
@@ -523,6 +638,58 @@ fn tangents(d: DVec3) -> (DVec3, DVec3) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn detail_octave_terms_are_zero_mean_and_bounded() {
+        let (mut plain, mut ridged) = (0.0, 0.0);
+        let (mut lo, mut hi) = (0.0f64, 0.0f64);
+        let n = 400_000u32;
+        for i in 0..n {
+            let t = f64::from(i);
+            let a =
+                2.0 * fast_noise_3d(
+                    7,
+                    t * 0.618_033_988_7,
+                    t * 0.414_213_562_3 + 3.3,
+                    t * 0.732_050_8 - 1.1,
+                ) - 1.0;
+            let r = ridged_term(a);
+            plain += a;
+            ridged += r;
+            lo = lo.min(r);
+            hi = hi.max(r);
+        }
+        assert!((plain / f64::from(n)).abs() < 0.01, "plain mean");
+        assert!(
+            (ridged / f64::from(n)).abs() < 0.01,
+            "ridged mean {}",
+            ridged / f64::from(n)
+        );
+        assert!(lo >= -1.0 && hi <= 1.0, "ridged range {lo} {hi}");
+    }
+
+    #[test]
+    fn cover_factor_is_bounded_and_ranks_surfaces() {
+        let snow = cover_factor([240, 240, 245]);
+        let sand = cover_factor([205, 170, 110]);
+        let forest = cover_factor([30, 70, 35]);
+        let rock = cover_factor([110, 100, 95]);
+        for f in [snow, sand, forest, rock] {
+            assert!((0.3..=1.0).contains(&f), "{f}");
+        }
+        assert!(
+            snow < sand && sand < forest && forest < rock,
+            "{snow} {sand} {forest} {rock}"
+        );
+        // Every byte triple stays inside the bounds (coarse sweep).
+        for r in (0..=255).step_by(15) {
+            for g in (0..=255).step_by(15) {
+                for b in (0..=255).step_by(15) {
+                    assert!((0.3..=1.0).contains(&cover_factor([r, g, b])));
+                }
+            }
+        }
+    }
 
     #[test]
     fn level_offset_of_cube_is_log2_n() {

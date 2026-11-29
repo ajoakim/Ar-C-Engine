@@ -423,14 +423,133 @@ pub fn downsample_colour(children: &[&ColourTile; 4]) -> Result<ColourTile, Data
     ColourTile::new(t, data)
 }
 
-/// Builds the whole colour pyramid in memory, streams `colour.pack` to `pack_out` and returns the
-/// index. The finest level is computed in parallel (any worker count gives the same bytes); the
-/// coarser levels follow serially and tiles are written in ascending id order.
-pub fn build_colour_pyramid<W: Write>(
+/// Supplies the finest-level tiles of several colour layers that share one footprint computation
+/// (the land and the water image). Must be a pure function of the id (and fixed inputs).
+pub trait LayeredColourSource: Sync {
+    /// Number of layers every call returns.
+    fn layers(&self) -> usize;
+    /// One tile per layer for finest tile `id`.
+    fn finest_tiles(&self, id: PatchId) -> Result<Vec<ColourTile>, DatasetError>;
+}
+
+struct SingleLayer<'a>(&'a dyn ColourTileSource);
+
+impl LayeredColourSource for SingleLayer<'_> {
+    fn layers(&self) -> usize {
+        1
+    }
+
+    fn finest_tiles(&self, id: PatchId) -> Result<Vec<ColourTile>, DatasetError> {
+        Ok(vec![self.0.finest_tile(id)?])
+    }
+}
+
+struct ColourRec {
+    id: PatchId,
+    /// `(flags, rgb, payload)` per layer.
+    layers: Vec<(u8, [u8; 3], Vec<u8>)>,
+}
+
+fn colour_subtree(
+    id: PatchId,
     cfg: &ColourBuildConfig,
-    source: &dyn ColourTileSource,
-    pack_out: &mut W,
-) -> Result<ColourIndex, DatasetError> {
+    source: &dyn LayeredColourSource,
+    out: &mut Vec<ColourRec>,
+) -> Result<Vec<ColourTile>, DatasetError> {
+    let n = source.layers();
+    if id.level() == cfg.finest_level {
+        let tiles = source.finest_tiles(id)?;
+        if tiles.len() != n || tiles.iter().any(|t| t.intervals() != cfg.tile_intervals) {
+            return Err(DatasetError::Source(format!(
+                "colour tile {:#x}: source returned {} layers or a wrong tile size, expected {n} layers of {} intervals",
+                id.raw(),
+                tiles.len(),
+                cfg.tile_intervals
+            )));
+        }
+        out.push(ColourRec {
+            id,
+            layers: tiles.iter().map(encode_colour_tile).collect(),
+        });
+        return Ok(tiles);
+    }
+    let ids = id
+        .children()
+        .ok_or_else(|| DatasetError::Config("level beyond MAX_LEVEL".into()))?;
+    let mut kids: Vec<Vec<ColourTile>> = Vec::with_capacity(4);
+    for cid in ids {
+        kids.push(colour_subtree(cid, cfg, source, out)?);
+    }
+    let parent = merge_layers(&kids)?;
+    out.push(ColourRec {
+        id,
+        layers: parent.iter().map(encode_colour_tile).collect(),
+    });
+    Ok(parent)
+}
+
+/// Coarse tiles (one per layer) of four children given as `kids[child][layer]`.
+fn merge_layers(kids: &[Vec<ColourTile>]) -> Result<Vec<ColourTile>, DatasetError> {
+    (0..kids[0].len())
+        .map(|l| downsample_colour(&[&kids[0][l], &kids[1][l], &kids[2][l], &kids[3][l]]))
+        .collect()
+}
+
+struct Committer<'a, W> {
+    outs: &'a mut [W],
+    offsets: Vec<u64>,
+    entries: Vec<Vec<ColourEntry>>,
+    pending: BTreeMap<usize, (Vec<ColourTile>, Vec<ColourRec>)>,
+    next: usize,
+    roots: Vec<(usize, Vec<ColourTile>)>,
+    error: Option<DatasetError>,
+}
+
+impl<W: Write> Committer<'_, W> {
+    fn write(&mut self, recs: Vec<ColourRec>) {
+        for r in recs {
+            for (l, (flags, rgb, payload)) in r.layers.into_iter().enumerate() {
+                if self.error.is_some() {
+                    return;
+                }
+                if let Err(e) = self.outs[l].write_all(&payload) {
+                    self.error = Some(e.into());
+                    return;
+                }
+                self.entries[l].push(ColourEntry {
+                    raw: r.id.raw(),
+                    offset: self.offsets[l],
+                    len: payload.len() as u32,
+                    flags,
+                    rgb,
+                });
+                self.offsets[l] += payload.len() as u64;
+            }
+        }
+    }
+
+    fn submit(&mut self, idx: usize, root: Vec<ColourTile>, recs: Vec<ColourRec>) {
+        self.pending.insert(idx, (root, recs));
+        while let Some((root, recs)) = self.pending.remove(&self.next) {
+            self.roots.push((self.next, root));
+            self.write(recs);
+            self.next += 1;
+        }
+    }
+}
+
+/// Builds the colour pyramids of all layers of `source` and streams layer `l` to `outs[l]`;
+/// returns one index per layer.
+///
+/// Subtrees below level 2 are built in parallel, each worker holding only its own subtree, and
+/// committed to the packs in fixed subtree order (children before parents), so the bytes do not
+/// depend on the worker count and memory does not grow with the globe. The levels above the
+/// split are derived serially from the roots.
+pub fn build_colour_layers<W: Write + Send>(
+    cfg: &ColourBuildConfig,
+    source: &dyn LayeredColourSource,
+    outs: &mut [W],
+) -> Result<Vec<ColourIndex>, DatasetError> {
     validate_intervals(cfg.tile_intervals)?;
     let shift = cfg.tile_intervals.trailing_zeros();
     if u32::from(cfg.finest_level) + shift > u32::from(MAX_LEVEL) {
@@ -439,94 +558,139 @@ pub fn build_colour_pyramid<W: Write>(
             cfg.finest_level, cfg.tile_intervals
         )));
     }
-    let ids: Vec<PatchId> = PatchId::level_iter(cfg.finest_level).collect();
-    let next = AtomicUsize::new(0);
+    let n = source.layers();
+    if outs.len() != n {
+        return Err(DatasetError::Config(format!(
+            "{} writers for {n} colour layers",
+            outs.len()
+        )));
+    }
+    let split = cfg.finest_level.min(2);
+    let roots: Vec<PatchId> = PatchId::level_iter(split).collect();
+    let committer = Mutex::new(Committer {
+        outs,
+        offsets: vec![0; n],
+        entries: vec![Vec::new(); n],
+        pending: BTreeMap::new(),
+        next: 0,
+        roots: Vec::new(),
+        error: None,
+    });
+    let counter = AtomicUsize::new(0);
     let failure: Mutex<Option<DatasetError>> = Mutex::new(None);
-    let results: Mutex<Vec<(usize, ColourTile)>> = Mutex::new(Vec::with_capacity(ids.len()));
     std::thread::scope(|scope| {
         for _ in 0..cfg.workers.max(1) {
             scope.spawn(|| {
-                let mut local = Vec::new();
                 loop {
                     if failure.lock().unwrap_or_else(|p| p.into_inner()).is_some() {
                         break;
                     }
-                    let k = next.fetch_add(1, Ordering::Relaxed);
-                    let Some(&id) = ids.get(k) else { break };
-                    match source.finest_tile(id) {
-                        Ok(t) if t.intervals() == cfg.tile_intervals => local.push((k, t)),
-                        Ok(t) => {
-                            let mut f = failure.lock().unwrap_or_else(|p| p.into_inner());
-                            f.get_or_insert(DatasetError::Source(format!(
-                                "colour tile {:#x}: source returned {} intervals, expected {}",
-                                id.raw(),
-                                t.intervals(),
-                                cfg.tile_intervals
-                            )));
-                            break;
+                    let idx = counter.fetch_add(1, Ordering::Relaxed);
+                    let Some(&id) = roots.get(idx) else { break };
+                    let mut recs = Vec::new();
+                    match colour_subtree(id, cfg, source, &mut recs) {
+                        Ok(root) => {
+                            let mut c = committer.lock().unwrap_or_else(|p| p.into_inner());
+                            c.submit(idx, root, recs);
+                            if let Some(e) = c.error.take() {
+                                failure
+                                    .lock()
+                                    .unwrap_or_else(|p| p.into_inner())
+                                    .get_or_insert(e);
+                            }
                         }
                         Err(e) => {
-                            let mut f = failure.lock().unwrap_or_else(|p| p.into_inner());
-                            f.get_or_insert(e);
-                            break;
+                            failure
+                                .lock()
+                                .unwrap_or_else(|p| p.into_inner())
+                                .get_or_insert(e);
                         }
                     }
                 }
-                results
-                    .lock()
-                    .unwrap_or_else(|p| p.into_inner())
-                    .extend(local);
             });
         }
     });
     if let Some(e) = failure.into_inner().unwrap_or_else(|p| p.into_inner()) {
         return Err(e);
     }
-    let mut all: BTreeMap<u64, ColourTile> = BTreeMap::new();
-    let mut cur: BTreeMap<u64, ColourTile> = BTreeMap::new();
-    for (k, t) in results.into_inner().unwrap_or_else(|p| p.into_inner()) {
-        cur.insert(ids[k].raw(), t);
+    let mut c = committer.into_inner().unwrap_or_else(|p| p.into_inner());
+    // Levels above the split, serially, in ascending id order.
+    let mut cur: BTreeMap<PatchId, Vec<ColourTile>> = BTreeMap::new();
+    for (idx, tiles) in std::mem::take(&mut c.roots) {
+        cur.insert(roots[idx], tiles);
     }
-    for level in (0..cfg.finest_level).rev() {
-        let mut parents: BTreeMap<u64, ColourTile> = BTreeMap::new();
+    for level in (0..split).rev() {
+        let mut next: BTreeMap<PatchId, Vec<ColourTile>> = BTreeMap::new();
+        let mut recs = Vec::new();
         for pid in PatchId::level_iter(level) {
-            let kids = pid
+            let kids_ids = pid
                 .children()
                 .ok_or_else(|| DatasetError::Config("level beyond MAX_LEVEL".into()))?;
-            let get = |c: usize| {
-                cur.get(&kids[c].raw())
-                    .ok_or_else(|| DatasetError::Config("missing colour child tile".into()))
-            };
-            let refs = [get(0)?, get(1)?, get(2)?, get(3)?];
-            parents.insert(pid.raw(), downsample_colour(&refs)?);
+            let mut kids = Vec::with_capacity(4);
+            for k in kids_ids {
+                kids.push(
+                    cur.get(&k)
+                        .ok_or_else(|| DatasetError::Config("missing colour child tile".into()))?
+                        .clone(),
+                );
+            }
+            let parent = merge_layers(&kids)?;
+            recs.push(ColourRec {
+                id: pid,
+                layers: parent.iter().map(encode_colour_tile).collect(),
+            });
+            next.insert(pid, parent);
         }
-        all.append(&mut cur);
-        cur = parents;
+        c.write(recs);
+        cur = next;
     }
-    all.append(&mut cur);
-    let mut entries = Vec::with_capacity(all.len());
-    let mut offset = 0u64;
-    for (raw, tile) in &all {
-        let (flags, rgb, payload) = encode_colour_tile(tile);
-        pack_out.write_all(&payload)?;
-        entries.push(ColourEntry {
-            raw: *raw,
-            offset,
-            len: payload.len() as u32,
-            flags,
-            rgb,
-        });
-        offset += payload.len() as u64;
+    if let Some(e) = c.error.take() {
+        return Err(e);
     }
-    ColourIndex::new(
-        ColourHeader {
-            tile_intervals: cfg.tile_intervals,
-            finest_level: cfg.finest_level,
-            pack_len: offset,
-            height_manifest_hash: cfg.height_manifest_hash,
-        },
-        entries,
-    )
+    let mut out = Vec::with_capacity(n);
+    for l in 0..n {
+        out.push(ColourIndex::new(
+            ColourHeader {
+                tile_intervals: cfg.tile_intervals,
+                finest_level: cfg.finest_level,
+                pack_len: c.offsets[l],
+                height_manifest_hash: cfg.height_manifest_hash,
+            },
+            std::mem::take(&mut c.entries[l]),
+        )?);
+    }
+    Ok(out)
+}
+
+/// Builds one colour layer's pyramid and streams `colour.pack` to `pack_out`; returns the index.
+pub fn build_colour_pyramid<W: Write + Send>(
+    cfg: &ColourBuildConfig,
+    source: &dyn ColourTileSource,
+    pack_out: &mut W,
+) -> Result<ColourIndex, DatasetError> {
+    let mut idx = build_colour_layers(cfg, &SingleLayer(source), std::slice::from_mut(pack_out))?;
+    Ok(idx.remove(0))
+}
+
+/// Builds several layers into `dir` under the given `(index file, pack file)` names; the height
+/// files are not touched.
+pub fn write_colour_layers(
+    dir: &Path,
+    files: &[(&str, &str)],
+    cfg: &ColourBuildConfig,
+    source: &dyn LayeredColourSource,
+) -> Result<Vec<ColourIndex>, DatasetError> {
+    std::fs::create_dir_all(dir)?;
+    let mut writers = Vec::new();
+    for (_, pack) in files {
+        writers.push(std::io::BufWriter::new(File::create(dir.join(pack))?));
+    }
+    let indexes = build_colour_layers(cfg, source, &mut writers)?;
+    for (w, ((index_file, _), index)) in writers.iter_mut().zip(files.iter().zip(&indexes)) {
+        w.flush()?;
+        std::fs::write(dir.join(index_file), index.to_bytes())?;
+    }
+    Ok(indexes)
 }
 
 /// Builds the colour pyramid into `dir` (`colour.idx`, `colour.pack`); the height files are not
@@ -579,10 +743,10 @@ pub fn colour_tile_from_fn<F: Fn(DVec3) -> [f64; 3]>(
 // Reader
 // ---------------------------------------------------------------------------------------------
 
-use std::collections::VecDeque;
 use std::sync::Arc;
 
-const CACHE_TILES: usize = 16;
+use crate::cache::{DEFAULT_CACHE_BYTES, TileCache};
+use crate::interp::{bicubic, channel, inner_range, stencil_n};
 
 struct FileSource {
     file: Mutex<File>,
@@ -608,7 +772,7 @@ pub struct ColourLayer {
     index: ColourIndex,
     source: Box<dyn ByteSource>,
     shift: u8,
-    cache: Mutex<VecDeque<(u64, Arc<ColourTile>)>>,
+    cache: TileCache<ColourTile>,
 }
 
 fn dot(d: DVec3, b: [i32; 3]) -> f64 {
@@ -666,7 +830,7 @@ impl ColourLayer {
             index,
             source,
             shift,
-            cache: Mutex::new(VecDeque::new()),
+            cache: TileCache::new(DEFAULT_CACHE_BYTES),
         })
     }
 
@@ -687,11 +851,8 @@ impl ColourLayer {
     /// Decodes tile `id` (cached); `None` if absent or unreadable.
     pub fn tile(&self, id: PatchId) -> Option<Arc<ColourTile>> {
         let entry = *self.index.find(id)?;
-        {
-            let c = self.cache.lock().unwrap_or_else(|p| p.into_inner());
-            if let Some((_, t)) = c.iter().find(|(r, _)| *r == id.raw()) {
-                return Some(Arc::clone(t));
-            }
+        if let Some(t) = self.cache.get(id.raw()) {
+            return Some(t);
         }
         let decoded = (|| {
             let bytes = if entry.len == 0 {
@@ -702,12 +863,14 @@ impl ColourLayer {
             decode_colour_tile(self.index.header().tile_intervals, &entry, &bytes)
         })();
         let t = Arc::new(decoded.ok()?);
-        let mut c = self.cache.lock().unwrap_or_else(|p| p.into_inner());
-        if c.len() >= CACHE_TILES {
-            c.pop_front();
-        }
-        c.push_back((id.raw(), Arc::clone(&t)));
+        let n = t.nodes();
+        self.cache.insert(id.raw(), Arc::clone(&t), n * n * 3 + 64);
         Some(t)
+    }
+
+    /// Sets the byte budget of the decoded-tile cache.
+    pub fn set_cache_bytes(&mut self, bytes: usize) {
+        self.cache = TileCache::new(bytes);
     }
 
     /// Stored colour of lattice node `(gu, gv)` of `face` at sample level `k`, exactly.
@@ -747,12 +910,47 @@ impl ColourLayer {
             let mask = (1u32 << shift) - 1;
             let (i, j) = (cx & mask, cy & mask);
             let (fu, fv) = (axis_frac(a, cx, kk), axis_frac(b, cy, kk));
+            let t = kk - self.shift;
+            let last = 1u64 << kk;
+            // Bicubic in gamma-2 linear light when the whole stencil is available, else
+            // bilinear on this tile's own four nodes (a neighbour tile is missing). Catmull-Rom
+            // rings at high-contrast edges (snow against rock, a lake shore), so each channel is
+            // clamped to the range of the cell's own four nodes: node values stay exact.
+            let mut near: Vec<(u64, Arc<ColourTile>)> = Vec::with_capacity(3);
+            let mut fetch = |gx: u64, gy: u64| -> Option<[f64; 3]> {
+                let lt = (1u64 << t) - 1;
+                let (tx, ty) = ((gx >> shift).min(lt), (gy >> shift).min(lt));
+                let (ni, nj) = ((gx - (tx << shift)) as u32, (gy - (ty << shift)) as u32);
+                let lin = |c: [u8; 3]| c.map(|v| f64::from(to_lin(v)));
+                if tx == u64::from(cx >> shift) && ty == u64::from(cy >> shift) {
+                    return Some(lin(tile.get(ni, nj)));
+                }
+                let nid = PatchId::new(face, t, tx as u32, ty as u32).ok()?;
+                if let Some((_, nt)) = near.iter().find(|(r, _)| *r == nid.raw()) {
+                    return Some(lin(nt.get(ni, nj)));
+                }
+                let nt = self.tile(nid)?;
+                let v = lin(nt.get(ni, nj));
+                near.push((nid.raw(), nt));
+                Some(v)
+            };
+            let st = stencil_n::<3>(u64::from(cx), u64::from(cy), last, &mut fetch);
             let mut out = [0u8; 3];
             for (ch, o) in out.iter_mut().enumerate() {
-                let l = |di: u32, dj: u32| f64::from(to_lin(tile.get(i + di, j + dj)[ch]));
-                let bottom = l(0, 0) * (1.0 - fu) + l(1, 0) * fu;
-                let top = l(0, 1) * (1.0 - fu) + l(1, 1) * fu;
-                *o = from_lin(bottom * (1.0 - fv) + top * fv);
+                let lin = match &st {
+                    Some(p) => {
+                        let c = channel(p, ch);
+                        let (lo, hi) = inner_range(&c);
+                        bicubic(&c, fu, fv).clamp(lo, hi)
+                    }
+                    None => {
+                        let l = |di: u32, dj: u32| f64::from(to_lin(tile.get(i + di, j + dj)[ch]));
+                        let bottom = l(0, 0) * (1.0 - fu) + l(1, 0) * fu;
+                        let top = l(0, 1) * (1.0 - fu) + l(1, 1) * fu;
+                        bottom * (1.0 - fv) + top * fv
+                    }
+                };
+                *o = from_lin(lin);
             }
             return Some(out);
         }

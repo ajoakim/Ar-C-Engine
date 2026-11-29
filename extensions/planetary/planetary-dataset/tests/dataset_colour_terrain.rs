@@ -9,7 +9,7 @@ use std::sync::Arc;
 use engine_sdk::DVec3;
 use planetary_core::lod::{DEFAULT_KAPPA, LodModel};
 use planetary_core::{
-    CELL_HEADER_LEN, CELL_PAYLOAD_VERSION, CELL_PAYLOAD_VERSION_V5, CELL_VERTEX_BYTES, CellMesh,
+    CELL_HEADER_LEN, CELL_PAYLOAD_VERSION, CELL_PAYLOAD_VERSION_V6, CELL_VERTEX_BYTES, CellMesh,
     CubeSphere, DatasetHeights, DatasetSource, DetailConfig, HexSphere, PatchId, PlanetTerrain,
     TerrainParams, Topology, decode_cell_payload, encode_cell_payload, vertex_dir,
 };
@@ -200,7 +200,7 @@ fn same_level_neighbours_share_border_colours() {
 }
 
 #[test]
-fn payload_v5_round_trips_and_is_identical_across_threads() {
+fn payload_v6_round_trips_and_is_identical_across_threads() {
     let t = Arc::new(terrain_of(coloured(2), 8));
     let cube = Arc::new(CubeSphere::new(8));
     let model = model_for(&t, &*cube);
@@ -217,7 +217,7 @@ fn payload_v5_round_trips_and_is_identical_across_threads() {
         .collect();
     let vc = ((8 + 1) * (8 + 1) + 4 * (8 + 1)) as u32;
     for (id, bytes) in ids.iter().zip(&serial) {
-        assert_eq!(&bytes[4..8], &CELL_PAYLOAD_VERSION_V5.to_le_bytes());
+        assert_eq!(&bytes[4..8], &CELL_PAYLOAD_VERSION_V6.to_le_bytes());
         let m = decode_cell_payload(bytes, id.raw(), &|_| Some(vc)).expect("decode");
         assert_eq!(m.colours.len(), m.vertices.len());
         assert_eq!(&encode_cell_payload(&m), bytes, "re-encode is identical");
@@ -270,6 +270,10 @@ fn corrupt_colour_bytes_are_rejected() {
     let mut bad = bytes.clone();
     bad[at + 7] = 1;
     assert!(decode_cell_payload(&bad, id.raw(), count).is_err());
+    // The geomorph colour block has its own mask byte.
+    let mut bad = bytes.clone();
+    bad[at + 8 + 3] = 9;
+    assert!(decode_cell_payload(&bad, id.raw(), count).is_err());
     assert!(decode_cell_payload(&bytes[..bytes.len() - 3], id.raw(), count).is_err());
 }
 
@@ -277,4 +281,44 @@ fn corrupt_colour_bytes_are_rejected() {
 fn provider_without_colour_reports_none() {
     let ds = Dataset::open(&fixture_dir()).expect("fixture");
     assert!(ds.colour_levels().is_none());
+}
+
+/// The geomorph colour (plan 14-05): a vertex's morph colour is the colour the same direction has
+/// one mesh level coarser, so a vertex that moves onto its parent's surface also takes its
+/// parent's colour. Levels beyond the finest data level have nothing coarser to differ, and a read
+/// is a pure function of direction and level.
+#[test]
+fn morph_colour_is_the_parent_level_colour() {
+    let t = terrain_of(coloured(2), 8);
+    let cube = CubeSphere::new(8);
+    let a0 = cube.sample_angle0();
+    let (e, _) = planetary_core::level_offset(a0);
+    let ds = coloured(2);
+    let (_, ck) = ds.colour_levels().expect("colour");
+    let kmax = ds.max_sample_level();
+    let mut differing = 0;
+    for id in PatchId::level_iter(3).step_by(5).take(12) {
+        for (i, j) in [(1u32, 2u32), (3, 5), (7, 1), (4, 4)] {
+            let d = vertex_dir(id, 8, i, j);
+            for level in 1..=8u8 {
+                let me = t.vertex_colour_lv(d, level, a0).expect("colour");
+                let k = level + e;
+                if k > ck.max(kmax) {
+                    assert_eq!(
+                        (me.morph_land, me.morph_water, me.morph_mask),
+                        (me.land, me.water, me.mask),
+                        "level {level} has nothing coarser than the data"
+                    );
+                } else {
+                    let parent = t.vertex_colour_lv(d, level - 1, a0).expect("parent colour");
+                    assert_eq!(me.morph_land, parent.land, "level {level}");
+                    assert_eq!(me.morph_water, parent.water);
+                    assert_eq!(me.morph_mask, parent.mask);
+                    differing += usize::from(me.morph_land != me.land);
+                }
+                assert_eq!(me, t.vertex_colour_lv(d, level, a0).expect("again"));
+            }
+        }
+    }
+    assert!(differing > 0, "no vertex changes colour between levels");
 }

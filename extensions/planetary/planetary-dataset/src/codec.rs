@@ -11,6 +11,10 @@ use crate::tile::Tile;
 
 /// Tile has a single value (`min == max`), no payload bytes.
 pub const FLAG_CONSTANT: u8 = 1;
+/// Tile has no payload in this pack (sparse pyramid, plan 14-05): the index keeps its minimum,
+/// maximum and mip error so every bound stays sound, and a reader serves the position from the
+/// nearest ancestor tile that is present.
+pub const FLAG_ABSENT: u8 = 2;
 
 fn raw_len(intervals: u32) -> usize {
     let n = intervals as usize + 1;
