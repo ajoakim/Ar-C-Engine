@@ -126,6 +126,7 @@ impl TerrainParams {
             hills_frequency: 100.0,
             hills_octaves: 4,
             mountains_amplitude: 9000.0,
+            mountains_frequency: 200.0,
             range_gate_lo: 0.15,
             range_gate_hi: 0.45,
             ..Self::demo_v2()
@@ -481,7 +482,7 @@ pub const RIDGED_GAIN: f64 = 1.4;
 /// Ridged multifractal weight floor: octave `k > 0` is weighted `W0 + (1 - W0) u_{k-1}`.
 pub const RIDGED_W0: f64 = 0.4;
 /// Per-octave amplitude ratio of the ridged multifractal (`a_k = RIDGED_PERSISTENCE^k`).
-pub const RIDGED_PERSISTENCE: f64 = 0.5;
+pub const RIDGED_PERSISTENCE: f64 = 0.62;
 /// Operator-norm bound of the Jacobian of `d -> d + warp(d)`: `1 + 2 WARP_DISP WARP_FREQ sqrt(3) G`
 /// with `G = 1.5 sqrt(3)` the value-noise gradient bound (so `sqrt(3) G = 4.5`).
 #[must_use]
