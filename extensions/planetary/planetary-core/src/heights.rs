@@ -780,6 +780,7 @@ impl DatasetArm {
             return TerrainSample {
                 height: c.lake.map_or(0.0, |l| l * self.relief),
                 mask: c.tint,
+                raw: c.lake.map_or(0.0, |l| l * self.relief),
             };
         }
         // The drawn land never leaves the stored range of its tile's land nodes: the bound of
@@ -793,7 +794,11 @@ impl DatasetArm {
         } else {
             h
         };
-        TerrainSample { height, mask: 0.0 }
+        TerrainSample {
+            height,
+            mask: 0.0,
+            raw: height,
+        }
     }
 
     /// Invented detail at `d` for sample level `k > kmax` over land of height `h` (m): zero-mean

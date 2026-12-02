@@ -262,8 +262,15 @@ pub(crate) fn mesh_colours(
 pub(crate) fn uv_of(terrain: &PlanetTerrain, s: TerrainSample) -> [f32; 2] {
     let p = terrain.params();
     let span = p.max_relief() - p.sea_level;
+    // Generator v3 keeps the height below sea level (down to the shore ramp) so the colour column
+    // crosses the water/land step where the true height crosses sea level.
+    let (height, lo) = if p.generator_version >= 3 && !terrain.is_dataset() {
+        (s.raw, -SHORE_RAMP_M / span.max(1.0))
+    } else {
+        (s.height, 0.0)
+    };
     let h = if span > 0.0 {
-        ((s.height - p.sea_level) / span).clamp(0.0, 1.0)
+        ((height - p.sea_level) / span).clamp(lo, 1.0)
     } else {
         0.0
     };
@@ -340,7 +347,7 @@ pub(crate) fn uv_v2(uv: [f32; 2], normal: DVec3, dir: DVec3, terrain: &PlanetTer
         );
         let q = ramp_value_v3(climate_moisture(mask, dir), n, dir);
         return [
-            climate_column(f64::from(uv[0]), p, dir) as f32,
+            climate_column_shore(f64::from(uv[0]), p, dir) as f32,
             ramp_row(q) as f32,
         ];
     }
@@ -423,6 +430,50 @@ pub const LAND_X0: f64 = 0.03;
 /// near-white flats of 11-06F); water and the highest land are kept half a texel inside.
 pub const WATER_X: f64 = 0.5 / 64.0;
 pub const LAND_X1: f64 = 63.5 / 64.0;
+
+/// Half width (m) of the height band over which the procedural v3 colour column ramps from water to
+/// land, centred on sea level.
+pub const SHORE_RAMP_M: f64 = 0.2;
+
+fn land_column(h: f64, dir: DVec3) -> f64 {
+    let s2 = polar_sin(dir) * polar_sin(dir);
+    let s6 = s2 * s2 * s2;
+    let e = h + COLD_M * s6;
+    (LAND_X0 + (1.0 - LAND_X0) * e / CLIMATE_SPAN_M).min(LAND_X1)
+}
+
+/// [`climate_column`] for the procedural v3 surface: `uv_x` may be negative (the unclamped height
+/// near the shore) and the column ramps linearly in height from `WATER_X` at `-SHORE_RAMP_M` to
+/// the land column at `+SHORE_RAMP_M`, so the interpolated shoreline follows the true contour.
+#[must_use]
+pub fn climate_column_shore(uv_x: f64, p: &crate::terrain::TerrainParams, dir: DVec3) -> f64 {
+    let h = uv_x * (p.max_relief() - p.sea_level);
+    if h <= -SHORE_RAMP_M {
+        return WATER_X;
+    }
+    if h < SHORE_RAMP_M {
+        let t = (h + SHORE_RAMP_M) / (2.0 * SHORE_RAMP_M);
+        return WATER_X + (land_column(SHORE_RAMP_M, dir) - WATER_X) * t;
+    }
+    land_column(h, dir)
+}
+
+/// Inverse of [`climate_column_shore`] (normalised height `uv.x`, negative inside the ramp).
+fn climate_height_norm_shore(x: f64, p: &crate::terrain::TerrainParams, dir: DVec3) -> f64 {
+    let span = p.max_relief() - p.sea_level;
+    let end = land_column(SHORE_RAMP_M, dir);
+    if x <= WATER_X + 1e-9 {
+        return -SHORE_RAMP_M / span;
+    }
+    if x < end {
+        let t = (x - WATER_X) / (end - WATER_X);
+        return (-SHORE_RAMP_M + 2.0 * SHORE_RAMP_M * t) / span;
+    }
+    let s2 = polar_sin(dir) * polar_sin(dir);
+    let s6 = s2 * s2 * s2;
+    let e = (x - LAND_X0) / (1.0 - LAND_X0) * CLIMATE_SPAN_M;
+    ((e - COLD_M * s6).max(SHORE_RAMP_M) / span).clamp(0.0, 1.0)
+}
 
 /// Palette column coordinate of generator v3: `WATER_X` for water (height at or below sea level), else
 /// `LAND_X0 + (1 - LAND_X0) (h + COLD_M sin^6 lat) / CLIMATE_SPAN_M` clamped to 1. `uv_x` is the
@@ -509,7 +560,7 @@ fn v1_uv(terrain: &PlanetTerrain, uv: [f32; 2], built: bool, dir: DVec3) -> [f32
     }
     let m = mask_at(terrain.seeds().mask, p, dir);
     let x = if built && p.generator_version >= 3 {
-        climate_height_norm(f64::from(uv[0]), p, dir) as f32
+        climate_height_norm_shore(f64::from(uv[0]), p, dir) as f32
     } else {
         uv[0]
     };

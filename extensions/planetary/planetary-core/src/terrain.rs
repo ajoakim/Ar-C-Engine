@@ -261,6 +261,10 @@ pub struct LayerSeeds {
 pub struct TerrainSample {
     pub height: f64,
     pub mask: f64,
+    /// Height before the floor at sea level (generator v3; equal to `height` elsewhere). The
+    /// mesh colour column uses it so the shoreline sits where the true height crosses sea level
+    /// instead of mid-way along each triangle edge.
+    pub raw: f64,
 }
 
 #[derive(Debug)]
@@ -1015,19 +1019,31 @@ pub fn compose_v3(
     hills: f64,
     mtn: f64,
 ) -> f64 {
+    compose_v3_raw(p, base, detail, mask, ridge, hills, mtn).max(p.sea_level)
+}
+
+/// [`compose_v3`] before the floor at sea level.
+#[must_use]
+pub fn compose_v3_raw(
+    p: &TerrainParams,
+    base: f64,
+    detail: f64,
+    mask: f64,
+    ridge: f64,
+    hills: f64,
+    mtn: f64,
+) -> f64 {
     let w = 0.25 + 0.75 * mask;
     let g = smoothstep(p.range_gate_lo, p.range_gate_hi, mask);
     let s = p.relief_scale;
     let (ridge, hills, mtn) = (ridge * s, hills * s, mtn * s);
     let cf = continent_factor(p, base);
     // `relief_scale` must exaggerate relief, not raise the land: the ridge term has a positive mean,
-    // which the scale would multiply, so the mean of the added part is removed (a constant, exactly
-    // 0 at scale 1).
+    // which the scale would multiply, so the mean of the added part is removed (exactly 0 at scale 1).
     let mean_lift = (s - 1.0) * p.ridge_amplitude * RELIEF_RIDGE_MEAN;
-    (base - V3_CONTINENT_SHIFT + detail * w + ridge * w - mean_lift
+    base - V3_CONTINENT_SHIFT + detail * w + ridge * w - mean_lift
         + hills * (1.0 - 0.6 * g)
-        + mtn * g * cf)
-        .max(p.sea_level)
+        + mtn * g * cf
 }
 
 /// Combines the layers: `(base + detail * (0.25 + 0.75 * mask))`, floored at sea level.
@@ -1047,6 +1063,7 @@ impl PlanetTerrain {
         let base = base_at(self.seeds.base, p, d);
         let detail = detail_at(self.seeds.detail, p, d);
         let mask = mask_at(self.seeds.mask, p, d);
+        let mut raw = None;
         let height = if p.generator_version >= 3 {
             let ridge = ridge_at_v3(self.seeds.ridge, p, d);
             let hills = hills_at(self.seeds.hills, p, d);
@@ -1055,14 +1072,20 @@ impl PlanetTerrain {
             } else {
                 mountains_at_c(self.seeds.mountains, p, d, continent_pref(p, base))
             };
-            compose_v3(p, base, detail, mask, ridge, hills, mtn)
+            let r = compose_v3_raw(p, base, detail, mask, ridge, hills, mtn);
+            raw = Some(r);
+            r.max(p.sea_level)
         } else if p.generator_version >= 2 {
             let ridge = ridge_at(self.seeds.ridge, p, d);
             compose_v2(p, base, detail, mask, ridge)
         } else {
             compose(p, base, detail, mask)
         };
-        TerrainSample { height, mask }
+        TerrainSample {
+            height,
+            mask,
+            raw: raw.unwrap_or(height),
+        }
     }
 
     /// Pure terrain height at unit direction `d`.
@@ -1502,12 +1525,14 @@ impl PlanetTerrain {
                 .zip(r)
                 .zip(h)
                 .zip(mt)
-                .map(
-                    |(((((&base, &detail), &mask), &ridge), &hills), &mtn)| TerrainSample {
-                        height: compose_v3(&self.params, base, detail, mask, ridge, hills, mtn),
+                .map(|(((((&base, &detail), &mask), &ridge), &hills), &mtn)| {
+                    let raw = compose_v3_raw(&self.params, base, detail, mask, ridge, hills, mtn);
+                    TerrainSample {
+                        height: raw.max(self.params.sea_level),
                         mask,
-                    },
-                )
+                        raw,
+                    }
+                })
                 .collect();
         }
         if self.params.generator_version >= 2 {
@@ -1519,18 +1544,26 @@ impl PlanetTerrain {
                 .zip(d)
                 .zip(m)
                 .zip(r)
-                .map(|(((&base, &detail), &mask), &ridge)| TerrainSample {
-                    height: compose_v2(&self.params, base, detail, mask, ridge),
-                    mask,
+                .map(|(((&base, &detail), &mask), &ridge)| {
+                    let height = compose_v2(&self.params, base, detail, mask, ridge);
+                    TerrainSample {
+                        height,
+                        mask,
+                        raw: height,
+                    }
                 })
                 .collect();
         }
         b.iter()
             .zip(d)
             .zip(m)
-            .map(|((&base, &detail), &mask)| TerrainSample {
-                height: compose(&self.params, base, detail, mask),
-                mask,
+            .map(|((&base, &detail), &mask)| {
+                let height = compose(&self.params, base, detail, mask);
+                TerrainSample {
+                    height,
+                    mask,
+                    raw: height,
+                }
             })
             .collect()
     }
