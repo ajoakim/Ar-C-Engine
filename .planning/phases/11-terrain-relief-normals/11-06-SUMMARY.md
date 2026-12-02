@@ -64,3 +64,5 @@ Drafted at `docs/architecture/adr/0020-generator-v3-relief-and-height-derived-no
 ## Pending
 
 Task 3 human flight, then Tasks 4 to 6 (verdict line, bookkeeping) only after the user replies. Plan 07 and plan 10 must not proceed until a `Flight verdict: APPROVED ... | terrain.rs blob <hash>` line exists here.
+
+Flight verdict: APPROVED "phase 11 is approved" | terrain.rs blob c4ca397e623ed3b6066e4a3b90010b5fc28cefdc
