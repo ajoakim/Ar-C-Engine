@@ -2,15 +2,16 @@
 gsd_state_version: 1.0
 milestone: v1.1
 milestone_name: Visual Fidelity & Flight
-status: planning
-last_updated: "2026-11-27T19:53:13.839Z"
-last_activity: 2026-11-27
+status: executing
+stopped_at: Completed 14-05b-PLAN.md; 11-06 re-flight still pending but Phase 14 is user-prioritised next
+last_updated: "2026-12-02T07:17:57.176Z"
+last_activity: 2026-12-02
 progress:
-  total_phases: 5
-  completed_phases: 0
-  total_plans: 0
-  completed_plans: 0
-  percent: 0
+  total_phases: 41
+  completed_phases: 4
+  total_plans: 38
+  completed_plans: 34
+  percent: 89
 ---
 
 # Project State
@@ -20,14 +21,14 @@ progress:
 See: .planning/PROJECT.md (updated 2026-11-27)
 
 **Core value:** The engine core stays general-purpose and independent of any specialized capability (planetary, physics, scripting).
-**Current focus:** Milestone v1.1 roadmap ready (Phases 9-13); next /gsd-discuss-phase 9
+**Current focus:** Phase 16 — gpu-offload
 
 ## Current Position
 
-Phase: 14 (Real Earth: dataset-backed planet) - user-prioritised next, 14-05 and 14-05b complete (14-04 still open). Phase 11 (Terrain Relief & Normals) is paused at 5/15 plans
-Plan: 11-06G complete (gap fix: irregular clustered belts, continents, plateaus, drainage valleys and a v3 land-cover palette; realism measured against published Earth statistics; LodModel re-proved; bands recalibrated and documented in ADR-0020 item 12; remaining gaps recorded for 11-06H); terrain.rs changed again, so the user must re-fly the 11-06 checkpoint (--generator 3 --relief 1, 2, 3)
-Status: Executing Phase 14 (user decision 2026-11-28: real Earth goes ahead of further procedural terrain tuning)
-Last activity: 2026-11-29 - Completed 16-03 (GPU tile generation spike: kernel 30x faster per tile, end to end 1.5x at 256 tiles, not the default path); before that 16-02 (compute framework, ADR-0028, `--gpu-cull` measured a net loss and stays off, batched uniforms win 0.9 ms); before that 16-01 (GPU offload profile: runtime, backend and GPU timestamp telemetry, per-tile stage bench, ranked table in `.planning/research/gpu-offload-profile.md`); before that Completed 15-05 (cloud weather map with vortices, fronts, cells and cirrus; half-resolution cloud pass; auto exposure; shelf water and glint core; far relief; dune fix; ADR-0025); before that 15-04 (clouds: procedural GPU cover map, shell march with multiple scattering, cloud shadows, --no-clouds/--cloud-quality/--cloud-map; ADR-0024); before that 15-03 (surfaces lit from the atmosphere: sun extinction, sky irradiance table, ocean Fresnel and Cox-Munk glint; ADR-0023); before that 15-01 and 15-02 (HDR post chain, physical atmosphere); before that Completed 14-05b (water class sidecar `bake-water`: land below sea level that the sea does not reach is land with real negative heights, lakes flat at their level, LOD bounds re-proved on both topologies; fragment and geometry detail fade with distance and follow relief and cover); before that 14-05 (credible close-up surface: level 6 sparse heights, bicubic, detail on by default, 500 m colour with a streaming bake, colour morph, fragment albedo and bump detail; reviewed 100 km to 100 m on hex and cube); before that 14-03 (real Blue Marble colour for the dataset Earth: colour sidecar, bake-colour, per-vertex land/water colour, inspected renders); before that 14-02 (dataset arm of PlanetTerrain, real GEBCO pack renders as a recognisable Earth on hex and cube, --dataset); before that 14-01 (planetary-dataset and planetary-bake); before that 11-06G (v3 irregular belts, continents, colour; render-reviewed at 5000 km to 0.3 km, relief 1/2/3, hex and cube)
+Phase: 16 (gpu-offload) — EXECUTING
+Plan: 2 of 4
+Status: Ready to execute
+Last activity: 2026-12-02
 
 ## Performance Metrics
 
@@ -98,7 +99,7 @@ None yet.
 
 ## Session Continuity
 
-Last session: 2026-11-26T23:59:00.000Z
+Last session: 2026-12-02T07:17:57.167Z
 Stopped at: Completed 14-05b-PLAN.md; 11-06 re-flight still pending but Phase 14 is user-prioritised next
 Resume file: None
 
