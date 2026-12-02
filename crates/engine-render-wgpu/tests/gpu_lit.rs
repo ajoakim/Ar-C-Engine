@@ -535,15 +535,15 @@ fn gpu_fog_saturates_and_is_monotone_in_distance() {
     assert!(near[2] > none[2] && far[2] > near[2]);
 }
 
-/// Colour-layout quad: the left vertices select colour A (alpha 0), the right vertices colour B
-/// (alpha 255); both colours are per-vertex constants.
+/// Colour-layout quad: the left vertices select colour A (shoreline field high byte 0), the right
+/// vertices colour B (high byte 255, low byte 0); both colours are per-vertex constants.
 fn color_quad(b: &mut WgpuBackend, a: [u8; 3], bcol: [u8; 3]) -> MeshHandle {
     let v = |x: f32, y: f32, sel: u8| VertexPosNormalUvMorphColor {
         position: [x, y, 0.5],
         normal: [0.0, 0.0, 1.0],
         morph_position: [x, y, 0.5],
         color_a: [a[0], a[1], a[2], sel],
-        color_b: [bcol[0], bcol[1], bcol[2], 255],
+        color_b: [bcol[0], bcol[1], bcol[2], 0],
         ..Default::default()
     };
     let verts = [
@@ -583,12 +583,17 @@ fn gpu_color_layout_selects_by_the_interpolated_mask_without_blending() {
     let (l, r) = (pixel(&buf, 12, 32), pixel(&buf, 52, 32));
     assert!(l[0] > 200 && l[1] < 30 && l[2] < 30, "left {l:?}");
     assert!(r[1] > 200 && r[0] < 30 && r[2] < 30, "right {r:?}");
-    // No pixel of the quad is a blend of the two (red and green both well above zero).
+    // The shore is the iso-line of the interpolated field, antialiased over about one pixel
+    // (`cov` in the shader): a row has at most one pixel that is a blend of the two (red and
+    // green both well above zero), never a gradual ramp as colour blending would give.
     for y in 20..44 {
-        for x in 8..56 {
-            let p = pixel(&buf, x, y);
-            assert!(!(p[0] > 60 && p[1] > 60), "blended pixel at {x},{y}: {p:?}");
-        }
+        let blended = (8..56)
+            .filter(|&x| {
+                let p = pixel(&buf, x, y);
+                p[0] > 60 && p[1] > 60
+            })
+            .count();
+        assert!(blended <= 1, "{blended} blended pixels in row {y}");
     }
     // The same quad through the plain lit pipeline layout is unaffected (a regression guard for the
     // shared shader module): a PosNormalUv draw still textures.
