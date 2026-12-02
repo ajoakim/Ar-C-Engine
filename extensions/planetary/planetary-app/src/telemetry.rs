@@ -15,6 +15,14 @@ pub const RECENT_CAP: usize = 600;
 /// Monotonic nanosecond clock.
 pub trait Clock: Send {
     fn now_ns(&mut self) -> u64;
+
+    /// Reads the time for a diagnostic `gpu_frame` scope. Real clocks just read the time; the
+    /// simulated clock returns the current time WITHOUT advancing, so adding or removing
+    /// diagnostic scopes never changes the simulated frame cost that drives the adaptive
+    /// streaming budget (a7310c0 added eight such reads and silently raised it by 0.8 ms).
+    fn now_scope_ns(&mut self) -> u64 {
+        self.now_ns()
+    }
 }
 
 /// Real time since construction.
@@ -71,6 +79,10 @@ impl Clock for SimClock {
         let t = self.t_ns;
         self.t_ns = self.t_ns.saturating_add(self.step_ns);
         t
+    }
+
+    fn now_scope_ns(&mut self) -> u64 {
+        self.t_ns
     }
 }
 
@@ -550,15 +562,26 @@ impl Telemetry {
     }
 }
 
+impl Telemetry {
+    /// Prepare scopes read the clock like every other mark; `gpu_frame` scopes are diagnostic only.
+    fn scope_now(&mut self, scope: Scope) -> u64 {
+        if Scope::GPU_FRAME.contains(&scope) {
+            self.clock.now_scope_ns()
+        } else {
+            self.clock.now_ns()
+        }
+    }
+}
+
 /// Scoped prepare timing over the telemetry clock (the only wall-clock reader).
 impl ScopeProbe for Telemetry {
     fn begin(&mut self, scope: Scope) {
-        self.scope_start_ns[scope.index()] = self.clock.now_ns();
+        self.scope_start_ns[scope.index()] = self.scope_now(scope);
     }
 
     fn end(&mut self, scope: Scope) {
         let i = scope.index();
-        let now = self.clock.now_ns();
+        let now = self.scope_now(scope);
         self.scope_ns[i] =
             self.scope_ns[i].saturating_add(now.saturating_sub(self.scope_start_ns[i]));
     }
