@@ -385,7 +385,20 @@ fn apply_clouds_half(base: vec3<f32>, uv: vec2<f32>) -> vec3<f32> {
         tmax = gd;
         hits_planet = true;
       }
-      let sc = atmosphere_ray(o, d, tmax);
+      var sc = atmosphere_ray(o, d, tmax);
+      if (hits_planet) {
+        // Where no geometry was drawn (the mesh ends well short of the true horizon from a low
+        // camera) the ray to the ground sphere has a shorter in-scatter path than the sky just
+        // above it, which left a dark row. Blend to the sky radiance over the ring just below the
+        // geometric horizon (cosine units: about 0.6 degrees at the ground).
+        let mu_h = -sqrt(max(1.0 - (bot_km() * bot_km()) / (r0 * r0), 0.0));
+        let w = 1.0 - smoothstep(0.0, 0.01, mu_h - mu0);
+        if (w > 0.0) {
+          let sf = atmosphere_ray(o, d, 1.0e9);
+          sc.l = mix(sc.l, sf.l, w);
+          sc.t = mix(sc.t, sf.t, w);
+        }
+      }
       col = sc.l;
       tr = sc.t;
       let ca = dot(d, post.a_sun.xyz);

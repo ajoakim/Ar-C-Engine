@@ -17,6 +17,7 @@
 //! - `ARC_ORBIT_RESIZE`: comma-separated `WxH` list; render at `ARC_ORBIT_SIZE`, resize the live
 //!   backend to each in turn and render again before the image is taken
 //! - `ARC_ORBIT_TIME`: `1` also prints the GPU timestamp timings of the post passes after 60 settled frames
+//! - `ARC_ORBIT_PROC`: `1` renders the procedural planet (no dataset pack)
 //! - `ARC_ORBIT_SUFFIX`: text appended to each output file name
 //! - `ARC_ORBIT_RT`: experimental hardware ray tracing (ADR-0029): `shadows`, `ao`, `reflections`,
 //!   `all` or a comma list (needs `--features raytracing` and a ray-query adapter; `0` or unset is
@@ -281,8 +282,10 @@ fn orbit_review() {
             s.topology = planetary_app::TopologyKind::Cube;
             s.terrain.cells_per_edge = 32;
         }
-        s.set_dataset(&pack, DetailConfig::recommended())
-            .expect("dataset pack");
+        if std::env::var("ARC_ORBIT_PROC").is_err() {
+            s.set_dataset(&pack, DetailConfig::recommended())
+                .expect("dataset pack");
+        }
         s.terrain.settle_each_frame = true;
         s.viewport_width = w;
         s.viewport_height = h;
@@ -662,8 +665,10 @@ fn shoreline_is_smooth_at_300_m() {
             s.terrain.cells_per_edge = 32;
         }
         s.set_generator(3);
-        s.set_dataset(&pack, DetailConfig::recommended())
-            .expect("dataset pack");
+        if std::env::var("ARC_ORBIT_PROC").is_err() {
+            s.set_dataset(&pack, DetailConfig::recommended())
+                .expect("dataset pack");
+        }
         s.terrain.settle_each_frame = true;
         s.viewport_width = w;
         s.viewport_height = h;
