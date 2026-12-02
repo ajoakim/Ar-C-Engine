@@ -89,6 +89,7 @@ None yet.
 | 2026-11-29 | 20261129-sun-follow-pole | (this commit) | follow sun continuous over the poles; real-time sun and moon ephemeris (`--sun utc`, `--utc`, `--time-scale`), `--sun cycle`, moon disc and moonlight, ADR-0027 |
 | 2026-11-29 | 20261129-sun-glare | (this commit) | wide veiling glare around the sun (power-law PSF pyramid), `--sun-glare`, `--sun-size`, `--sun-streaks`; about 0.18 ms at 1080p |
 | 2026-12-01 | 20261201-master-test-fixes | (this commit) | streaming_lag regression from a7310c0 (gpu_frame scope probes advanced the SimClock, throttling the adaptive budget), payload v7 and gpu_lit test updates |
+| 2026-12-01 | 20261201-engine-review-backlog | (this commit) | docs only: engine architecture review (`.planning/research/engine-architecture-review.md`), backlog 999.16-999.33, stale section 0 of the advanced roadmap corrected |
 
 ### Blockers/Concerns
 

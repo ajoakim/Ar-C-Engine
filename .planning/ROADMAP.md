@@ -303,3 +303,141 @@ Detail: `.planning/research/advanced-engine-roadmap.md` (section 9. Pillar G)
 **Requirements:** TBD
 **Plans:** 0 plans
 Detail: `.planning/research/advanced-engine-roadmap.md` (section 10. Pillar H)
+
+### Engine architecture review backlog (999.16 to 999.33)
+
+Candidates from the internal engine architecture review (`.planning/research/engine-architecture-review.md`). Grouped by theme; they are concrete first slices of the coarser 999.3-999.15 items and remain vision backlog, not committed scope. Items already covered by 999.3-999.15 (shadows and clustered lights 999.9, PBR and mesh LOD 999.8, GPU particles and skinning 999.6, animation 999.12, TAA and volumetrics 999.10) are intentionally not repeated.
+
+Theme: Rendering
+
+### Phase 999.16: Render graph carries the real frame (BACKLOG)
+
+**Goal:** Move HDR post, atmosphere, GPU cull and ray tracing passes into declared graph passes with transient, persistent and history resources, per-pass enable flags and per-pass GPU timing; migrate pass by pass behind image-diff goldens. Prerequisite for the 16-04 denoiser history; builds on 999.3 and 999.4.
+**Requirements:** TBD
+**Plans:** 0 plans
+Detail: `.planning/research/engine-architecture-review.md` (section 2.1)
+
+### Phase 999.17: Debug draw and per-pass debug groups (BACKLOG)
+
+**Goal:** World-space lines, boxes, spheres, frusta and text with lifetimes and depth control, plus debug groups per graph pass; first uses: LOD cell bounds, cull frusta, streaming pins. Complements 999.14 (frame capture and debug views).
+**Requirements:** TBD
+**Plans:** 0 plans
+Detail: `.planning/research/engine-architecture-review.md` (section 2.2)
+
+### Phase 999.18: Material variant strategy and shader module composition (BACKLOG)
+
+**Goal:** Decide keyed pipeline specialisation, async prewarm and WGSL composition before PBR, IBL, shadows and clustered lights are added; feeds 999.8 and 999.9.
+**Requirements:** TBD
+**Plans:** 0 plans
+Detail: `.planning/research/engine-architecture-review.md` (section 2.4)
+
+### Phase 999.19: Dynamic BVH and instance-level culling (BACKLOG)
+
+**Goal:** The hash grid is 8x to 24x slower than a scan on updates (ADR-0006); add a refit BVH for CPU queries, picking and instance culling, benchmarked against the grid. Feeds 999.4 and 999.8.
+**Requirements:** TBD
+**Plans:** 0 plans
+Detail: `.planning/research/engine-architecture-review.md` (section 2.3)
+
+Theme: Runtime foundation
+
+### Phase 999.20: Engine clock and fixed-step timeline (BACKLOG)
+
+**Goal:** Plain value type: real vs game time, dt clamp, pause, single-step, slow motion, fixed-step accumulator with a step cap, integer ticks. P0, size S; unblocks physics, animation, replay and the debug camera (touches 999.13).
+**Requirements:** TBD
+**Plans:** 0 plans
+Detail: `.planning/research/engine-architecture-review.md` (section 3.1)
+
+### Phase 999.21: Update stages, typed events and entity data (BACKLOG)
+
+**Goal:** Define stage order and the last-frame-read rule in the SDK, typed per-frame event queues and typed per-entity data, plus a game-shaped benchmark that feeds the ADR-0017 follow-up; revisit trigger becomes "before adopters depend on `App::update`". First slice of 999.13.
+**Requirements:** TBD
+**Plans:** 0 plans
+Detail: `.planning/research/engine-architecture-review.md` (section 3.2)
+
+### Phase 999.22: Job counters, scopes and work-helping wait (BACKLOG)
+
+**Goal:** Join counters, a scoped fan-out/fan-in API, a helping `wait` (today `JobHandle::wait` blocks) and a thread-budget policy against rayon; per-job spans for the profiler panel. Part of 999.13.
+**Requirements:** TBD
+**Plans:** 0 plans
+Detail: `.planning/research/engine-architecture-review.md` (section 3.3)
+
+### Phase 999.23: Input actions and gamepad (BACKLOG)
+
+**Goal:** Action and axis maps with contexts, rebinding, dead zones, chords and gamepad, consuming raw platform events without leaking winit. Part of 999.13.
+**Requirements:** TBD
+**Plans:** 0 plans
+Detail: `.planning/research/engine-architecture-review.md` (section 3.4)
+
+### Phase 999.24: Collision query trait and rebased-frame spike (BACKLOG)
+
+**Goal:** Backend-agnostic ray cast, shape cast and overlap trait with a timing contract against the stages, first over the height function and scene bounds; short spike on physics in a rebased local f32 frame. Needs an ADR; relates to 999.13 and 999.2.
+**Requirements:** TBD
+**Plans:** 0 plans
+Detail: `.planning/research/engine-architecture-review.md` (section 3.5)
+
+### Phase 999.25: API stability tiers and semver check (BACKLOG)
+
+**Goal:** Mark experimental SDK surfaces, add `#[non_exhaustive]` where enums will grow and a semver-check job before the first release; also verify that apps run through the `Module` lifecycle. Moves part of 999.15 earlier.
+**Requirements:** TBD
+**Plans:** 0 plans
+Detail: `.planning/research/engine-architecture-review.md` (section 3.6)
+
+Theme: Assets and tooling
+
+### Phase 999.26: Shader hot reload with error overlay (BACKLOG)
+
+**Goal:** Watch WGSL, validate with naga, swap pipelines on success, keep the old one and show the error on failure. P0, size S-M; the quick win of 999.14.
+**Requirements:** TBD
+**Plans:** 0 plans
+Detail: `.planning/research/engine-architecture-review.md` (section 4.1)
+
+### Phase 999.27: Asset dependency graph, lifetime classes and post-load hooks (BACKLOG)
+
+**Goal:** Composite assets with dependency tracking, lifetime classes beyond budget classes, a formal post-load step and reference patching by id; decide before 999.8 multiplies asset types.
+**Requirements:** TBD
+**Plans:** 0 plans
+Detail: `.planning/research/engine-architecture-review.md` (section 4.2)
+
+### Phase 999.28: General cook tool and cooked formats (BACKLOG)
+
+**Goal:** Incremental `cook` CLI (glTF to engine formats, texture compression, mesh LOD, content hashing) with versioned cooked formats, lifted from the `planetary-bake` shape. Pairs with 999.8.
+**Requirements:** TBD
+**Plans:** 0 plans
+Detail: `.planning/research/engine-architecture-review.md` (section 4.2)
+
+### Phase 999.29: Asset source abstraction (BACKLOG)
+
+**Goal:** One trait for where bytes come from (directory, pack, memory, web) with per-user and shipped roots and prioritised async reads on `engine-jobs`; precondition for the web target in 999.14.
+**Requirements:** TBD
+**Plans:** 0 plans
+Detail: `.planning/research/engine-architecture-review.md` (section 4.2)
+
+### Phase 999.30: Scene description format and save/load (BACKLOG)
+
+**Goal:** Versioned serde scene files with asset references by `AssetId`; foundation for templates, a runtime inspector and any later editor (999.14); decide the derive-based property schema early.
+**Requirements:** TBD
+**Plans:** 0 plans
+Detail: `.planning/research/engine-architecture-review.md` (section 4.3)
+
+Theme: Diagnostics
+
+### Phase 999.31: Runtime variables and developer console (BACKLOG)
+
+**Goal:** Typed, ranged, documented variable registry with a per-user layer and an egui console; turns the planetary app's CLI flags into live-tunable variables. Needs an ADR revisiting the read-only overlay rule (ADR-0018).
+**Requirements:** TBD
+**Plans:** 0 plans
+Detail: `.planning/research/engine-architecture-review.md` (section 5.1)
+
+### Phase 999.32: Panic hook, crash report and CPU memory accounting (BACKLOG)
+
+**Goal:** Written error policy, a panic hook dumping recent logs, frame stats, adapter info and the last diagnostics snapshot, per-subsystem CPU memory counters, and a per-frame allocation measurement before any arena. Touches 999.15 (crash reporting).
+**Requirements:** TBD
+**Plans:** 0 plans
+Detail: `.planning/research/engine-architecture-review.md` (section 5.2)
+
+### Phase 999.33: In-process hierarchical profiler panel (BACKLOG)
+
+**Goal:** Span ring and timeline panel in debug-ui showing jobs, streaming and render passes together, optional Tracy or puffin export via the profiling facade; extends 999.3 and Phase 16-01 telemetry.
+**Requirements:** TBD
+**Plans:** 0 plans
+Detail: `.planning/research/engine-architecture-review.md` (section 5.3)
