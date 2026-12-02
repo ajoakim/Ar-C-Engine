@@ -23,6 +23,8 @@ A release build reuses `target/release` and needs about 3 GB of free disk. Keep 
 | F toggles | free-flight / planet-aligned |
 | Shift | boost |
 | Right mouse + move | look |
+| P | pause / resume the simulation clock (flight, sky and clouds stop; streaming continues) |
+| . (period) | while paused, advance exactly one frame step |
 | Esc | quit |
 
 ### Lighting

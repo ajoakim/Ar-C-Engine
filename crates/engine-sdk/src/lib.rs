@@ -18,7 +18,8 @@ mod runtime;
 pub use app::{App, AppControl, FrameTimings, Resources, SceneState, StartupInfo};
 pub use engine_assets::{AssetError, AssetId, AssetRegistry, Handle};
 pub use engine_core::{
-    Engine, EngineConfig, EngineError, EnginePhase, Module, ModuleConfig, ModuleError,
+    Engine, EngineConfig, EngineError, EnginePhase, FrameTime, Module, ModuleConfig, ModuleError,
+    ScriptedClock, TimeSource, Timeline, TimelineConfig,
 };
 pub use engine_diagnostics::{Budget, DiagnosticsSnapshot, FrameStats, Histogram, tracing};
 pub use engine_jobs::{CancelToken, JobError, JobHandle, JobStatus, JobSystem, Priority};

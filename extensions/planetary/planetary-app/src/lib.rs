@@ -1370,7 +1370,17 @@ impl App for PlanetaryApp {
         Ok(())
     }
 
-    fn input(&mut self, event: &InputEvent, _scene: &mut SceneState) {
+    fn input(&mut self, event: &InputEvent, scene: &mut SceneState) {
+        // Simulation clock controls (ADR-0030): P pauses and resumes, the period key steps one
+        // frame while paused. Everything driven by game time (flight, sky, clouds) follows.
+        if let InputEvent::KeyPressed { key, repeat } = *event {
+            if key == engine_sdk::KeyCode::P && !repeat {
+                let paused = scene.timeline.toggle_pause();
+                println!("simulation {}", if paused { "paused" } else { "running" });
+            } else if key == engine_sdk::KeyCode::Period {
+                scene.timeline.request_step();
+            }
+        }
         #[cfg(feature = "debug-overlay")]
         if matches!(
             event,
@@ -1424,6 +1434,11 @@ impl App for PlanetaryApp {
             self.camera.set_pose(pos, rot);
             self.free.set_pose(pos, rot);
         } else if let Some((replay, n)) = &mut self.replay {
+            // A paused frame holds the replay on its current pose (a single-step advances it).
+            let hold = *n > 0 && scene.timeline.last().paused;
+            if hold {
+                *n -= 1;
+            }
             if let Some(((pos, rot), last)) = replay.frame_pose(*n) {
                 self.camera.set_pose(pos, rot);
                 self.free.set_pose(pos, rot);

@@ -30,6 +30,8 @@ pub enum KeyCode {
     Z,
     X,
     F,
+    P,
+    Period,
     Other,
 }
 
@@ -83,6 +85,8 @@ pub(crate) fn translate_physical_key(key: PhysicalKey) -> KeyCode {
             K::KeyZ => KeyCode::Z,
             K::KeyX => KeyCode::X,
             K::KeyF => KeyCode::F,
+            K::KeyP => KeyCode::P,
+            K::Period => KeyCode::Period,
             _ => KeyCode::Other,
         },
         PhysicalKey::Unidentified(_) => KeyCode::Other,
@@ -189,6 +193,18 @@ mod tests {
         assert_eq!(
             translate_physical_key(PhysicalKey::Code(WK::ArrowUp)),
             KeyCode::Up
+        );
+    }
+
+    #[test]
+    fn input_maps_p_and_period() {
+        assert_eq!(
+            translate_physical_key(PhysicalKey::Code(WK::KeyP)),
+            KeyCode::P
+        );
+        assert_eq!(
+            translate_physical_key(PhysicalKey::Code(WK::Period)),
+            KeyCode::Period
         );
     }
 

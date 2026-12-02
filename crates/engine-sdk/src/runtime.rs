@@ -97,7 +97,7 @@ impl<B: RenderBackend> Runtime<B> {
         app.input(event, &mut self.scene);
     }
 
-    /// One frame: update -> engine tick -> gpu_frame -> extract -> graph -> submit.
+    /// One frame: advance timeline -> update -> engine tick -> gpu_frame -> extract -> graph -> submit.
     ///
     /// # Errors
     /// Propagates engine, math and render errors.
@@ -118,6 +118,9 @@ impl<B: RenderBackend> Runtime<B> {
         before_submit: impl FnOnce(&mut B, &mut dyn App),
     ) -> Result<AppControl, SdkError> {
         let ms = |t: std::time::Instant| t.elapsed().as_secs_f64() * 1.0e3;
+        // The timeline turns the raw frame delta into the game delta (clamped, scaled, pausable).
+        // With the default configuration this is the raw delta unchanged (ADR-0030).
+        let dt = self.scene.timeline.advance(dt).game_dt;
         let t = std::time::Instant::now();
         let control = app.update(dt, &mut self.scene);
         let update_ms = ms(t);
@@ -227,6 +230,11 @@ impl<B: RenderBackend> Runtime<B> {
     /// Take the window title the app requested, if any.
     pub fn take_window_title(&mut self) -> Option<String> {
         self.scene.take_window_title()
+    }
+
+    /// The frame timeline: configure the clamp, time scale or fixed step, pause, or single-step.
+    pub fn timeline_mut(&mut self) -> &mut engine_core::Timeline {
+        &mut self.scene.timeline
     }
 
     /// The scene.

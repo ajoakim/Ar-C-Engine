@@ -29,5 +29,6 @@ To add an ADR, copy `0000-template.md` to the next free number (4-digit zero-pad
 | [0027](0027-real-time-sun-and-moon-ephemeris.md) | Real-time sun and moon ephemeris, follow sun at the poles | proposed |
 | [0028](0028-gpu-compute-framework.md) | GPU compute framework, capability negotiation and GPU culling | proposed |
 | [0029](0029-experimental-ray-tracing.md) | Experimental hardware ray tracing (acceleration structures and ray queries) | proposed |
+| [0030](0030-clock-and-timeline.md) | Clock and timeline (clamp, game time, pause, fixed step) | proposed |
 
 The LOD transition technique (WS-05) is the combination of [ADR-0010](0010-terrain-lod-skirts-and-shared-border-sampling.md) (skirts, shared-border sampling) and [ADR-0014](0014-vertex-morph-attribute-geomorphing.md) (geomorphing).

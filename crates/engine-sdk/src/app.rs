@@ -82,6 +82,10 @@ pub struct SceneState {
     pub window_title: Option<String>,
     /// Stage timings of the previous frame (zero before the first frame completes).
     pub timings: FrameTimings,
+    /// The frame timeline (ADR-0030). The runtime advances it once per frame before
+    /// [`App::update`]; `update`'s `dt` is its game delta. Apps read fixed ticks, alpha and the
+    /// paused flag from `timeline.last()` and may pause, step or rescale it (typically from input).
+    pub timeline: engine_core::Timeline,
     /// What the GPU backend can do, negotiated when the runtime was created (all false for
     /// backends without compute). Apps choose their GPU or CPU path from it.
     pub caps: engine_render::GpuCapabilities,
@@ -111,6 +115,7 @@ impl SceneState {
             startup: StartupInfo::default(),
             window_title: None,
             timings: FrameTimings::default(),
+            timeline: engine_core::Timeline::default(),
             caps: engine_render::GpuCapabilities::default(),
             cull_frame: None,
             cull_bounds: Vec::new(),

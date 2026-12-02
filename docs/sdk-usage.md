@@ -138,6 +138,10 @@ fn main() -> Result<(), SdkError> {
 
 `use engine_sdk::prelude::*;` brings in `App`, `AppConfig`, `AppControl`, `Camera`, `Resources`, `SceneState`, `SdkError`, `Transform`, `WorldPos`, `run_app` and the math types. Positions are f64 `WorldPos` values in a coordinate frame; rendering is camera-relative in f32 (ADR-0004). The coordinate conventions (Y up, -Z forward, SI units) are in ADR-0001.
 
+### Timeline: clamp, pause, time scale, fixed step (ADR-0030)
+
+`SceneState::timeline` (`engine_sdk::Timeline`) is advanced once per frame before `App::update`, and `update`'s `dt` is its game delta: the raw frame delta clamped to 0.25 s, multiplied by the time scale, and 0 while paused. The default leaves a normal `dt` bit-identical. Apps pause, step or rescale it, usually from `App::input`: `scene.timeline.toggle_pause()`, `request_step()` (while paused: one step), `set_time_scale(0.5)`, `set_max_dt(s)`, `set_fixed_step_ns(16_666_667)`. Read `scene.timeline.last()` for `fixed_ticks`, `alpha` (leftover fraction of a fixed step, for render interpolation) and `paused`, and `game_time()`, `real_time()`, `frame_index()` and `fixed_tick_index()` for the counters. Host code configures it with `Runtime::timeline_mut()`. Tests drive a `Timeline` with `advance_ns` or a `ScriptedClock`; the state is serde-serialisable. In `planetary_flight`, P pauses and resumes the simulation and the period key steps one frame while paused.
+
 ### Per-frame GPU hook: `gpu_frame` (ADR-0009)
 
 `App::gpu_frame(&mut self, resources, scene)` runs once per frame after `update` and the engine tick, before extraction, with access to `Resources`. Use it to upload or free resources produced at runtime, such as streamed terrain meshes (`create_lit_mesh`, `create_index_buffer`, `destroy_mesh`, `destroy_index_buffer`). The default does nothing. The app owns mesh lifetimes and must reconcile eviction against GPU residency; destroying a handle twice is a returned error, not a panic.
