@@ -9,9 +9,10 @@ use std::sync::Arc;
 use engine_sdk::DVec3;
 use planetary_core::lod::{DEFAULT_KAPPA, LodModel};
 use planetary_core::{
-    CELL_HEADER_LEN, CELL_PAYLOAD_VERSION, CELL_PAYLOAD_VERSION_V6, CELL_VERTEX_BYTES, CellMesh,
-    CubeSphere, DatasetHeights, DatasetSource, DetailConfig, HexSphere, PatchId, PlanetTerrain,
-    TerrainParams, Topology, decode_cell_payload, encode_cell_payload, vertex_dir,
+    CELL_HEADER_LEN, CELL_PAYLOAD_VERSION, CELL_PAYLOAD_VERSION_V6, CELL_PAYLOAD_VERSION_V7,
+    CELL_VERTEX_BYTES, CELL_VERTEX_BYTES_V7, CellMesh, CubeSphere, DatasetHeights, DatasetSource,
+    DetailConfig, HexSphere, PatchId, PlanetTerrain, TerrainParams, Topology, decode_cell_payload,
+    encode_cell_payload, vertex_dir,
 };
 use planetary_dataset::colour::{
     ColourBuildConfig, ColourLayer, build_colour_pyramid, colour_tile_from_fn,
@@ -200,7 +201,7 @@ fn same_level_neighbours_share_border_colours() {
 }
 
 #[test]
-fn payload_v6_round_trips_and_is_identical_across_threads() {
+fn payload_v7_round_trips_and_is_identical_across_threads() {
     let t = Arc::new(terrain_of(coloured(2), 8));
     let cube = Arc::new(CubeSphere::new(8));
     let model = model_for(&t, &*cube);
@@ -217,7 +218,7 @@ fn payload_v6_round_trips_and_is_identical_across_threads() {
         .collect();
     let vc = ((8 + 1) * (8 + 1) + 4 * (8 + 1)) as u32;
     for (id, bytes) in ids.iter().zip(&serial) {
-        assert_eq!(&bytes[4..8], &CELL_PAYLOAD_VERSION_V6.to_le_bytes());
+        assert_eq!(&bytes[4..8], &CELL_PAYLOAD_VERSION_V7.to_le_bytes());
         let m = decode_cell_payload(bytes, id.raw(), &|_| Some(vc)).expect("decode");
         assert_eq!(m.colours.len(), m.vertices.len());
         assert_eq!(&encode_cell_payload(&m), bytes, "re-encode is identical");
@@ -262,17 +263,44 @@ fn corrupt_colour_bytes_are_rejected() {
     let vc = m.vertices.len() as u32;
     let count = &move |_: u8| Some(vc);
     assert!(decode_cell_payload(&bytes, id.raw(), count).is_ok());
-    // A mask byte that is neither 0 nor 255, and a non-zero pad byte, are refused.
-    let at = CELL_HEADER_LEN + CELL_VERTEX_BYTES;
-    let mut bad = bytes.clone();
-    bad[at + 3] = 7;
+    // v7: the mask bytes are the halves of a 16-bit field, so any value is a valid field and the
+    // payload re-encodes unchanged.
+    let at = CELL_HEADER_LEN + CELL_VERTEX_BYTES_V7;
+    let mut field = bytes.clone();
+    field[at + 3] = 7;
+    field[at + 7] = 1;
+    field[at + 8 + 3] = 9;
+    let m = decode_cell_payload(&field, id.raw(), count).expect("16-bit field");
+    assert_eq!(encode_cell_payload(&m), field);
+    // The legacy v6 layout (one byte less per vertex) still decodes, and there the mask must be
+    // 0 or 255 and the pad byte zero.
+    let v6 = |edit: &dyn Fn(&mut [u8])| {
+        let mut out = bytes[..CELL_HEADER_LEN].to_vec();
+        out[4..8].copy_from_slice(&CELL_PAYLOAD_VERSION_V6.to_le_bytes());
+        for v in bytes[CELL_HEADER_LEN..].chunks(CELL_VERTEX_BYTES_V7) {
+            out.extend_from_slice(&v[..CELL_VERTEX_BYTES_V7 - 1]);
+        }
+        edit(&mut out[CELL_HEADER_LEN..]);
+        out
+    };
+    let stride6 = CELL_VERTEX_BYTES_V7 - 1;
+    let ok = v6(&|b| {
+        // v7 smooth masks are not legal v6 values; clear them so the legacy rules hold.
+        for v in b.chunks_mut(stride6) {
+            v[CELL_VERTEX_BYTES + 3] = 0;
+            v[CELL_VERTEX_BYTES + 7] = 0;
+            v[CELL_VERTEX_BYTES + 8 + 3] = 0;
+        }
+    });
+    assert!(decode_cell_payload(&ok, id.raw(), count).is_ok());
+    let mut bad = ok.clone();
+    bad[CELL_HEADER_LEN + CELL_VERTEX_BYTES + 3] = 7;
     assert!(decode_cell_payload(&bad, id.raw(), count).is_err());
-    let mut bad = bytes.clone();
-    bad[at + 7] = 1;
+    let mut bad = ok.clone();
+    bad[CELL_HEADER_LEN + CELL_VERTEX_BYTES + 7] = 1;
     assert!(decode_cell_payload(&bad, id.raw(), count).is_err());
-    // The geomorph colour block has its own mask byte.
-    let mut bad = bytes.clone();
-    bad[at + 8 + 3] = 9;
+    let mut bad = ok.clone();
+    bad[CELL_HEADER_LEN + CELL_VERTEX_BYTES + 8 + 3] = 9;
     assert!(decode_cell_payload(&bad, id.raw(), count).is_err());
     assert!(decode_cell_payload(&bytes[..bytes.len() - 3], id.raw(), count).is_err());
 }
