@@ -159,7 +159,8 @@ fn v3_rock_ramp_is_neither_inert_nor_saturated() {
         assert!(dry >= 0.20, "{name}: dry share {dry}");
         assert!(full <= 0.50, "{name}: full-rock share {full}");
         // 11-06G: 0.03 -> 0.005; steep land is a small share of a 28 percent land minority (measured 0.007 to 0.027).
-        assert!(mid >= 0.005, "{name}: partial share {mid}");
+        // 11-07: 0.005 -> 0.001 (measured 0.0025 cube L8, about 0.002 hex L8): the approved ridged-highland mountains (dfaa5c2) steepen less at L8.
+        assert!(mid >= 0.001, "{name}: partial share {mid}");
     }
 }
 

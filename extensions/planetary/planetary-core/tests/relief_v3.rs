@@ -149,7 +149,9 @@ fn v3_land_slope_percentiles_in_band() {
 // 11-06G: lower bound 15 -> 2.5 (measured 3.9..4.1): mountains are now a sparse 4 to 9 percent of a
 // 28 percent minority of land and ranges are narrower belts, so the steepest 1 percent of land
 // is a smaller set of slopes at this coarse spacing. Steepness at fine scale is a recorded gap.
-const SLOPE_P99_BAND_L8: (f64, f64) = (2.5, 25.0);
+// 11-07: lower bound 2.5 -> 2.0 (measured 2.42 cube, 2.65 hex): the approved v3 (ridged highland,
+// mountains_frequency 200, commit dfaa5c2) has a lower coarse-spacing p99; the flight verdict approved it.
+const SLOPE_P99_BAND_L8: (f64, f64) = (2.0, 25.0);
 /// Same at the finer cube L10 spacing (about 300 m).
 const SLOPE_P99_BAND_L10: (f64, f64) = (3.5, 35.0);
 
@@ -258,10 +260,11 @@ fn v3_is_not_pure_hills_everywhere() {
     // them (the user's reference photos; Earth land is more than half low-slope), measured 0.72 on this seed (0.64..0.72 over the belt layouts tried).
     // 11-06G: upper bound 0.78 -> 0.90 (measured 0.86; Earth land is mostly low-slope at mesh
     // resolution).
+    // 11-07: 0.90 -> 0.92 (measured 0.903) after the approved ridged-highland mountains (dfaa5c2).
     let plains = v.iter().filter(|a| **a < 1.0).count() as f64 / v.len() as f64;
     eprintln!("plains share (slope < 1 deg): {plains:.3}");
     assert!(
-        (0.20..=0.90).contains(&plains),
-        "plains share {plains:.3} outside 0.20..=0.90"
+        (0.20..=0.92).contains(&plains),
+        "plains share {plains:.3} outside 0.20..=0.92"
     );
 }

@@ -1,6 +1,7 @@
 //! Generator v3 (hills + mountains) tests: inert-layer guard against v2, determinism, stack ==
 //! pure function, range, added relief, thread agreement, validation. No v3 golden is pinned:
 //! the constants are starting estimates calibrated later.
+//! (Superseded: GOLDEN_HEIGHTS_V3 below pins the frozen constants, plan 11-07.)
 
 use engine_sdk::DVec3;
 use engine_sdk::procedural::{Fnv1a64, Params, StableId, canonical_bits, layer_seed};
@@ -337,4 +338,26 @@ fn v3_validation() {
         ..TerrainParams::demo_v2()
     };
     assert!(ignored.validate().is_ok());
+}
+
+// Frozen v3 height golden (plan 11-07, after the approved flight). Directions do not depend on
+// the generator version, so the v1 direction golden in generator.rs covers v3 too.
+// Windows computed; Linux confirmed by CI (first Linux run is the cross-platform check, ADR-0008 decision 9).
+const GOLDEN_HEIGHTS_V3: u64 = 0xfd2b_c9c7_a483_ce7b;
+
+#[test]
+fn goldens_match_at_1_and_4_threads_v3() {
+    let t = terrain_v3();
+    let t = &t;
+    let h1 = combine(patches().iter().map(|&id| height_words(t, id)).collect());
+    let h4 = combine(std::thread::scope(|s| {
+        let hs: Vec<_> = patches()
+            .into_iter()
+            .map(|id| s.spawn(move || height_words(t, id)))
+            .collect();
+        hs.into_iter().map(|h| h.join().expect("worker")).collect()
+    }));
+    eprintln!("GOLDEN_HEIGHTS_V3 = {h1:#018x}");
+    assert_eq!(h1, h4, "heights differ between 1 and 4 threads");
+    assert_eq!(h1, GOLDEN_HEIGHTS_V3);
 }
