@@ -70,7 +70,7 @@ Release builds are strongly recommended for anything you run: debug builds are s
 # Conventional scene
 cargo run --release -p conventional-3d --example basic_scene
 
-# Planet: free flight (WASD/arrows, E/Space up, Q/Ctrl down, Shift boost, right mouse to look)
+# Planet: free flight (WASD/arrows, E/Space up, Q/Ctrl down, Shift boost, right mouse to look, P pause, . single-step while paused)
 cargo run --release -p planetary-app --example planetary_flight
 
 # Real Earth from a baked pack (see "Baking the real Earth" below); --target picks a start, --sun places the sun
