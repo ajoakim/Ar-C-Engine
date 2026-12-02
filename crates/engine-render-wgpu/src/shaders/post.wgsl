@@ -328,7 +328,13 @@ fn light_surface(albedo: vec3<f32>, n_in: vec3<f32>, water: bool, rough: f32, po
 }
 
 fn apply_clouds_half(base: vec3<f32>, uv: vec2<f32>) -> vec3<f32> {
-  let cs = textureSampleLevel(aux, smp, uv, 0.0);
+  // The march jitters its start per half-resolution pixel (interleaved gradient noise); four
+  // bilinear taps one full-resolution pixel off the centre average that pattern out.
+  let o = vec2<f32>(post.screen.z, post.screen.w);
+  let cs = 0.25 * (textureSampleLevel(aux, smp, uv + vec2<f32>(o.x, o.y), 0.0)
+    + textureSampleLevel(aux, smp, uv + vec2<f32>(-o.x, o.y), 0.0)
+    + textureSampleLevel(aux, smp, uv + vec2<f32>(o.x, -o.y), 0.0)
+    + textureSampleLevel(aux, smp, uv + vec2<f32>(-o.x, -o.y), 0.0));
   return base * cs.a + cs.rgb;
 }
 
