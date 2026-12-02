@@ -248,7 +248,7 @@ fn free_flight_sun_follows_the_camera_at_the_configured_elevation() {
 fn start_line_reports_a_lit_sun_at_the_free_flight_start() {
     let (app, _rt) = setup(settings());
     let line = app.look_line();
-    assert!(line.contains("generator: v2"), "{line}");
+    assert!(line.contains("generator: v3"), "{line}");
     assert!(line.contains("topology: hex"), "{line}");
     assert!(line.contains("sun elevation at camera: 35.0 deg"), "{line}");
 }

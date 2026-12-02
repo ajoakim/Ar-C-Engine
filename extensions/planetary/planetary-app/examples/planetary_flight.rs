@@ -17,7 +17,7 @@
 //! Usage: `planetary_flight [--topology <hex|cube>] [--generator <1|2|3>] [--relief <scale>] [--debug-cells] [--headless <frames>] [--descent] [--ascent] [--frames <n>]
 //! [--perf-log <file.csv>] [--record-path <file>] [--replay-path <file>] [--replay-step <s>] [--dump-frames <dir>] [--dump-every <n>] [--no-console] [--bench-descent] [--budget-ms <ms>] [--strict]`
 //!
-//! `--generator <1|2|3>` selects the terrain generator version (default: the app default, v2; 3 is demo_v3); any other
+//! `--generator <1|2|3>` selects the terrain generator version (default: 3, demo_v3; 2 is demo_v2); any other
 //! value is a usage error.
 //!
 //! `--relief <scale>` sets the relief exaggeration of generator v3 (default 1.0, the calibrated

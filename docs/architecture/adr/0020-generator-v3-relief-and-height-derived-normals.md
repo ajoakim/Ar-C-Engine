@@ -1,12 +1,12 @@
 # ADR-0020: Generator v3 Relief and Height-Derived Normals
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-11-27
 - Requirement/Phase: TERR-01..06 / Phase 11
 
 ## Context
 
-User feedback after the Phase 8 flight: "the surface is smooth. adding different elevations hills mountains". Generator v2 (ADR-0015) lands have a median inclination of about 0.3 degrees (derived from the measured `1 - cos` p50 of about 1e-5 in ADR-0015 item 5), so relief does not read under the directional sun. Phase 11 adds relief at several scales, checks that the existing per-vertex normals agree across patch and LOD seams, recalibrates the rock ramp, and keeps cost bounded (D-05). All work stays in the planetary extension; the generic render API gains nothing planetary. `TerrainConfig::default()` stays `demo_v2` until a human flight approves v3 (D-07).
+User feedback after the Phase 8 flight: "the surface is smooth. adding different elevations hills mountains". Generator v2 (ADR-0015) lands have a median inclination of about 0.3 degrees (derived from the measured `1 - cos` p50 of about 1e-5 in ADR-0015 item 5), so relief does not read under the directional sun. Phase 11 adds relief at several scales, checks that the existing per-vertex normals agree across patch and LOD seams, recalibrates the rock ramp, and keeps cost bounded (D-05). All work stays in the planetary extension; the generic render API gains nothing planetary. `TerrainConfig::default()` stayed `demo_v2` until a human flight approved v3 (D-07); it is now `demo_v3` (see Approval).
 
 ## Decision
 
@@ -116,3 +116,7 @@ Cross-LOD normal angle, degrees (11-05):
 Cost, same session (11-06): mesh build gen3/gen2 hexagon 1.264, pentagon 1.180, cube L4 1.243, cube L10 1.185 (`MESH RATIO PASS`, limit 1.5). Strict hex v3 descent p95 per band 0.60, 1.38, 3.24, 4.06, 3.83, 3.92 ms (limit 8), `RESULT: PASS`. Hex v2 for reference 0.56, 0.98, 2.13, 3.99, 4.12, 4.11 ms. Cube p95 worst band 3.74 ms (v3) vs 2.96 ms (v2).
 
 Flown constants: `terrain.rs` blob 07439dc86cd9273e3d4627b8e3b6625195936ee0 (to be re-confirmed by the verdict line in 11-06-SUMMARY.md).
+
+## Approval
+
+2026-12-01: human flight approved v3 as the default: "phase 11 is approved" (terrain.rs blob c4ca397e623ed3b6066e4a3b90010b5fc28cefdc). Plan 11-07 flipped `TerrainConfig::default()` to `demo_v3()` and pinned the frozen v3 goldens (recorded on Windows from that tree, Linux confirmed by CI): `GOLDEN_HEIGHTS_V3 = 0xfd2bc9c7a483ce7b` (generator_v3.rs; directions are version independent), and the v3 mesh goldens in v3_mesh_golden.rs (`GOLDEN_V3_HEX_HEXAGON = 0x8d9781784aaad930`, `GOLDEN_V3_HEX_PENTAGON = 0x9aa221e2ea8018df`, `GOLDEN_V3_CUBE_L4 = 0x212f874ae66495a3`, `GOLDEN_V3_CUBE_L10 = 0x0c837a460003f57d`). v1 and v2 goldens are unchanged. `--generator 2` still selects v2.

@@ -364,7 +364,12 @@ fn config_rejects_draw_budget_overflow() {
 
 #[test]
 fn resident_ranges_reduce_node_visits() {
-    let (mut rt, mut app) = start(test_cfg(), above_pos_x());
+    // 11-07: pinned to v2 (the default is v3 now); the visit counts were tuned on v2 terrain.
+    let cfg = TerrainConfig {
+        terrain: TerrainParams::demo_v2(),
+        ..test_cfg()
+    };
+    let (mut rt, mut app) = start(cfg, above_pos_x());
     let mut done = false;
     for _ in 0..400 {
         step(&mut rt, &mut app);

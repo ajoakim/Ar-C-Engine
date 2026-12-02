@@ -10,7 +10,7 @@ use engine_sdk::{
     SdkError,
 };
 use planetary_core::lod::{LodParams, View, is_partition};
-use planetary_core::{CubeSphere, Topology};
+use planetary_core::{CubeSphere, TerrainParams, Topology};
 use planetary_terrain::{TAN_HALF_FOV_Y, TerrainConfig, TerrainReport, TerrainSystem};
 
 const RADIUS: f64 = 6_371_000.0;
@@ -239,7 +239,12 @@ fn a_wobbling_prediction_does_not_flap() {
             }
         })
         .collect();
-    let app = finish(run(cfg(), steps));
+    // 11-07: pinned to v2, the terrain this scenario's distances were tuned on (the default is v3 now).
+    let v2_cfg = TerrainConfig {
+        terrain: TerrainParams::demo_v2(),
+        ..cfg()
+    };
+    let app = finish(run(v2_cfg, steps));
     let (_, pred, _, cancelled) = totals(&app);
     assert!(pred > 0);
     let distinct: BTreeSet<u64> = app.entered.iter().copied().collect();

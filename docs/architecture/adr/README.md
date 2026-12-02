@@ -23,7 +23,7 @@ To add an ADR, copy `0000-template.md` to the next free number (4-digit zero-pad
 | [0017](0017-no-ecs-in-p0.md) | No ECS in P0 (engine_world::World Stays) | accepted |
 | [0018](0018-debug-overlay-placement-and-font-licences.md) | Debug Overlay Placement and Font Licences | accepted |
 | [0019](0019-minimal-atmosphere-limb-ring.md) | Minimal Atmosphere - Opaque Limb Ring and Sun-Tinted Sky | accepted |
-| [0020](0020-generator-v3-relief-and-height-derived-normals.md) | Generator v3 Relief and Height-Derived Normals | proposed |
+| [0020](0020-generator-v3-relief-and-height-derived-normals.md) | Generator v3 Relief and Height-Derived Normals | accepted |
 | [0021](0021-dataset-backed-planets.md) | Dataset-Backed Planets (Real-Earth Height and Colour Source) | proposed |
 | [0022](0022-hdr-post-chain-and-physical-atmosphere.md) | HDR Post Chain and Physically Based Atmosphere | proposed |
 | [0027](0027-real-time-sun-and-moon-ephemeris.md) | Real-time sun and moon ephemeris, follow sun at the poles | proposed |

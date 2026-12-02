@@ -13,6 +13,7 @@ use std::sync::OnceLock;
 use engine_sdk::MAX_DRAWS_PER_FRAME;
 use planetary_app::stream_bench::{StreamMetrics, StreamRun, analyze, report_text, run_stream};
 use planetary_app::{AppSettings, DescentScript, SimClock};
+use planetary_core::TerrainParams;
 use planetary_terrain::{DRAW_MARGIN, TerrainConfig};
 
 /// Simulated frame time (windowed present pacing is about 31 ms).
@@ -31,7 +32,10 @@ enum Flight {
 
 fn execute(flight: Flight) -> (StreamRun, StreamMetrics) {
     let mut settings = AppSettings {
-        terrain: TerrainConfig::default(),
+        terrain: TerrainConfig {
+            terrain: TerrainParams::demo_v2(),
+            ..TerrainConfig::default()
+        },
         // Production configuration: caps adapt to the (simulated, cheap) measured frame cost.
         adaptive_streaming: true,
         ..Default::default()

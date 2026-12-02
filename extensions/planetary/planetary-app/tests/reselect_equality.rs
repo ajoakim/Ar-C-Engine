@@ -8,6 +8,7 @@
 
 use engine_sdk::{DQuat, DVec3, Engine, EngineConfig, NullBackend, Runtime};
 use planetary_app::{AppSettings, DescentScript, PlanetaryApp, SimClock, TopologyKind};
+use planetary_core::TerrainParams;
 
 const DT: f64 = 1.0 / 30.0;
 
@@ -16,6 +17,8 @@ fn settings(kind: TopologyKind, always: bool) -> AppSettings {
         TopologyKind::Hex => AppSettings::default(),
         TopologyKind::Cube => AppSettings::cube_default(),
     };
+    // 11-07: pinned to v2: the bounds/scenario were tuned on v2 cost; v3 recalibration is deferred (see 11-07-SUMMARY).
+    s.terrain.terrain = TerrainParams::demo_v2();
     s.terrain.cells_per_edge = 8;
     s.terrain.lod.max_level = 10;
     s.terrain.settle_each_frame = true;

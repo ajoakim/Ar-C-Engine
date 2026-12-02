@@ -16,7 +16,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use engine_sdk::{Engine, EngineConfig, NullBackend, Runtime};
 use planetary_app::{AppSettings, DescentScript, PlanetaryApp, TopologyKind};
 use planetary_core::lod::LodModel;
-use planetary_core::{CubeSphere, HexSphere, PlanetTerrain, Topology};
+use planetary_core::{CubeSphere, HexSphere, PlanetTerrain, TerrainParams, Topology};
 use planetary_terrain::{TerrainConfig, TerrainReport};
 
 use TopologyKind::{Cube, Hex};
@@ -35,6 +35,8 @@ fn settings_for(kind: TopologyKind) -> AppSettings {
         Cube => AppSettings::cube_default(),
     };
     s.terrain.settle_each_frame = true;
+    // 11-07: pinned to v2: the bounds/scenario were tuned on v2 cost; v3 recalibration is deferred (see 11-07-SUMMARY).
+    s.terrain.terrain = TerrainParams::demo_v2();
     s
 }
 

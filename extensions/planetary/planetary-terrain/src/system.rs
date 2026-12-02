@@ -422,7 +422,7 @@ impl Default for TerrainConfig {
         Self {
             planet: 1,
             world_seed: DEMO_SEED,
-            terrain: TerrainParams::demo_v2(),
+            terrain: TerrainParams::demo_v3(),
             dataset: None,
             cells_per_edge: 32,
             lod: LodParams::default(),
@@ -1764,8 +1764,8 @@ mod palette_tests {
     use super::*;
 
     #[test]
-    fn default_config_is_generator_v2() {
-        assert_eq!(TerrainConfig::default().terrain.generator_version, 2);
+    fn default_config_is_generator_v3() {
+        assert_eq!(TerrainConfig::default().terrain.generator_version, 3);
     }
 
     #[test]
