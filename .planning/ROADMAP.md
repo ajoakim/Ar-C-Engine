@@ -97,7 +97,7 @@ Plans:
 - [x] 11-06-PLAN.md — Pre-flight cost evidence, ADR-0020 draft, human flight of v3 with hash-bound verdict line (TERR-05, TERR-06)
 - [x] 11-07-PLAN.md — Pin v3 goldens, make v3 the app default after approval, accept ADR-0020 (TERR-01, TERR-02, TERR-06)
 - [x] 11-08-PLAN.md — Terrain relief image-diff golden through LitTextured and CI wiring (TERR-04)
-- [ ] 11-09-PLAN.md — Linux golden via CI regeneration, each push explicitly user-authorised (TERR-04)
+- [x] 11-09-PLAN.md — Linux golden via CI regeneration, each push explicitly user-authorised (TERR-04)
 - [ ] 11-10-PLAN.md — Full gate, invariance audit, requirement bookkeeping (TERR-01..06)
 
 **UI hint**: yes
