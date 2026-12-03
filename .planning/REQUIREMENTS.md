@@ -11,11 +11,11 @@ Scope rule for every requirement below: planetary-specific work (terrain generat
 ### VIS: LOD detail transition
 
 - [ ] **VIS-01**: When the terrain LOD level changes during flight, surface colour and detail blend between the parent and child level over a transition window instead of switching in one frame (no visible blur-then-sharpen pop).
-- [ ] **VIS-02**: The colour/detail blend is driven by the same per-patch morph factor (or an equivalent continuous screen-space-error factor) that drives vertex geomorphing, so geometry and appearance transition together.
-- [ ] **VIS-03**: A scripted descent test measures frame-to-frame surface sharpness/colour change across level changes and asserts it stays below a stated threshold; the v1.0 behaviour is recorded as the failing baseline.
-- [ ] **VIS-04**: The transition adds no synchronous wait on generation or loading, no new cracks at patch seams, and the coarse-fallback path still shows a blended (not popped) result.
-- [ ] **VIS-05**: Any new render-side blend input (for example a per-vertex or per-draw blend factor) is exposed through the generic render API without planetary types; the planetary extension supplies the values.
-- [ ] **VIS-06**: An ADR extends or supersedes ADR-0014 with the chosen transition technique and the measurement that justified it.
+- [x] **VIS-02**: The colour/detail blend is driven by the same per-patch morph factor (or an equivalent continuous screen-space-error factor) that drives vertex geomorphing, so geometry and appearance transition together.
+- [x] **VIS-03**: A scripted descent test measures frame-to-frame surface sharpness/colour change across level changes and asserts it stays below a stated threshold; the v1.0 behaviour is recorded as the failing baseline.
+- [x] **VIS-04**: The transition adds no synchronous wait on generation or loading, no new cracks at patch seams, and the coarse-fallback path still shows a blended (not popped) result.
+- [x] **VIS-05**: Any new render-side blend input (for example a per-vertex or per-draw blend factor) is exposed through the generic render API without planetary types; the planetary extension supplies the values.
+- [x] **VIS-06**: An ADR extends or supersedes ADR-0014 with the chosen transition technique and the measurement that justified it.
 
 ### TERR: Terrain relief and normals
 
@@ -93,11 +93,11 @@ Deferred, not in v1.1.
 | TERR-05 | Phase 11 | Complete |
 | TERR-06 | Phase 11 | Complete |
 | VIS-01 | Phase 12 | Pending |
-| VIS-02 | Phase 12 | Pending |
-| VIS-03 | Phase 12 | Pending |
-| VIS-04 | Phase 12 | Pending |
-| VIS-05 | Phase 12 | Pending |
-| VIS-06 | Phase 12 | Pending |
+| VIS-02 | Phase 12 | Complete |
+| VIS-03 | Phase 12 | Complete |
+| VIS-04 | Phase 12 | Complete |
+| VIS-05 | Phase 12 | Complete |
+| VIS-06 | Phase 12 | Complete |
 | DEBT-06 | Phase 13 | Pending |
 | DEBT-07 | Phase 13 | Pending |
 | DEBT-08 | Phase 13 | Pending |
