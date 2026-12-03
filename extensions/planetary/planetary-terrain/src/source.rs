@@ -1,4 +1,4 @@
-//! Worker-side cell producer (v4 cell payloads), generic over the topology.
+//! Worker-side cell producer (v8 palette / v9 colour cell payloads), generic over the topology.
 
 use std::sync::Arc;
 
@@ -6,7 +6,8 @@ use engine_sdk::CancelToken;
 use engine_sdk::streaming::StreamSource;
 use planetary_core::lod::LodModel;
 use planetary_core::{
-    CELL_HEADER_LEN, CELL_VERTEX_BYTES, PlanetTerrain, Topology, encode_cell_payload,
+    CELL_HEADER_LEN, CELL_VERTEX_BYTES_V8, CELL_VERTEX_BYTES_V9, PlanetTerrain, Topology,
+    encode_cell_payload_v8,
 };
 
 use crate::key::CellKey;
@@ -14,17 +15,18 @@ use crate::key::CellKey;
 /// Estimated payload size for a cell with `max_vertex_count` vertices.
 #[must_use]
 pub fn cell_payload_estimate(max_vertex_count: u32) -> u64 {
-    (CELL_HEADER_LEN + max_vertex_count as usize * CELL_VERTEX_BYTES) as u64
+    (CELL_HEADER_LEN + max_vertex_count as usize * CELL_VERTEX_BYTES_V8) as u64
 }
 
-/// Like [`cell_payload_estimate`] for a terrain with per-vertex colour (v6 payload, 16 more bytes
-/// per vertex: colours, geomorph colours and the relief character).
+/// Like [`cell_payload_estimate`] for a terrain with per-vertex colour (v9 payload, 18 more bytes
+/// per vertex than v8: colours, geomorph colours, relief character and its morph target).
 #[must_use]
 pub fn cell_payload_estimate_coloured(max_vertex_count: u32) -> u64 {
-    cell_payload_estimate(max_vertex_count) + u64::from(max_vertex_count) * 16
+    cell_payload_estimate(max_vertex_count)
+        + u64::from(max_vertex_count) * (CELL_VERTEX_BYTES_V9 - CELL_VERTEX_BYTES_V8) as u64
 }
 
-/// Builds cell meshes on worker threads and encodes them as validated v4 (palette) or v5 (colour)
+/// Builds cell meshes on worker threads and encodes them as validated v8 (palette) or v9 (colour)
 /// payloads.
 pub struct CellSource<T: Topology> {
     topo: Arc<T>,
@@ -76,6 +78,6 @@ impl<T: Topology> StreamSource<CellKey<T>> for CellSource<T> {
                 self.debug_cells,
                 &|| cancel.is_cancelled(),
             )
-            .map(|m| encode_cell_payload(&m))
+            .map(|m| encode_cell_payload_v8(&m))
     }
 }

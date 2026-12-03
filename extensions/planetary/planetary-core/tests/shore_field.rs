@@ -82,6 +82,7 @@ fn payload_v7_round_trips_the_field() {
                 morph_mask: (mf / 255) as u8,
                 morph_mask_lo: (mf % 255) as u8,
                 rough: 17,
+                morph_rough: 17,
             }
         })
         .collect();

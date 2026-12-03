@@ -22,6 +22,9 @@ pub const EDGE_SNAP_M: f64 = 2e-7;
 pub struct MorphVertex {
     pub position: [f32; 3],
     pub uv: [f32; 2],
+    /// Normal of the vertex at blend 1 (plan 12-03: the identity value, the vertex's own normal,
+    /// until plan 04 fills the parent-level target).
+    pub normal: [f32; 3],
 }
 
 /// Intersection of a ray with a triangle plane.
@@ -88,17 +91,24 @@ pub struct MorphTargets {
 }
 
 impl MorphTargets {
-    /// f32 offsets relative to `origin`, the same conversion the mesh builders use.
+    /// f32 offsets relative to `origin`, the same conversion the mesh builders use. `own` are the
+    /// mesh vertices (parallel to the targets); their normals are the identity morph normals.
     #[must_use]
-    pub fn to_vertices(&self, origin: DVec3) -> Vec<MorphVertex> {
+    pub fn to_vertices(
+        &self,
+        origin: DVec3,
+        own: &[engine_sdk::VertexPosNormalUv],
+    ) -> Vec<MorphVertex> {
         self.position
             .iter()
             .zip(&self.uv)
-            .map(|(p, uv)| {
+            .zip(own)
+            .map(|((p, uv), v)| {
                 let o = vsub(*p, origin);
                 MorphVertex {
                     position: [o.x as f32, o.y as f32, o.z as f32],
                     uv: *uv,
+                    normal: v.normal,
                 }
             })
             .collect()
@@ -113,6 +123,7 @@ pub fn identity_morph(vertices: &[engine_sdk::VertexPosNormalUv]) -> Vec<MorphVe
         .map(|v| MorphVertex {
             position: v.position,
             uv: v.uv,
+            normal: v.normal,
         })
         .collect()
 }

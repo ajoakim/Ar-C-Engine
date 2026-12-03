@@ -29,6 +29,15 @@ pub const CELL_VERTEX_BYTES_V6: usize = CELL_VERTEX_BYTES + 16;
 pub const CELL_PAYLOAD_VERSION_V7: u32 = 7;
 /// Bytes of one v7 vertex.
 pub const CELL_VERTEX_BYTES_V7: usize = CELL_VERTEX_BYTES + 17;
+/// Version 8 (plan 12-03): v4 plus the appearance morph normal (3 x f32) per vertex.
+pub const CELL_PAYLOAD_VERSION_V8: u32 = 8;
+/// Bytes of one v8 vertex.
+pub const CELL_VERTEX_BYTES_V8: usize = CELL_VERTEX_BYTES + 12;
+/// Version 9 (plan 12-03): v7 plus the morph normal (3 x f32) and the morph relief character (one
+/// byte) per vertex.
+pub const CELL_PAYLOAD_VERSION_V9: u32 = 9;
+/// Bytes of one v9 vertex.
+pub const CELL_VERTEX_BYTES_V9: usize = CELL_VERTEX_BYTES_V7 + 13;
 /// Version 3 (legacy, 8 floats per vertex); only the doc-hidden v3 encoder writes it.
 const CELL_PAYLOAD_VERSION_V3: u32 = 3;
 /// Bytes of one v4 vertex: position(3), normal(3), uv(2), morph_position(3), morph_uv(2) as f32.
@@ -39,15 +48,26 @@ pub const CELL_HEADER_LEN: usize = 76;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum PayloadError {
-    Truncated { expected: usize, got: usize },
+    Truncated {
+        expected: usize,
+        got: usize,
+    },
     BadMagic(u32),
     BadVersion(u32),
-    IdMismatch { expected: u64, got: u64 },
-    CountMismatch { vertices: u32, indices: u32 },
+    IdMismatch {
+        expected: u64,
+        got: u64,
+    },
+    CountMismatch {
+        vertices: u32,
+        indices: u32,
+    },
     NonFinite,
     BadRange,
     BadClass(u8),
     BadPadding,
+    /// A morph normal is not unit length (tolerance 1e-3).
+    BadNormal,
 }
 
 impl core::fmt::Display for PayloadError {
@@ -68,6 +88,7 @@ impl core::fmt::Display for PayloadError {
             PayloadError::BadRange => write!(f, "payload height range min > max"),
             PayloadError::BadClass(c) => write!(f, "unknown vertex class {c}"),
             PayloadError::BadPadding => write!(f, "non-zero reserved payload bytes"),
+            PayloadError::BadNormal => write!(f, "morph normal is not unit length"),
         }
     }
 }
@@ -91,17 +112,30 @@ fn write_header(m: &CellMesh, version: u32, vertex_bytes: usize) -> Vec<u8> {
     out
 }
 
-/// Serialises `mesh` as a v4 payload (the vertex count is taken from the mesh; `morph` must have
-/// one entry per vertex).
+/// Serialises `mesh` as a v4 (v7 when coloured) payload: the legacy layout, which drops the
+/// appearance morph normal and `morph_rough` (use [`encode_cell_payload_v8`] for a lossless
+/// round trip). The vertex count is taken from the mesh; `morph` must have one entry per vertex.
 #[must_use]
 pub fn encode_cell_payload(m: &CellMesh) -> Vec<u8> {
+    encode(m, false)
+}
+
+/// Serialises `mesh` as a v8 (v9 when coloured) payload: the legacy bytes of every vertex followed
+/// by the morph normal and, when coloured, `morph_rough`.
+#[must_use]
+pub fn encode_cell_payload_v8(m: &CellMesh) -> Vec<u8> {
+    encode(m, true)
+}
+
+fn encode(m: &CellMesh, targets: bool) -> Vec<u8> {
     debug_assert_eq!(m.morph.len(), m.vertices.len());
     let coloured = !m.colours.is_empty();
     debug_assert!(!coloured || m.colours.len() == m.vertices.len());
-    let mut out = if coloured {
-        write_header(m, CELL_PAYLOAD_VERSION_V7, CELL_VERTEX_BYTES_V7)
-    } else {
-        write_header(m, CELL_PAYLOAD_VERSION, CELL_VERTEX_BYTES)
+    let mut out = match (coloured, targets) {
+        (true, true) => write_header(m, CELL_PAYLOAD_VERSION_V9, CELL_VERTEX_BYTES_V9),
+        (true, false) => write_header(m, CELL_PAYLOAD_VERSION_V7, CELL_VERTEX_BYTES_V7),
+        (false, true) => write_header(m, CELL_PAYLOAD_VERSION_V8, CELL_VERTEX_BYTES_V8),
+        (false, false) => write_header(m, CELL_PAYLOAD_VERSION, CELL_VERTEX_BYTES),
     };
     for (k, (v, t)) in m.vertices.iter().zip(&m.morph).enumerate() {
         for f in v
@@ -131,6 +165,14 @@ pub fn encode_cell_payload(m: &CellMesh) -> Vec<u8> {
                 c.rough,
             ]);
             out.push(c.morph_mask_lo);
+        }
+        if targets {
+            for f in &t.normal {
+                out.extend_from_slice(&f.to_le_bytes());
+            }
+            if coloured {
+                out.push(m.colours[k].morph_rough);
+            }
         }
     }
     out
@@ -189,13 +231,18 @@ pub fn decode_cell_payload(
         && version != CELL_PAYLOAD_VERSION_V5
         && version != CELL_PAYLOAD_VERSION_V6
         && version != CELL_PAYLOAD_VERSION_V7
+        && version != CELL_PAYLOAD_VERSION_V8
+        && version != CELL_PAYLOAD_VERSION_V9
     {
         return Err(PayloadError::BadVersion(version));
     }
-    let coloured = version != CELL_PAYLOAD_VERSION;
-    let v7 = version == CELL_PAYLOAD_VERSION_V7;
+    let coloured = version != CELL_PAYLOAD_VERSION && version != CELL_PAYLOAD_VERSION_V8;
+    let targets = version >= CELL_PAYLOAD_VERSION_V8;
+    let v7 = version == CELL_PAYLOAD_VERSION_V7 || version == CELL_PAYLOAD_VERSION_V9;
     let v6 = version == CELL_PAYLOAD_VERSION_V6 || v7;
     let vbytes = match version {
+        CELL_PAYLOAD_VERSION_V9 => CELL_VERTEX_BYTES_V9,
+        CELL_PAYLOAD_VERSION_V8 => CELL_VERTEX_BYTES_V8,
         CELL_PAYLOAD_VERSION_V7 => CELL_VERTEX_BYTES_V7,
         CELL_PAYLOAD_VERSION_V6 => CELL_VERTEX_BYTES_V6,
         CELL_PAYLOAD_VERSION_V5 => CELL_VERTEX_BYTES_V5,
@@ -267,6 +314,7 @@ pub fn decode_cell_payload(
         morph.push(MorphVertex {
             position: [f[8], f[9], f[10]],
             uv: [f[11], f[12]],
+            normal: [f[3], f[4], f[5]],
         });
         if coloured {
             let b = bytes.get(o..o + 8).ok_or_else(|| truncated(want))?;
@@ -283,6 +331,7 @@ pub fn decode_cell_payload(
                 morph_mask: b[3],
                 morph_mask_lo: if v7 { b[7] } else { 0 },
                 rough: 0,
+                morph_rough: 0,
             };
             o += 8;
             if v6 {
@@ -294,6 +343,7 @@ pub fn decode_cell_payload(
                 vc.morph_mask = m[3];
                 vc.morph_water = [m[4], m[5], m[6]];
                 vc.rough = m[7];
+                vc.morph_rough = m[7];
                 o += 8;
                 if v7 {
                     let lo = *bytes.get(o).ok_or_else(|| truncated(want))?;
@@ -302,6 +352,31 @@ pub fn decode_cell_payload(
                 }
             }
             colours.push(vc);
+        }
+        if targets {
+            let mut n = [0.0f32; 3];
+            for slot in &mut n {
+                let v = f32_at(bytes, o).ok_or(PayloadError::NonFinite)?;
+                if !v.is_finite() {
+                    return Err(PayloadError::NonFinite);
+                }
+                *slot = v;
+                o += 4;
+            }
+            let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+            if (len - 1.0).abs() > 1e-3 {
+                return Err(PayloadError::BadNormal);
+            }
+            if let Some(m) = morph.last_mut() {
+                m.normal = n;
+            }
+            if coloured {
+                let r = *bytes.get(o).ok_or_else(|| truncated(want))?;
+                o += 1;
+                if let Some(c) = colours.last_mut() {
+                    c.morph_rough = r;
+                }
+            }
         }
     }
     Ok(CellMesh {

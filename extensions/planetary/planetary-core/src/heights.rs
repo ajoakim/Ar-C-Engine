@@ -306,6 +306,8 @@ pub struct VertexColour {
     /// Local relief character 0..=255 (see `DETAIL_SLOPE_REF`): how rugged the ground is at the
     /// scale of this mesh level. Drives the fragment detail (rock exposure, bump strength).
     pub rough: u8,
+    /// Relief character at blend 1 (plan 12-03: equals `rough` until plan 04/05 fill the target).
+    pub morph_rough: u8,
 }
 
 impl VertexColour {
@@ -757,6 +759,7 @@ impl DatasetArm {
             let (l, w, m, _, _) = self.colour_parts(d, k.saturating_sub(1).max(self.kmin));
             (l, w, m)
         };
+        let rough = (self.local_rough(d, k, raw, is_water) * 255.0 + 0.5).floor() as u8;
         Some(VertexColour {
             land,
             water,
@@ -766,7 +769,8 @@ impl DatasetArm {
             morph_water: mwater,
             morph_mask: (mfield / 255) as u8,
             morph_mask_lo: (mfield % 255) as u8,
-            rough: (self.local_rough(d, k, raw, is_water) * 255.0 + 0.5).floor() as u8,
+            rough,
+            morph_rough: rough,
         })
     }
 

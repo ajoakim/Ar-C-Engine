@@ -289,7 +289,7 @@ fn cube_roots_debug_and_vertices_unchanged() {
         assert_eq!(m.vertices, pm.vertices, "vertices unchanged for {c:?}");
         assert_eq!(m.morph.len(), m.vertices.len());
         let tg = cube_morph_targets_f64(&t, &model, c).expect("targets");
-        assert_eq!(m.morph, tg.to_vertices(m.origin));
+        assert_eq!(m.morph, tg.to_vertices(m.origin, &m.vertices));
         assert!(m.morph.iter().any(|v| v.position != m.vertices[0].position));
         let dbg = cube
             .build_mesh(c, &t, &model, true, &|| false)
@@ -777,7 +777,7 @@ fn hex_roots_identity_vertices_unchanged_and_debug() {
         assert_eq!(m.vertices, o.vertices, "vertices unchanged for {c:?}");
         assert_eq!(m.morph.len(), m.vertices.len());
         let tg = hex_morph_targets_f64(c, &t, &model).expect("targets");
-        assert_eq!(m.morph, tg.to_vertices(m.origin));
+        assert_eq!(m.morph, tg.to_vertices(m.origin, &m.vertices));
         let dbg = build_hex_cell(c, &t, &model, true, &|| false).expect("mesh");
         for (v, mv) in dbg.vertices.iter().zip(&dbg.morph) {
             assert_eq!(mv.uv[1], v.uv[1], "debug colour must not blend");

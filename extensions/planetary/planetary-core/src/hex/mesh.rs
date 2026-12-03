@@ -183,7 +183,7 @@ pub fn build_hex_cell(
     mesh.morph = if c.level() == 0 {
         identity_morph(&mesh.vertices)
     } else {
-        targets.to_vertices(mesh.origin)
+        targets.to_vertices(mesh.origin, &mesh.vertices)
     };
     if debug_cells {
         let uv1 = mesh.vertices.first().map_or(0.0, |v| v.uv[1]);

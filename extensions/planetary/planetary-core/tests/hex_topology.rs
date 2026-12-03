@@ -10,7 +10,7 @@ use planetary_core::lod::{DEFAULT_KAPPA, LodModel, LodParams, View};
 use planetary_core::topology::select::{close_balance, select_cells};
 use planetary_core::{
     CubeSphere, HexSphere, PlanetTerrain, TerrainParams, Topology, decode_cell_payload,
-    encode_cell_payload,
+    encode_cell_payload_v8,
 };
 
 const SEED: u64 = 0x0007_5EED_2026_0001;
@@ -153,7 +153,7 @@ fn check_meshes<T: Topology>(t: &T, n: u32, counts: &dyn Fn(u8) -> Option<u32>) 
                 fp.cos_delta
             );
         }
-        let bytes = encode_cell_payload(&m);
+        let bytes = encode_cell_payload_v8(&m);
         let back = decode_cell_payload(&bytes, m.raw, counts).expect("decode");
         assert_eq!(m.morph.len(), m.vertices.len());
         assert_eq!(back, m);

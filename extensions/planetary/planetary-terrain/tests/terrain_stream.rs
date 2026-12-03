@@ -12,8 +12,8 @@ use planetary_core::lod::{DEFAULT_KAPPA, LodModel};
 use planetary_core::lod::{LodParams, View, is_partition};
 use planetary_core::topology::select::select_cells;
 use planetary_core::{
-    CELL_HEADER_LEN, CELL_VERTEX_BYTES, CubeSphere, Face, PatchId, PlanetTerrain, TerrainParams,
-    Topology, encode_cell_payload, vertex_count,
+    CELL_HEADER_LEN, CELL_VERTEX_BYTES_V8, CubeSphere, Face, PatchId, PlanetTerrain, TerrainParams,
+    Topology, encode_cell_payload_v8, vertex_count,
 };
 use planetary_terrain::{
     BudgetLimits, CameraParams, DRAW_MARGIN, GpuUploader, PatchKey, PlanetaryCamera, Scope,
@@ -804,11 +804,11 @@ fn terrain_items_use_morph_layout_with_morph_enabled() {
 #[test]
 fn estimate_matches_real_payload() {
     const N: u32 = 8;
-    assert_eq!(CELL_VERTEX_BYTES, 52);
+    assert_eq!(CELL_VERTEX_BYTES_V8, 64);
     let vc = vertex_count(N) as u32;
     assert_eq!(
         cell_payload_estimate(vc),
-        (CELL_HEADER_LEN + vc as usize * 52) as u64
+        (CELL_HEADER_LEN + vc as usize * 64) as u64
     );
     let terrain = PlanetTerrain::new(7, TerrainParams::default(), N).expect("terrain");
     let model = LodModel::from_terrain(&terrain, DEFAULT_KAPPA);
@@ -819,7 +819,7 @@ fn estimate_matches_real_payload() {
         })
         .expect("mesh");
     assert_eq!(
-        encode_cell_payload(&m).len() as u64,
+        encode_cell_payload_v8(&m).len() as u64,
         cell_payload_estimate(vc)
     );
 }
@@ -892,7 +892,7 @@ fn valid_v4_payload_uploads_as_morph_layout_and_morph_flip_is_rejected() {
         .expect("mesh");
     let key = PatchKey::new(&topo, 1, id).expect("key");
     let vc = vertex_count(N) as u32;
-    let bytes = encode_cell_payload(&m);
+    let bytes = encode_cell_payload_v8(&m);
 
     let ok = run_upload(bytes.clone(), key.clone(), vc);
     assert!(ok.accepted && ok.rejected == 0 && ok.held == 1);

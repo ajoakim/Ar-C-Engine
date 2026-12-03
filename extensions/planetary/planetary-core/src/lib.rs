@@ -23,9 +23,10 @@ pub mod mesh;
 pub mod morph;
 pub use cell_payload::{
     CELL_HEADER_LEN, CELL_PAYLOAD_MAGIC, CELL_PAYLOAD_VERSION, CELL_PAYLOAD_VERSION_V5,
-    CELL_PAYLOAD_VERSION_V6, CELL_PAYLOAD_VERSION_V7, CELL_VERTEX_BYTES, CELL_VERTEX_BYTES_V5,
-    CELL_VERTEX_BYTES_V6, CELL_VERTEX_BYTES_V7, PayloadError, decode_cell_payload,
-    encode_cell_payload, encode_cell_payload_v3,
+    CELL_PAYLOAD_VERSION_V6, CELL_PAYLOAD_VERSION_V7, CELL_PAYLOAD_VERSION_V8,
+    CELL_PAYLOAD_VERSION_V9, CELL_VERTEX_BYTES, CELL_VERTEX_BYTES_V5, CELL_VERTEX_BYTES_V6,
+    CELL_VERTEX_BYTES_V7, CELL_VERTEX_BYTES_V8, CELL_VERTEX_BYTES_V9, PayloadError,
+    decode_cell_payload, encode_cell_payload, encode_cell_payload_v3, encode_cell_payload_v8,
 };
 pub use mesh::{
     PatchMesh, ROCK_SLOPE_HI, ROCK_SLOPE_HI_V3, ROCK_SLOPE_LO, ROCK_SLOPE_LO_V3, SKIRT_MARGIN,

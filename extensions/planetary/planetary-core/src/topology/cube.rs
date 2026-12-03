@@ -150,7 +150,7 @@ impl Topology for CubeSphere {
         let mut morph = if c.level() == 0 {
             identity_morph(&m.vertices)
         } else {
-            targets.to_vertices(m.origin)
+            targets.to_vertices(m.origin, &m.vertices)
         };
         if debug_cells {
             let row = ((u32::from(c.level()) * 7).wrapping_add((c.raw() >> 7) as u32) % 16) as f32;
