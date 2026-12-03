@@ -188,7 +188,7 @@ Plans:
 | 9. Overlay, CI & Test Hygiene | v1.1 | 4/4 | Complete | 2026-11-27 |
 | 10. Free-Flight 6DOF Camera | v1.1 | 3/3 | Complete | 2026-11-27 |
 | 11. Terrain Relief & Normals | v1.1 | 17/17 | Complete | 2026-12-03 |
-| 12. LOD Detail Transition | v1.1 | 0/9 | Planned | - |
+| 12. LOD Detail Transition | v1.1 | 1/9 | In Progress|  |
 | 13. Validation & CI Debt Closure | v1.1 | 0/TBD | Not started | - |
 | 14. Real Earth: dataset-backed planet (user-prioritised next) | v1.1 | 4/8 | In progress | - |
 | 15. Atmosphere, lighting and post (user-prioritised) | v1.1 | 0/5 | In progress | - |
