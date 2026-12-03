@@ -116,8 +116,8 @@ Plans:
 Plans:
 - [ ] 12-01-PLAN.md — Wave 0 measure-only: appearance-handover metric (procedural v3 + dataset colour path), v1.0 baseline, T calibrated from measurement, before-images, verdict line (VIS-03)
 - [ ] 12-02-PLAN.md — Generic morph_normal / morph_surface vertex inputs in engine-render, shader blend by draw.params.x, no visible change yet (VIS-02, VIS-05)
-- [ ] 12-03-PLAN.md — Worker-side parent-level morph normal targets, cube and hex, first-frame and seam equality tests (VIS-01, VIS-04)
-- [ ] 12-04-PLAN.md — morph_rough, payload v8/v9 with strict decoding, production source switched, new v8 goldens beside untouched ones (VIS-01, VIS-04)
+- [ ] 12-03-PLAN.md — Target fields (identity values), payload v8/v9 with strict decoding, production source and estimates switched (VIS-01, VIS-04)
+- [ ] 12-04-PLAN.md — Worker-side parent-level morph normal and morph_rough targets, first-frame and seam equality tests, new v8 goldens beside untouched ones (VIS-01, VIS-04)
 - [ ] 12-05-PLAN.md — Uploader supplies targets; VIS-03 metric passes on v3 shipped data; coarse-fallback arrivals; no-block and seam suites (VIS-01..04)
 - [ ] 12-06-PLAN.md — GPU frame series and pose images after the fix vs Wave 0 before (VIS-01, VIS-03)
 - [ ] 12-07-PLAN.md — Cost re-check (mesh ratio, strict 8 ms descent bench) and ADR-0031 extending ADR-0014 (VIS-04, VIS-06)
