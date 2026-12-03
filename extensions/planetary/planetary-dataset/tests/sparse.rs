@@ -31,7 +31,13 @@ impl Drop for Temp {
 }
 
 fn temp(name: &str) -> Temp {
-    let p = std::env::temp_dir().join(format!("planetary-sparse-{}-{name}", std::process::id()));
+    // Tests in one process run in parallel and share the pid: a counter keeps each call's dir apart.
+    static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let p = std::env::temp_dir().join(format!(
+        "planetary-sparse-{}-{n}-{name}",
+        std::process::id()
+    ));
     let _ = std::fs::remove_dir_all(&p);
     Temp(p)
 }
