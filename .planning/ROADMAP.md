@@ -120,7 +120,7 @@ Plans:
 - [x] 12-04-PLAN.md — Worker-side parent-level morph normal and morph_rough targets, first-frame and seam equality tests, new v8 goldens beside untouched ones (VIS-01, VIS-04)
 - [x] 12-05-PLAN.md — Uploader supplies targets; VIS-03 metric passes on v3 shipped data; coarse-fallback arrivals; no-block and seam suites (VIS-01..04)
 - [x] 12-06-PLAN.md — GPU frame series and pose images after the fix vs Wave 0 before (VIS-01, VIS-03)
-- [ ] 12-07-PLAN.md — Cost re-check (mesh ratio, strict 8 ms descent bench) and ADR-0031 extending ADR-0014 (VIS-04, VIS-06)
+- [x] 12-07-PLAN.md — Cost re-check (mesh ratio, strict 8 ms descent bench) and ADR-0031 extending ADR-0014 (VIS-04, VIS-06)
 - [ ] 12-08-PLAN.md — Full local gate, phase invariants, VIS-02..06 bookkeeping (VIS-01 left for the flight)
 - [ ] 12-09-PLAN.md — Human flight checkpoint (user verdict), VIS-01 and phase completion only on approval (VIS-01)
 **UI hint**: yes
@@ -188,7 +188,7 @@ Plans:
 | 9. Overlay, CI & Test Hygiene | v1.1 | 4/4 | Complete | 2026-11-27 |
 | 10. Free-Flight 6DOF Camera | v1.1 | 3/3 | Complete | 2026-11-27 |
 | 11. Terrain Relief & Normals | v1.1 | 17/17 | Complete | 2026-12-03 |
-| 12. LOD Detail Transition | v1.1 | 6/9 | In Progress|  |
+| 12. LOD Detail Transition | v1.1 | 7/9 | In Progress|  |
 | 13. Validation & CI Debt Closure | v1.1 | 0/TBD | Not started | - |
 | 14. Real Earth: dataset-backed planet (user-prioritised next) | v1.1 | 4/8 | In progress | - |
 | 15. Atmosphere, lighting and post (user-prioritised) | v1.1 | 0/5 | In progress | - |
