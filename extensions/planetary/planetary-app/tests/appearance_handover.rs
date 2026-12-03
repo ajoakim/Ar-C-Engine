@@ -18,7 +18,7 @@
 #[path = "support/parent_field.rs"]
 mod parent_field;
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
 
 use engine_sdk::{DVec3, Engine, EngineConfig, NullBackend, Runtime, pack_snorm16_normal};
@@ -146,7 +146,7 @@ fn child_terms(
 ) {
     let tris = grid_triangles(child, variants);
     let verts: BTreeSet<usize> = tris.iter().flatten().copied().collect();
-    let mut shown: HashMap<usize, DVec3> = HashMap::new();
+    let mut shown: BTreeMap<usize, DVec3> = BTreeMap::new();
     let parent_normal = |l: &Loc, k: usize| -> DVec3 {
         let (mesh, field) = parents[k];
         if !blend_appearance {
@@ -246,7 +246,7 @@ fn measure<T: Topology>(topo: T, cfg: &TerrainConfig, frames: &[Frame]) -> Run {
         PlanetTerrain::new(cfg.world_seed, cfg.terrain, cfg.cells_per_edge).expect("terrain");
     let model = LodModel::for_topology(&terrain, cfg.kappa, topo.sample_angle0());
     let variants = topo.index_variants();
-    let mut cache: HashMap<u64, (CellMesh, ParentField)> = HashMap::new();
+    let mut cache: BTreeMap<u64, (CellMesh, ParentField)> = BTreeMap::new();
     let mut run = Run {
         base: Terms::default(),
         pred: Terms::default(),
