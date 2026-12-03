@@ -40,6 +40,7 @@ fn coloured(mut m: CellMesh) -> CellMesh {
             morph_mask_lo: 4,
             rough: 17,
             morph_rough: (i % 251) as u8,
+            morph_slope: (i % 241) as u8,
         })
         .collect();
     m
@@ -60,13 +61,13 @@ fn v8_round_trips_morph_normals() {
 }
 
 #[test]
-fn v9_round_trips_morph_normals_and_rough() {
+fn v9_round_trips_morph_normals_rough_and_slope() {
     let (m, raw) = sample();
     let m = coloured(m);
     let b = encode_cell_payload_v8(&m);
     assert_eq!(&b[4..8], &CELL_PAYLOAD_VERSION_V9.to_le_bytes());
-    assert_eq!(CELL_VERTEX_BYTES_V9, 82);
-    assert_eq!(b.len(), CELL_HEADER_LEN + vertex_count(N) * 82);
+    assert_eq!(CELL_VERTEX_BYTES_V9, 83);
+    assert_eq!(b.len(), CELL_HEADER_LEN + vertex_count(N) * 83);
     assert_eq!(decode_cell_payload(&b, raw, &count).expect("decode"), m);
 }
 
@@ -78,8 +79,9 @@ fn legacy_versions_decode_with_identity_targets() {
     }
     for m in [m.clone(), coloured(m)] {
         let mut m = m;
-        for c in &mut m.colours {
+        for (c, v) in m.colours.iter_mut().zip(&m.vertices) {
             c.morph_rough = c.rough;
+            c.morph_slope = planetary_core::morph::own_slope_byte(m.origin, v.position, v.normal);
         }
         let b = encode_cell_payload(&m);
         let back = decode_cell_payload(&b, raw, &count).expect("decode");

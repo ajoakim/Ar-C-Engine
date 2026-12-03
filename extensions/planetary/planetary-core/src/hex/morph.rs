@@ -23,8 +23,8 @@ use super::mesh::{diag_grid, grid_index, outer_skirt_index, sector_vertices};
 use super::topology::hex_sample_angle0;
 use crate::mesh::{border_normal_at, uv_at_level, uv_sampled};
 use crate::morph::{
-    EDGE_SNAP_M, Ext, MorphHit, MorphStats, MorphTargets, ext_normal, ext_of, ext_rough,
-    project_to_triangle, resolve_hit, vcross, vdot, vsub,
+    EDGE_SNAP_M, Ext, MorphHit, MorphStats, MorphTargets, ext_normal, ext_of, ext_rough, ext_slope,
+    project_to_triangle, resolve_hit, slope_value, vcross, vdot, vsub,
 };
 use crate::terrain::PlanetTerrain;
 
@@ -123,7 +123,7 @@ impl<'a> ParentGrid<'a> {
         let lp = self.frame.sample(k as u8, s, t);
         let found = self.own_index(lp);
         let (normal, rough) = self.normal_rough(k, s, t, sample_dir(lp));
-        let ext = ext_of(normal, rough);
+        let ext = ext_of(normal, rough, slope_value(normal, sample_dir(lp)));
         let v = if let Some(g) = found {
             let uv = uv_at_level(
                 self.terrain,
@@ -350,6 +350,7 @@ pub(super) fn hex_morph_targets(
     let mut uv: Vec<[f32; 2]> = Vec::with_capacity(total_grid);
     let mut normal: Vec<DVec3> = Vec::with_capacity(total_grid);
     let mut rough: Vec<Option<u8>> = Vec::with_capacity(total_grid);
+    let mut slope: Vec<Option<u8>> = Vec::with_capacity(total_grid);
     let own_normal = |g: usize| {
         let v = own.vertices[g].normal;
         DVec3::new(f64::from(v[0]), f64::from(v[1]), f64::from(v[2]))
@@ -361,6 +362,7 @@ pub(super) fn hex_morph_targets(
         uv.extend_from_slice(own.uvs);
         normal.extend((0..total_grid).map(own_normal));
         rough.resize(total_grid, None);
+        slope.resize(total_grid, None);
         stats.vertices = total_grid as u32;
     } else {
         // Canonical lattice point of every own grid vertex, sorted for lookup.
@@ -410,12 +412,14 @@ pub(super) fn hex_morph_targets(
                         uv.push(u);
                         normal.push(ext_normal(e, own_normal(g)));
                         rough.push(coloured.then(|| ext_rough(e)));
+                        slope.push(coloured.then(|| ext_slope(e)));
                     } else {
                         stats.identity += 1;
                         position.push(own.pos[g]);
                         uv.push(own.uvs[g]);
                         normal.push(own_normal(g));
                         rough.push(None);
+                        slope.push(None);
                     }
                 }
             }
@@ -458,12 +462,14 @@ pub(super) fn hex_morph_targets(
         uv.push(u);
         normal.push(normal[g]);
         rough.push(rough[g]);
+        slope.push(slope[g]);
     }
     Some(MorphTargets {
         position,
         uv,
         normal,
         rough,
+        slope,
         stats,
     })
 }

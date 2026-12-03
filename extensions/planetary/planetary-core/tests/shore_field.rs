@@ -83,6 +83,7 @@ fn payload_v7_round_trips_the_field() {
                 morph_mask_lo: (mf % 255) as u8,
                 rough: 17,
                 morph_rough: 17,
+                morph_slope: 0,
             }
         })
         .collect();
@@ -90,12 +91,16 @@ fn payload_v7_round_trips_the_field() {
     assert_eq!(&bytes[4..8], &CELL_PAYLOAD_VERSION_V7.to_le_bytes());
     let n = m.vertices.len() as u32;
     let back = decode_cell_payload(&bytes, id.raw(), &|c| (c == 0).then_some(n)).expect("decode");
-    assert_eq!(back.colours, m.colours);
     // The legacy bytes carry no appearance targets: they decode to the identity morph normal.
     let mut identity = m.clone();
     for (t, v) in identity.morph.iter_mut().zip(&identity.vertices) {
         t.normal = v.normal;
     }
+    // The legacy slope target is the vertex's own slope.
+    for (c, v) in identity.colours.iter_mut().zip(&identity.vertices) {
+        c.morph_slope = planetary_core::morph::own_slope_byte(m.origin, v.position, v.normal);
+    }
+    assert_eq!(back.colours, identity.colours);
     assert_eq!(back, identity);
     // And the v8/v9 encoder round-trips the real targets losslessly.
     let n9 = encode_cell_payload_v8(&m);

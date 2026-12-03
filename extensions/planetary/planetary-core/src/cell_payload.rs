@@ -5,7 +5,7 @@
 use engine_sdk::{DVec3, VertexPosNormalUv};
 
 use crate::heights::VertexColour;
-use crate::morph::MorphVertex;
+use crate::morph::{MorphVertex, own_slope_byte};
 use crate::topology::CellMesh;
 
 /// `b"CELL"` little-endian.
@@ -33,11 +33,11 @@ pub const CELL_VERTEX_BYTES_V7: usize = CELL_VERTEX_BYTES + 17;
 pub const CELL_PAYLOAD_VERSION_V8: u32 = 8;
 /// Bytes of one v8 vertex.
 pub const CELL_VERTEX_BYTES_V8: usize = CELL_VERTEX_BYTES + 12;
-/// Version 9 (plan 12-03): v7 plus the morph normal (3 x f32) and the morph relief character (one
-/// byte) per vertex.
+/// Version 9 (plan 12-03, 12-05): v7 plus the morph normal (3 x f32), the morph relief character
+/// and the morph slope (one byte each) per vertex.
 pub const CELL_PAYLOAD_VERSION_V9: u32 = 9;
 /// Bytes of one v9 vertex.
-pub const CELL_VERTEX_BYTES_V9: usize = CELL_VERTEX_BYTES_V7 + 13;
+pub const CELL_VERTEX_BYTES_V9: usize = CELL_VERTEX_BYTES_V7 + 14;
 /// Version 3 (legacy, 8 floats per vertex); only the doc-hidden v3 encoder writes it.
 const CELL_PAYLOAD_VERSION_V3: u32 = 3;
 /// Bytes of one v4 vertex: position(3), normal(3), uv(2), morph_position(3), morph_uv(2) as f32.
@@ -172,6 +172,7 @@ fn encode(m: &CellMesh, targets: bool) -> Vec<u8> {
             }
             if coloured {
                 out.push(m.colours[k].morph_rough);
+                out.push(m.colours[k].morph_slope);
             }
         }
     }
@@ -332,6 +333,7 @@ pub fn decode_cell_payload(
                 morph_mask_lo: if v7 { b[7] } else { 0 },
                 rough: 0,
                 morph_rough: 0,
+                morph_slope: 0,
             };
             o += 8;
             if v6 {
@@ -350,6 +352,11 @@ pub fn decode_cell_payload(
                     vc.morph_mask_lo = lo;
                     o += 1;
                 }
+            }
+            if !targets {
+                // Legacy payload: the slope target is the vertex's own slope (identity).
+                let v = &vertices[vertices.len() - 1];
+                vc.morph_slope = own_slope_byte(origin, v.position, v.normal);
             }
             colours.push(vc);
         }
@@ -373,8 +380,11 @@ pub fn decode_cell_payload(
             if coloured {
                 let r = *bytes.get(o).ok_or_else(|| truncated(want))?;
                 o += 1;
+                let sl = *bytes.get(o).ok_or_else(|| truncated(want))?;
+                o += 1;
                 if let Some(c) = colours.last_mut() {
                     c.morph_rough = r;
+                    c.morph_slope = sl;
                 }
             }
         }

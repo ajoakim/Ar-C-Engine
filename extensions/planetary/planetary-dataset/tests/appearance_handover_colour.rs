@@ -21,8 +21,9 @@ use engine_sdk::DVec3;
 use parent_field::{ParentField, abs_pos, angle_deg, max_p99, normal_of, quantise_snorm16};
 use planetary_core::lod::{DEFAULT_KAPPA, LodModel};
 use planetary_core::{
-    CubeSphere, DatasetHeights, DatasetSource, DetailConfig, PatchId, PlanetTerrain, TerrainParams,
-    Topology, level_offset,
+    CELL_HEADER_LEN, CELL_VERTEX_BYTES_V9, CubeSphere, DatasetHeights, DatasetSource, DetailConfig,
+    PatchId, PlanetTerrain, TerrainParams, Topology, decode_cell_payload, encode_cell_payload_v8,
+    level_offset,
 };
 use planetary_dataset::colour::{
     ColourBuildConfig, ColourLayer, build_colour_pyramid, colour_tile_from_fn,
@@ -32,6 +33,8 @@ use planetary_dataset::{Dataset, HeightProvider};
 const SEED: u64 = 0x0014_0003_C010;
 /// Visibility floors of plan 12-01: normal degrees, rough/slope bytes, colour bytes.
 const T_NORMAL_DEG: f64 = 0.164;
+/// Absolute bound (bytes) of the blended rough and slope steps (plan 12-05).
+const ABS_BYTES: f64 = 2.0;
 const FLOORS: (f64, f64, f64) = (0.5, 4.0, 2.0);
 
 fn fixture_dir() -> PathBuf {
@@ -132,9 +135,22 @@ fn measure(
     for &d0 in dirs {
         for level in levels.clone() {
             let (cc, pc) = (cube.locate(d0, level), cube.locate(d0, level - 1));
-            let child = cube
+            let mut child = cube
                 .build_mesh(cc, t, &model, false, &|| false)
                 .expect("child");
+            if shipped {
+                // Plan 12-05: the targets as the uploader receives them, through the V9 payload.
+                let bytes = encode_cell_payload_v8(&child);
+                assert_eq!(bytes[4..8], 9u32.to_le_bytes());
+                assert_eq!(
+                    bytes.len(),
+                    CELL_HEADER_LEN + child.vertices.len() * CELL_VERTEX_BYTES_V9
+                );
+                let nv = child.vertices.len() as u32;
+                let back = decode_cell_payload(&bytes, child.raw, &|_| Some(nv)).expect("decode");
+                assert_eq!(back, child, "V9 round trip is lossless");
+                child = back;
+            }
             let parent = cube
                 .build_mesh(pc, t, &model, false, &|| false)
                 .expect("parent");
@@ -169,7 +185,7 @@ fn measure(
                     ));
                     shown_n = target_n;
                     shown_rough = f64::from(child.colours[i].morph_rough);
-                    shown_slope = slope_byte(target_n, d);
+                    shown_slope = f64::from(child.colours[i].morph_slope);
                 } else if blend_appearance {
                     let target_n = quantise_snorm16(drawn_n);
                     shown_n = target_n;
@@ -363,11 +379,17 @@ fn baseline_exceeds_threshold_colour_pack() {
         r[0].0 >= 4.0 * r[0].1,
         "normal baseline and residual are not separable"
     );
-    // Plan 12-04: the targets the mesh build ships (parent mesh values interpolated at the child
-    // vertex) leave only snorm16 quantisation and the triangle-vs-triangle interpolation residual
-    // (measured: normal 0.0026 deg, rough 0.53 byte). Slope is derived from the target normal by
-    // the uploader and is nonlinear in it (measured max 33.5, same as the predicted value): no
-    // threshold on slope.
-    assert!(r[0].2 < 0.01, "shipped normal residual {} deg", r[0].2);
-    assert!(r[1].2 <= 1.0, "shipped rough residual {} bytes", r[1].2);
+    // Plan 12-05 pass criteria: the normal uses the calibrated T (baseline above, blended at or
+    // below); rough and slope use absolute bounds (blended step <= 2 bytes, baseline above it).
+    // The shipped slope is the INTERPOLATED parent slope (payload V9 `morph_slope`).
+    assert!(r[0].2 <= T_NORMAL_DEG, "blended normal step {} deg", r[0].2);
+    for (k, name) in [(1, "rough"), (2, "slope")] {
+        assert!(
+            r[k].0 > ABS_BYTES,
+            "{name} baseline {} must exceed {ABS_BYTES}",
+            r[k].0
+        );
+        assert!(r[k].2 <= ABS_BYTES, "blended {name} step {} bytes", r[k].2);
+    }
+    // Colour already morphs (`morph_land`): unchanged by plan 12-05, reported only.
 }

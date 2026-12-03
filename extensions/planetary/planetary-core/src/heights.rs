@@ -286,7 +286,7 @@ pub fn depth_tint(depth_m: f64) -> f64 {
 /// Per-vertex colour of a dataset mesh (plan 14-03): a land colour, a water colour and a water
 /// mask. The fragment picks `mask >= 128 ? water : land`, so a coast never blends the two
 /// surfaces' colours through intermediate palette entries. All values are sRGB bytes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct VertexColour {
     /// Surface colour when the vertex is land (and the colour a water vertex shows over land).
     pub land: [u8; 3],
@@ -308,6 +308,9 @@ pub struct VertexColour {
     pub rough: u8,
     /// Relief character at blend 1 (plan 12-03: equals `rough` until plan 04/05 fill the target).
     pub morph_rough: u8,
+    /// Slope byte at blend 1 (plan 12-05): the parent-level slope interpolated at this vertex;
+    /// the vertex's own slope where no target exists.
+    pub morph_slope: u8,
 }
 
 impl VertexColour {
@@ -771,6 +774,7 @@ impl DatasetArm {
             morph_mask_lo: (mfield % 255) as u8,
             rough,
             morph_rough: rough,
+            morph_slope: 0,
         })
     }
 

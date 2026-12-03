@@ -92,6 +92,8 @@ pub struct MorphTargets {
     /// Roughness byte the parent-level mesh draws at each vertex (`None`: keep the own value, or
     /// the terrain has no colour layer).
     pub rough: Vec<Option<u8>>,
+    /// Slope byte the parent-level mesh draws at each vertex (same `None` rule as `rough`).
+    pub slope: Vec<Option<u8>>,
     pub stats: MorphStats,
 }
 
@@ -114,27 +116,68 @@ impl MorphTargets {
             .collect()
     }
 
-    /// Writes the parent-level roughness into `colours` (parallel to the targets).
-    pub fn apply_rough(&self, colours: &mut [crate::heights::VertexColour]) {
-        if colours.len() != self.rough.len() {
+    /// Writes the parent-level roughness and slope into `colours` (parallel to the targets);
+    /// a vertex without a target gets its own slope (identity).
+    pub fn apply_rough(
+        &self,
+        origin: DVec3,
+        vertices: &[engine_sdk::VertexPosNormalUv],
+        colours: &mut [crate::heights::VertexColour],
+    ) {
+        if colours.len() != self.rough.len() || vertices.len() != colours.len() {
             return;
         }
-        for (c, r) in colours.iter_mut().zip(&self.rough) {
-            if let Some(r) = r {
-                c.morph_rough = *r;
+        for (k, c) in colours.iter_mut().enumerate() {
+            if let Some(r) = self.rough[k] {
+                c.morph_rough = r;
             }
+            c.morph_slope = self.slope[k].unwrap_or_else(|| {
+                own_slope_byte(origin, vertices[k].position, vertices[k].normal)
+            });
         }
     }
 }
 
-/// Extra attributes interpolated with the position weights: unit normal (xyz) and roughness byte
-/// value (w).
-pub type Ext = [f64; 4];
+/// Extra attributes interpolated with the position weights: unit normal (xyz), roughness byte
+/// value (w) and slope byte value (v).
+pub type Ext = [f64; 5];
 
 /// `Ext` of a vertex.
 #[must_use]
-pub fn ext_of(normal: DVec3, rough: f64) -> Ext {
-    [normal.x, normal.y, normal.z, rough]
+pub fn ext_of(normal: DVec3, rough: f64, slope: f64) -> Ext {
+    [normal.x, normal.y, normal.z, rough, slope]
+}
+
+/// Slope in `0..=255` (unrounded) of `normal` against the local vertical `up` (unit):
+/// `sin` of the inclination, `sqrt(2 (1 - n . up))`, exact for small angles and 1 at 90 degrees.
+#[must_use]
+pub fn slope_value(normal: DVec3, up: DVec3) -> f64 {
+    let nd = vdot(normal, up);
+    (2.0 * (1.0 - nd).max(0.0)).sqrt().min(1.0) * 255.0
+}
+
+/// Slope byte of a vertex given the cell origin and its f32 offset and normal (what the uploader
+/// computes for the own surface).
+#[must_use]
+pub fn own_slope_byte(origin: DVec3, pos: [f32; 3], normal: [f32; 3]) -> u8 {
+    let p = DVec3::new(
+        origin.x + f64::from(pos[0]),
+        origin.y + f64::from(pos[1]),
+        origin.z + f64::from(pos[2]),
+    );
+    let len = p.length().max(1.0);
+    let n = DVec3::new(
+        f64::from(normal[0]),
+        f64::from(normal[1]),
+        f64::from(normal[2]),
+    );
+    (slope_value(n, p / len) + 0.5) as u8
+}
+
+/// Slope byte of an interpolated `Ext`.
+#[must_use]
+pub fn ext_slope(e: Ext) -> u8 {
+    (e[4] + 0.5).floor().clamp(0.0, 255.0) as u8
 }
 
 /// Unit normal of an interpolated `Ext` (`fallback` for a degenerate sum).
@@ -158,7 +201,7 @@ pub fn ext_rough(e: Ext) -> u8 {
 #[must_use]
 pub fn blend_ext(w: [f64; 3], e: [Ext; 3]) -> Ext {
     let f = |k: usize| w[0] * e[0][k] + w[1] * e[1][k] + w[2] * e[2][k];
-    [f(0), f(1), f(2), f(3)]
+    [f(0), f(1), f(2), f(3), f(4)]
 }
 
 /// Identity morph: every target is the vertex itself.
@@ -296,7 +339,7 @@ pub fn chord_target_ext(
     let (p, uv) = chord_target((a.0, a.1), (b.0, b.1), d)?;
     let (a, b) = if swap { (b, a) } else { (a, b) };
     let f = |k: usize| a.2[k] + alpha * (b.2[k] - a.2[k]);
-    Some((p, uv, [f(0), f(1), f(2), f(3)]))
+    Some((p, uv, [f(0), f(1), f(2), f(3), f(4)]))
 }
 
 /// Affine blend `pos * (1 - m) + target * m`: the CPU mirror of the vertex shader.

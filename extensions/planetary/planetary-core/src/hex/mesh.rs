@@ -181,10 +181,10 @@ pub fn build_hex_cell(
     };
     let targets = hex_morph_targets(terrain, c, &ps, &own, cancelled)?;
     let mut mesh = parts.mesh;
+    targets.apply_rough(mesh.origin, &mesh.vertices, &mut mesh.colours);
     mesh.morph = if c.level() == 0 {
         identity_morph(&mesh.vertices)
     } else {
-        targets.apply_rough(&mut mesh.colours);
         targets.to_vertices(mesh.origin)
     };
     if debug_cells {

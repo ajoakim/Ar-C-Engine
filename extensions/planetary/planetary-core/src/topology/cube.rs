@@ -15,7 +15,8 @@ use crate::mesh::{
 };
 use crate::morph::{
     EDGE_SNAP_M, Ext, MorphHit, MorphStats, MorphTargets, blend_ext, blend_uv, chord_target_ext,
-    ext_normal, ext_of, ext_rough, identity_morph, project_to_triangle, vcross, vdot, vsub,
+    ext_normal, ext_of, ext_rough, ext_slope, identity_morph, project_to_triangle, slope_value,
+    vcross, vdot, vsub,
 };
 use crate::patch_id::PatchId;
 use crate::terrain::PlanetTerrain;
@@ -183,7 +184,7 @@ impl Topology for CubeSphere {
         } else {
             Vec::new()
         };
-        targets.apply_rough(&mut colours);
+        targets.apply_rough(m.origin, &m.vertices, &mut colours);
         Some(CellMesh {
             raw: c.raw(),
             vertex_class: 0,
@@ -315,7 +316,7 @@ fn parent_ext(
     let rough = terrain
         .vertex_colour_lv(d, p.level(), angle0)
         .map_or(0.0, |v| f64::from(v.rough));
-    let e = ext_of(normal, rough);
+    let e = ext_of(normal, rough, slope_value(normal, d));
     cache[slot] = Some(e);
     e
 }
@@ -367,6 +368,7 @@ pub(crate) fn cube_morph_targets(
     let mut uv: Vec<[f32; 2]> = Vec::with_capacity(data.mesh.vertices.len());
     let mut normal: Vec<DVec3> = Vec::with_capacity(data.mesh.vertices.len());
     let mut rough_out: Vec<Option<u8>> = Vec::with_capacity(data.mesh.vertices.len());
+    let mut slope_out: Vec<Option<u8>> = Vec::with_capacity(data.mesh.vertices.len());
     let mut ext_cache: Vec<Option<Ext>> = vec![None; wu * wu];
     let coloured = terrain.has_colour();
     let (x, y) = c.xy();
@@ -386,6 +388,7 @@ pub(crate) fn cube_morph_targets(
                 uv.push(own.1);
                 normal.push(own_n);
                 rough_out.push(None);
+                slope_out.push(None);
                 continue;
             }
             let (ni, nj) = (ox * n + i, oy * n + j);
@@ -472,6 +475,7 @@ pub(crate) fn cube_morph_targets(
                     uv.push(u);
                     normal.push(ext_normal(e, own_n));
                     rough_out.push(coloured.then(|| ext_rough(e)));
+                    slope_out.push(coloured.then(|| ext_slope(e)));
                 }
                 None => {
                     stats.identity += 1;
@@ -479,6 +483,7 @@ pub(crate) fn cube_morph_targets(
                     uv.push(own.1);
                     normal.push(own_n);
                     rough_out.push(None);
+                    slope_out.push(None);
                 }
             }
         }
@@ -490,6 +495,7 @@ pub(crate) fn cube_morph_targets(
             let (p, u) = (position[k], uv[k]);
             normal.push(normal[k]);
             rough_out.push(rough_out[k]);
+            slope_out.push(slope_out[k]);
             let d = data.dirs[k];
             position.push(DVec3::new(
                 p.x - d.x * depth,
@@ -504,6 +510,7 @@ pub(crate) fn cube_morph_targets(
         uv,
         normal,
         rough: rough_out,
+        slope: slope_out,
         stats,
     }
 }

@@ -147,7 +147,8 @@ impl ParentField {
         n.normalize()
     }
 
-    fn clamped(loc: &Loc) -> [f64; 3] {
+    /// Weights of `loc` clamped to the triangle and renormalised.
+    pub fn clamped(loc: &Loc) -> [f64; 3] {
         let w = loc.w.map(|x| x.max(0.0));
         let s = w[0] + w[1] + w[2];
         w.map(|x| x / s)
