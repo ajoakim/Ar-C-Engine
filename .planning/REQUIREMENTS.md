@@ -19,12 +19,12 @@ Scope rule for every requirement below: planetary-specific work (terrain generat
 
 ### TERR: Terrain relief and normals
 
-- [ ] **TERR-01**: Generator version 3 produces visibly more varied relief (hills and mountain ranges at several scales) than v2, selected by `generator_version`, deterministic across runs and platforms for a given seed.
-- [ ] **TERR-02**: Generator v1 and v2 outputs remain bit-identical to their existing golden data when selected explicitly.
-- [ ] **TERR-03**: Each terrain patch carries surface normals derived from its height data (not only from the sphere), and normals agree across patch and LOD-level seams within a tested tolerance (no lighting seams).
-- [ ] **TERR-04**: The terrain shader lights the surface using the height-derived normals (bump shading), so relief reads under directional light at flight altitudes; an image-diff golden covers the result.
-- [ ] **TERR-05**: Generator v3 and normal computation stay within a stated worker-time budget measured against the v2 baseline (v2 is about +23 % over v1), and the descent p95 frame time on hex does not regress beyond the stated bound; rendering never blocks on generation.
-- [ ] **TERR-06**: v3 becomes the planetary app default only after a human flight confirms the relief reads as hills and mountains; an ADR records the v3 layers, amplitudes, normal method and measured cost.
+- [x] **TERR-01**: Generator version 3 produces visibly more varied relief (hills and mountain ranges at several scales) than v2, selected by `generator_version`, deterministic across runs and platforms for a given seed.
+- [x] **TERR-02**: Generator v1 and v2 outputs remain bit-identical to their existing golden data when selected explicitly.
+- [x] **TERR-03**: Each terrain patch carries surface normals derived from its height data (not only from the sphere), and normals agree across patch and LOD-level seams within a tested tolerance (no lighting seams).
+- [x] **TERR-04**: The terrain shader lights the surface using the height-derived normals (bump shading), so relief reads under directional light at flight altitudes; an image-diff golden covers the result.
+- [x] **TERR-05**: Generator v3 and normal computation stay within a stated worker-time budget measured against the v2 baseline (v2 is about +23 % over v1), and the descent p95 frame time on hex does not regress beyond the stated bound; rendering never blocks on generation.
+- [x] **TERR-06**: v3 becomes the planetary app default only after a human flight confirms the relief reads as hills and mountains; an ADR records the v3 layers, amplitudes, normal method and measured cost.
 
 ### CAM: Free-flight 6DOF camera
 
@@ -86,12 +86,12 @@ Deferred, not in v1.1.
 | CAM-04 | Phase 10 | Complete |
 | CAM-05 | Phase 10 | Complete |
 | CAM-06 | Phase 10 | Complete |
-| TERR-01 | Phase 11 | Pending |
-| TERR-02 | Phase 11 | Pending |
-| TERR-03 | Phase 11 | Pending |
-| TERR-04 | Phase 11 | Pending |
-| TERR-05 | Phase 11 | Pending |
-| TERR-06 | Phase 11 | Pending |
+| TERR-01 | Phase 11 | Complete |
+| TERR-02 | Phase 11 | Complete |
+| TERR-03 | Phase 11 | Complete |
+| TERR-04 | Phase 11 | Complete |
+| TERR-05 | Phase 11 | Complete |
+| TERR-06 | Phase 11 | Complete |
 | VIS-01 | Phase 12 | Pending |
 | VIS-02 | Phase 12 | Pending |
 | VIS-03 | Phase 12 | Pending |
