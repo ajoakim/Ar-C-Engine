@@ -109,6 +109,7 @@ impl<T: Topology> GpuUploader<'_, '_, T> {
                 uv: v.uv,
                 morph_position: t.position,
                 morph_uv: t.uv,
+                morph_normal: [0; 4],
             })
             .collect();
         self.resources
@@ -170,6 +171,8 @@ impl<T: Topology> GpuUploader<'_, '_, T> {
                         255,
                         (drift_field(p) * 255.0 + 0.5) as u8,
                     ],
+                    morph_normal: [0; 4],
+                    morph_surface: [0; 4],
                 }
             })
             .collect();

@@ -489,7 +489,7 @@ fn morph_buffer(b: &mut NullBackend, bytes: &[u8]) -> BufferId {
 fn null_accepts_morph_layout_mesh() {
     let mut b = NullBackend::new();
     let bytes = encode_lit_morph_vertices(&[VertexPosNormalUvMorph::default(); 3]);
-    assert_eq!(bytes.len(), 3 * 52);
+    assert_eq!(bytes.len(), 3 * 60);
     let vb = morph_buffer(&mut b, &bytes);
     let pipe = morph_pipeline(&mut b);
     let mut d = range_draw(pipe, MeshHandle::new(VertexLayout::PosNormalUvMorph, vb, 3));
@@ -500,7 +500,7 @@ fn null_accepts_morph_layout_mesh() {
 #[test]
 fn null_rejects_morph_mesh_with_short_buffer() {
     let mut b = NullBackend::new();
-    // 3 vertices of the 32-byte layout (96 bytes) are too small for 3 morph vertices (156).
+    // 3 vertices of the 32-byte layout (96 bytes) are too small for 3 morph vertices (180).
     let vb = morph_buffer(&mut b, &lit_vertices(3));
     let pipe = morph_pipeline(&mut b);
     let d = range_draw(pipe, MeshHandle::new(VertexLayout::PosNormalUvMorph, vb, 3));

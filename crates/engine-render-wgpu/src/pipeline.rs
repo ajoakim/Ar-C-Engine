@@ -198,6 +198,7 @@ pub(crate) fn vertex_attributes(
                     attr(wgpu::VertexFormat::Float32x2, o[2], 2),
                     attr(wgpu::VertexFormat::Float32x3, o[3], 3),
                     attr(wgpu::VertexFormat::Float32x2, o[4], 4),
+                    attr(wgpu::VertexFormat::Snorm16x4, o[5], 5),
                 ],
             ))
         }
@@ -217,6 +218,8 @@ pub(crate) fn vertex_attributes(
                     attr(wgpu::VertexFormat::Unorm8x4, o[8], 8),
                     attr(wgpu::VertexFormat::Unorm8x4, o[9], 9),
                     attr(wgpu::VertexFormat::Unorm8x4, o[10], 10),
+                    attr(wgpu::VertexFormat::Snorm16x4, o[11], 11),
+                    attr(wgpu::VertexFormat::Unorm8x4, o[12], 12),
                 ],
             ))
         }
@@ -373,14 +376,15 @@ mod tests {
     #[test]
     fn pipeline_morph_attributes() {
         let (stride, attrs) = vertex_attributes(VertexLayout::PosNormalUvMorph).unwrap();
-        assert_eq!(stride, 52);
-        assert_eq!(attrs.len(), 5);
+        assert_eq!(stride, 60);
+        assert_eq!(attrs.len(), 6);
         let want = [
             (0, wgpu::VertexFormat::Float32x3),
             (12, wgpu::VertexFormat::Float32x3),
             (24, wgpu::VertexFormat::Float32x2),
             (32, wgpu::VertexFormat::Float32x3),
             (44, wgpu::VertexFormat::Float32x2),
+            (52, wgpu::VertexFormat::Snorm16x4),
         ];
         for (i, (off, fmt)) in want.into_iter().enumerate() {
             assert_eq!(attrs[i].shader_location, i as u32);

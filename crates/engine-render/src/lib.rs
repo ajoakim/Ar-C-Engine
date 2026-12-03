@@ -27,7 +27,7 @@ pub use backend::{
     RenderBackend, RenderTarget, ShaderId, VertexLayout, VertexPosColor, VertexPosNormalUv,
     VertexPosNormalUvMorph, VertexPosNormalUvMorphColor, encode_indices,
     encode_lit_morph_color_vertices, encode_lit_morph_vertices, encode_lit_vertices,
-    encode_vertices, validate_indices,
+    encode_vertices, pack_snorm16_normal, validate_indices,
 };
 pub use camera::Camera;
 pub use compute::{

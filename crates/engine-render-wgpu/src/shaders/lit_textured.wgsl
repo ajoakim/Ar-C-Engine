@@ -5,7 +5,7 @@ struct Draw { mvp: mat4x4<f32>, model: mat4x4<f32>, normal: mat3x3<f32>, base_co
 @group(2) @binding(0) var base_tex: texture_2d<f32>;
 @group(2) @binding(1) var base_smp: sampler;
 struct VsIn { @location(0) pos: vec3<f32>, @location(1) nrm: vec3<f32>, @location(2) uv: vec2<f32> };
-struct VsMorphIn { @location(0) pos: vec3<f32>, @location(1) nrm: vec3<f32>, @location(2) uv: vec2<f32>, @location(3) mpos: vec3<f32>, @location(4) muv: vec2<f32> };
+struct VsMorphIn { @location(0) pos: vec3<f32>, @location(1) nrm: vec3<f32>, @location(2) uv: vec2<f32>, @location(3) mpos: vec3<f32>, @location(4) muv: vec2<f32>, @location(5) mnrm: vec4<f32> };
 struct VsOut { @builtin(position) clip: vec4<f32>, @location(0) nrm: vec3<f32>, @location(1) uv: vec2<f32>, @location(2) rel: vec3<f32> };
 @vertex fn vs_main(i: VsIn) -> VsOut {
   var o: VsOut;
@@ -15,14 +15,15 @@ struct VsOut { @builtin(position) clip: vec4<f32>, @location(0) nrm: vec3<f32>, 
   o.rel = (draw.model * vec4<f32>(i.pos, 1.0)).xyz;
   return o;
 }
-// Blend toward the second position and uv by draw.params.x. The normal is not blended: it
-// is the one carried by the vertex (the morph attributes hold no second normal).
+// Blend toward the second position, uv and normal by draw.params.x. A zero second normal
+// means no target and the vertex normal is kept.
 @vertex fn vs_morph(i: VsMorphIn) -> VsOut {
   var o: VsOut;
   let t = draw.params.x;
   let p = mix(i.pos, i.mpos, t);
   o.clip = draw.mvp * vec4<f32>(p, 1.0);
-  o.nrm = draw.normal * i.nrm;
+  let tn = select(i.nrm, i.mnrm.xyz, dot(i.mnrm.xyz, i.mnrm.xyz) > 0.25);
+  o.nrm = draw.normal * mix(i.nrm, tn, t);
   o.uv = mix(i.uv, i.muv, t);
   o.rel = (draw.model * vec4<f32>(p, 1.0)).xyz;
   return o;
@@ -88,7 +89,7 @@ struct HdrOut { @location(0) color: vec4<f32>, @location(1) gbuf: vec4<f32> };
 // drifts across the landscape with `aux.w`, a smooth non-repeating field computed per vertex, so
 // the 131 km period of the lattice never shows as a repetition.
 // The word `aux.z` (detail strength) is 0 for meshes without detail, which skips all of it.
-struct VsColorIn { @location(0) pos: vec3<f32>, @location(1) nrm: vec3<f32>, @location(2) uv: vec2<f32>, @location(3) mpos: vec3<f32>, @location(4) muv: vec2<f32>, @location(5) ca: vec4<f32>, @location(6) cb: vec4<f32>, @location(7) base: vec3<f32>, @location(8) mca: vec4<f32>, @location(9) mcb: vec4<f32>, @location(10) aux: vec4<f32> };
+struct VsColorIn { @location(0) pos: vec3<f32>, @location(1) nrm: vec3<f32>, @location(2) uv: vec2<f32>, @location(3) mpos: vec3<f32>, @location(4) muv: vec2<f32>, @location(5) ca: vec4<f32>, @location(6) cb: vec4<f32>, @location(7) base: vec3<f32>, @location(8) mca: vec4<f32>, @location(9) mcb: vec4<f32>, @location(10) aux: vec4<f32>, @location(11) mnrm: vec4<f32>, @location(12) msurf: vec4<f32> };
 struct VsColorOut { @builtin(position) clip: vec4<f32>, @location(0) nrm: vec3<f32>, @location(1) rel: vec3<f32>, @location(2) a: vec3<f32>, @location(3) b: vec3<f32>, @location(4) sel: f32, @location(5) anch: vec3<f32>, @location(6) aux: vec4<f32> };
 fn srgb_to_linear(c: vec3<f32>) -> vec3<f32> {
   let lo = c / 12.92;
@@ -100,7 +101,8 @@ fn srgb_to_linear(c: vec3<f32>) -> vec3<f32> {
   let t = draw.params.x;
   let p = mix(i.pos, i.mpos, t);
   o.clip = draw.mvp * vec4<f32>(p, 1.0);
-  o.nrm = draw.normal * i.nrm;
+  let tn = select(i.nrm, i.mnrm.xyz, dot(i.mnrm.xyz, i.mnrm.xyz) > 0.25);
+  o.nrm = draw.normal * mix(i.nrm, tn, t);
   o.rel = (draw.model * vec4<f32>(p, 1.0)).xyz;
   o.a = srgb_to_linear(mix(i.ca.rgb, i.mca.rgb, t));
   o.b = srgb_to_linear(mix(i.cb.rgb, i.mcb.rgb, t));
@@ -110,7 +112,8 @@ fn srgb_to_linear(c: vec3<f32>) -> vec3<f32> {
   // meshes carry 0 or 1 with a zero low byte, which reads as the former binary mask.
   o.sel = mix(i.ca.a + i.cb.a * (1.0 / 255.0), i.mca.a + i.mcb.a * (1.0 / 255.0), t);
   o.anch = i.base + p;
-  o.aux = i.aux;
+  let ts = select(i.aux.xy, i.msurf.xy, i.msurf.w > 0.5);
+  o.aux = vec4<f32>(mix(i.aux.xy, ts, t), i.aux.zw);
   return o;
 }
 

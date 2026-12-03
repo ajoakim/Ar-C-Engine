@@ -14,6 +14,7 @@ fn vtx() -> VertexPosNormalUvMorph {
         uv: [0.0; 2],
         morph_position: [0.0, 1.0, 0.0],
         morph_uv: [1.0, 1.0],
+        morph_normal: [0; 4],
     }
 }
 

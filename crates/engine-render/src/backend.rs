@@ -49,7 +49,8 @@ pub enum VertexLayout {
     /// Position (3xf32), normal (3xf32), uv (2xf32).
     PosNormalUv,
     /// Position, normal, uv (as `PosNormalUv`) followed by a second position (3xf32) and a
-    /// second uv (2xf32) that a per-draw blend factor interpolates toward.
+    /// second uv (2xf32) that a per-draw blend factor interpolates toward, then the normal at
+    /// blend 1 (4 x snorm16, w unused; all zero means no target).
     PosNormalUvMorph,
     /// `PosNormalUvMorph` followed by two RGBA8 colours (unorm, sRGB-encoded rgb): colour A and
     /// colour B. The fragment shows A's rgb when A's alpha is below one half and B's rgb
@@ -61,7 +62,8 @@ pub enum VertexLayout {
     /// with centimetre precision), the colours A and B at blend 1 (the geomorph target of the
     /// colour: the vertex shader mixes the colours by the draw's morph factor like the positions)
     /// and one RGBA8 `surface` word (relief character, slope, detail strength, unused). The uv
-    /// fields are not read by the colour shader.
+    /// fields are not read by the colour shader. The layout ends with the normal at blend 1
+    /// (4 x snorm16) and a surface word at blend 1 (RGBA8; alpha 255 marks it present).
     PosNormalUvMorphColor,
 }
 
@@ -71,8 +73,8 @@ impl VertexLayout {
         match self {
             VertexLayout::PosColor => 24,
             VertexLayout::PosNormalUv => 32,
-            VertexLayout::PosNormalUvMorph => 52,
-            VertexLayout::PosNormalUvMorphColor => 84,
+            VertexLayout::PosNormalUvMorph => 60,
+            VertexLayout::PosNormalUvMorphColor => 96,
         }
     }
 
@@ -81,8 +83,10 @@ impl VertexLayout {
         match self {
             VertexLayout::PosColor => &[0, 12],
             VertexLayout::PosNormalUv => &[0, 12, 24],
-            VertexLayout::PosNormalUvMorph => &[0, 12, 24, 32, 44],
-            VertexLayout::PosNormalUvMorphColor => &[0, 12, 24, 32, 44, 52, 56, 60, 72, 76, 80],
+            VertexLayout::PosNormalUvMorph => &[0, 12, 24, 32, 44, 52],
+            VertexLayout::PosNormalUvMorphColor => {
+                &[0, 12, 24, 32, 44, 52, 56, 60, 72, 76, 80, 84, 92]
+            }
         }
     }
 }
@@ -158,6 +162,9 @@ pub struct VertexPosNormalUvMorph {
     pub morph_position: [f32; 3],
     /// Texture coordinates at blend 1.
     pub morph_uv: [f32; 2],
+    /// Normal at blend 1 (snorm16 xyz, w unused); all zero means no target, the normal is not
+    /// blended.
+    pub morph_normal: [i16; 4],
 }
 
 /// Morph vertex with two RGBA8 colours (see [`VertexLayout::PosNormalUvMorphColor`]).
@@ -188,13 +195,25 @@ pub struct VertexPosNormalUvMorphColor {
     /// Surface word: relief character, slope, detail strength (0 disables the fragment detail),
     /// unused.
     pub surface: [u8; 4],
+    /// Normal at blend 1 (snorm16 xyz, w unused); all zero means no target, the normal is not
+    /// blended.
+    pub morph_normal: [i16; 4],
+    /// Surface word at blend 1 (first two channels are blended by the morph factor; alpha 255
+    /// marks the word as present, 0 means no target).
+    pub morph_surface: [u8; 4],
 }
 
-/// Encode colour morph vertices as 84 bytes each (the 52 bytes of [`encode_lit_morph_vertices`],
+/// Pack a unit normal as snorm16 xyz (components clamped to [-1, 1], w = 0).
+pub fn pack_snorm16_normal(n: [f32; 3]) -> [i16; 4] {
+    let q = |x: f32| (x.clamp(-1.0, 1.0) * 32767.0).round() as i16;
+    [q(n[0]), q(n[1]), q(n[2]), 0]
+}
+
+/// Encode colour morph vertices as 96 bytes each (the first 52 bytes as in [`encode_lit_morph_vertices`],
 /// colour A and colour B as RGBA8, the anchor as 3 x f32, the two geomorph colours and the surface
-/// word as RGBA8).
+/// word as RGBA8, the morph normal as 4 x i16 and the morph surface word as RGBA8).
 pub fn encode_lit_morph_color_vertices(vertices: &[VertexPosNormalUvMorphColor]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(vertices.len() * 84);
+    let mut out = Vec::with_capacity(vertices.len() * 96);
     for v in vertices {
         for f in v
             .position
@@ -214,14 +233,18 @@ pub fn encode_lit_morph_color_vertices(vertices: &[VertexPosNormalUvMorphColor])
         out.extend_from_slice(&v.morph_color_a);
         out.extend_from_slice(&v.morph_color_b);
         out.extend_from_slice(&v.surface);
+        for c in &v.morph_normal {
+            out.extend_from_slice(&c.to_le_bytes());
+        }
+        out.extend_from_slice(&v.morph_surface);
     }
     out
 }
 
-/// Encode morph vertices as 52 bytes each (position, normal, uv, second position, second uv;
+/// Encode morph vertices as 60 bytes each (position, normal, uv, second position, second uv, morph normal;
 /// little-endian f32).
 pub fn encode_lit_morph_vertices(vertices: &[VertexPosNormalUvMorph]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(vertices.len() * 52);
+    let mut out = Vec::with_capacity(vertices.len() * 60);
     for v in vertices {
         for f in v
             .position
@@ -232,6 +255,9 @@ pub fn encode_lit_morph_vertices(vertices: &[VertexPosNormalUvMorph]) -> Vec<u8>
             .chain(v.morph_uv.iter())
         {
             out.extend_from_slice(&f.to_le_bytes());
+        }
+        for c in &v.morph_normal {
+            out.extend_from_slice(&c.to_le_bytes());
         }
     }
     out
@@ -460,20 +486,20 @@ mod tests {
     }
 
     #[test]
-    fn vertex_layout_morph_stride_52() {
-        assert_eq!(VertexLayout::PosNormalUvMorph.stride(), 52);
+    fn vertex_layout_morph_stride_60() {
+        assert_eq!(VertexLayout::PosNormalUvMorph.stride(), 60);
         assert_eq!(
             VertexLayout::PosNormalUvMorph.attribute_offsets(),
-            &[0, 12, 24, 32, 44]
+            &[0, 12, 24, 32, 44, 52]
         );
     }
 
     #[test]
-    fn vertex_layout_morph_color_stride_84() {
-        assert_eq!(VertexLayout::PosNormalUvMorphColor.stride(), 84);
+    fn vertex_layout_morph_color_stride_96() {
+        assert_eq!(VertexLayout::PosNormalUvMorphColor.stride(), 96);
         assert_eq!(
             VertexLayout::PosNormalUvMorphColor.attribute_offsets(),
-            &[0, 12, 24, 32, 44, 52, 56, 60, 72, 76, 80]
+            &[0, 12, 24, 32, 44, 52, 56, 60, 72, 76, 80, 84, 92]
         );
         let v = [VertexPosNormalUvMorphColor {
             color_a: [1, 2, 3, 255],
@@ -482,10 +508,12 @@ mod tests {
             morph_color_a: [8, 9, 10, 0],
             morph_color_b: [11, 12, 13, 14],
             surface: [15, 16, 17, 18],
+            morph_normal: [1, -2, 3, 0],
+            morph_surface: [19, 20, 21, 255],
             ..Default::default()
         }];
         let b = encode_lit_morph_color_vertices(&v);
-        assert_eq!(b.len(), 84);
+        assert_eq!(b.len(), 96);
         assert_eq!(&b[52..56], &[1, 2, 3, 255]);
         assert_eq!(&b[56..60], &[4, 5, 6, 7]);
         assert_eq!(&b[60..64], &1.5f32.to_le_bytes());
@@ -494,10 +522,14 @@ mod tests {
         assert_eq!(&b[72..76], &[8, 9, 10, 0]);
         assert_eq!(&b[76..80], &[11, 12, 13, 14]);
         assert_eq!(&b[80..84], &[15, 16, 17, 18]);
+        assert_eq!(&b[84..86], &1i16.to_le_bytes());
+        assert_eq!(&b[86..88], &(-2i16).to_le_bytes());
+        assert_eq!(&b[88..90], &3i16.to_le_bytes());
+        assert_eq!(&b[92..96], &[19, 20, 21, 255]);
     }
 
     #[test]
-    fn encode_lit_morph_vertices_52_bytes_in_order() {
+    fn encode_lit_morph_vertices_60_bytes_in_order() {
         let v = [
             VertexPosNormalUvMorph {
                 position: [1.0, 2.0, 3.0],
@@ -505,17 +537,31 @@ mod tests {
                 uv: [0.25, 0.75],
                 morph_position: [4.0, 5.0, 6.0],
                 morph_uv: [0.5, 0.125],
+                morph_normal: [7, -8, 9, 0],
             },
             VertexPosNormalUvMorph::default(),
         ];
         let b = encode_lit_morph_vertices(&v);
-        assert_eq!(b.len(), 104);
+        assert_eq!(b.len(), 120);
         assert_eq!(&b[0..4], &1.0f32.to_le_bytes());
         assert_eq!(&b[24..28], &0.25f32.to_le_bytes());
         assert_eq!(&b[32..36], &4.0f32.to_le_bytes());
         assert_eq!(&b[40..44], &6.0f32.to_le_bytes());
         assert_eq!(&b[44..48], &0.5f32.to_le_bytes());
         assert_eq!(&b[48..52], &0.125f32.to_le_bytes());
+        assert_eq!(&b[52..54], &7i16.to_le_bytes());
+        assert_eq!(&b[54..56], &(-8i16).to_le_bytes());
+        assert_eq!(&b[56..60], &[9, 0, 0, 0]);
+        assert!(b[60..].iter().all(|&x| x == 0));
+    }
+
+    #[test]
+    fn pack_snorm16_normal_round_trips() {
+        let p = pack_snorm16_normal([0.0, 0.6, 0.8]);
+        for (q, x) in p.iter().zip([0.0f32, 0.6, 0.8]) {
+            assert!((f32::from(*q) / 32767.0 - x).abs() <= 1.0 / 32767.0);
+        }
+        assert_eq!(pack_snorm16_normal([0.0; 3]), [0; 4]);
     }
 
     #[test]

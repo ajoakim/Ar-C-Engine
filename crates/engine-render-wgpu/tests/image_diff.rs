@@ -347,6 +347,7 @@ fn morph_quad(b: &mut WgpuBackend, x0: f32, x1: f32, z: f32, shift: [f32; 3]) ->
         uv,
         morph_position: [x + shift[0], y + shift[1], z + shift[2]],
         morph_uv: uv,
+        morph_normal: [0; 4],
     };
     let verts = [
         v(x0, -0.5, [0.0, 1.0]),

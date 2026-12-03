@@ -33,7 +33,7 @@ pub use engine_render::{
     Mat3, Mat4, Material, MaterialId, MaterialTable, MeshHandle, MoonSettings, NullBackend,
     PostSettings, Quat, RayTracingSettings, RenderBackend, RenderError, RenderItem, TextureId,
     Tonemap, VertexPosColor, VertexPosNormalUv, VertexPosNormalUvMorph,
-    VertexPosNormalUvMorphColor, fog_factor,
+    VertexPosNormalUvMorphColor, fog_factor, pack_snorm16_normal,
 };
 pub use engine_render::{
     BOUND_PAD_M, BackendTimings, CullBound, CullFrame, GpuCapabilities, GpuPassTimings,

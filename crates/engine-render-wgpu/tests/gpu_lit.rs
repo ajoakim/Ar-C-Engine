@@ -6,7 +6,7 @@ use engine_render::{
     TextureDesc, TextureId, VertexLayout, VertexPosColor, VertexPosNormalUv,
     VertexPosNormalUvMorph, VertexPosNormalUvMorphColor, encode_indices,
     encode_lit_morph_color_vertices, encode_lit_morph_vertices, encode_lit_vertices,
-    encode_vertices,
+    encode_vertices, pack_snorm16_normal,
 };
 use engine_render_wgpu::WgpuBackend;
 
@@ -311,6 +311,7 @@ fn morph_quad(
         uv: uv.unwrap_or(c),
         morph_position: [x + shift[0], y + shift[1], z + shift[2]],
         morph_uv: muv.unwrap_or(c),
+        morph_normal: [0; 4],
     };
     let verts = [
         v(x0, -0.5, [0.0, 1.0]),
@@ -722,4 +723,150 @@ fn gpu_surface_detail_is_mean_preserving_bounded_and_anchored() {
         run([5000.0, 6000.0, 7000.0], 255),
         run([9000.0, 1000.0, 3000.0], 255)
     );
+}
+
+// ---- morph normal and morph surface word (12-02) ----
+
+/// Morph quad with a normal and a normal at blend 1 (positions do not move).
+fn normal_morph_quad(b: &mut WgpuBackend, normal: [f32; 3], target: [f32; 3]) -> MeshHandle {
+    let mn = if target == [0.0; 3] {
+        [0; 4]
+    } else {
+        pack_snorm16_normal(target)
+    };
+    let v = |x: f32, y: f32| VertexPosNormalUvMorph {
+        position: [x, y, 0.5],
+        normal,
+        morph_position: [x, y, 0.5],
+        morph_normal: mn,
+        ..Default::default()
+    };
+    let verts = [v(-0.5, -0.5), v(0.5, -0.5), v(0.5, 0.5), v(-0.5, 0.5)];
+    let vb = b
+        .create_buffer(
+            &BufferDesc {
+                label: "nvb",
+                usage: BufferUsage::Vertex,
+            },
+            &encode_lit_morph_vertices(&verts),
+        )
+        .expect("nvb");
+    let ib = index_quad(b);
+    MeshHandle::new(VertexLayout::PosNormalUvMorph, vb, 4).with_indices(ib, 6)
+}
+
+fn lit_packet(draws: Vec<DrawCommand>, toward: [f32; 3]) -> FramePacket {
+    let mut p = packet(draws);
+    p.light.direction = -glam::Vec3::from(toward);
+    p
+}
+
+fn mean_red(buf: &[u8]) -> f32 {
+    let mut s = 0.0;
+    for y in 24..40 {
+        for x in 24..40 {
+            s += f32::from(pixel(buf, x, y)[0]);
+        }
+    }
+    s / 256.0
+}
+
+#[test]
+#[ignore = "requires a GPU adapter; run with cargo test -p engine-render-wgpu -- --ignored"]
+fn morph_normal_follows_draw_factor() {
+    let mut b = backend();
+    let lit = lit_pipeline(&mut b);
+    let mp = morph_pipeline(&mut b);
+    let white = texture(&mut b, [255; 4]);
+    let a = [0.0, 0.0, 1.0];
+    let c = 60f32.to_radians();
+    let tgt = [c.sin(), 0.0, c.cos()];
+    let pa = quad(&mut b, -0.5, 0.5, 0.5, a);
+    let pb = quad(&mut b, -0.5, 0.5, 0.5, tgt);
+    let m = normal_morph_quad(&mut b, a, tgt);
+    // The light shines along the target, so the two normals shade differently.
+    let at = |b: &mut WgpuBackend, d: DrawCommand| mean_red(&render(b, &lit_packet(vec![d], tgt)));
+    let ra = at(&mut b, draw(lit, pa, Some(white), [1.0; 4]));
+    let rb = at(&mut b, draw(lit, pb, Some(white), [1.0; 4]));
+    assert!(rb > ra + 20.0, "{ra} {rb}");
+    let m0 = at(&mut b, with_morph(draw(mp, m, Some(white), [1.0; 4]), 0.0));
+    let m1 = at(&mut b, with_morph(draw(mp, m, Some(white), [1.0; 4]), 1.0));
+    let mh = at(&mut b, with_morph(draw(mp, m, Some(white), [1.0; 4]), 0.5));
+    assert!((m0 - ra).abs() <= 2.0, "t=0 {m0} vs {ra}");
+    assert!((m1 - rb).abs() <= 2.0, "t=1 {m1} vs {rb}");
+    assert!(
+        mh > m0 + 1.0 && mh < m1 - 1.0,
+        "t=0.5 {mh} not in ({m0}, {m1})"
+    );
+}
+
+#[test]
+#[ignore = "requires a GPU adapter; run with cargo test -p engine-render-wgpu -- --ignored"]
+fn zero_morph_normal_is_no_target() {
+    let mut b = backend();
+    let mp = morph_pipeline(&mut b);
+    let white = texture(&mut b, [255; 4]);
+    let m = normal_morph_quad(&mut b, [0.0, 0.0, 1.0], [0.0; 3]);
+    let tgt = [0.866, 0.0, 0.5];
+    let r = |b: &mut WgpuBackend, t: f32| {
+        render(
+            b,
+            &lit_packet(vec![with_morph(draw(mp, m, Some(white), [1.0; 4]), t)], tgt),
+        )
+    };
+    let r0 = r(&mut b, 0.0);
+    assert_eq!(r0, r(&mut b, 1.0));
+    assert_eq!(r0, r(&mut b, 0.5));
+}
+
+#[test]
+#[ignore = "requires a GPU adapter; run with cargo test -p engine-render-wgpu -- --ignored"]
+fn morph_surface_present_flag() {
+    let mut b = backend();
+    let pipe = b
+        .create_pipeline(&PipelineDesc {
+            label: "colour",
+            shader: ShaderId::LitTextured,
+            vertex_layout: VertexLayout::PosNormalUvMorphColor,
+        })
+        .expect("pipeline");
+    let model = Mat4::from_scale(glam::Vec3::splat(400.0));
+    let mut run = |msurf: [u8; 4], t: f32| {
+        let v = |x: f32, y: f32| VertexPosNormalUvMorphColor {
+            position: [x, y, 0.5],
+            normal: [0.0, 0.0, 1.0],
+            morph_position: [x, y, 0.5],
+            color_a: [24, 52, 28, 0],
+            color_b: [0, 0, 0, 255],
+            morph_color_a: [24, 52, 28, 0],
+            morph_color_b: [0, 0, 0, 255],
+            anchor: [100.0; 3],
+            surface: [128, 40, 255, 0],
+            morph_surface: msurf,
+            ..Default::default()
+        };
+        let verts = [v(-1.0, -1.0), v(1.0, -1.0), v(1.0, 1.0), v(-1.0, 1.0)];
+        let vb = b
+            .create_buffer(
+                &BufferDesc {
+                    label: "svb",
+                    usage: BufferUsage::Vertex,
+                },
+                &encode_lit_morph_color_vertices(&verts),
+            )
+            .expect("svb");
+        let ib = index_quad(&mut b);
+        let mesh = MeshHandle::new(VertexLayout::PosNormalUvMorphColor, vb, 4).with_indices(ib, 6);
+        render(
+            &mut b,
+            &packet(vec![with_morph(
+                with_model(draw(pipe, mesh, None, [1.0; 4]), model),
+                t,
+            )]),
+        )
+    };
+    // Alpha 0: the differing word is ignored at any factor.
+    assert_eq!(run([255, 255, 0, 0], 0.0), run([255, 255, 0, 0], 1.0));
+    // Alpha 255: the same word is blended in (the control that the flag is what gates it).
+    assert_ne!(run([255, 255, 0, 255], 0.0), run([255, 255, 0, 255], 1.0));
 }
