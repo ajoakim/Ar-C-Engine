@@ -6,7 +6,9 @@
 //! when the drawn cell set changed against the previous frame (a refine or coarsen event). The pop
 //! score of a series is the maximum absolute second difference over the flagged frames divided by
 //! the 95th percentile over the frames without a flagged neighbour. The scores are printed; this
-//! plan asserts nothing about them (plan 06 adds a threshold from the after-measurement).
+//! plan asserts nothing about them. Plan 12-06 re-measured after the blend: the scores did not
+//! separate from the before-scores on both topologies (hex S 2.90 -> 1.89), so no threshold is pinned and
+//! this stays a diagnostic series (the CPU metric of plan 12-05 is the VIS-03 proof).
 //!
 //! Env: `ARC_SERIES_DIR` (required, PNG output), `ARC_SERIES_TOPO=cube`, `ARC_SERIES_SOFTWARE=1`
 //! (or `ARC_ORBIT_SOFTWARE=1`) renders on the software adapter.
