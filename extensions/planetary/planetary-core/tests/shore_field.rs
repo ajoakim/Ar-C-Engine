@@ -6,7 +6,7 @@ use planetary_core::lod::{DEFAULT_KAPPA, LodModel};
 use planetary_core::{
     CELL_PAYLOAD_VERSION_V7, CubeSphere, Face, PatchId, PlanetTerrain, SHORE_FIELD_MAX,
     SHORE_FIELD_WATER, TerrainParams, Topology, VertexColour, decode_cell_payload,
-    encode_cell_payload, shore_field,
+    encode_cell_payload, encode_cell_payload_v8, shore_field,
 };
 
 #[test]
@@ -91,7 +91,16 @@ fn payload_v7_round_trips_the_field() {
     let n = m.vertices.len() as u32;
     let back = decode_cell_payload(&bytes, id.raw(), &|c| (c == 0).then_some(n)).expect("decode");
     assert_eq!(back.colours, m.colours);
-    assert_eq!(back, m);
+    // The legacy bytes carry no appearance targets: they decode to the identity morph normal.
+    let mut identity = m.clone();
+    for (t, v) in identity.morph.iter_mut().zip(&identity.vertices) {
+        t.normal = v.normal;
+    }
+    assert_eq!(back, identity);
+    // And the v8/v9 encoder round-trips the real targets losslessly.
+    let n9 = encode_cell_payload_v8(&m);
+    let back9 = decode_cell_payload(&n9, id.raw(), &|c| (c == 0).then_some(n)).expect("decode v9");
+    assert_eq!(back9, m);
 }
 
 #[test]

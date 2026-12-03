@@ -10,12 +10,12 @@ use crate::face::{Edge, Face};
 use crate::lod::{Footprint, LodModel, leaves_of, patch_footprint};
 use crate::mapping::{locate, vertex_dir};
 use crate::mesh::{
-    PatchData, build_patch_data, grid_indices, mesh_colours, stencil_normal, uv_at_level,
-    uv_sampled, uv_with_normal,
+    PatchData, border_normal_at, build_patch_data, grid_indices, mesh_colours, stencil_normal,
+    uv_at_level, uv_sampled, uv_with_normal,
 };
 use crate::morph::{
-    EDGE_SNAP_M, MorphHit, MorphStats, MorphTargets, blend_uv, chord_target, identity_morph,
-    project_to_triangle,
+    EDGE_SNAP_M, Ext, MorphHit, MorphStats, MorphTargets, blend_ext, blend_uv, chord_target_ext,
+    ext_normal, ext_of, ext_rough, identity_morph, project_to_triangle, vcross, vdot, vsub,
 };
 use crate::patch_id::PatchId;
 use crate::terrain::PlanetTerrain;
@@ -150,7 +150,7 @@ impl Topology for CubeSphere {
         let mut morph = if c.level() == 0 {
             identity_morph(&m.vertices)
         } else {
-            targets.to_vertices(m.origin, &m.vertices)
+            targets.to_vertices(m.origin)
         };
         if debug_cells {
             let row = ((u32::from(c.level()) * 7).wrapping_add((c.raw() >> 7) as u32) % 16) as f32;
@@ -172,7 +172,7 @@ impl Topology for CubeSphere {
                 })
             })
             .collect();
-        let colours = if terrain.has_colour() {
+        let mut colours = if terrain.has_colour() {
             mesh_colours(
                 terrain,
                 c.level(),
@@ -183,6 +183,7 @@ impl Topology for CubeSphere {
         } else {
             Vec::new()
         };
+        targets.apply_rough(&mut colours);
         Some(CellMesh {
             raw: c.raw(),
             vertex_class: 0,
@@ -198,7 +199,8 @@ impl Topology for CubeSphere {
     }
 }
 
-type PosUv = (DVec3, [f32; 2]);
+/// Parent-level position, uv and normal/roughness of a parent vertex.
+type PosUv = (DVec3, [f32; 2], Ext);
 
 /// Parent-level vertex `(pi, pj)` of the parent of `c`: the child's own even grid vertex when it
 /// lies in the child's footprint (it always does for the vertices the targets need), else sampled.
@@ -242,26 +244,96 @@ fn parent_level_uv(
     }
 }
 
-fn parent_vertex(
-    terrain: &PlanetTerrain,
-    c: PatchId,
-    data: &PatchData,
-    pi: u32,
-    pj: u32,
-    stats: &mut MorphStats,
-) -> PosUv {
+/// Index into the child's own grid arrays of parent vertex `(pi, pj)`, when the child owns it
+/// (never for a dataset terrain, which reads a different pyramid level per mesh level).
+fn own_index(terrain: &PlanetTerrain, c: PatchId, pi: u32, pj: u32) -> Option<(usize, (u32, u32))> {
     let n = terrain.cells_per_edge();
     let (x, y) = c.xy();
     let ci = i64::from(2 * pi) - i64::from(x & 1) * i64::from(n);
     let cj = i64::from(2 * pj) - i64::from(y & 1) * i64::from(n);
-    // A dataset terrain reads a different pyramid level per mesh level, so the child's own vertex
-    // is not the parent's: the parent vertex is always sampled at the parent level.
     if !terrain.is_dataset() && (0..=i64::from(n)).contains(&ci) && (0..=i64::from(n)).contains(&cj)
     {
-        let k = (cj as usize) * (n as usize + 1) + ci as usize;
-        let uv = parent_level_uv(terrain, c, data, (ci as u32, cj as u32), (pi, pj));
-        return (data.pos[k], uv);
+        Some((
+            (cj as usize) * (n as usize + 1) + ci as usize,
+            (ci as u32, cj as u32),
+        ))
+    } else {
+        None
     }
+}
+
+/// Surface position of parent vertex `(pi, pj)`: the child's own vertex when it has it, else
+/// sampled at the parent level.
+fn parent_pos(terrain: &PlanetTerrain, c: PatchId, data: &PatchData, pi: u32, pj: u32) -> DVec3 {
+    if let Some((k, _)) = own_index(terrain, c, pi, pj) {
+        return data.pos[k];
+    }
+    let n = terrain.cells_per_edge();
+    let p = c.parent().unwrap_or(c);
+    let d = vertex_dir(p, n, pi, pj);
+    let r = terrain.params().radius
+        + terrain
+            .sample_lv(d, p.level(), FRAC_PI_2 / f64::from(n))
+            .height;
+    DVec3::new(d.x * r, d.y * r, d.z * r)
+}
+
+/// Normal and roughness the parent-level mesh draws at its vertex `(pi, pj)`: face-independent
+/// `border_normal_at` on the parent's border, else the parent's own interior stencil (the four
+/// neighbouring parent vertices; those outside the child grid are sampled). `cache` memoises the
+/// result per parent vertex, so each parent vertex is evaluated once per cell.
+fn parent_ext(
+    terrain: &PlanetTerrain,
+    c: PatchId,
+    data: &PatchData,
+    (pi, pj): (u32, u32),
+    cache: &mut [Option<Ext>],
+) -> Ext {
+    let n = terrain.cells_per_edge();
+    let slot = (pj * (n + 1) + pi) as usize;
+    if let Some(e) = cache[slot] {
+        return e;
+    }
+    let p = c.parent().unwrap_or(c);
+    let angle0 = FRAC_PI_2 / f64::from(n);
+    let d = vertex_dir(p, n, pi, pj);
+    let normal = if pi == 0 || pj == 0 || pi == n || pj == n {
+        border_normal_at(terrain, p.level(), d, angle0)
+    } else {
+        let a = vsub(
+            parent_pos(terrain, c, data, pi + 1, pj),
+            parent_pos(terrain, c, data, pi - 1, pj),
+        );
+        let b = vsub(
+            parent_pos(terrain, c, data, pi, pj + 1),
+            parent_pos(terrain, c, data, pi, pj - 1),
+        );
+        let x = vcross(a, b);
+        let l = vdot(x, x).sqrt();
+        DVec3::new(x.x / l, x.y / l, x.z / l)
+    };
+    let rough = terrain
+        .vertex_colour_lv(d, p.level(), angle0)
+        .map_or(0.0, |v| f64::from(v.rough));
+    let e = ext_of(normal, rough);
+    cache[slot] = Some(e);
+    e
+}
+
+fn parent_vertex(
+    terrain: &PlanetTerrain,
+    c: PatchId,
+    data: &PatchData,
+    (pi, pj): (u32, u32),
+    stats: &mut MorphStats,
+    cache: &mut [Option<Ext>],
+) -> PosUv {
+    let ext = parent_ext(terrain, c, data, (pi, pj), cache);
+    if let Some((k, (ci, cj))) = own_index(terrain, c, pi, pj) {
+        let uv = parent_level_uv(terrain, c, data, (ci, cj), (pi, pj));
+        return (data.pos[k], uv, ext);
+    }
+    let n = terrain.cells_per_edge();
     stats.parent_samples += 1;
     let p = c.parent().unwrap_or(c);
     let d = vertex_dir(p, n, pi, pj);
@@ -270,6 +342,7 @@ fn parent_vertex(
     (
         DVec3::new(d.x * r, d.y * r, d.z * r),
         uv_sampled(terrain, smp, p.level(), d, FRAC_PI_2 / f64::from(n)),
+        ext,
     )
 }
 
@@ -292,6 +365,10 @@ pub(crate) fn cube_morph_targets(
     let mut stats = MorphStats::default();
     let mut position: Vec<DVec3> = Vec::with_capacity(data.mesh.vertices.len());
     let mut uv: Vec<[f32; 2]> = Vec::with_capacity(data.mesh.vertices.len());
+    let mut normal: Vec<DVec3> = Vec::with_capacity(data.mesh.vertices.len());
+    let mut rough_out: Vec<Option<u8>> = Vec::with_capacity(data.mesh.vertices.len());
+    let mut ext_cache: Vec<Option<Ext>> = vec![None; wu * wu];
+    let coloured = terrain.has_colour();
     let (x, y) = c.xy();
     let (ox, oy) = (x & 1, y & 1);
     let root = c.level() == 0;
@@ -300,9 +377,15 @@ pub(crate) fn cube_morph_targets(
             let k = (j as usize) * wu + i as usize;
             stats.vertices += 1;
             let own = (data.pos[k], data.uvs[k]);
+            let own_n = {
+                let v = data.mesh.vertices[k].normal;
+                DVec3::new(f64::from(v[0]), f64::from(v[1]), f64::from(v[2]))
+            };
             if root {
                 position.push(own.0);
                 uv.push(own.1);
+                normal.push(own_n);
+                rough_out.push(None);
                 continue;
             }
             let (ni, nj) = (ox * n + i, oy * n + j);
@@ -312,10 +395,21 @@ pub(crate) fn cube_morph_targets(
                 (0, 0) => {
                     stats.copied += 1;
                     if terrain.is_dataset() {
-                        Some(parent_vertex(terrain, c, data, qi, qj, &mut stats))
+                        Some(parent_vertex(
+                            terrain,
+                            c,
+                            data,
+                            (qi, qj),
+                            &mut stats,
+                            &mut ext_cache,
+                        ))
                     } else {
                         let uv = parent_level_uv(terrain, c, data, (i, j), (qi, qj));
-                        Some((own.0, uv))
+                        Some((
+                            own.0,
+                            uv,
+                            parent_ext(terrain, c, data, (qi, qj), &mut ext_cache),
+                        ))
                     }
                 }
                 (1, 0) | (0, 1) => {
@@ -324,19 +418,22 @@ pub(crate) fn cube_morph_targets(
                     } else {
                         (qi, qj + 1)
                     };
-                    let a = parent_vertex(terrain, c, data, qi, qj, &mut stats);
-                    let b = parent_vertex(terrain, c, data, qi2, qj2, &mut stats);
-                    let t = chord_target(a, b, d);
+                    let a = parent_vertex(terrain, c, data, (qi, qj), &mut stats, &mut ext_cache);
+                    let b = parent_vertex(terrain, c, data, (qi2, qj2), &mut stats, &mut ext_cache);
+                    let t = chord_target_ext(a, b, d);
                     if t.is_some() {
                         stats.chord += 1;
                     }
                     t
                 }
                 _ => {
-                    let v00 = parent_vertex(terrain, c, data, qi, qj, &mut stats);
-                    let v10 = parent_vertex(terrain, c, data, qi + 1, qj, &mut stats);
-                    let v11 = parent_vertex(terrain, c, data, qi + 1, qj + 1, &mut stats);
-                    let v01 = parent_vertex(terrain, c, data, qi, qj + 1, &mut stats);
+                    let mut pv = |pi, pj| {
+                        parent_vertex(terrain, c, data, (pi, pj), &mut stats, &mut ext_cache)
+                    };
+                    let v00 = pv(qi, qj);
+                    let v10 = pv(qi + 1, qj);
+                    let v11 = pv(qi + 1, qj + 1);
+                    let v01 = pv(qi, qj + 1);
                     // The grid splits each quad along v00 - v11; the direction lies in one of
                     // the two triangles (the equal-angle map is not linear, so take the one
                     // with the larger minimum edge distance).
@@ -361,19 +458,27 @@ pub(crate) fn cube_morph_targets(
                         } else {
                             stats.triangle += 1;
                         }
-                        Some((h.point, blend_uv(h.w, [tri[0].1, tri[1].1, tri[2].1])))
+                        Some((
+                            h.point,
+                            blend_uv(h.w, [tri[0].1, tri[1].1, tri[2].1]),
+                            blend_ext(h.w, [tri[0].2, tri[1].2, tri[2].2]),
+                        ))
                     })
                 }
             };
             match target {
-                Some((p, u)) => {
+                Some((p, u, e)) => {
                     position.push(p);
                     uv.push(u);
+                    normal.push(ext_normal(e, own_n));
+                    rough_out.push(coloured.then(|| ext_rough(e)));
                 }
                 None => {
                     stats.identity += 1;
                     position.push(own.0);
                     uv.push(own.1);
+                    normal.push(own_n);
+                    rough_out.push(None);
                 }
             }
         }
@@ -383,6 +488,8 @@ pub(crate) fn cube_morph_targets(
             let (i, j) = e.vertex(n, t);
             let k = (j as usize) * wu + i as usize;
             let (p, u) = (position[k], uv[k]);
+            normal.push(normal[k]);
+            rough_out.push(rough_out[k]);
             let d = data.dirs[k];
             position.push(DVec3::new(
                 p.x - d.x * depth,
@@ -395,6 +502,8 @@ pub(crate) fn cube_morph_targets(
     MorphTargets {
         position,
         uv,
+        normal,
+        rough: rough_out,
         stats,
     }
 }

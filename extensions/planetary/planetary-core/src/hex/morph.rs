@@ -21,9 +21,10 @@ use super::cell_id::CellId;
 use super::mapping::{CellFrame, LatticePoint, sample_dir};
 use super::mesh::{diag_grid, grid_index, outer_skirt_index, sector_vertices};
 use super::topology::hex_sample_angle0;
-use crate::mesh::{uv_at_level, uv_sampled};
+use crate::mesh::{border_normal_at, uv_at_level, uv_sampled};
 use crate::morph::{
-    EDGE_SNAP_M, MorphHit, MorphStats, MorphTargets, project_to_triangle, resolve_hit,
+    EDGE_SNAP_M, Ext, MorphHit, MorphStats, MorphTargets, ext_normal, ext_of, ext_rough,
+    project_to_triangle, resolve_hit, vcross, vdot, vsub,
 };
 use crate::terrain::PlanetTerrain;
 
@@ -43,9 +44,13 @@ pub(super) struct HexOwn<'a> {
     pub pos: &'a [DVec3],
     pub uvs: &'a [[f32; 2]],
     pub depth: f64,
+    /// The child's own mesh vertices (their normals are the identity morph normals).
+    pub vertices: &'a [engine_sdk::VertexPosNormalUv],
 }
 
-type Vtx = (DVec3, [f32; 2], DVec3);
+type Vtx = (DVec3, [f32; 2], DVec3, Ext);
+/// A located target (position, uv, Ext).
+type Target = (DVec3, [f32; 2], Ext);
 /// Best candidate so far: (min weight, triangle corners, s, t).
 type BestTri = (f64, [(u32, u32); 3], u32, u32);
 
@@ -116,17 +121,9 @@ impl<'a> ParentGrid<'a> {
             return v;
         }
         let lp = self.frame.sample(k as u8, s, t);
-        let canon = lp.canonical();
-        // A dataset terrain reads a different pyramid level per cell level: the child's own
-        // vertex is not the parent's, so parent vertices are always sampled at the parent level.
-        let found = if self.terrain.is_dataset() {
-            None
-        } else {
-            self.own_lookup
-                .binary_search_by(|(p, _)| p.cmp(&canon))
-                .ok()
-                .map(|x| self.own_lookup[x].1 as usize)
-        };
+        let found = self.own_index(lp);
+        let (normal, rough) = self.normal_rough(k, s, t, sample_dir(lp));
+        let ext = ext_of(normal, rough);
         let v = if let Some(g) = found {
             let uv = uv_at_level(
                 self.terrain,
@@ -135,7 +132,7 @@ impl<'a> ParentGrid<'a> {
                 self.own.dirs[g],
                 hex_sample_angle0(self.n),
             );
-            (self.own.pos[g], uv, self.own.dirs[g])
+            (self.own.pos[g], uv, self.own.dirs[g], ext)
         } else {
             stats.parent_samples += 1;
             let d = sample_dir(lp);
@@ -147,10 +144,62 @@ impl<'a> ParentGrid<'a> {
                 DVec3::new(d.x * r, d.y * r, d.z * r),
                 uv_sampled(self.terrain, smp, self.level, d, hex_sample_angle0(self.n)),
                 d,
+                ext,
             )
         };
         self.verts[i] = Some(v);
         v
+    }
+
+    /// Index into the child's own grid of lattice point `lp`. A dataset terrain reads a different
+    /// pyramid level per cell level: the child's own vertex is not the parent's, so parent
+    /// vertices are always sampled at the parent level.
+    fn own_index(&self, lp: LatticePoint) -> Option<usize> {
+        if self.terrain.is_dataset() {
+            return None;
+        }
+        let canon = lp.canonical();
+        self.own_lookup
+            .binary_search_by(|(p, _)| p.cmp(&canon))
+            .ok()
+            .map(|x| self.own_lookup[x].1 as usize)
+    }
+
+    /// Surface position of parent vertex `(k, s, t)`.
+    fn pos_at(&self, k: u32, s: u32, t: u32) -> DVec3 {
+        let lp = self.frame.sample(k as u8, s, t);
+        if let Some(g) = self.own_index(lp) {
+            return self.own.pos[g];
+        }
+        let d = sample_dir(lp);
+        let r = self.terrain.params().radius
+            + self
+                .terrain
+                .sample_lv(d, self.level, hex_sample_angle0(self.n))
+                .height;
+        DVec3::new(d.x * r, d.y * r, d.z * r)
+    }
+
+    /// Normal and roughness the parent-level mesh draws at its vertex `(k, s, t)` (direction `d`):
+    /// face-independent `border_normal_at` on a sector border, else the interior stencil of the
+    /// parent grid (the mesh builder's own formula).
+    fn normal_rough(&self, k: u32, s: u32, t: u32, d: DVec3) -> (DVec3, f64) {
+        let n = self.n;
+        let a0 = hex_sample_angle0(n);
+        let normal = if s == 0 || t == 0 || s + t == n {
+            border_normal_at(self.terrain, self.level, d, a0)
+        } else {
+            let a = vsub(self.pos_at(k, s + 1, t), self.pos_at(k, s - 1, t));
+            let b = vsub(self.pos_at(k, s, t + 1), self.pos_at(k, s, t - 1));
+            let x = vcross(a, b);
+            let l = vdot(x, x).sqrt();
+            DVec3::new(x.x / l, x.y / l, x.z / l)
+        };
+        let rough = self
+            .terrain
+            .vertex_colour_lv(d, self.level, a0)
+            .map_or(0.0, |v| f64::from(v.rough));
+        (normal, rough)
     }
 
     /// Direction-only containment test of triangle `(a, b, c)` of sector `k`.
@@ -241,7 +290,7 @@ impl<'a> ParentGrid<'a> {
     }
 
     /// Locates `d` in the parent mesh surface: the target and its kind (see `resolve_hit`).
-    fn locate(&mut self, d: DVec3, stats: &mut MorphStats) -> Option<((DVec3, [f32; 2]), u8, f64)> {
+    fn locate(&mut self, d: DVec3, stats: &mut MorphStats) -> Option<(Target, u8, f64)> {
         let n = self.n;
         let mut order: Vec<(f64, u32, f64, f64)> = Vec::with_capacity(self.sectors as usize);
         for k in 0..self.sectors {
@@ -299,10 +348,19 @@ pub(super) fn hex_morph_targets(
     let mut stats = MorphStats::default();
     let mut position: Vec<DVec3> = Vec::with_capacity(total_grid);
     let mut uv: Vec<[f32; 2]> = Vec::with_capacity(total_grid);
+    let mut normal: Vec<DVec3> = Vec::with_capacity(total_grid);
+    let mut rough: Vec<Option<u8>> = Vec::with_capacity(total_grid);
+    let own_normal = |g: usize| {
+        let v = own.vertices[g].normal;
+        DVec3::new(f64::from(v[0]), f64::from(v[1]), f64::from(v[2]))
+    };
+    let coloured = terrain.has_colour();
 
     if c.level() == 0 || parents.is_empty() {
         position.extend_from_slice(own.pos);
         uv.extend_from_slice(own.uvs);
+        normal.extend((0..total_grid).map(own_normal));
+        rough.resize(total_grid, None);
         stats.vertices = total_grid as u32;
     } else {
         // Canonical lattice point of every own grid vertex, sorted for lookup.
@@ -331,7 +389,7 @@ pub(super) fn hex_morph_targets(
                     let g = grid_index(n, k, s, t) as usize;
                     stats.vertices += 1;
                     let d = own.dirs[g];
-                    let mut found: Option<(DVec3, [f32; 2])> = None;
+                    let mut found: Option<Target> = None;
                     for (pi, grid) in grids.iter_mut().enumerate() {
                         if let Some((t, kind, md)) = grid.locate(d, &mut stats) {
                             match kind {
@@ -347,12 +405,18 @@ pub(super) fn hex_morph_targets(
                             break;
                         }
                     }
-                    let (p, u) = found.unwrap_or_else(|| {
+                    if let Some((p, u, e)) = found {
+                        position.push(p);
+                        uv.push(u);
+                        normal.push(ext_normal(e, own_normal(g)));
+                        rough.push(coloured.then(|| ext_rough(e)));
+                    } else {
                         stats.identity += 1;
-                        (own.pos[g], own.uvs[g])
-                    });
-                    position.push(p);
-                    uv.push(u);
+                        position.push(own.pos[g]);
+                        uv.push(own.uvs[g]);
+                        normal.push(own_normal(g));
+                        rough.push(None);
+                    }
                 }
             }
         }
@@ -367,9 +431,10 @@ pub(super) fn hex_morph_targets(
                 p.z - d.z * own.depth,
             ),
             uv[g],
+            g,
         )
     };
-    let mut extra: Vec<(DVec3, [f32; 2])> = Vec::new();
+    let mut extra: Vec<(DVec3, [f32; 2], usize)> = Vec::new();
     for k in 0..sectors {
         for j in 0..=n {
             extra.push(hang(&position, &uv, grid_index(n, k, n - j, j) as usize));
@@ -388,13 +453,17 @@ pub(super) fn hex_morph_targets(
             }
         }
     }
-    for (p, u) in extra {
+    for (p, u, g) in extra {
         position.push(p);
         uv.push(u);
+        normal.push(normal[g]);
+        rough.push(rough[g]);
     }
     Some(MorphTargets {
         position,
         uv,
+        normal,
+        rough,
         stats,
     })
 }

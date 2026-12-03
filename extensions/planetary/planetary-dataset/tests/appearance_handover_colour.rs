@@ -122,6 +122,7 @@ fn measure(
     levels: std::ops::RangeInclusive<u8>,
     dirs: &[DVec3],
     blend_appearance: bool,
+    shipped: bool,
 ) -> Terms {
     let cube = CubeSphere::new(n);
     let a0 = cube.sample_angle0();
@@ -158,7 +159,18 @@ fn measure(
                 let own_slope = slope_byte(own_n, d);
                 let pc_here = t.vertex_colour_lv(d, level - 1, a0).expect("parent colour");
                 let (shown_n, shown_rough, shown_slope);
-                if blend_appearance {
+                if shipped {
+                    // Plan 12-04: what the mesh build actually carries (parent mesh values
+                    // interpolated at the child vertex), normal quantised as the vertex packs it.
+                    let target_n = quantise_snorm16(DVec3::new(
+                        f64::from(child.morph[i].normal[0]),
+                        f64::from(child.morph[i].normal[1]),
+                        f64::from(child.morph[i].normal[2]),
+                    ));
+                    shown_n = target_n;
+                    shown_rough = f64::from(child.colours[i].morph_rough);
+                    shown_slope = slope_byte(target_n, d);
+                } else if blend_appearance {
                     let target_n = quantise_snorm16(drawn_n);
                     shown_n = target_n;
                     shown_rough = f64::from(pc_here.rough);
@@ -214,10 +226,11 @@ fn report(
     n: u32,
     levels: std::ops::RangeInclusive<u8>,
     dirs: &[DVec3],
-) -> [(f64, f64); 4] {
-    let mut base = measure(t, n, levels.clone(), dirs, false);
-    let mut pred = measure(t, n, levels.clone(), dirs, true);
-    let mut res = [(0.0, 0.0); 4];
+) -> [(f64, f64, f64); 4] {
+    let mut base = measure(t, n, levels.clone(), dirs, false, false);
+    let mut pred = measure(t, n, levels.clone(), dirs, true, false);
+    let mut ship = measure(t, n, levels.clone(), dirs, true, true);
+    let mut res = [(0.0, 0.0, 0.0); 4];
     for (name, v) in [
         ("all", &mut base.colour_plan),
         ("border", &mut base.colour_plan_border),
@@ -237,19 +250,48 @@ fn report(
         base.normal.len()
     );
     let rows = [
-        ("normal deg", &mut base.normal, &mut pred.normal, FLOORS.0),
-        ("rough byte", &mut base.rough, &mut pred.rough, FLOORS.1),
-        ("slope byte", &mut base.slope, &mut pred.slope, FLOORS.1),
-        ("colour byte", &mut base.colour, &mut pred.colour, FLOORS.2),
+        (
+            "normal deg",
+            &mut base.normal,
+            &mut pred.normal,
+            &mut ship.normal,
+            FLOORS.0,
+        ),
+        (
+            "rough byte",
+            &mut base.rough,
+            &mut pred.rough,
+            &mut ship.rough,
+            FLOORS.1,
+        ),
+        (
+            "slope byte",
+            &mut base.slope,
+            &mut pred.slope,
+            &mut ship.slope,
+            FLOORS.1,
+        ),
+        (
+            "colour byte",
+            &mut base.colour,
+            &mut pred.colour,
+            &mut ship.colour,
+            FLOORS.2,
+        ),
     ];
-    for (k, (name, b, p, floor)) in rows.into_iter().enumerate() {
+    for (k, (name, b, p, sh, floor)) in rows.into_iter().enumerate() {
         let (bm, b99) = max_p99(b);
         let (pm, p99) = max_p99(p);
+        let (sm, s99) = max_p99(sh);
+        eprintln!(
+            "  {name:11} SHIPPED (plan 12-04 mesh targets) max {sm:9.6} p99 {s99:9.6} | B/R {:.1}",
+            bm / sm.max(1e-12)
+        );
         eprintln!(
             "  {name:11} baseline max {bm:9.4} p99 {b99:9.4} | predicted max {pm:9.6} p99 {p99:9.6} | floor {floor} | B/R {:.1}",
             bm / pm.max(1e-12)
         );
-        res[k] = (bm, pm);
+        res[k] = (bm, pm, sm);
     }
     res
 }
@@ -321,4 +363,11 @@ fn baseline_exceeds_threshold_colour_pack() {
         r[0].0 >= 4.0 * r[0].1,
         "normal baseline and residual are not separable"
     );
+    // Plan 12-04: the targets the mesh build ships (parent mesh values interpolated at the child
+    // vertex) leave only snorm16 quantisation and the triangle-vs-triangle interpolation residual
+    // (measured: normal 0.0026 deg, rough 0.53 byte). Slope is derived from the target normal by
+    // the uploader and is nonlinear in it (measured max 33.5, same as the predicted value): no
+    // threshold on slope.
+    assert!(r[0].2 < 0.01, "shipped normal residual {} deg", r[0].2);
+    assert!(r[1].2 <= 1.0, "shipped rough residual {} bytes", r[1].2);
 }

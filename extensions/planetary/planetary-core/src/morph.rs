@@ -22,8 +22,8 @@ pub const EDGE_SNAP_M: f64 = 2e-7;
 pub struct MorphVertex {
     pub position: [f32; 3],
     pub uv: [f32; 2],
-    /// Normal of the vertex at blend 1 (plan 12-03: the identity value, the vertex's own normal,
-    /// until plan 04 fills the parent-level target).
+    /// Unit normal of the vertex at blend 1: what the parent-level mesh draws at this direction
+    /// (plan 12-04), the vertex's own normal where no parent was located.
     pub normal: [f32; 3],
 }
 
@@ -87,32 +87,78 @@ pub struct MorphStats {
 pub struct MorphTargets {
     pub position: Vec<DVec3>,
     pub uv: Vec<[f32; 2]>,
+    /// Unit normal the parent-level mesh draws at each vertex (own normal where not located).
+    pub normal: Vec<DVec3>,
+    /// Roughness byte the parent-level mesh draws at each vertex (`None`: keep the own value, or
+    /// the terrain has no colour layer).
+    pub rough: Vec<Option<u8>>,
     pub stats: MorphStats,
 }
 
 impl MorphTargets {
-    /// f32 offsets relative to `origin`, the same conversion the mesh builders use. `own` are the
-    /// mesh vertices (parallel to the targets); their normals are the identity morph normals.
+    /// f32 offsets relative to `origin`, the same conversion the mesh builders use.
     #[must_use]
-    pub fn to_vertices(
-        &self,
-        origin: DVec3,
-        own: &[engine_sdk::VertexPosNormalUv],
-    ) -> Vec<MorphVertex> {
+    pub fn to_vertices(&self, origin: DVec3) -> Vec<MorphVertex> {
         self.position
             .iter()
             .zip(&self.uv)
-            .zip(own)
-            .map(|((p, uv), v)| {
+            .zip(&self.normal)
+            .map(|((p, uv), n)| {
                 let o = vsub(*p, origin);
                 MorphVertex {
                     position: [o.x as f32, o.y as f32, o.z as f32],
                     uv: *uv,
-                    normal: v.normal,
+                    normal: [n.x as f32, n.y as f32, n.z as f32],
                 }
             })
             .collect()
     }
+
+    /// Writes the parent-level roughness into `colours` (parallel to the targets).
+    pub fn apply_rough(&self, colours: &mut [crate::heights::VertexColour]) {
+        if colours.len() != self.rough.len() {
+            return;
+        }
+        for (c, r) in colours.iter_mut().zip(&self.rough) {
+            if let Some(r) = r {
+                c.morph_rough = *r;
+            }
+        }
+    }
+}
+
+/// Extra attributes interpolated with the position weights: unit normal (xyz) and roughness byte
+/// value (w).
+pub type Ext = [f64; 4];
+
+/// `Ext` of a vertex.
+#[must_use]
+pub fn ext_of(normal: DVec3, rough: f64) -> Ext {
+    [normal.x, normal.y, normal.z, rough]
+}
+
+/// Unit normal of an interpolated `Ext` (`fallback` for a degenerate sum).
+#[must_use]
+pub fn ext_normal(e: Ext, fallback: DVec3) -> DVec3 {
+    let l = (e[0] * e[0] + e[1] * e[1] + e[2] * e[2]).sqrt();
+    if l > 0.0 && l.is_finite() {
+        DVec3::new(e[0] / l, e[1] / l, e[2] / l)
+    } else {
+        fallback
+    }
+}
+
+/// Roughness byte of an interpolated `Ext`, rounded as `vertex_colour` rounds it.
+#[must_use]
+pub fn ext_rough(e: Ext) -> u8 {
+    (e[3] + 0.5).floor().clamp(0.0, 255.0) as u8
+}
+
+/// The weights `w` applied to the `Ext` of the triangle corners.
+#[must_use]
+pub fn blend_ext(w: [f64; 3], e: [Ext; 3]) -> Ext {
+    let f = |k: usize| w[0] * e[0][k] + w[1] * e[1][k] + w[2] * e[2][k];
+    [f(0), f(1), f(2), f(3)]
 }
 
 /// Identity morph: every target is the vertex itself.
@@ -203,6 +249,25 @@ fn pos_cmp(a: DVec3, b: DVec3) -> core::cmp::Ordering {
         .then(a.z.total_cmp(&b.z))
 }
 
+/// Canonically ordered chord solution: whether the endpoints were swapped, the point on the ray
+/// and the parameter `alpha` along `a -> b` (after ordering).
+fn chord_core(a: DVec3, b: DVec3, d: DVec3) -> Option<(bool, DVec3, f64)> {
+    let swap = pos_cmp(a, b).is_gt();
+    let (a, b) = if swap { (b, a) } else { (a, b) };
+    let u = vsub(b, a);
+    let ud = vcross(u, d);
+    let den = vdot(ud, ud);
+    if !(den > 0.0 && den.is_finite()) {
+        return None;
+    }
+    let alpha = -vdot(vcross(a, d), ud) / den;
+    if !alpha.is_finite() {
+        return None;
+    }
+    let p = DVec3::new(a.x + alpha * u.x, a.y + alpha * u.y, a.z + alpha * u.z);
+    Some((swap, p, alpha))
+}
+
 /// Point of the chord `a - b` on the ray `t * d` and the uv interpolated along it.
 ///
 /// The endpoints are ordered canonically before anything is computed, so every cell that asks for
@@ -214,28 +279,24 @@ pub fn chord_target(
     b: (DVec3, [f32; 2]),
     d: DVec3,
 ) -> Option<(DVec3, [f32; 2])> {
-    let (a, b) = if pos_cmp(a.0, b.0).is_le() {
-        (a, b)
-    } else {
-        (b, a)
-    };
-    let u = vsub(b.0, a.0);
-    let ud = vcross(u, d);
-    let den = vdot(ud, ud);
-    if !(den > 0.0 && den.is_finite()) {
-        return None;
-    }
-    let alpha = -vdot(vcross(a.0, d), ud) / den;
-    if !alpha.is_finite() {
-        return None;
-    }
-    let p = DVec3::new(
-        a.0.x + alpha * u.x,
-        a.0.y + alpha * u.y,
-        a.0.z + alpha * u.z,
-    );
+    let (swap, p, alpha) = chord_core(a.0, b.0, d)?;
+    let (a, b) = if swap { (b, a) } else { (a, b) };
     let lerp = |x: f32, y: f32| (f64::from(x) + alpha * (f64::from(y) - f64::from(x))) as f32;
     Some((p, [lerp(a.1[0], b.1[0]), lerp(a.1[1], b.1[1])]))
+}
+
+/// [`chord_target`] that also interpolates the `Ext` of the endpoints (same canonical order).
+#[must_use]
+pub fn chord_target_ext(
+    a: (DVec3, [f32; 2], Ext),
+    b: (DVec3, [f32; 2], Ext),
+    d: DVec3,
+) -> Option<(DVec3, [f32; 2], Ext)> {
+    let (swap, _, alpha) = chord_core(a.0, b.0, d)?;
+    let (p, uv) = chord_target((a.0, a.1), (b.0, b.1), d)?;
+    let (a, b) = if swap { (b, a) } else { (a, b) };
+    let f = |k: usize| a.2[k] + alpha * (b.2[k] - a.2[k]);
+    Some((p, uv, [f(0), f(1), f(2), f(3)]))
 }
 
 /// Affine blend `pos * (1 - m) + target * m`: the CPU mirror of the vertex shader.
@@ -259,21 +320,21 @@ pub fn blend_uv(w: [f64; 3], uv: [[f32; 2]; 3]) -> [f32; 2] {
     [f(0), f(1)]
 }
 
-/// Chooses the target of a hit that lies inside the triangle `(pa, pb, pc)` (positions + uv) for
-/// direction `d`: the vertex itself when `d` equals a vertex direction bit-for-bit, the canonical
-/// chord when the hit is on an edge, else the plane point. Returns the target and whether it was a
-/// copy (`0`), a chord (`1`) or a plain hit (`2`).
+/// Chooses the target of a hit that lies inside the triangle `(pa, pb, pc)` (positions + uv + Ext)
+/// for direction `d`: the vertex itself when `d` equals a vertex direction bit-for-bit, the
+/// canonical chord when the hit is on an edge, else the plane point. Returns the target and
+/// whether it was a copy (`0`), a chord (`1`) or a plain hit (`2`).
 pub(crate) fn resolve_hit(
-    tri: [(DVec3, [f32; 2], DVec3); 3],
+    tri: [(DVec3, [f32; 2], DVec3, Ext); 3],
     d: DVec3,
     hit: &MorphHit,
-) -> ((DVec3, [f32; 2]), u8) {
-    for (p, uv, vd) in tri {
+) -> ((DVec3, [f32; 2], Ext), u8) {
+    for (p, uv, vd, e) in tri {
         if vd.x.to_bits() == d.x.to_bits()
             && vd.y.to_bits() == d.y.to_bits()
             && vd.z.to_bits() == d.z.to_bits()
         {
-            return ((p, uv), 0);
+            return ((p, uv, e), 0);
         }
     }
     // Edge `k` is opposite vertex `k`.
@@ -289,12 +350,20 @@ pub(crate) fn resolve_hit(
             1 => (0, 2),
             _ => (0, 1),
         };
-        if let Some(t) = chord_target((tri[i].0, tri[i].1), (tri[j].0, tri[j].1), d) {
+        if let Some(t) = chord_target_ext(
+            (tri[i].0, tri[i].1, tri[i].3),
+            (tri[j].0, tri[j].1, tri[j].3),
+            d,
+        ) {
             return (t, 1);
         }
     }
     (
-        (hit.point, blend_uv(hit.w, [tri[0].1, tri[1].1, tri[2].1])),
+        (
+            hit.point,
+            blend_uv(hit.w, [tri[0].1, tri[1].1, tri[2].1]),
+            blend_ext(hit.w, [tri[0].3, tri[1].3, tri[2].3]),
+        ),
         2,
     )
 }

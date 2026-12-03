@@ -4,7 +4,7 @@ use planetary_core::lod::{DEFAULT_KAPPA, LodModel};
 use planetary_core::{
     CELL_HEADER_LEN, CELL_PAYLOAD_MAGIC, CELL_PAYLOAD_VERSION, CELL_VERTEX_BYTES, CubeSphere,
     PatchId, PayloadError, PlanetTerrain, TerrainParams, Topology, decode_cell_payload,
-    encode_cell_payload, encode_cell_payload_v3, vertex_count,
+    encode_cell_payload, encode_cell_payload_v3, encode_cell_payload_v8, vertex_count,
 };
 
 const SEED: u64 = 0x0007_5EED_2026_0001;
@@ -36,9 +36,18 @@ fn cell_payload_round_trip() {
         bytes.len(),
         CELL_HEADER_LEN + vertex_count(N) * CELL_VERTEX_BYTES
     );
-    let back = decode_cell_payload(&bytes, raw, &count).expect("decode");
     assert_eq!(m.morph.len(), m.vertices.len());
+    // The v4 bytes carry no appearance targets (plan 12-04 fills them): the lossless round trip
+    // goes through the v8 encoder; the v4 bytes decode to everything else unchanged.
+    let back = decode_cell_payload(&encode_cell_payload_v8(&m), raw, &count).expect("decode");
     assert_eq!(back, m);
+    // The legacy bytes carry no appearance targets: they decode to the identity morph normal.
+    let mut identity = m.clone();
+    for (t, v) in identity.morph.iter_mut().zip(&identity.vertices) {
+        t.normal = v.normal;
+    }
+    let legacy = decode_cell_payload(&bytes, raw, &count).expect("decode legacy");
+    assert_eq!(legacy, identity);
 }
 
 #[test]

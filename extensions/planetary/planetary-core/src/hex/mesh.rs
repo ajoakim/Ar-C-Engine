@@ -177,13 +177,15 @@ pub fn build_hex_cell(
         pos: &parts.pos,
         uvs: &parts.uvs,
         depth: parts.mesh.skirt_depth,
+        vertices: &parts.mesh.vertices,
     };
     let targets = hex_morph_targets(terrain, c, &ps, &own, cancelled)?;
     let mut mesh = parts.mesh;
     mesh.morph = if c.level() == 0 {
         identity_morph(&mesh.vertices)
     } else {
-        targets.to_vertices(mesh.origin, &mesh.vertices)
+        targets.apply_rough(&mut mesh.colours);
+        targets.to_vertices(mesh.origin)
     };
     if debug_cells {
         let uv1 = mesh.vertices.first().map_or(0.0, |v| v.uv[1]);
@@ -225,6 +227,7 @@ pub fn hex_morph_targets_with_parents_f64(
         pos: &parts.pos,
         uvs: &parts.uvs,
         depth: parts.mesh.skirt_depth,
+        vertices: &parts.mesh.vertices,
     };
     hex_morph_targets(terrain, c, search, &own, &|| false)
 }
