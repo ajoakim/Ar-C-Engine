@@ -16,6 +16,18 @@ scripting and material simulation. First test game: pool (billiards). The core s
 | Time | `Timeline` with fixed step, pause, single step (ADR-0030) | ready for a physics step |
 | Physics, animation, scripting | none | all new |
 
+## Existing backlog items these stages build on (ROADMAP.md, no new phase needed yet)
+
+| Stage | Backlog phases |
+|---|---|
+| A renderer | 999.18 material variants and shader composition (decide first), 999.8 glTF, PBR and IBL, instance scatter, 999.9 shadows and clustered lights, 999.4 instancing and indirect draws, 999.16 render graph |
+| B physics | 999.13 runtime platform: ECS decision, input, pluggable physics and scripting |
+| C pool game | acceptance app for A and B, comparable to 999.7 (the planet demo) |
+| D animation, scripting | 999.12 skeletal animation and IK, 999.13 scripting, 999.6 GPU skinning, cloth and fluids |
+
+The first committed step is to promote 999.18, then 999.8 and 999.9, into a new milestone
+(v1.2 "Game-content renderer") after v1.1 closes; physics (999.13) and the pool game follow as v1.3.
+
 ## Stage A: renderer for game content (`engine-render-wgpu`, `conventional-3d`)
 
 Goal: a lit scene with believable materials, checked by rendered PNGs (render and look before
