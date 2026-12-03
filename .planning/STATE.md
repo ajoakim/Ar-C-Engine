@@ -4,14 +4,14 @@ milestone: v1.1
 milestone_name: Visual Fidelity & Flight
 status: executing
 stopped_at: Completed 14-05b-PLAN.md; 11-06 re-flight still pending but Phase 14 is user-prioritised next
-last_updated: "2026-12-02T07:17:57.176Z"
-last_activity: 2026-12-02
+last_updated: "2026-12-03T02:55:04.337Z"
+last_activity: 2026-12-03
 progress:
   total_phases: 41
   completed_phases: 4
   total_plans: 38
-  completed_plans: 34
-  percent: 89
+  completed_plans: 35
+  percent: 92
 ---
 
 # Project State
@@ -28,7 +28,7 @@ See: .planning/PROJECT.md (updated 2026-11-27)
 Phase: 16 (gpu-offload) — EXECUTING
 Plan: 2 of 4
 Status: Ready to execute
-Last activity: 2026-12-02
+Last activity: 2026-12-03
 
 ## Performance Metrics
 

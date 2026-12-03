@@ -96,7 +96,7 @@ Plans:
 - [x] 11-06G-PLAN.md - Gap fix (inserted): irregular clustered belts (warped multi-scale partition, density field, hot-spot chains, plateaus, drainage valleys), continents (land 28 percent) with orogens on margins, v3 land-cover palette (latitude, altitude, moisture, slope; the near-white flats were a sampler-edge colour bug), measured Earth-statistics diagnostic, LodModel re-proved, bands recalibrated in ADR-0020 item 12; voids the earlier flight approval (TERR-01); remaining gaps listed for 11-06H
 - [x] 11-06-PLAN.md — Pre-flight cost evidence, ADR-0020 draft, human flight of v3 with hash-bound verdict line (TERR-05, TERR-06)
 - [x] 11-07-PLAN.md — Pin v3 goldens, make v3 the app default after approval, accept ADR-0020 (TERR-01, TERR-02, TERR-06)
-- [ ] 11-08-PLAN.md — Terrain relief image-diff golden through LitTextured and CI wiring (TERR-04)
+- [x] 11-08-PLAN.md — Terrain relief image-diff golden through LitTextured and CI wiring (TERR-04)
 - [ ] 11-09-PLAN.md — Linux golden via CI regeneration, each push explicitly user-authorised (TERR-04)
 - [ ] 11-10-PLAN.md — Full gate, invariance audit, requirement bookkeeping (TERR-01..06)
 
@@ -176,7 +176,7 @@ Plans:
 | 1-8 (incl. 7.1) | v1.0 | 90/90 | Complete | 2026-11-27 |
 | 9. Overlay, CI & Test Hygiene | v1.1 | 4/4 | Complete | 2026-11-27 |
 | 10. Free-Flight 6DOF Camera | v1.1 | 3/3 | Complete | 2026-11-27 |
-| 11. Terrain Relief & Normals | v1.1 | 14/17 | In Progress|  |
+| 11. Terrain Relief & Normals | v1.1 | 15/17 | In Progress|  |
 | 12. LOD Detail Transition | v1.1 | 0/TBD | Not started | - |
 | 13. Validation & CI Debt Closure | v1.1 | 0/TBD | Not started | - |
 | 14. Real Earth: dataset-backed planet (user-prioritised next) | v1.1 | 4/8 | In progress | - |
