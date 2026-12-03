@@ -114,7 +114,7 @@ Plans:
 **Plans**: 9 plans
 
 Plans:
-- [ ] 12-01-PLAN.md — Wave 0 measure-only: appearance-handover metric (procedural v3 + dataset colour path), v1.0 baseline, T calibrated from measurement, before-images, verdict line (VIS-03)
+- [x] 12-01-PLAN.md — Wave 0 measure-only: appearance-handover metric (procedural v3 + dataset colour path), v1.0 baseline, T calibrated from measurement, before-images, verdict line (VIS-03)
 - [ ] 12-02-PLAN.md — Generic morph_normal / morph_surface vertex inputs in engine-render, shader blend by draw.params.x, no visible change yet (VIS-02, VIS-05)
 - [ ] 12-03-PLAN.md — Target fields (identity values), payload v8/v9 with strict decoding, production source and estimates switched (VIS-01, VIS-04)
 - [ ] 12-04-PLAN.md — Worker-side parent-level morph normal and morph_rough targets, first-frame and seam equality tests, new v8 goldens beside untouched ones (VIS-01, VIS-04)
