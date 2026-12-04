@@ -320,21 +320,61 @@ fn color_core(i: VsColorOut) -> ColorCore {
   // than 0.02 of the field from the shore (a jump of the field elsewhere, between meshes of
   // different levels, must not draw a line).
   let near = 1.0 - smoothstep(30.0, 400.0, px);
+  // Shore distance in metres (horizontal, positive on the water side): the field gradient per
+  // pixel against the metres a pixel covers. Bands are in metres with a share of the pixel
+  // footprint so they stay visible from orbit; they fade out with the pixel size beyond 4 km.
+  let dm = clamp((i.sel - 0.5) * px / max(fw, 1.0e-6), -3000.0, 3000.0);
+  // `ok` fades the bands where the field is not a shore distance (far from the iso-line); `shore`
+  // also fades them beyond 4 km per pixel (orbit views keep the plain colour).
+  let ok = 1.0 - smoothstep(0.12, 0.3, abs(i.sel - 0.5));
+  let shore = (1.0 - smoothstep(400.0, 4000.0, px)) * ok;
+  // The shore tone: wet sand mixed from the land colour, the common ground of both sides.
+  let sand_c = vec3<f32>(0.42, 0.36, 0.20);
+  let flat_k = 1.0 - smoothstep(0.25, 0.7, i.aux.y);
+  let shore_c = mix(alb, sand_c, 0.7) * 0.85;
   if (i.sel < 0.5) {
-    let wet = 1.0 - smoothstep(0.0, min(max(2.5 * fw, 1.0e-5), 0.02), 0.5 - i.sel);
-    alb = alb * (1.0 - 0.3 * wet * near);
+    let d = -dm;
+    let wl = 10.0 + 8.0 * px;
+    let beach = (1.0 - smoothstep(0.0, wl * (0.4 + 0.6 * flat_k), d)) * shore * (0.35 + 0.65 * flat_k);
+    alb = mix(alb, shore_c, 0.85 * beach);
+    let wet = 1.0 - smoothstep(0.0, 3.0 + 3.0 * px, d);
+    alb = alb * (1.0 - 0.25 * wet * shore);
   }
-  if (cov > 0.0) {
+  // Colour coverage: blurred over a few pixels so the land to water change is a gradient (the
+  // mask `cov`, one pixel wide, still drives the normal and the material id).
+  let wb = 3.0 + 3.0 * px;
+  let covc = mix(cov, smoothstep(-wb, wb, dm), shore);
+  if (covc > 0.0) {
+    // Broken surf: world-fixed noise at 256 m and 64 m (faded by the pixel footprint) plus a 16 m
+    // one up close, thresholded into patches; wider on gentle slopes.
+    var fn_ = 0.0;
+    var fwgt = 0.0;
+    let fo1 = smoothstep(1.5 * px, 6.0 * px, 256.0);
+    fn_ = fn_ + fo1 * vnoise(i.anch * (512.0 / PERIOD), 512, 211u).x;
+    fwgt = fwgt + fo1;
+    let fo2 = smoothstep(1.5 * px, 6.0 * px, 64.0);
+    fn_ = fn_ + fo2 * 0.7 * vnoise(i.anch * (2048.0 / PERIOD), 2048, 223u).x;
+    fwgt = fwgt + fo2 * 0.7;
+    let fo3 = smoothstep(1.5 * px, 6.0 * px, 16.0);
+    fn_ = fn_ + fo3 * 0.5 * vnoise(i.anch * (8192.0 / PERIOD), 8192, 227u).x;
+    fwgt = fwgt + fo3 * 0.5;
+    let brk = smoothstep(0.38, 0.62, fn_ / max(fwgt, 0.01));
+    let wf = (4.0 + 4.0 * px) * (0.7 + 0.8 * flat_k) * (0.6 + 0.8 * brk);
     var foam = 0.0;
-    if (i.sel >= 0.5) {
-      foam = 1.0 - smoothstep(0.0, min(max(1.5 * fw, 1.0e-5), 0.02), i.sel - 0.5);
+    if (dm > -0.5 * wf) {
+      foam = (1.0 - smoothstep(0.0, wf, dm + 0.5 * wf)) * (0.25 + 0.75 * brk) * ok;
     }
-    let wcol = mix(alb_w, vec3<f32>(0.62), 0.28 * foam * near);
+    // Shallow ramp: turbid shore water to the clear shelf colour over tens of metres to a few
+    // pixels, so the water does not start as a flat bright colour at the edge.
+    let ramp = smoothstep(0.0, 40.0 + 10.0 * px, dm);
+    let turb = mix(alb_w, shore_c * vec3<f32>(0.85, 1.0, 0.9), 0.65);
+    let wc0 = mix(mix(alb_w, turb, shore), alb_w, ramp);
+    let wcol = mix(wc0, vec3<f32>(0.8), 0.75 * foam * mix(0.5, 1.0, near));
     var nw = n0;
     if (frame.light_dir.w > 0.5) {
       nw = wave_normal(i.anch, n0, px);
     }
-    alb = mix(alb, wcol, cov);
+    alb = mix(alb, wcol, covc);
     n = normalize(mix(n, nw, cov));
     water = select(0.0, 1.0, cov >= 0.5);
   }
