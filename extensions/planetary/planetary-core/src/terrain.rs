@@ -31,6 +31,10 @@ pub const V3_LAYER_VERSION: u32 = 3;
 pub const RELIEF_SCALE_MIN: f64 = 0.1;
 /// Largest accepted [`TerrainParams::relief_scale`].
 pub const RELIEF_SCALE_MAX: f64 = 8.0;
+/// Smallest accepted [`TerrainParams::bathymetry_scale`].
+pub const BATHYMETRY_SCALE_MIN: f64 = 0.1;
+/// Largest accepted [`TerrainParams::bathymetry_scale`].
+pub const BATHYMETRY_SCALE_MAX: f64 = 10.0;
 
 /// Terrain configuration (meters). See [`TerrainParams::validate`] for the accepted ranges.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -67,6 +71,10 @@ pub struct TerrainParams {
     /// and is bit-identical to the output before this field existed. Accepted range
     /// [`RELIEF_SCALE_MIN`]..=[`RELIEF_SCALE_MAX`] (user decision 2026-11-27, ADR-0020).
     pub relief_scale: f64,
+    /// Dataset planets only: multiplies the depth at which the ocean tint reaches full strength
+    /// (6000 m at 1.0, bit-identical). Colour only, water stays flat. Accepted range
+    /// [`BATHYMETRY_SCALE_MIN`]..=[`BATHYMETRY_SCALE_MAX`].
+    pub bathymetry_scale: f64,
 }
 
 impl Default for TerrainParams {
@@ -95,6 +103,7 @@ impl Default for TerrainParams {
             range_gate_lo: 0.30,
             range_gate_hi: 0.60,
             relief_scale: 1.0,
+            bathymetry_scale: 1.0,
         }
     }
 }
@@ -1397,8 +1406,18 @@ impl PlanetTerrain {
         {
             return Err(TerrainError::InvalidParams("relief_scale out of range"));
         }
-        let arm = DatasetArm::new(world_seed, source, params.relief_scale)
-            .map_err(TerrainError::InvalidParams)?;
+        if !(params.bathymetry_scale.is_finite()
+            && (BATHYMETRY_SCALE_MIN..=BATHYMETRY_SCALE_MAX).contains(&params.bathymetry_scale))
+        {
+            return Err(TerrainError::InvalidParams("bathymetry_scale out of range"));
+        }
+        let arm = DatasetArm::new(
+            world_seed,
+            source,
+            params.relief_scale,
+            params.bathymetry_scale,
+        )
+        .map_err(TerrainError::InvalidParams)?;
         let mut t = Self::new(world_seed, TerrainParams::demo_v3(), cells_per_edge)?;
         t.params = TerrainParams {
             radius: arm.radius_m(),
@@ -1409,6 +1428,7 @@ impl PlanetTerrain {
             hills_amplitude: 0.0,
             mountains_amplitude: 0.0,
             relief_scale: params.relief_scale,
+            bathymetry_scale: params.bathymetry_scale,
             ..TerrainParams::demo_v3()
         };
         t.dataset = Some(arm);

@@ -14,7 +14,7 @@
 //!
 //! Recommended: `cargo run --release -p planetary-app --example planetary_flight -- --descent --perf-log flight.csv`
 //!
-//! Usage: `planetary_flight [--topology <hex|cube>] [--generator <1|2|3>] [--relief <scale>] [--debug-cells] [--headless <frames>] [--descent] [--ascent] [--frames <n>]
+//! Usage: `planetary_flight [--topology <hex|cube>] [--generator <1|2|3>] [--relief <scale>] [--bathymetry-scale <scale>] [--debug-cells] [--headless <frames>] [--descent] [--ascent] [--frames <n>]
 //! [--perf-log <file.csv>] [--record-path <file>] [--replay-path <file>] [--replay-step <s>] [--dump-frames <dir>] [--dump-every <n>] [--no-console] [--bench-descent] [--budget-ms <ms>] [--strict]`
 //!
 //! `--generator <1|2|3>` selects the terrain generator version (default: 3, demo_v3; 2 is demo_v2); any other
@@ -25,6 +25,10 @@
 //! so mountains read clearly at 2 or 3. A non-finite value or one outside 0.1..=8.0 is a usage
 //! error; generators 1 and 2 ignore it. The startup line prints `relief scale`. Supported range
 //! for the 8 ms descent gate: see the planetary-app README and ADR-0020.
+//!
+//! `--bathymetry-scale <scale>` (dataset planets only, default 1.0, range 0.1..=10.0) multiplies the
+//! depth at which the ocean tint reaches full strength (6000 m at 1.0); colour only, water stays
+//! flat and `--relief` keeps applying to land only.
 //!
 //! `--dataset <dir>` loads a baked dataset pack (`index.bin` and `tiles.pack`, written by
 //! `planetary-bake`) and replaces the procedural terrain by it: real heights, flat water with a
@@ -117,7 +121,7 @@ use planetary_app::{
 /// Default `--upload-kb` of a flight: about six cells of the default hex planet.
 const DEFAULT_UPLOAD_KB: u64 = 384;
 
-const USAGE: &str = "usage: planetary_flight [--topology <hex|cube>] [--debug-cells] [--headless <frames>] [--descent] [--ascent] [--frames <n>] [--perf-log <file.csv>] [--record-path <file>] [--replay-path <file>] [--replay-step <s>] [--dump-frames <dir>] [--dump-every <n>] [--no-console] [--bench-descent] [--budget-ms <ms>] [--strict] [--bench-stream] [--fast] [--settle] [--no-adaptive] [--frame-ms <ms>] [--out <file.csv>] [--diagnostics] [--retain-frames <n>] [--present-mode <fifo|mailbox|immediate|auto>] [--frame-latency <1|2|3>] [--no-haze] [--no-atmosphere] [--always-reselect] [--generator <1|2|3>] [--relief <scale>] [--lookahead <seconds>] [--upload-kb <kib>] [--dataset <dir>] [--dataset-detail <metres>] [--target <lat,lon>] [--no-post] [--no-clouds] [--cloud-quality <low|medium|high>] [--cloud-map <file.pgm>] [--exposure <ev>] [--no-auto-exposure] [--sun-glare <scale>] [--sun-size <scale>] [--sun-streaks] [--gpu-cull] [--rt <shadows|ao|reflections|all>] [--no-orbit-detail] [--sun <auto|utc|follow|fixed:x,y,z|subsolar:lat,lon|cycle[:minutes]>] [--utc <YYYY-MM-DDThh:mm:ssZ>] [--time-scale <x>]";
+const USAGE: &str = "usage: planetary_flight [--topology <hex|cube>] [--debug-cells] [--headless <frames>] [--descent] [--ascent] [--frames <n>] [--perf-log <file.csv>] [--record-path <file>] [--replay-path <file>] [--replay-step <s>] [--dump-frames <dir>] [--dump-every <n>] [--no-console] [--bench-descent] [--budget-ms <ms>] [--strict] [--bench-stream] [--fast] [--settle] [--no-adaptive] [--frame-ms <ms>] [--out <file.csv>] [--diagnostics] [--retain-frames <n>] [--present-mode <fifo|mailbox|immediate|auto>] [--frame-latency <1|2|3>] [--no-haze] [--no-atmosphere] [--always-reselect] [--generator <1|2|3>] [--relief <scale>] [--bathymetry-scale <scale>] [--lookahead <seconds>] [--upload-kb <kib>] [--dataset <dir>] [--dataset-detail <metres>] [--target <lat,lon>] [--no-post] [--no-clouds] [--cloud-quality <low|medium|high>] [--cloud-map <file.pgm>] [--exposure <ev>] [--no-auto-exposure] [--sun-glare <scale>] [--sun-size <scale>] [--sun-streaks] [--gpu-cull] [--rt <shadows|ao|reflections|all>] [--no-orbit-detail] [--sun <auto|utc|follow|fixed:x,y,z|subsolar:lat,lon|cycle[:minutes]>] [--utc <YYYY-MM-DDThh:mm:ssZ>] [--time-scale <x>]";
 
 #[derive(Default, Clone, Copy)]
 struct BandMax {
@@ -330,6 +334,7 @@ fn main() -> Result<(), SdkError> {
     let mut debug_cells = false;
     let mut generator: Option<u32> = None;
     let mut relief: Option<f64> = None;
+    let mut bathymetry: Option<f64> = None;
     let mut dataset: Option<std::path::PathBuf> = None;
     let mut dataset_detail: Option<f64> = None;
     let mut target: Option<(f64, f64)> = None;
@@ -401,6 +406,13 @@ fn main() -> Result<(), SdkError> {
             }
             "--relief" => {
                 relief = Some(
+                    args.next()
+                        .and_then(|v| v.parse::<f64>().ok())
+                        .ok_or_else(usage)?,
+                );
+            }
+            "--bathymetry-scale" => {
+                bathymetry = Some(
                     args.next()
                         .and_then(|v| v.parse::<f64>().ok())
                         .ok_or_else(usage)?,
@@ -652,6 +664,11 @@ fn main() -> Result<(), SdkError> {
     {
         return Err(usage());
     }
+    if let Some(b) = bathymetry
+        && !settings.set_bathymetry_scale(b)
+    {
+        return Err(usage());
+    }
     if let Some(dir) = &dataset {
         if generator_explicit {
             return Err(SdkError::App(
@@ -874,6 +891,7 @@ mod tests {
         assert!(super::USAGE.contains("--generator"));
         assert!(super::USAGE.contains("<1|2|3>"));
         assert!(super::USAGE.contains("--relief <scale>"));
+        assert!(super::USAGE.contains("--bathymetry-scale <scale>"));
     }
 
     #[test]

@@ -299,7 +299,14 @@ pub fn level_offset(sample_angle0: f64) -> (u8, bool) {
 /// Depth tint in `[0, 1]` for a water depth in metres (square root keeps the shelf resolved).
 #[must_use]
 pub fn depth_tint(depth_m: f64) -> f64 {
-    let t = depth_m / OCEAN_DEPTH_FULL_M;
+    depth_tint_scaled(depth_m, OCEAN_DEPTH_FULL_M)
+}
+
+/// [`depth_tint`] with the saturation depth `full_m` (metres, `OCEAN_DEPTH_FULL_M` times the
+/// bathymetry scale).
+#[must_use]
+pub fn depth_tint_scaled(depth_m: f64, full_m: f64) -> f64 {
+    let t = depth_m / full_m;
     let t = t.clamp(0.0, 1.0);
     t.sqrt()
 }
@@ -509,6 +516,8 @@ pub fn cover_factor(rgb: [u8; 3]) -> f64 {
 pub(crate) struct DatasetArm {
     provider: Arc<dyn HeightProvider>,
     relief: f64,
+    /// Depth (metres) at which the water tint saturates (bathymetry scale applied).
+    tint_full_m: f64,
     detail: DetailConfig,
     octave_seeds: [u64; DETAIL_OCTAVES as usize],
     /// Seeds of the amplitude field (index 0) and of the three warp components (1 to 3).
@@ -556,6 +565,7 @@ impl DatasetArm {
         world_seed: u64,
         source: &DatasetSource,
         relief: f64,
+        bathymetry: f64,
     ) -> Result<Self, &'static str> {
         let p = &source.heights.0;
         let (kmin, kmax) = (p.min_sample_level(), p.max_sample_level());
@@ -570,6 +580,7 @@ impl DatasetArm {
         Ok(Self {
             provider: Arc::clone(p),
             relief,
+            tint_full_m: OCEAN_DEPTH_FULL_M * bathymetry,
             detail: d,
             octave_seeds: core::array::from_fn(|o| {
                 layer_seed(
@@ -664,7 +675,7 @@ impl DatasetArm {
                 SurfaceClass::Ocean => Classed {
                     water: true,
                     lake: None,
-                    tint: depth_tint(-self.tint_height(d, k, raw)),
+                    tint: depth_tint_scaled(-self.tint_height(d, k, raw), self.tint_full_m),
                     frac: 1.0,
                     land: None,
                     ref_level: 0.0,
@@ -672,7 +683,7 @@ impl DatasetArm {
                 SurfaceClass::Lake(l) => Classed {
                     water: true,
                     lake: Some(l),
-                    tint: depth_tint((l - raw).max(0.0)),
+                    tint: depth_tint_scaled((l - raw).max(0.0), self.tint_full_m),
                     frac: s.water_frac,
                     land: None,
                     ref_level: l,
@@ -683,7 +694,7 @@ impl DatasetArm {
             Classed {
                 water: true,
                 lake: None,
-                tint: depth_tint(-self.tint_height(d, k, raw)),
+                tint: depth_tint_scaled(-self.tint_height(d, k, raw), self.tint_full_m),
                 frac: 1.0,
                 land: None,
                 ref_level: 0.0,
@@ -1160,5 +1171,19 @@ mod tests {
             prev = t;
         }
         assert_eq!(depth_tint(20_000.0), 1.0);
+    }
+
+    #[test]
+    fn depth_tint_at_scale_one_is_bit_identical_to_the_old_formula() {
+        for i in 0..1000 {
+            let d = f64::from(i) * 13.7 - 50.0;
+            let old = (d / OCEAN_DEPTH_FULL_M).clamp(0.0, 1.0).sqrt();
+            assert_eq!(depth_tint(d).to_bits(), old.to_bits());
+            assert_eq!(
+                depth_tint_scaled(d, OCEAN_DEPTH_FULL_M * 1.0).to_bits(),
+                old.to_bits()
+            );
+        }
+        assert_eq!(depth_tint_scaled(6000.0, 12_000.0), 0.5_f64.sqrt());
     }
 }

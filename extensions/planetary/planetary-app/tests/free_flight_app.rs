@@ -286,6 +286,27 @@ fn generator_flag_selects_the_terrain_generator_version() {
 }
 
 #[test]
+fn bathymetry_scale_setter_validates_and_commutes() {
+    let mut s = settings();
+    assert_eq!(s.terrain.terrain.bathymetry_scale, 1.0);
+    for bad in [0.0, 0.05, 10.5, -2.0, f64::NAN, f64::INFINITY] {
+        let before = s.clone();
+        assert!(!s.set_bathymetry_scale(bad), "{bad}");
+        assert_eq!(s, before);
+    }
+    for good in [0.1, 1.0, 4.0, 10.0] {
+        assert!(s.set_bathymetry_scale(good));
+        assert_eq!(s.terrain.terrain.bathymetry_scale, good);
+    }
+    let mut a = settings();
+    assert!(a.set_bathymetry_scale(2.0) && a.set_relief_scale(3.0) && a.set_generator(3));
+    let mut b = settings();
+    assert!(b.set_generator(3) && b.set_relief_scale(3.0) && b.set_bathymetry_scale(2.0));
+    assert_eq!(a.terrain.terrain, b.terrain.terrain);
+    assert_eq!(a.terrain.terrain.bathymetry_scale, 2.0);
+}
+
+#[test]
 fn relief_scale_setter_validates_and_commutes_with_the_generator() {
     let mut s = settings();
     assert_eq!(s.terrain.terrain.relief_scale, 1.0);

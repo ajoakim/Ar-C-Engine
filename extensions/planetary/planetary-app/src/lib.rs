@@ -23,7 +23,9 @@ use engine_sdk::{
     RenderItem, Resources, SceneState, SdkError, Vec3, WorldPos,
 };
 use planetary_core::lod::View;
-use planetary_core::terrain::{RELIEF_SCALE_MAX, RELIEF_SCALE_MIN};
+use planetary_core::terrain::{
+    BATHYMETRY_SCALE_MAX, BATHYMETRY_SCALE_MIN, RELIEF_SCALE_MAX, RELIEF_SCALE_MIN,
+};
 use planetary_core::{CubeSphere, HexSphere, TerrainParams, Topology};
 use planetary_terrain::{
     CameraParams, PlanetaryCamera, StreamBudget, TAN_HALF_FOV_Y, TerrainConfig, TerrainReport,
@@ -445,6 +447,7 @@ impl AppSettings {
         let mut p = TerrainParams::demo_v3();
         p.radius = source.heights.0.radius_m();
         p.relief_scale = relief_scale;
+        p.bathymetry_scale = self.terrain.terrain.bathymetry_scale;
         self.terrain.terrain = p;
         self.terrain.dataset = Some(source);
         self.dataset_dir = Some(dir.to_path_buf());
@@ -456,6 +459,7 @@ impl AppSettings {
     /// An earlier [`AppSettings::set_relief_scale`] is kept, so the two setters commute.
     pub fn set_generator(&mut self, version: u32) -> bool {
         let relief_scale = self.terrain.terrain.relief_scale;
+        let bathymetry_scale = self.terrain.terrain.bathymetry_scale;
         self.terrain.terrain = match version {
             1 => TerrainParams::default(),
             2 => TerrainParams::demo_v2(),
@@ -463,6 +467,19 @@ impl AppSettings {
             _ => return false,
         };
         self.terrain.terrain.relief_scale = relief_scale;
+        self.terrain.terrain.bathymetry_scale = bathymetry_scale;
+        true
+    }
+
+    /// Sets the depth-tint scale of dataset planets (the example's `--bathymetry-scale`): the
+    /// depth at which the ocean tint saturates is 6000 m times it. Returns false (settings
+    /// unchanged) when `scale` is not finite or outside
+    /// `BATHYMETRY_SCALE_MIN..=BATHYMETRY_SCALE_MAX` (0.1..=10.0).
+    pub fn set_bathymetry_scale(&mut self, scale: f64) -> bool {
+        if !(scale.is_finite() && (BATHYMETRY_SCALE_MIN..=BATHYMETRY_SCALE_MAX).contains(&scale)) {
+            return false;
+        }
+        self.terrain.terrain.bathymetry_scale = scale;
         true
     }
 
