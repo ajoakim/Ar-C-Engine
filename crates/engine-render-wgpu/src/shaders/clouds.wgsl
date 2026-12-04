@@ -262,7 +262,10 @@ fn cloud_density(p: vec3<f32>, foot: f32, detail: bool) -> f32 {
     let wdet = smoothstep(0.6 * foot, 2.5 * foot, 4.0);
     let w2 = smoothstep(0.6 * foot, 2.5 * foot, 1.0);
     let w3 = smoothstep(0.6 * foot, 2.5 * foot, 0.25);
-    ef = 0.5 + 0.9 * wdet * (vn3(q * 0.25, 21u) - 0.5);
+    // Two lattices (the second rotated and at another scale): one axis-aligned value noise
+    // thresholded by the erosion shows its square 4 km cells once the finer octaves have faded.
+    let qr = vec3<f32>(dot(q, vec3<f32>(0.36, 0.48, -0.8)), dot(q, vec3<f32>(-0.8, 0.6, 0.0)), dot(q, vec3<f32>(0.48, 0.64, 0.6)));
+    ef = 0.5 + 0.9 * wdet * (0.5 * (vn3(q * 0.25, 21u) + vn3(qr * 0.37 + vec3<f32>(3.0), 22u)) - 0.5);
     if (w2 > 0.02) {
       ef = ef + w2 * 0.5 * (vn3(q + vec3<f32>(5.0), 23u) - 0.5);
     }

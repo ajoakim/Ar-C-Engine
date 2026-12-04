@@ -327,6 +327,7 @@ fn orbit_review() {
             Ok("high") => engine_sdk::CloudQuality::High,
             _ => engine_sdk::CloudQuality::Medium,
         };
+        s.orbit_detail = std::env::var("ARC_ORBIT_NODETAIL").is_err();
         if let Some(t) = std::env::var("ARC_ORBIT_TAU")
             .ok()
             .and_then(|v| v.parse::<f64>().ok())
