@@ -166,7 +166,7 @@ Plans:
 - [x] 14-06-PLAN.md - Tile cache telemetry (hits, misses, resident bytes, missing lookups in the perf CSV) and missing-tile fallback test on the fixture (wave 6)
 - [x] 14-07-PLAN.md - `THIRD_PARTY_DATA.md`, DATA-01..09 in REQUIREMENTS.md, no-dataset-in-git and catalogue-licence test (wave 6)
 - [x] 14-08-PLAN.md - Hypsometric plausibility test (fixture plus real pack) (wave 6)
-- [ ] 14-09-PLAN.md - Bathymetry (depth tint) scale setting beside relief scale; ice-surface test for Antarctica and Greenland (wave 7)
+- [x] 14-09-PLAN.md - Bathymetry (depth tint) scale setting beside relief scale; ice-surface test for Antarctica and Greenland (wave 7)
 - [ ] 14-10-PLAN.md - Descent gate on the dataset arm (fixture test plus recorded strict bench on the real pack) (wave 8)
 - [x] 14-11-PLAN.md - Fixture payload goldens, 14-VALIDATION.md, ADR-0021 acceptance checklist (wave 7)
 - [ ] 14-12-PLAN.md - DECISION (not autonomous): snow line and land cover from the photograph or modelled, coast refinement, epoch (wave 8)
