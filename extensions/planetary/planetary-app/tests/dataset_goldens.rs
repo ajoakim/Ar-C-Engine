@@ -57,15 +57,7 @@ fn fixture_payload_hashes_match_golden_at_1_and_4_workers() {
     }
     let want = std::fs::read_to_string(golden_path())
         .expect("golden file (ARC_UPDATE_GOLDENS=1 creates it)");
-    assert_eq!(
-        text,
-        want.replace(
-            "
-", "
-"
-        ),
-        "payload hashes changed"
-    );
+    assert_eq!(text, want.replace("\r\n", "\n"), "payload hashes changed");
 }
 
 struct Rng(u64);
