@@ -42,11 +42,11 @@ Scope rule for every requirement below: planetary-specific work (terrain generat
 - [x] **DEBT-03**: (IN-03) Image-diff tolerance uses an absolute bad-pixel cap (or tighter fraction) so a small-feature regression fails, and a negative control proves a small change is caught while the max-delta report is kept.
 - [x] **DEBT-04**: Overlay counts (selected, queue pending, detail patches, etc.) render as integers; only genuinely fractional values (times, ratios) show decimals.
 - [x] **DEBT-05**: The "detail patches used / cap" overlay line is explained and fixed: either the cap is enforced and used never exceeds it, or the label states the cap is soft and what the two numbers mean; a test pins the behaviour.
-- [ ] **DEBT-06**: `03-VALIDATION.md` is completed: Wave 0 rows resolved against the current tests, `nyquist_compliant` and `wave_0_complete` set truthfully.
-- [ ] **DEBT-07**: Nyquist validation gaps for phases 01 and 02 are audited and filled (tests added or a recorded justification per gap), VALIDATION.md frontmatter updated.
-- [ ] **DEBT-08**: Nyquist validation gaps for phases 04 and 05 are audited and filled likewise.
-- [ ] **DEBT-09**: macOS image-diff goldens either exist and pass on a macOS runner, or the skip is documented (reason, CI behaviour, revisit condition) in docs and an ADR/assumption entry.
-- [ ] **DEBT-10**: The CI bench job is either made blocking with a stated regression threshold, or the decision to keep it non-blocking is recorded with the reason.
+- [x] **DEBT-06**: `03-VALIDATION.md` is completed: Wave 0 rows resolved against the current tests, `nyquist_compliant` and `wave_0_complete` set truthfully.
+- [x] **DEBT-07**: Nyquist validation gaps for phases 01 and 02 are audited and filled (tests added or a recorded justification per gap), VALIDATION.md frontmatter updated.
+- [x] **DEBT-08**: Nyquist validation gaps for phases 04 and 05 are audited and filled likewise.
+- [x] **DEBT-09**: macOS image-diff goldens either exist and pass on a macOS runner, or the skip is documented (reason, CI behaviour, revisit condition) in docs and an ADR/assumption entry.
+- [x] **DEBT-10**: The CI bench job is either made blocking with a stated regression threshold, or the decision to keep it non-blocking is recorded with the reason.
 
 ## Future Requirements
 
@@ -98,11 +98,11 @@ Deferred, not in v1.1.
 | VIS-04 | Phase 12 | Complete |
 | VIS-05 | Phase 12 | Complete |
 | VIS-06 | Phase 12 | Complete |
-| DEBT-06 | Phase 13 | Pending |
-| DEBT-07 | Phase 13 | Pending |
-| DEBT-08 | Phase 13 | Pending |
-| DEBT-09 | Phase 13 | Pending |
-| DEBT-10 | Phase 13 | Pending |
+| DEBT-06 | Phase 13 | Complete |
+| DEBT-07 | Phase 13 | Complete |
+| DEBT-08 | Phase 13 | Complete |
+| DEBT-09 | Phase 13 | Complete |
+| DEBT-10 | Phase 13 | Complete |
 
 **Coverage:**
 - v1.1 requirements: 28 total (VIS 6, TERR 6, CAM 6, DEBT 10)

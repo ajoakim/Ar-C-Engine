@@ -25,7 +25,7 @@ Phases 1-8 plus inserted Phase 7.1, 90 plans, 45/45 requirements. Full details: 
 - [x] **Phase 10: Free-Flight 6DOF Camera** - Roll, strafe and vertical movement in the planetary example without breaking orbit-to-surface flight
 - [x] **Phase 11: Terrain Relief & Normals** - Generator v3 with hills and mountains plus height-derived normals and bump shading
 - [x] **Phase 12: LOD Detail Transition** - Remove the blur-then-sharpen pop at level changes with a blended colour/detail transition
-- [ ] **Phase 13: Validation & CI Debt Closure** - 03-VALIDATION, Nyquist for phases 1-5, macOS goldens decision, bench job decision
+- [x] **Phase 13: Validation & CI Debt Closure** - 03-VALIDATION, Nyquist for phases 1-5, macOS goldens decision, bench job decision
 - [ ] **Phase 14: Real Earth: dataset-backed planet** - USER-PRIORITISED NEXT: real elevation, bathymetry and colour baked into a cube-face tile pyramid and streamed through the existing LOD path
 - [ ] **Phase 15: Atmosphere, lighting and post (photographic orbit look)** - USER-PRIORITISED: HDR pipeline with filmic tone mapping and bloom, physically based atmosphere (LUTs, aerial perspective, limb glow), sun and ocean shading, clouds, grading
 
@@ -137,11 +137,11 @@ Plans:
 **Plans**: 5 plans
 
 Plans:
-- [ ] 13-01-PLAN.md — cargo-deny: bump yanked sha2 0.11.2 to 0.11.3 with a minimal lockfile diff (CI fix)
-- [ ] 13-02-PLAN.md — Audit VALIDATION.md for phases 01, 02, 03 (DEBT-06, DEBT-07)
-- [ ] 13-03-PLAN.md — Audit VALIDATION.md for phases 04, 05 (DEBT-08)
-- [ ] 13-04-PLAN.md — ADR-0032: macOS goldens and bench job decisions from CI evidence (DEBT-09, DEBT-10)
-- [ ] 13-05-PLAN.md — Full local gate and DEBT-06..10 bookkeeping (DEBT-06..10)
+- [x] 13-01-PLAN.md — cargo-deny: bump yanked sha2 0.11.2 to 0.11.3 with a minimal lockfile diff (CI fix)
+- [x] 13-02-PLAN.md — Audit VALIDATION.md for phases 01, 02, 03 (DEBT-06, DEBT-07)
+- [x] 13-03-PLAN.md — Audit VALIDATION.md for phases 04, 05 (DEBT-08)
+- [x] 13-04-PLAN.md — ADR-0032: macOS goldens and bench job decisions from CI evidence (DEBT-09, DEBT-10)
+- [x] 13-05-PLAN.md — Full local gate and DEBT-06..10 bookkeeping (DEBT-06..10)
 
 ### Phase 14: Real Earth: dataset-backed planet (USER-PRIORITISED NEXT)
 **Goal**: A planet that is as close to the real Earth as practical (real elevation, coastlines, ice, land-cover colour), baked offline from open datasets into a cube-face tile pyramid and streamed through the same LOD and streaming path as generated terrain; procedural generation stays for fictional planets
@@ -196,7 +196,7 @@ Plans:
 | 10. Free-Flight 6DOF Camera | v1.1 | 3/3 | Complete | 2026-11-27 |
 | 11. Terrain Relief & Normals | v1.1 | 17/17 | Complete | 2026-12-03 |
 | 12. LOD Detail Transition | v1.1 | 9/9 | Complete | 2026-12-03 |
-| 13. Validation & CI Debt Closure | v1.1 | 0/TBD | Not started | - |
+| 13. Validation & CI Debt Closure | v1.1 | 5/5 | Complete | 2026-12-03 |
 | 14. Real Earth: dataset-backed planet (user-prioritised next) | v1.1 | 4/8 | In progress | - |
 | 15. Atmosphere, lighting and post (user-prioritised) | v1.1 | 0/5 | In progress | - |
 | 16. GPU offload (user-prioritised) | v1.1 | 3/4 | In progress | - |
