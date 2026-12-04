@@ -419,7 +419,7 @@ pub fn shore_field(depth: f64, water: bool, spacing_m: f64, frac: f64, lake: boo
 
 /// Land colour of a depression shore vertex that has none in either colour layer (see
 /// `DatasetArm::colour_parts`): a pale dry-ground tone.
-const SHORE_FALLBACK: [u8; 3] = [150, 132, 104];
+const SHORE_FALLBACK: [u8; 3] = [112, 104, 78];
 /// Land colour of a lake vertex (see `DatasetArm::colour_parts`): a muted olive bank.
 const LAKE_BANK: [u8; 3] = [88, 94, 72];
 
@@ -758,8 +758,9 @@ impl DatasetArm {
         // the dilated sea colour there, which is blue). A hill inside such a depression (above
         // sea level, surrounded by pixels the old rule called water) has the fill colour in the
         // land layer too: a dark blue spot, replaced the same way.
-        let fill =
-            blue_dominant(land_layer) && land_layer.iter().map(|c| u32::from(*c)).sum::<u32>() < 90;
+        // Any blue-dominant land colour is the base map's water pixel under a lake, not land: the
+        // dark fill and the lighter blues alike must not show as land (dark interiors with a pale rim).
+        let fill = blue_dominant(land_layer);
         let land = if self.water
             && !water
             && (raw <= 0.0 || blue_dominant(land_layer))

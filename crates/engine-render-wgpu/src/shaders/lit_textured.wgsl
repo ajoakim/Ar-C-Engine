@@ -211,7 +211,13 @@ fn color_core(i: VsColorOut) -> ColorCore {
   // is the iso-line of the field (smooth through each triangle, one pixel wide whatever the
   // scale) and not the lattice of the vertices. `cov` is the water coverage of the pixel.
   let fw = fwidth(i.sel);
-  let cov = clamp(0.5 + (i.sel - 0.5) / max(fw, 1.0e-6), 0.0, 1.0);
+  // The class grid of the water field is ~460 m: break its square steps with a world-fixed wiggle
+  // of the iso-line (+-150 m, 128 m and 32 m noise), converted to field units by the local
+  // gradient; it fades with the pixel size once a pixel is wider than the wiggle.
+  let wig_k = (1.0 - smoothstep(30.0, 150.0, px)) * fw / max(px, 1.0e-3);
+  let wn = vnoise(i.anch * (1024.0 / PERIOD), 1024, 301u).x - 0.5 + 0.5 * (vnoise(i.anch * (4096.0 / PERIOD), 4096, 307u).x - 0.5);
+  let sel = i.sel + wn * 200.0 * wig_k;
+  let cov = clamp(0.5 + (sel - 0.5) / max(fw, 1.0e-6), 0.0, 1.0);
   let n0 = normalize(i.nrm);
   var n = n0;
   var alb = i.a * draw.base_color.rgb;
@@ -333,26 +339,27 @@ fn color_core(i: VsColorOut) -> ColorCore {
   // Shore distance in metres (horizontal, positive on the water side): the field gradient per
   // pixel against the metres a pixel covers. Bands are in metres with a share of the pixel
   // footprint so they stay visible from orbit; they fade out with the pixel size beyond 4 km.
-  let dm = clamp((i.sel - 0.5) * px / max(fw, 1.0e-6), -3000.0, 3000.0);
+  let dm = clamp((sel - 0.5) * px / max(fw, 1.0e-6), -3000.0, 3000.0);
   // `ok` fades the bands where the field is not a shore distance (far from the iso-line); `shore`
   // also fades them beyond 4 km per pixel (orbit views keep the plain colour).
-  let ok = 1.0 - smoothstep(0.12, 0.3, abs(i.sel - 0.5));
-  let shore = (1.0 - smoothstep(400.0, 4000.0, px)) * ok;
+  let ok = 1.0 - smoothstep(0.12, 0.3, abs(sel - 0.5));
+  let shore = (1.0 - smoothstep(20.0, 80.0, px)) * ok;
   // The shore tone: wet sand mixed from the land colour, the common ground of both sides.
-  let sand_c = vec3<f32>(0.42, 0.36, 0.20);
   let flat_k = 1.0 - smoothstep(0.25, 0.7, i.aux.y);
-  let shore_c = mix(alb, sand_c, 0.7) * 0.85;
-  if (i.sel < 0.5) {
+  // Derived from the local land colour: paler and desaturated, never a fixed hue.
+  let alb_l = dot(alb, vec3<f32>(0.2126, 0.7152, 0.0722));
+  let shore_c = min(mix(alb, vec3<f32>(alb_l), 0.45) * 1.35 + vec3<f32>(0.03), vec3<f32>(0.8));
+  if (sel < 0.5) {
     let d = -dm;
-    let wl = 10.0 + 8.0 * px;
+    let wl = 10.0 * (1.0 - smoothstep(2.0, 8.0, px)) + 2.0 * px;
     let beach = (1.0 - smoothstep(0.0, wl * (0.4 + 0.6 * flat_k), d)) * shore * (0.35 + 0.65 * flat_k);
-    alb = mix(alb, shore_c, 0.85 * beach);
-    let wet = 1.0 - smoothstep(0.0, 3.0 + 3.0 * px, d);
+    alb = mix(alb, shore_c, 0.6 * beach);
+    let wet = 1.0 - smoothstep(0.0, 3.0 + 1.5 * px, d);
     alb = alb * (1.0 - 0.25 * wet * shore);
   }
   // Colour coverage: blurred over a few pixels so the land to water change is a gradient (the
   // mask `cov`, one pixel wide, still drives the normal and the material id).
-  let wb = 3.0 + 3.0 * px;
+  let wb = 3.0 + 1.5 * px;
   let covc = mix(cov, smoothstep(-wb, wb, dm), shore);
   if (covc > 0.0) {
     // Broken surf: world-fixed noise at 256 m and 64 m (faded by the pixel footprint) plus a 16 m
@@ -376,8 +383,8 @@ fn color_core(i: VsColorOut) -> ColorCore {
     }
     // Shallow ramp: turbid shore water to the clear shelf colour over tens of metres to a few
     // pixels, so the water does not start as a flat bright colour at the edge.
-    let ramp = smoothstep(0.0, 40.0 + 10.0 * px, dm);
-    let turb = mix(alb_w, shore_c * vec3<f32>(0.85, 1.0, 0.9), 0.65);
+    let ramp = smoothstep(0.0, 40.0 * (1.0 - smoothstep(2.0, 8.0, px)) + 2.5 * px, dm);
+    let turb = mix(alb_w, vec3<f32>(0.10, 0.32, 0.36) + 0.5 * alb_w, 0.5);
     let wc0 = mix(mix(alb_w, turb, shore), alb_w, ramp);
     let wcol = mix(wc0, vec3<f32>(0.8), 0.75 * foam * mix(0.5, 1.0, near));
     var nw = n0;
