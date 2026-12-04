@@ -24,7 +24,7 @@ Phases 1-8 plus inserted Phase 7.1, 90 plans, 45/45 requirements. Full details: 
 - [x] **Phase 9: Overlay, CI & Test Hygiene** - Close IN-01..03 and fix overlay count formatting and the detail-patch cap display
 - [x] **Phase 10: Free-Flight 6DOF Camera** - Roll, strafe and vertical movement in the planetary example without breaking orbit-to-surface flight
 - [x] **Phase 11: Terrain Relief & Normals** - Generator v3 with hills and mountains plus height-derived normals and bump shading
-- [ ] **Phase 12: LOD Detail Transition** - Remove the blur-then-sharpen pop at level changes with a blended colour/detail transition
+- [x] **Phase 12: LOD Detail Transition** - Remove the blur-then-sharpen pop at level changes with a blended colour/detail transition
 - [ ] **Phase 13: Validation & CI Debt Closure** - 03-VALIDATION, Nyquist for phases 1-5, macOS goldens decision, bench job decision
 - [ ] **Phase 14: Real Earth: dataset-backed planet** - USER-PRIORITISED NEXT: real elevation, bathymetry and colour baked into a cube-face tile pyramid and streamed through the existing LOD path
 - [ ] **Phase 15: Atmosphere, lighting and post (photographic orbit look)** - USER-PRIORITISED: HDR pipeline with filmic tone mapping and bloom, physically based atmosphere (LUTs, aerial perspective, limb glow), sun and ocean shading, clouds, grading
@@ -122,7 +122,7 @@ Plans:
 - [x] 12-06-PLAN.md — GPU frame series and pose images after the fix vs Wave 0 before (VIS-01, VIS-03)
 - [x] 12-07-PLAN.md — Cost re-check (mesh ratio, strict 8 ms descent bench) and ADR-0031 extending ADR-0014 (VIS-04, VIS-06)
 - [x] 12-08-PLAN.md — Full local gate, phase invariants, VIS-02..06 bookkeeping (VIS-01 left for the flight)
-- [ ] 12-09-PLAN.md — Human flight checkpoint (user verdict), VIS-01 and phase completion only on approval (VIS-01)
+- [x] 12-09-PLAN.md — Human flight checkpoint (user verdict), VIS-01 and phase completion only on approval (VIS-01)
 **UI hint**: yes
 
 ### Phase 13: Validation & CI Debt Closure
@@ -188,7 +188,7 @@ Plans:
 | 9. Overlay, CI & Test Hygiene | v1.1 | 4/4 | Complete | 2026-11-27 |
 | 10. Free-Flight 6DOF Camera | v1.1 | 3/3 | Complete | 2026-11-27 |
 | 11. Terrain Relief & Normals | v1.1 | 17/17 | Complete | 2026-12-03 |
-| 12. LOD Detail Transition | v1.1 | 8/9 | In progress (human flight pending) | - |
+| 12. LOD Detail Transition | v1.1 | 9/9 | Complete | 2026-12-03 |
 | 13. Validation & CI Debt Closure | v1.1 | 0/TBD | Not started | - |
 | 14. Real Earth: dataset-backed planet (user-prioritised next) | v1.1 | 4/8 | In progress | - |
 | 15. Atmosphere, lighting and post (user-prioritised) | v1.1 | 0/5 | In progress | - |

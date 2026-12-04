@@ -1,6 +1,6 @@
 # ADR-0031: Appearance morph (normal and surface attributes follow the geomorph factor)
 
-- Status: proposed (accepted only after the human flight verdict, plan 12-09)
+- Status: accepted (human flight verdict 2026-12-03, plan 12-09: "approve")
 - Date: 2026-12-03
 - Requirement/Phase: VIS-01..VIS-06 / Phase 12
 - Extends ADR-0014

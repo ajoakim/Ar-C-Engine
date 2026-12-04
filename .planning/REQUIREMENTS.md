@@ -10,7 +10,7 @@ Scope rule for every requirement below: planetary-specific work (terrain generat
 
 ### VIS: LOD detail transition
 
-- [ ] **VIS-01**: When the terrain LOD level changes during flight, surface colour and detail blend between the parent and child level over a transition window instead of switching in one frame (no visible blur-then-sharpen pop).
+- [x] **VIS-01**: When the terrain LOD level changes during flight, surface colour and detail blend between the parent and child level over a transition window instead of switching in one frame (no visible blur-then-sharpen pop).
 - [x] **VIS-02**: The colour/detail blend is driven by the same per-patch morph factor (or an equivalent continuous screen-space-error factor) that drives vertex geomorphing, so geometry and appearance transition together.
 - [x] **VIS-03**: A scripted descent test measures frame-to-frame surface sharpness/colour change across level changes and asserts it stays below a stated threshold; the v1.0 behaviour is recorded as the failing baseline.
 - [x] **VIS-04**: The transition adds no synchronous wait on generation or loading, no new cracks at patch seams, and the coarse-fallback path still shows a blended (not popped) result.
@@ -92,7 +92,7 @@ Deferred, not in v1.1.
 | TERR-04 | Phase 11 | Complete |
 | TERR-05 | Phase 11 | Complete |
 | TERR-06 | Phase 11 | Complete |
-| VIS-01 | Phase 12 | Pending |
+| VIS-01 | Phase 12 | Complete |
 | VIS-02 | Phase 12 | Complete |
 | VIS-03 | Phase 12 | Complete |
 | VIS-04 | Phase 12 | Complete |
