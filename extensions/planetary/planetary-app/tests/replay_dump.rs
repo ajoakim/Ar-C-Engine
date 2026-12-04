@@ -6,6 +6,7 @@
 //! - `ARC_DUMP_DIR`: output directory (required)
 //! - `ARC_DUMP_EVERY`: save every n-th frame (default 30; the last frame is always saved)
 //! - `ARC_DUMP_SIZE`: `WxH` (default 960x540)
+//! - `ARC_REPLAY_PACK`: dataset pack directory (the Earth planet); the recorded fixed sun is applied
 //!
 //! Workers are awaited every frame (`settle_each_frame`) so the images show the fully streamed
 //! terrain and are repeatable; this is a visual-review tool, not a timing run. Without a GPU
@@ -54,6 +55,18 @@ fn replay_dump() {
     };
     assert!(s.set_generator(path.header.generator));
     assert!(s.set_relief_scale(path.header.relief));
+    if let Ok(pack) = std::env::var("ARC_REPLAY_PACK") {
+        s.set_dataset(
+            Path::new(&pack),
+            planetary_core::DetailConfig::recommended(),
+        )
+        .expect("dataset pack");
+    }
+    if let planetary_app::flight_path::SunMode::Fixed(v) = path.header.sun {
+        s.sun = planetary_app::SunSetting::Fixed(v);
+    }
+    s.post = std::env::var("ARC_REPLAY_POST").is_ok_and(|v| v != "0")
+        || std::env::var("ARC_REPLAY_PACK").is_ok();
     s.terrain.settle_each_frame = true;
     s.viewport_width = w;
     s.viewport_height = h;
