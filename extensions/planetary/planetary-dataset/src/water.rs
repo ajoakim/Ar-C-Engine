@@ -604,6 +604,60 @@ impl WaterLayer {
         self.agg(id)
     }
 
+    /// Whether the node `(gx, gy)` of the finest grid of `face` is not land (indices clamp to the
+    /// face); `None` when its tile cannot be read.
+    fn node_is_water(&self, face: planetary_core::Face, k: u8, gx: i64, gy: i64) -> Option<bool> {
+        let shift = u32::from(self.shift);
+        let last = 1i64 << k;
+        let (gx, gy) = (gx.clamp(0, last) as u64, gy.clamp(0, last) as u64);
+        let lt = (1u64 << (k - self.shift)) - 1;
+        let (tx, ty) = ((gx >> shift).min(lt), (gy >> shift).min(lt));
+        let id = PatchId::new(face, k - self.shift, tx as u32, ty as u32).ok()?;
+        let entry = *self.index.find(id)?;
+        let v = if entry.flags & FLAG_CONSTANT != 0 {
+            entry.value
+        } else {
+            self.tile(id)?
+                .get((gx - (tx << shift)) as u32, (gy - (ty << shift)) as u32)
+        };
+        Some(v != NODE_LAND)
+    }
+
+    /// Mitchell-Netravali weight of water around the cell `(x, y)` at the fractions `(fu, fv)`,
+    /// in `[0, 1]`; `None` when a node's tile cannot be read.
+    fn smooth_water(
+        &self,
+        face: planetary_core::Face,
+        k: u8,
+        x: u32,
+        y: u32,
+        fu: f64,
+        fv: f64,
+    ) -> Option<f64> {
+        let kernel = |d: f64| {
+            let d = d.abs();
+            if d < 1.0 {
+                (7.0 * d * d * d - 12.0 * d * d + 16.0 / 3.0) / 6.0
+            } else if d < 2.0 {
+                (-7.0 / 3.0 * d * d * d + 12.0 * d * d - 20.0 * d + 32.0 / 3.0) / 6.0
+            } else {
+                0.0
+            }
+        };
+        let taps = |f: f64| [kernel(f + 1.0), kernel(f), kernel(1.0 - f), kernel(2.0 - f)];
+        let (wx, wy) = (taps(fu), taps(fv));
+        let mut sum = 0.0;
+        for (j, wj) in wy.iter().enumerate() {
+            for (i, wi) in wx.iter().enumerate() {
+                let (gx, gy) = (i64::from(x) + i as i64 - 1, i64::from(y) + j as i64 - 1);
+                if self.node_is_water(face, k, gx, gy)? {
+                    sum += wi * wj;
+                }
+            }
+        }
+        Some(sum.clamp(0.0, 1.0))
+    }
+
     /// Class of the surface at unit direction `d`, given the height `raw` that the pyramid
     /// reads there: the four finest nodes around `d` decide, the sub-node coastline comes from
     /// `raw` (a vertex is ocean when the height is at or below sea level and an ocean node is
@@ -639,16 +693,13 @@ impl WaterLayer {
             (1.0 - fu) * fv,
             fu * fv,
         ];
-        let (mut w_ocean, mut w_lake) = (0.0, 0.0);
+        let mut w_lake = 0.0;
         let (mut n_land, mut n_ocean) = (0u32, 0u32);
         let (mut best_w, mut best_level) = (-1.0, 0i16);
         for (v, wt) in nodes.iter().zip(w) {
             match *v {
                 NODE_LAND => n_land += 1,
-                NODE_OCEAN => {
-                    w_ocean += wt;
-                    n_ocean += 1;
-                }
+                NODE_OCEAN => n_ocean += 1,
                 l => {
                     w_lake += wt;
                     if wt > best_w {
@@ -659,6 +710,19 @@ impl WaterLayer {
         }
         let n_lake = 4 - n_land - n_ocean;
         let level = f64::from(best_level);
+        // The weight the class nodes give to water, for the shoreline field (not for the class):
+        // Mitchell-Netravali (B = C = 1/3) over 4x4 nodes, so a one-node island is a round blob
+        // and a staircase of nodes a smooth line, where the bilinear weight draws squares,
+        // diamonds and teeth, and a Catmull-Rom kernel rings round small islands.
+        let smooth_frac = self.smooth_water(face, k, x, y, fu, fv).unwrap_or_else(|| {
+            nodes
+                .iter()
+                .zip(w)
+                .filter(|(v, _)| **v != NODE_LAND)
+                .map(|(_, wt)| wt)
+                .sum::<f64>()
+                .clamp(0.0, 1.0)
+        });
         let class = if n_ocean == 4
             || (n_land == 0 && n_ocean > 0 && w_lake < 0.5)
             || (n_ocean > 0 && raw <= 0.0 && w_lake < 0.5)
@@ -689,7 +753,7 @@ impl WaterLayer {
             } else {
                 raw
             },
-            water_frac: (w_ocean + w_lake).clamp(0.0, 1.0),
+            water_frac: smooth_frac,
             ref_level: if n_lake > 0 { level } else { 0.0 },
         })
     }

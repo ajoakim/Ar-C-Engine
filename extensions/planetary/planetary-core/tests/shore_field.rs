@@ -115,9 +115,9 @@ fn interior_values_keep_a_margin_from_the_threshold() {
     let w = f64::from(shore_field(0.0, true, 100.0, 1.0, false)) / f64::from(SHORE_FIELD_MAX);
     let l = f64::from(shore_field(300.0, false, 100.0, 0.0, false)) / f64::from(SHORE_FIELD_MAX);
     assert!(w > 0.5 + 0.04 && l < 0.5 - 0.04, "{w} {l}");
-    // Next to the shore the data decides.
+    // Next to the shore the data and the node weight decide together (a gentle ramp, no margin).
     let w = f64::from(shore_field(0.2, true, 100.0, 0.7, false)) / f64::from(SHORE_FIELD_MAX);
-    assert!(w < 0.51, "{w}");
+    assert!(w > 0.5 && w < 0.6, "{w}");
 }
 
 #[test]
@@ -128,5 +128,16 @@ fn lake_shores_keep_a_floor_on_both_sides() {
     let a = f64::from(shore_field(-0.3, false, spacing, 0.5, true)) / f64::from(SHORE_FIELD_MAX);
     let b = f64::from(shore_field(0.0, true, spacing, 0.5, true)) / f64::from(SHORE_FIELD_MAX);
     let t = (0.5 - a) / (b - a);
-    assert!((0.4..0.6).contains(&t), "shore at {t} of the edge");
+    assert!((0.4..0.8).contains(&t), "shore at {t} of the edge");
+}
+
+#[test]
+fn flat_shore_follows_the_node_weight() {
+    // Height says nothing (both vertices at the level): the shore sits where the node weight
+    // crosses one half, not at the midpoint of the edge.
+    let spacing = 100.0;
+    let a = f64::from(shore_field(0.0, false, spacing, 0.3, true)) / f64::from(SHORE_FIELD_MAX);
+    let b = f64::from(shore_field(0.0, true, spacing, 0.9, true)) / f64::from(SHORE_FIELD_MAX);
+    let t = (0.5 - a) / (b - a);
+    assert!(t > 0.2 && t < 0.4, "shore at {t} of the edge");
 }

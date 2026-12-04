@@ -372,7 +372,9 @@ pub const SHORE_FIELD_WATER: u32 = 32513;
 /// Fraction of the vertex spacing at which the signed height above the water saturates.
 const SHORE_CLAMP_SLOPE: f64 = 0.25;
 /// Smallest magnitude of the normalised field on either side of a lake's shore.
-const SHORE_LAKE_FLOOR: f64 = 0.05;
+const SHORE_LAKE_FLOOR: f64 = 0.005;
+/// Share of the clamp that the class nodes' water weight adds to the field (see [`shore_field`]).
+const SHORE_NODE_GAIN: f64 = 0.25;
 /// Smallest magnitude of the normalised field away from the shore of the class layer.
 const SHORE_INTERIOR: f64 = 0.1;
 /// Smallest magnitude (metres) of the signed height: a vertex always lies on its own side.
@@ -381,8 +383,9 @@ const SHORE_MIN_M: f64 = 0.001;
 /// Encode a signed water height (`depth` positive under the water level, negative above it, in
 /// metres) as a shoreline field value for vertices `spacing_m` apart; `frac` is the share of the
 /// surrounding class nodes that are not land. Linear in `depth` within
-/// the clamp, monotone, and always on the side of `water` (a vertex classed land stays below
-/// [`SHORE_FIELD_WATER`] whatever its height).
+/// the clamp, monotone, and on the side of `water` by its height (a vertex classed land stays
+/// below [`SHORE_FIELD_WATER`] whatever its height) unless the class nodes' weight `frac`, which
+/// adds up to a quarter of the clamp, says otherwise.
 #[must_use]
 pub fn shore_field(depth: f64, water: bool, spacing_m: f64, frac: f64, lake: bool) -> u32 {
     let c = (SHORE_CLAMP_SLOPE * spacing_m).max(2.0 * SHORE_MIN_M);
@@ -405,17 +408,20 @@ pub fn shore_field(depth: f64, water: bool, spacing_m: f64, frac: f64, lake: boo
     } else if !water && frac <= 0.001 {
         u = u.min(-SHORE_INTERIOR);
     }
-    let n = ((0.5 + 0.5 * u) * f64::from(SHORE_FIELD_MAX)).round() as u32;
-    if water {
-        n.clamp(SHORE_FIELD_WATER, SHORE_FIELD_MAX)
-    } else {
-        n.min(SHORE_FIELD_WATER - 1)
-    }
+    // Where the data is flat at the water level (a delta, a lake, a shallow bank) the height says
+    // nothing about the shore: the weight of the class nodes around the point (0.5 at their
+    // boundary) adds a smooth ramp, so the iso-line is sub-vertex accurate there. The sum is not
+    // pinned to the vertex's side: a pinned vertex is a plateau at the threshold, and the iso-line
+    // wanders along it (the stair steps of the former field); the shader blends the two colours.
+    let u = (u + SHORE_NODE_GAIN * (2.0 * frac - 1.0)).clamp(-1.0, 1.0);
+    ((0.5 + 0.5 * u) * f64::from(SHORE_FIELD_MAX)).round() as u32
 }
 
 /// Land colour of a depression shore vertex that has none in either colour layer (see
 /// `DatasetArm::colour_parts`): a pale dry-ground tone.
 const SHORE_FALLBACK: [u8; 3] = [150, 132, 104];
+/// Land colour of a lake vertex (see `DatasetArm::colour_parts`): a muted olive bank.
+const LAKE_BANK: [u8; 3] = [88, 94, 72];
 
 /// Colour of the uniform deep-ocean fill of the Blue Marble base map (the image carries no
 /// bathymetry there): where the image shows this colour the depth ramp is used alone.
@@ -466,6 +472,27 @@ pub fn water_colour(t: f64, img: [u8; 3]) -> [u8; 3] {
     for k in 0..3 {
         let v = base[k] * (1.0 - w) + f64::from(img[k]) * w;
         out[k] = (v + 0.5).floor().clamp(0.0, 255.0) as u8;
+    }
+    out
+}
+
+/// Colour of inland water: a murky green-blue that darkens with the depth below the surface
+/// (`depth_m`; 0 for the many lakes without bathymetry, which get a flat mid-dark tone, the
+/// shallow margin comes from the fragment shader's shore ramp). The base map's own pixel adds
+/// only its blue part: it can be any colour on a lake (the water layer is the sea's there), a
+/// flat cyan or a pink would read as no water at all.
+#[must_use]
+pub fn lake_colour(depth_m: f64, img: [u8; 3]) -> [u8; 3] {
+    const SHALLOW: [f64; 3] = [92.0, 128.0, 118.0];
+    const DEEP: [f64; 3] = [26.0, 62.0, 82.0];
+    let t = (depth_m.max(0.0) / 25.0).clamp(0.7, 1.0);
+    let w = if blue_dominant(img) { 0.3 } else { 0.0 };
+    let mut out = [0u8; 3];
+    for k in 0..3 {
+        let base = SHALLOW[k] * (1.0 - t) + DEEP[k] * t;
+        out[k] = (base * (1.0 - w) + f64::from(img[k]) * w + 0.5)
+            .floor()
+            .clamp(0.0, 255.0) as u8;
     }
     out
 }
@@ -676,7 +703,7 @@ impl DatasetArm {
                     water: true,
                     lake: None,
                     tint: depth_tint_scaled(-self.tint_height(d, k, raw), self.tint_full_m),
-                    frac: 1.0,
+                    frac: s.water_frac,
                     land: None,
                     ref_level: 0.0,
                 },
@@ -759,7 +786,15 @@ impl DatasetArm {
         let spacing = FRAC_PI_2 * self.provider.radius_m() / (1u64 << k.min(40)) as f64;
         let is_lake = lake.is_some() || c.ref_level != 0.0;
         let field = shore_field(level - raw, water, spacing, c.frac, is_lake);
-        (land, water_colour(t, wimg), field, raw, water)
+        let wc = match lake {
+            Some(l) => lake_colour(l - raw, wimg),
+            None => water_colour(t, wimg),
+        };
+        // The land colour of a lake vertex is the base map's pixel on the water (pink or white on
+        // a frozen or salty lake): where the field falls below one half (a lake of one or two
+        // nodes) it would show as a bright patch of land, so it is a muted bank tone instead.
+        let land = if lake.is_some() { LAKE_BANK } else { land };
+        (land, wc, field, raw, water)
     }
 
     /// Local relief character in `[0, 1]` at `d` for sample level `k`: the difference of two
