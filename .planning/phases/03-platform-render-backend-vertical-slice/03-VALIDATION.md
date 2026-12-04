@@ -1,9 +1,9 @@
 ---
 phase: 3
 slug: platform-render-backend-vertical-slice
-status: draft
-nyquist_compliant: false
-wave_0_complete: false
+status: audited
+nyquist_compliant: true
+wave_0_complete: true
 created: 2026-11-25
 ---
 
@@ -29,22 +29,22 @@ created: 2026-11-25
 
 | Req | Behavior | Test Type | Automated Command | File Exists |
 |-----|----------|-----------|-------------------|-------------|
-| REND-01 | NullBackend records frame; rejects invalid handle | unit | `cargo test -p engine-render null` | ❌ W0 |
-| REND-01 | wgpu/winit not outside designated crates | static | `cargo xtask check-deps && cargo deny check bans` | ✅ |
-| REND-01 | wgpu backend constructs and draws | manual/ignored | `cargo test -p engine-render-wgpu -- --ignored` (needs GPU) | ❌ W0 |
-| REND-02 | winit key/mouse → InputEvent mapping | unit | `cargo test -p engine-platform input` | ❌ W0 |
-| REND-02 | Window opens and receives input | manual | `cargo run -p engine-sdk --example triangle` | ❌ W0 |
-| REND-03 | extract() output camera-relative and geometry-agnostic | unit | `cargo test -p engine-render extract` | ❌ W0 |
-| REND-03 | graph topo sort, cycle/missing-resource errors | unit | `cargo test -p engine-render graph` | ❌ W0 |
-| WORLD-03 | camera at 6.4e6 m, sub-mm stability, naive f32 contrast | unit | `cargo test -p engine-render --test precision` | ❌ W0 |
-| CORE-03 | SDK-only app compiles; headless frame via null backend | integration | `cargo test -p engine-sdk` | ❌ W0 |
+| REND-01 | NullBackend records frame; rejects invalid handle | unit | ✅ (green 2026-12, Phase 13) |
+| REND-01 | wgpu/winit not outside designated crates | static | `cargo xtask check-deps && cargo deny check bans` | ✅ (re-run green 2026-12: check-deps OK 22 packages, bans ok) |
+| REND-01 | wgpu backend constructs and draws | manual/ignored | Manual: needs GPU/display; covered by the CI image-diff job (lavapipe/WARP) and Phase 3 human verification in 03-VERIFICATION.md |
+| REND-02 | winit key/mouse → InputEvent mapping | unit | ✅ (green 2026-12, Phase 13) |
+| REND-02 | Window opens and receives input | manual | Manual: needs GPU/display; covered by Phase 3 human verification in 03-VERIFICATION.md |
+| REND-03 | extract() output camera-relative and geometry-agnostic | unit | ✅ (green 2026-12, Phase 13) |
+| REND-03 | graph topo sort, cycle/missing-resource errors | unit | ✅ (green 2026-12, Phase 13) |
+| WORLD-03 | camera at 6.4e6 m, sub-mm stability, naive f32 contrast | unit | ✅ (green 2026-12, Phase 13) |
+| CORE-03 | SDK-only app compiles; headless frame via null backend | integration | ✅ (green 2026-12, Phase 13) |
 
 ## Wave 0 Requirements
 
-- [ ] `crates/engine-render/tests/precision.rs`, null backend, graph and extract tests
-- [ ] `crates/engine-platform` input-translation tests (no window needed)
-- [ ] `crates/engine-sdk/tests/headless.rs` with NullBackend
-- [ ] Workspace deps added and `cargo deny check` run on the real workspace
+- [x] `crates/engine-render/tests/precision.rs`, null backend, graph and extract tests
+- [x] `crates/engine-platform` input-translation tests (no window needed)
+- [x] `crates/engine-sdk/tests/headless.rs` with NullBackend
+- [x] Workspace deps added and `cargo deny check` run on the real workspace (`cargo deny check bans licenses` green 2026-12; also plan 13-01 and CI)
 
 ## Manual-Only Verifications
 
@@ -54,9 +54,9 @@ created: 2026-11-25
 
 ## Validation Sign-Off
 
-- [ ] All tasks have `<automated>` verify or Wave 0 dependencies
-- [ ] No 3 consecutive tasks without automated verify
-- [ ] Wave 0 covers all MISSING references
-- [ ] `nyquist_compliant: true` set in frontmatter
+- [x] All tasks have `<automated>` verify or Wave 0 dependencies
+- [x] No 3 consecutive tasks without automated verify
+- [x] Wave 0 covers all MISSING references
+- [x] `nyquist_compliant: true` set in frontmatter
 
-**Approval:** pending
+**Approval:** audited 2026-12 (Phase 13)
