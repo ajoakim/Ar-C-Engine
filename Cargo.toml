@@ -79,5 +79,5 @@ egui-wgpu = { version = "0.37.0", default-features = false }
 hecs = "0.11.2"
 # Phase 14 (real Earth): lz4_flex in the tile-pyramid reader crate only (pure-Rust tile compression); sha2 and tiff in the bake tool only
 lz4_flex = { version = "0.14.2", default-features = false, features = ["std", "safe-encode", "safe-decode"] }
-sha2 = "0.11.2"
+sha2 = "0.11.3"
 tiff = { version = "0.11.3", default-features = false, features = ["deflate", "lzw"] }
