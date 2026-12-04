@@ -200,14 +200,18 @@ fn light_surface(albedo: vec3<f32>, n_in: vec3<f32>, water: bool, rough: f32, po
     if (fr > 0.01) {
       let q = pos * 0.07;
       let e = 0.08;
-      let f0 = vn3(q, 71u) + 0.5 * vn3(q * 3.1 + vec3<f32>(4.0), 73u);
-      let gx = vn3(q + vec3<f32>(e, 0.0, 0.0), 71u) + 0.5 * vn3((q + vec3<f32>(e, 0.0, 0.0)) * 3.1 + vec3<f32>(4.0), 73u) - f0;
-      let gy = vn3(q + vec3<f32>(0.0, e, 0.0), 71u) + 0.5 * vn3((q + vec3<f32>(0.0, e, 0.0)) * 3.1 + vec3<f32>(4.0), 73u) - f0;
-      let gz = vn3(q + vec3<f32>(0.0, 0.0, e), 71u) + 0.5 * vn3((q + vec3<f32>(0.0, 0.0, e)) * 3.1 + vec3<f32>(4.0), 73u) - f0;
+      // Each octave fades out once its wavelength (14 km and 4.6 km) spans fewer than a few
+      // pixels: a feature that small is aliased noise (hard specks), not relief.
+      let w1 = smoothstep(2.0 * foot, 6.0 * foot, 14.3);
+      let w2 = 0.5 * smoothstep(2.0 * foot, 6.0 * foot, 4.6);
+      let f0 = w1 * vn3(q, 71u) + w2 * vn3(q * 3.1 + vec3<f32>(4.0), 73u);
+      let gx = w1 * vn3(q + vec3<f32>(e, 0.0, 0.0), 71u) + w2 * vn3((q + vec3<f32>(e, 0.0, 0.0)) * 3.1 + vec3<f32>(4.0), 73u) - f0;
+      let gy = w1 * vn3(q + vec3<f32>(0.0, e, 0.0), 71u) + w2 * vn3((q + vec3<f32>(0.0, e, 0.0)) * 3.1 + vec3<f32>(4.0), 73u) - f0;
+      let gz = w1 * vn3(q + vec3<f32>(0.0, 0.0, e), 71u) + w2 * vn3((q + vec3<f32>(0.0, 0.0, e)) * 3.1 + vec3<f32>(4.0), 73u) - f0;
       let g = vec3<f32>(gx, gy, gz) / e;
       let tg = g - n * dot(g, n);
-      n = normalize(n - tg * (1.0 * rough * fr));
-      relief = 1.0 + 0.8 * rough * fr * (f0 * (1.0 / 1.5) - 0.5);
+      n = normalize(n - tg * (0.4 * rough * fr));
+      relief = 1.0 + 0.8 * rough * fr * (f0 * (1.0 / 1.5) - 0.5 * (w1 + w2) / 1.5);
     }
   }
   let mu_s = dot(up, sun);
