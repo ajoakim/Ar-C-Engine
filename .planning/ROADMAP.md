@@ -155,17 +155,25 @@ Plans:
   3. A descent from orbit on the dataset planet streams through the existing LOD path, never blocks the frame, and meets the same descent budget as generated terrain
   4. The engine core is unchanged: no `engine-*` crate learns about datasets, latitude/longitude or geography, and no trigonometry enters the runtime or deterministic path (ADR-0008)
   5. Licences are recorded (`THIRD_PARTY_DATA.md`), no dataset is committed, and ADR-0021 is accepted after a human flight
-**Plans**: 8 plans
+**Plans**: 5 delivered, 9 open (14-06 to 14-14)
 
 Plans:
 - [x] 14-01-PLAN.md - Format and bake skeleton: `planetary-dataset` (int16 tile pyramid, index with per-tile min/max and mip-error, LZ4, `HeightProvider` reader) and `planetary-bake` (lat/lon to cube-face reprojection, area-correct downsampling, checksummed `--download`), synthetic fixture and tests
 - [x] 14-02-PLAN.md - Height provider integrated into `PlanetTerrain` (dataset arm), cube and hex sampling by direction, `--planet earth:<dir>`, residual and cell range from the index, seam and determinism tests on the fixture
 - [x] 14-03-PLAN.md - Real surface colour: NASA Blue Marble base map baked as a colour sidecar (`bake-colour`, land and water layers, coast classified by the heights), per-vertex RGB with a land/water mask (cell payload v5, `VertexLayout::PosNormalUvMorphColor`), ocean depth ramp modulated by the image, inspected renders on hex and cube (no sea ice in the source; haze, colour morph and colour texture left)
-- [ ] 14-04-PLAN.md - Streaming integration and tile cache (bounded LRU, telemetry, missing-tile fallback), descent benchmark gate on the dataset arm
-- [ ] 14-05-PLAN.md - About 460 m global bake, optional local 90/30 m regional bakes, roughness layer, capped invented detail with determinism goldens
-- [ ] 14-06-PLAN.md - Land-cover classes, ice-surface Antarctica and Greenland, snow line, relief and bathymetry scale settings
-- [ ] 14-07-PLAN.md - Coast refinement from public-domain vector data (rivers and borders deferred past the first public milestone)
-- [ ] 14-08-PLAN.md - Validation, licences (`THIRD_PARTY_DATA.md`), hypsometric test, goldens, ADR-0021 acceptance, human flight
+- [ ] 14-04-PLAN.md - SUPERSEDED, re-scoped (see `14-CONTEXT.md`): streaming path delivered in 14-02, bounded sharded LRU tile cache and one-time missing-lookup warning delivered in 14-05; cache telemetry, missing-tile app test and descent gate moved to 14-06 and 14-10
+- [x] 14-05-PLAN.md / 14-05b-PLAN.md - delivered (about 460 m global bake, GEBCO level 6 sparse, bicubic reads, 500 m colour, detail, water classes; see the delivered list below). Optional 90/30 m regional bakes and the roughness layer are open: roughness is superseded by the derived relief-character byte, regional bakes are in 14-13
+- [ ] 14-06-PLAN.md - Tile cache telemetry (hits, misses, resident bytes, missing lookups in the perf CSV) and missing-tile fallback test on the fixture (wave 6)
+- [ ] 14-07-PLAN.md - `THIRD_PARTY_DATA.md`, DATA-01..09 in REQUIREMENTS.md, no-dataset-in-git and catalogue-licence test (wave 6)
+- [ ] 14-08-PLAN.md - Hypsometric plausibility test (fixture plus real pack) (wave 6)
+- [ ] 14-09-PLAN.md - Bathymetry (depth tint) scale setting beside relief scale; ice-surface test for Antarctica and Greenland (wave 7)
+- [ ] 14-10-PLAN.md - Descent gate on the dataset arm (fixture test plus recorded strict bench on the real pack) (wave 8)
+- [ ] 14-11-PLAN.md - Fixture payload goldens, 14-VALIDATION.md, ADR-0021 acceptance checklist (wave 7)
+- [ ] 14-12-PLAN.md - DECISION (not autonomous): snow line and land cover from the photograph or modelled, coast refinement, epoch (wave 8)
+- [ ] 14-13-PLAN.md - NOT autonomous, big downloads and long bakes: dry-depression re-sparsify on a full level-6 bake, optional 90/30 m regional bakes, coast refinement per 14-12 (wave 9)
+- [ ] 14-14-PLAN.md - NOT autonomous: offscreen inspection, human flight, ADR-0021 acceptance (wave 9)
+
+Delivered so far: 14-01, 14-02, 14-03, 14-05, 14-05b (summaries in `.planning/phases/14-real-earth-dataset-planet/`). Reconciliation of delivered versus open: `14-CONTEXT.md`.
 
 ### Phase 15: Atmosphere, lighting and post (photographic orbit look) (USER-PRIORITISED)
 **Goal**: The orbit, limb and ground views read as photographs of Earth rather than 1990s 3D models: black space with stars, a thin luminous atmosphere band at the limb, a sun with a soft terminator and a dark night side, aerial perspective at every altitude, shaded ocean with sun glint, cloud layers with shadows, and a scene-referred HDR pipeline with exposure, filmic tone mapping, bloom and grading. Generic effects live in `engine-render` / `engine-render-wgpu`; planet parameters (radii, scattering coefficients, cloud source) live in the planetary extension.
