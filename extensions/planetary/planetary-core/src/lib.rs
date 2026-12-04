@@ -39,10 +39,10 @@ pub use hex::HexSphere;
 pub use topology::{CellMesh, IndexVariant, Piece, Topology, cube::CubeSphere};
 pub mod heights;
 pub use heights::{
-    CUBIC_DEVIATION, DETAIL_DEFAULT_CAP_M, DatasetHeights, DatasetSource, DetailConfig,
-    HeightProvider, IMAGE_DEEP_FILL, LocalBound, SHORE_FIELD_MAX, SHORE_FIELD_WATER, SurfaceClass,
-    SurfaceSample, VertexColour, WaterBound, depth_tint, level_offset, ocean_ramp, shore_field,
-    water_colour,
+    CUBIC_DEVIATION, DETAIL_DEFAULT_CAP_M, DatasetHeights, DatasetSource, DatasetStats,
+    DetailConfig, HeightProvider, IMAGE_DEEP_FILL, LocalBound, SHORE_FIELD_MAX, SHORE_FIELD_WATER,
+    SurfaceClass, SurfaceSample, VertexColour, WaterBound, depth_tint, level_offset, ocean_ramp,
+    shore_field, water_colour,
 };
 pub mod terrain;
 pub use terrain::{

@@ -13,8 +13,10 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use engine_sdk::DVec3;
+pub use planetary_core::{
+    DatasetStats, HeightProvider, LocalBound, SurfaceClass, SurfaceSample, WaterBound,
+};
 use planetary_core::{Face, PatchId, equal_angle_t, face_of_dir, locate};
-pub use planetary_core::{HeightProvider, LocalBound, SurfaceClass, SurfaceSample, WaterBound};
 
 use crate::cache::{CacheStats, DEFAULT_CACHE_BYTES, TileCache};
 use crate::codec::{FLAG_ABSENT, decode_tile};
@@ -374,6 +376,36 @@ impl Dataset {
         self.cache.stats()
     }
 
+    /// Cache counters of every layer plus the missing-lookup count, in one snapshot.
+    pub fn stats(&self) -> DatasetStats {
+        let colours = [self.colour.as_ref(), self.water_colour.as_ref()];
+        let c = |f: fn(CacheStats) -> u64| -> u64 {
+            colours.iter().flatten().map(|l| f(l.cache_stats())).sum()
+        };
+        let (h, w) = (
+            self.cache_stats(),
+            self.water.as_ref().map(WaterLayer::cache_stats),
+        );
+        let w = w.unwrap_or_default();
+        let resident = self.cache.bytes()
+            + colours
+                .iter()
+                .flatten()
+                .map(|l| l.cache_bytes())
+                .sum::<usize>()
+            + self.water.as_ref().map_or(0, WaterLayer::cache_bytes);
+        DatasetStats {
+            height_hits: h.hits,
+            height_misses: h.misses,
+            colour_hits: c(|s| s.hits),
+            colour_misses: c(|s| s.misses),
+            water_hits: w.hits,
+            water_misses: w.misses,
+            resident_bytes: resident as u64,
+            missing_lookups: self.missing_lookups(),
+        }
+    }
+
     /// Number of lookups that found no tile at any level and were served as height 0.
     pub fn missing_lookups(&self) -> u64 {
         self.missing.load(Ordering::Relaxed)
@@ -405,6 +437,10 @@ impl HeightProvider for Dataset {
 
     fn min_sample_level(&self) -> u8 {
         self.shift
+    }
+
+    fn stats(&self) -> DatasetStats {
+        Dataset::stats(self)
     }
 
     fn height_at_dir(&self, d: DVec3, sample_level: u8) -> Option<f64> {

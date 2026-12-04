@@ -560,6 +560,16 @@ impl WaterLayer {
         f64::from(self.land_min)
     }
 
+    /// Cache hit and miss counters.
+    pub fn cache_stats(&self) -> crate::cache::CacheStats {
+        self.cache.stats()
+    }
+
+    /// Bytes of decoded tiles currently held by the cache.
+    pub fn cache_bytes(&self) -> usize {
+        self.cache.bytes()
+    }
+
     /// Decodes tile `id` (cached); `None` if absent or unreadable.
     pub fn tile(&self, id: PatchId) -> Option<Arc<WaterTile>> {
         let entry = *self.index.find(id)?;

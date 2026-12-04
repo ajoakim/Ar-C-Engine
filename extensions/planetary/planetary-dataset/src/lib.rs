@@ -37,7 +37,7 @@ pub use colour::{
 };
 pub use error::DatasetError;
 pub use index::{Index, IndexEntry, IndexHeader};
-pub use reader::{ByteSource, Dataset, HeightProvider};
+pub use reader::{ByteSource, Dataset, DatasetStats, HeightProvider};
 pub use tile::{DEFAULT_TILE_INTERVALS, Tile};
 pub use water::{WATER_INDEX_FILE, WATER_PACK_FILE, WaterLayer};
 

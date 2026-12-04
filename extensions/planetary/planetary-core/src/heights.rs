@@ -20,6 +20,22 @@ use engine_sdk::procedural::layer_seed;
 use crate::patch_id::PatchId;
 use crate::terrain::{TerrainSample, fast_noise_3d};
 
+/// Snapshot of the tile caches of a height provider (monotonic counters plus the bytes held now).
+/// `colour` sums the day and water colour layers. Plan 14-06.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DatasetStats {
+    pub height_hits: u64,
+    pub height_misses: u64,
+    pub colour_hits: u64,
+    pub colour_misses: u64,
+    pub water_hits: u64,
+    pub water_misses: u64,
+    /// Decoded tile bytes held by all layer caches.
+    pub resident_bytes: u64,
+    /// Lookups that found no tile at any level (served as height 0).
+    pub missing_lookups: u64,
+}
+
 /// Height source of a dataset-backed planet. Implemented by `planetary-dataset`.
 ///
 /// Heights are metres above the reference sphere (negative below sea level). The provider must
@@ -35,6 +51,11 @@ pub trait HeightProvider: Send + Sync {
     /// `sample_level` (clamped to the available range). A missing tile falls back to the nearest
     /// coarser level that has one; `None` only if no level has it.
     fn height_at_dir(&self, d: DVec3, sample_level: u8) -> Option<f64>;
+
+    /// Cache counters for telemetry; all zero for a provider without caches.
+    fn stats(&self) -> DatasetStats {
+        DatasetStats::default()
+    }
 
     /// Exact stored minimum and maximum node height of tile `id`.
     fn tile_height_range(&self, id: PatchId) -> Option<(i16, i16)>;

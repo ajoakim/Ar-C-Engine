@@ -868,6 +868,16 @@ impl ColourLayer {
         Some(t)
     }
 
+    /// Cache hit and miss counters.
+    pub fn cache_stats(&self) -> crate::cache::CacheStats {
+        self.cache.stats()
+    }
+
+    /// Bytes of decoded tiles currently held by the cache.
+    pub fn cache_bytes(&self) -> usize {
+        self.cache.bytes()
+    }
+
     /// Sets the byte budget of the decoded-tile cache.
     pub fn set_cache_bytes(&mut self, bytes: usize) {
         self.cache = TileCache::new(bytes);

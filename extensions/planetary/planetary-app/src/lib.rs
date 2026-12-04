@@ -688,6 +688,8 @@ pub struct PlanetaryApp {
     kind: TopologyKind,
     script: Option<DescentScript>,
     terrain: AnyTerrain,
+    /// Dataset behind the terrain (`None` for procedural planets); read for telemetry only.
+    dataset: Option<std::sync::Arc<dyn planetary_core::HeightProvider>>,
     camera: PlanetaryCamera,
     free: FreeFlight,
     viewport_h: u32,
@@ -890,6 +892,11 @@ impl PlanetaryApp {
             relief_scale: settings.terrain.terrain.relief_scale,
             script: settings.script,
             terrain,
+            dataset: settings
+                .terrain
+                .dataset
+                .as_ref()
+                .map(|d| std::sync::Arc::clone(&d.heights.0)),
             camera,
             free,
             viewport_h,
@@ -1583,6 +1590,7 @@ impl App for PlanetaryApp {
             reselect_skipped: r.reselect_skipped,
             prep_lookups: r.range_lookups,
             prev: scene.timings,
+            dataset: self.dataset.as_ref().map(|d| d.stats()).unwrap_or_default(),
             ..FrameSample::default()
         };
         self.telemetry.record(sample);
