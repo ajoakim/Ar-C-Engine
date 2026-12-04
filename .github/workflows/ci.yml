@@ -130,8 +130,8 @@ jobs:
             require_goldens: "1"
           - os: macos-latest
             wgpu_backend: metal
-            require_adapter: ""    # no software Metal adapter exists: skip-allowed
-            require_goldens: ""    # never required on macOS (no goldens)
+            require_adapter: ""    # no software Metal adapter exists: skip-allowed (ADR-0032)
+            require_goldens: ""    # never required on macOS (no goldens; green = skipped, ADR-0032)
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     env:
@@ -233,7 +233,7 @@ jobs:
     name: bench (non-blocking)
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    # Locked decision: CI records criterion results; it never compares baselines or fails on timing.
+    # Locked decision (ADR-0032): CI records criterion results; it never compares baselines or fails on timing.
     continue-on-error: true
     steps:
       - uses: actions/checkout@v4

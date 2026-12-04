@@ -9,6 +9,7 @@ Assumptions the engine and its reference applications rely on. Each names the AD
 - **Rust.** The repository pins Rust 1.99.0 (`rust-toolchain.toml`, with `rustfmt` and `clippy`). The workspace uses edition 2024, and licences are `MIT OR Apache-2.0` (`Cargo.toml`, ADR-0002). Rust is the only implementation language for the engine core, SDK and extensions.
 - **wgpu 30.0.2 and winit 0.30.13.** Pinned in the root `[workspace.dependencies]`. `wgpu` is confined to `engine-render-wgpu` and `winit` to `engine-platform` (ADR-0005, `dependency-direction.md`). wgpu changes its API often, so upgrades are expected to touch one crate (ADR-0005 consequences).
 - **Target platforms.** Windows, Linux and macOS are built and tested by the hosted CI matrix (ADR-0003, `.planning/phases/08-hardening-decisions/08-CI-EVIDENCE.md`). Local development has been Windows-first, on one machine with an Intel Arc B580 (ADR-0016 measurements) and an AMD Ryzen 9 5950X (benchmark results).
+- **macOS image diffs are skipped and the bench job is non-blocking.** A green `image-diff (macos-latest)` means the comparison was skipped, and bench timings are recorded, never gated (ADR-0032).
 - **A GPU is needed for windowed runs.** Headless runs use the null backend; image tests use a software adapter (see below).
 
 ### Units, precision and frames
