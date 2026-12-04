@@ -134,7 +134,14 @@ Plans:
   2. Phases 01, 02, 04 and 05 each have an audited VALIDATION.md with gaps filled by tests or a recorded justification
   3. macOS image-diff goldens pass on a macOS runner, or the skip is documented with reason, CI behaviour and revisit condition
   4. The bench job is either blocking with a stated regression threshold or recorded as intentionally non-blocking with the reason
-**Plans**: TBD
+**Plans**: 5 plans
+
+Plans:
+- [ ] 13-01-PLAN.md — cargo-deny: bump yanked sha2 0.11.2 to 0.11.3 with a minimal lockfile diff (CI fix)
+- [ ] 13-02-PLAN.md — Audit VALIDATION.md for phases 01, 02, 03 (DEBT-06, DEBT-07)
+- [ ] 13-03-PLAN.md — Audit VALIDATION.md for phases 04, 05 (DEBT-08)
+- [ ] 13-04-PLAN.md — ADR-0032: macOS goldens and bench job decisions from CI evidence (DEBT-09, DEBT-10)
+- [ ] 13-05-PLAN.md — Full local gate and DEBT-06..10 bookkeeping (DEBT-06..10)
 
 ### Phase 14: Real Earth: dataset-backed planet (USER-PRIORITISED NEXT)
 **Goal**: A planet that is as close to the real Earth as practical (real elevation, coastlines, ice, land-cover colour), baked offline from open datasets into a cube-face tile pyramid and streamed through the same LOD and streaming path as generated terrain; procedural generation stays for fictional planets
