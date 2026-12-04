@@ -164,7 +164,7 @@ Plans:
 - [ ] 14-04-PLAN.md - SUPERSEDED, re-scoped (see `14-CONTEXT.md`): streaming path delivered in 14-02, bounded sharded LRU tile cache and one-time missing-lookup warning delivered in 14-05; cache telemetry, missing-tile app test and descent gate moved to 14-06 and 14-10
 - [x] 14-05-PLAN.md / 14-05b-PLAN.md - delivered (about 460 m global bake, GEBCO level 6 sparse, bicubic reads, 500 m colour, detail, water classes; see the delivered list below). Optional 90/30 m regional bakes and the roughness layer are open: roughness is superseded by the derived relief-character byte, regional bakes are in 14-13
 - [ ] 14-06-PLAN.md - Tile cache telemetry (hits, misses, resident bytes, missing lookups in the perf CSV) and missing-tile fallback test on the fixture (wave 6)
-- [ ] 14-07-PLAN.md - `THIRD_PARTY_DATA.md`, DATA-01..09 in REQUIREMENTS.md, no-dataset-in-git and catalogue-licence test (wave 6)
+- [x] 14-07-PLAN.md - `THIRD_PARTY_DATA.md`, DATA-01..09 in REQUIREMENTS.md, no-dataset-in-git and catalogue-licence test (wave 6)
 - [ ] 14-08-PLAN.md - Hypsometric plausibility test (fixture plus real pack) (wave 6)
 - [ ] 14-09-PLAN.md - Bathymetry (depth tint) scale setting beside relief scale; ice-surface test for Antarctica and Greenland (wave 7)
 - [ ] 14-10-PLAN.md - Descent gate on the dataset arm (fixture test plus recorded strict bench on the real pack) (wave 8)
