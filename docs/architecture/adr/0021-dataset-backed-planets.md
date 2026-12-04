@@ -124,6 +124,20 @@ User review of 14-05 on two screenshots: land below sea level (the Qattara depre
 - Open items still needing a user decision: the fixed epoch (assumed). Decided in 14-03 pending user veto: September 2004, and the snow comes from the photograph (not the engine climate model). The other research questions are answered in Accepted decisions above.
 - This ADR stays `proposed` until the first slice is rendered and inspected.
 
+## Acceptance checklist
+
+Status stays `proposed`: acceptance needs the human flight (plan 14-14). Evidence lists only files that exist; plans not yet executed are marked open.
+
+| # | Success criterion (ROADMAP Phase 14) | Evidence | Status |
+|---|---|---|---|
+| 1 | Deterministic bake, 1 and 4 workers identical bytes | `14-01-SUMMARY.md`, `planetary-bake/tests/bake.rs`, `planetary-bake/tests/water.rs`; payload goldens `planetary-app/tests/dataset_goldens.rs` | done |
+| 2 | Orbit render recognisable (continents, coasts, ranges, ice) | `14-03-SUMMARY.md`, `14-05-SUMMARY.md` (inspected offscreen renders), `planetary-app/tests/orbit_review.rs`; sign-off by flight | open (flight, 14-14) |
+| 3 | Descent streams through the LOD path, never blocks, meets the descent budget | `14-02-SUMMARY.md`, `planetary-app/tests/dataset_planet.rs`, `dataset_streaming.rs`; gate on the dataset arm is plan 14-10 | open (14-10; budget on the user's machine) |
+| 4 | Engine core unchanged, no trigonometry on the deterministic path | `14-02-SUMMARY.md`, `planetary-app/tests/sdk_only.rs`, `cargo xtask check-deps` | done |
+| 5 | Licences recorded, no dataset committed, ADR accepted after a flight | `THIRD_PARTY_DATA.md`, `14-07-SUMMARY.md`, `planetary-bake/tests/licences.rs`; acceptance itself | open (flight) |
+
+Open items that only the human can close: orbit recognisability sign-off by flight, the descent budget on the user's machine, and the veto on the fixed epoch (September 2004) and on taking snow from the photograph.
+
 ## Evidence
 
 - `.planning/research/real-earth-data.md`: dataset licence readings (Copernicus DEM licence and ETOPO 2022 user guide read in full; others from published pages or search snippets, marked unverified where applicable), size calculations (computed, unverified), design analysis.

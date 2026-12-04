@@ -168,7 +168,7 @@ Plans:
 - [x] 14-08-PLAN.md - Hypsometric plausibility test (fixture plus real pack) (wave 6)
 - [ ] 14-09-PLAN.md - Bathymetry (depth tint) scale setting beside relief scale; ice-surface test for Antarctica and Greenland (wave 7)
 - [ ] 14-10-PLAN.md - Descent gate on the dataset arm (fixture test plus recorded strict bench on the real pack) (wave 8)
-- [ ] 14-11-PLAN.md - Fixture payload goldens, 14-VALIDATION.md, ADR-0021 acceptance checklist (wave 7)
+- [x] 14-11-PLAN.md - Fixture payload goldens, 14-VALIDATION.md, ADR-0021 acceptance checklist (wave 7)
 - [ ] 14-12-PLAN.md - DECISION (not autonomous): snow line and land cover from the photograph or modelled, coast refinement, epoch (wave 8)
 - [ ] 14-13-PLAN.md - NOT autonomous, big downloads and long bakes: dry-depression re-sparsify on a full level-6 bake, optional 90/30 m regional bakes, coast refinement per 14-12 (wave 9)
 - [ ] 14-14-PLAN.md - NOT autonomous: offscreen inspection, human flight, ADR-0021 acceptance (wave 9)
