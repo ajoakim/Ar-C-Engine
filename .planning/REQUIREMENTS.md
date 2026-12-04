@@ -48,6 +48,18 @@ Scope rule for every requirement below: planetary-specific work (terrain generat
 - [x] **DEBT-09**: macOS image-diff goldens either exist and pass on a macOS runner, or the skip is documented (reason, CI behaviour, revisit condition) in docs and an ADR/assumption entry.
 - [x] **DEBT-10**: The CI bench job is either made blocking with a stated regression threshold, or the decision to keep it non-blocking is recorded with the reason.
 
+### DATA: Real-Earth dataset planet
+
+- [x] **DATA-01**: Deterministic offline bake of a global raster into a cube-face pyramid (1 and 4 workers identical bytes)
+- [x] **DATA-02**: Dataset arm of `PlanetTerrain` streams through the existing LOD path, both topologies, engine core unchanged
+- [x] **DATA-03**: Real surface colour and water/land classes (colour sidecar, water sidecar)
+- [ ] **DATA-04**: Bounded tile cache with telemetry and a missing-tile fallback that never blocks or errors on the frame path
+- [ ] **DATA-05**: Descent on the dataset arm meets the same budget as generated terrain, enforced by a gate
+- [ ] **DATA-06**: Licences recorded (`THIRD_PARTY_DATA.md`), no dataset committed
+- [ ] **DATA-07**: Real-Earth plausibility validated (hypsometric test, goldens)
+- [ ] **DATA-08**: Relief and bathymetry scale settings; ice-surface poles
+- [ ] **DATA-09**: ADR-0021 accepted after a human flight
+
 ## Future Requirements
 
 Deferred, not in v1.1.
@@ -103,6 +115,15 @@ Deferred, not in v1.1.
 | DEBT-08 | Phase 13 | Complete |
 | DEBT-09 | Phase 13 | Complete |
 | DEBT-10 | Phase 13 | Complete |
+| DATA-01 | Phase 14 | Complete |
+| DATA-02 | Phase 14 | Complete |
+| DATA-03 | Phase 14 | Complete |
+| DATA-04 | Phase 14 | Pending |
+| DATA-05 | Phase 14 | Pending |
+| DATA-06 | Phase 14 | Pending |
+| DATA-07 | Phase 14 | Pending |
+| DATA-08 | Phase 14 | Pending |
+| DATA-09 | Phase 14 | Pending |
 
 **Coverage:**
 - v1.1 requirements: 28 total (VIS 6, TERR 6, CAM 6, DEBT 10)
