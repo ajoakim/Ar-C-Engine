@@ -121,7 +121,7 @@ use planetary_app::{
 /// Default `--upload-kb` of a flight: about six cells of the default hex planet.
 const DEFAULT_UPLOAD_KB: u64 = 384;
 
-const USAGE: &str = "usage: planetary_flight [--topology <hex|cube>] [--debug-cells] [--headless <frames>] [--descent] [--ascent] [--frames <n>] [--perf-log <file.csv>] [--record-path <file>] [--replay-path <file>] [--replay-step <s>] [--dump-frames <dir>] [--dump-every <n>] [--no-console] [--bench-descent] [--budget-ms <ms>] [--strict] [--bench-stream] [--fast] [--settle] [--no-adaptive] [--frame-ms <ms>] [--out <file.csv>] [--diagnostics] [--retain-frames <n>] [--present-mode <fifo|mailbox|immediate|auto>] [--frame-latency <1|2|3>] [--no-haze] [--no-atmosphere] [--always-reselect] [--generator <1|2|3>] [--relief <scale>] [--bathymetry-scale <scale>] [--lookahead <seconds>] [--upload-kb <kib>] [--dataset <dir>] [--dataset-detail <metres>] [--target <lat,lon>] [--no-post] [--no-clouds] [--cloud-quality <low|medium|high>] [--cloud-map <file.pgm>] [--exposure <ev>] [--no-auto-exposure] [--sun-glare <scale>] [--sun-size <scale>] [--sun-streaks] [--gpu-cull] [--rt <shadows|ao|reflections|all>] [--no-orbit-detail] [--sun <auto|utc|follow|fixed:x,y,z|subsolar:lat,lon|cycle[:minutes]>] [--utc <YYYY-MM-DDThh:mm:ssZ>] [--time-scale <x>]";
+const USAGE: &str = "usage: planetary_flight [--topology <hex|cube>] [--debug-cells] [--headless <frames>] [--descent] [--ascent] [--frames <n>] [--perf-log <file.csv>] [--record-path <file>] [--replay-path <file>] [--replay-step <s>] [--dump-frames <dir>] [--dump-every <n>] [--no-console] [--bench-descent] [--budget-ms <ms>] [--strict] [--bench-stream] [--fast] [--settle] [--no-adaptive] [--frame-ms <ms>] [--out <file.csv>] [--diagnostics] [--retain-frames <n>] [--present-mode <fifo|mailbox|immediate|auto>] [--frame-latency <1|2|3>] [--no-haze] [--no-atmosphere] [--always-reselect] [--generator <1|2|3>] [--relief <scale>] [--bathymetry-scale <scale>] [--lookahead <seconds>] [--upload-kb <kib>] [--workers <n>] [--dataset <dir>] [--dataset-detail <metres>] [--target <lat,lon>] [--no-post] [--no-clouds] [--cloud-quality <low|medium|high>] [--cloud-map <file.pgm>] [--exposure <ev>] [--no-auto-exposure] [--sun-glare <scale>] [--sun-size <scale>] [--sun-streaks] [--gpu-cull] [--rt <shadows|ao|reflections|all>] [--no-orbit-detail] [--sun <auto|utc|follow|fixed:x,y,z|subsolar:lat,lon|cycle[:minutes]>] [--utc <YYYY-MM-DDThh:mm:ssZ>] [--time-scale <x>]";
 
 #[derive(Default, Clone, Copy)]
 struct BandMax {
@@ -359,6 +359,7 @@ fn main() -> Result<(), SdkError> {
     let mut always_reselect = false;
     let mut lookahead: Option<f64> = None;
     let mut upload_kb: Option<u64> = None;
+    let mut workers: Option<usize> = None;
     let mut diagnostics = false;
     let mut retain_frames: Option<u32> = None;
     let mut so = StreamOpts {
@@ -509,6 +510,14 @@ fn main() -> Result<(), SdkError> {
                     args.next()
                         .and_then(|v| v.parse::<f64>().ok())
                         .filter(|v| v.is_finite() && (0.0..=10.0).contains(v))
+                        .ok_or_else(usage)?,
+                );
+            }
+            "--workers" => {
+                workers = Some(
+                    args.next()
+                        .and_then(|v| v.parse::<usize>().ok())
+                        .filter(|n| *n >= 1)
                         .ok_or_else(usage)?,
                 );
             }
@@ -762,6 +771,14 @@ fn main() -> Result<(), SdkError> {
         DEFAULT_UPLOAD_KB
     });
     settings.terrain.upload_bytes_per_frame = kb * 1024;
+    // Windowed flights use most cores for mesh generation (the library default of 2 leaves a
+    // many-core machine idle); the benches and headless runs keep the library default so their
+    // numbers stay comparable. The generated payloads do not depend on the worker count.
+    settings.terrain.workers = workers.unwrap_or(if bench_descent || headless.is_some() {
+        settings.terrain.workers
+    } else {
+        std::thread::available_parallelism().map_or(2, |n| n.get().saturating_sub(2).clamp(2, 8))
+    });
     if let Some(n) = retain_frames {
         settings.terrain.retain_frames = n;
     }
