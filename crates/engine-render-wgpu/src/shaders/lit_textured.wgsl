@@ -171,20 +171,30 @@ fn octave_gain(k: i32) -> f32 {
 // m, each faded by how many pixels its wavelength spans like the land detail, so distant water
 // is the smooth mesh normal (the unresolved slope variance is the Cox-Munk glint width in the
 // composite) and near water shows resolved waves. Unrolled (software adapters).
-fn wave_octave(anch: vec3<f32>, cells: i32, salt: u32, px: f32) -> vec3<f32> {
+// Fixed rotation (axis (1, 2, 3), 0.9 rad): each octave's lattice is turned by another power of it,
+// so the cell grids of the octaves do not line up and no octave's axes show as a regular grid of
+// glints or as blocky patches (the value-noise gradient is zero at the lattice points).
+const WAVE_ROT = mat3x3<f32>(
+  vec3<f32>(0.6486378, 0.6821145, -0.3376223),
+  vec3<f32>(-0.5740030, 0.7297214, 0.3715201),
+  vec3<f32>(0.4997894, -0.0471858, 0.8648607));
+fn wave_octave(anch: vec3<f32>, cells: i32, salt: u32, px: f32, rot: mat3x3<f32>) -> vec3<f32> {
   let wave = PERIOD / f32(cells);
   let w = smoothstep(1.5 * px, 6.0 * px, wave);
   if (w <= 0.002) {
     return vec3<f32>(0.0);
   }
-  let r = vnoise(anch * (f32(cells) / PERIOD), cells, salt);
-  return r.yzw * (w * 0.075);
+  let r = vnoise((rot * anch) * (f32(cells) / PERIOD), cells, salt);
+  return (r.yzw * rot) * (w * 0.075);
 }
 fn wave_normal(anch: vec3<f32>, n: vec3<f32>, px: f32) -> vec3<f32> {
-  var g = wave_octave(anch, 32768, 101u, px);
-  g = g + wave_octave(anch, 8192, 103u, px);
-  g = g + wave_octave(anch, 2048, 107u, px);
-  g = g + wave_octave(anch, 512, 109u, px);
+  let r1 = WAVE_ROT;
+  let r2 = WAVE_ROT * r1;
+  let r3 = WAVE_ROT * r2;
+  var g = wave_octave(anch, 32768, 101u, px, WAVE_ROT);
+  g = g + wave_octave(anch, 8192, 103u, px, r1 * r1);
+  g = g + wave_octave(anch, 2048, 107u, px, r3);
+  g = g + wave_octave(anch, 512, 109u, px, r2 * r2);
   var tg = g - n * dot(g, n);
   let tl = length(tg);
   if (tl > 0.7) {
