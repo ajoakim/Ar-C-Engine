@@ -60,6 +60,7 @@ cargo run --release -p planetary-app --example planetary_flight -- --bench-desce
 | `--generator <1\|2\|3>` | Terrain generator version (default 2; 3 adds hills and mountains, ADR-0020) |
 | `--relief <scale>` | Relief exaggeration for generator 3 (0.1 to 8, default 1.0; ignored below 3) |
 | `--bathymetry-scale <scale>` | Scale of the sea-floor relief under water (dataset planets only, 0.1 to 10, default 1.0) |
+| `--workers <n>` | Terrain worker threads (at least 1). Default: windowed flights use available cores minus 2, clamped to 2..8; benches and headless runs keep the library default of 2 |
 | `--record-path <file>` | Record the flown camera path (free flight or `--descent`/`--ascent`) and write it on exit |
 | `--replay-path <file>`, `--replay-step <s>` | Replay a recorded path at a fixed sim step per frame (default 1/30), windowed or with `--bench-stream`; header gives the default `--generator`/`--relief`/`--topology`, explicit flags override with a warning |
 | `--dump-frames <dir>`, `--dump-every <n>` | PNG dump of replayed frames (default every 30); prints the command of the offscreen `replay_dump` test, which does the rendering |
