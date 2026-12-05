@@ -9,6 +9,8 @@ use engine_platform::{
 };
 use engine_render::RenderTarget;
 use engine_render_wgpu::WgpuBackend;
+/// Whether the process expects a ray-tracing capable device (ignores surface support).
+pub use engine_render_wgpu::rt::ray_tracing_device_expected;
 /// Present-mode types re-exported for [`AppConfig`] (they carry no GPU API types).
 pub use engine_render_wgpu::{FrameLatency, PresentConfig, PresentInfo, PresentModeSetting};
 
@@ -76,6 +78,16 @@ impl<A: App> PlatformHandler for Host<A> {
     }
 
     fn input(&mut self, event: InputEvent) {
+        #[cfg(feature = "egui-overlay")]
+        {
+            let scale = self
+                .window
+                .as_ref()
+                .map_or(1.0, |w| w.scale_factor() as f32);
+            if self.overlay.push_input(&event, scale) {
+                return;
+            }
+        }
         if let Some(rt) = self.runtime.as_mut() {
             rt.handle_input(&mut self.app, &event);
         }

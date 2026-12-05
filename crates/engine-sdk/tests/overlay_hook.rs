@@ -54,6 +54,7 @@ fn overlay_frame_defaults_to_none_and_is_visible_to_the_hook() {
         }
     }
     assert!(Plain.overlay_frame().is_none());
+    assert!(Plain.settings_menu().is_none());
     let mut rt = runtime();
     let mut seen = false;
     rt.frame_with(&mut Idle, 0.016, |_, app| {

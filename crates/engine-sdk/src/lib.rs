@@ -45,7 +45,12 @@ pub use engine_render::{
 pub use engine_streaming as streaming;
 pub use engine_world::{EntityId, Transform, World, WorldError, WorldTransform};
 pub use error::SdkError;
-pub use run::{AppConfig, FrameLatency, PresentConfig, PresentInfo, PresentModeSetting, run_app};
+#[cfg(feature = "egui-overlay")]
+pub use overlay::OverlayHost;
+pub use run::{
+    AppConfig, FrameLatency, PresentConfig, PresentInfo, PresentModeSetting,
+    ray_tracing_device_expected, run_app,
+};
 pub use runtime::Runtime;
 
 /// Convenient glob import for apps.

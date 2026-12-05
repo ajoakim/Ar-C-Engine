@@ -24,6 +24,7 @@ pub enum KeyCode {
     Space,
     Escape,
     Enter,
+    F1,
     F3,
     ShiftLeft,
     ControlLeft,
@@ -79,6 +80,7 @@ pub(crate) fn translate_physical_key(key: PhysicalKey) -> KeyCode {
             K::Space => KeyCode::Space,
             K::Escape => KeyCode::Escape,
             K::Enter => KeyCode::Enter,
+            K::F1 => KeyCode::F1,
             K::F3 => KeyCode::F3,
             K::ShiftLeft => KeyCode::ShiftLeft,
             K::ControlLeft => KeyCode::ControlLeft,
@@ -159,6 +161,14 @@ pub(crate) fn translate_resize(size: PhysicalSize<u32>) -> InputEvent {
 mod tests {
     use super::*;
     use winit::keyboard::{KeyCode as WK, NativeKeyCode};
+
+    #[test]
+    fn input_maps_f1() {
+        assert_eq!(
+            translate_physical_key(PhysicalKey::Code(WK::F1)),
+            KeyCode::F1
+        );
+    }
 
     #[test]
     fn input_maps_f3() {

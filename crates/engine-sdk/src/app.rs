@@ -433,6 +433,24 @@ pub trait App {
     fn overlay_frame(&mut self) -> Option<engine_diagnostics::DiagnosticsSnapshot> {
         None
     }
+
+    /// Interactive settings hand-off (feature `egui-overlay`): `Some(items)` while the app's
+    /// settings menu is open, built fresh each frame from app state. The app owns the open or
+    /// closed state (the SDK recreates its egui context when the renderer is rebuilt). Default:
+    /// `None`.
+    #[cfg(feature = "egui-overlay")]
+    fn settings_menu(&mut self) -> Option<Vec<engine_diagnostics::SettingItem>> {
+        None
+    }
+
+    /// The user changed the items named by `changed` (ids) in `items` this frame. Default: ignore.
+    #[cfg(feature = "egui-overlay")]
+    fn settings_changed(
+        &mut self,
+        _items: &[engine_diagnostics::SettingItem],
+        _changed: &[&'static str],
+    ) {
+    }
 }
 
 #[cfg(test)]
