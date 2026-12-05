@@ -6,6 +6,7 @@
 //! - `ARC_DUMP_DIR`: output directory (required)
 //! - `ARC_DUMP_EVERY`: save every n-th frame (default 30; the last frame is always saved)
 //! - `ARC_DUMP_SIZE`: `WxH` (default 960x540)
+//! - `ARC_DUMP_NOSETTLE`: set to stream asynchronously (frames then depend on timing)
 //! - `ARC_REPLAY_PACK`: dataset pack directory (the Earth planet); the recorded fixed sun is applied
 //!
 //! Workers are awaited every frame (`settle_each_frame`) so the images show the fully streamed
@@ -67,7 +68,8 @@ fn replay_dump() {
     }
     s.post = std::env::var("ARC_REPLAY_POST").is_ok_and(|v| v != "0")
         || std::env::var("ARC_REPLAY_PACK").is_ok();
-    s.terrain.settle_each_frame = true;
+    // `ARC_DUMP_NOSETTLE=1` leaves streaming asynchronous so transition glitches can show.
+    s.terrain.settle_each_frame = std::env::var_os("ARC_DUMP_NOSETTLE").is_none();
     s.viewport_width = w;
     s.viewport_height = h;
     let frames = path.frame_count(DEFAULT_REPLAY_STEP);
