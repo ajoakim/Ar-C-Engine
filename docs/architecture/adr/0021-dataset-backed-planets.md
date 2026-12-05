@@ -1,6 +1,6 @@
 # ADR-0021: Dataset-Backed Planets (Real-Earth Height and Colour Source)
 
-- Status: proposed
+- Status: accepted (2026-12-05)
 - Date: 2026-11-28
 - Requirement/Phase: DATA-* (to be defined) / Phase 14 (provisional numbering)
 
@@ -122,21 +122,21 @@ User review of 14-05 on two screenshots: land below sea level (the Qattara depre
 - Negative or limited: a new crate and a tool crate; a Copernicus-derived data pack carries flow-down obligations; the sphere hides the 21 km flattening; ocean detail below about 460 m is interpolated, not measured; land elevation sources are surface models (canopy, buildings) at fine scale; detail noise is invented content.
 - A level mismatch between neighbouring mesh levels creates small border differences bounded by `mip_error`; skirts and geomorph must cover it (to be proven by test in plan 14-02).
 - Open items still needing a user decision: the fixed epoch (assumed). Decided in 14-03 pending user veto: September 2004, and the snow comes from the photograph (not the engine climate model). The other research questions are answered in Accepted decisions above.
-- This ADR stays `proposed` until the first slice is rendered and inspected.
+- Accepted 2026-12-05 after offscreen inspection (hex and cube) and the user's flight (plan 14-14). Flight notes: approved; Antarctica shows dark patches from the photograph's bare-rock colour, accepted under the 14-12 decision (photo colour, no snow-line model); epoch stays September 2004.
 
 ## Acceptance checklist
 
-Status stays `proposed`: acceptance needs the human flight (plan 14-14). Evidence lists only files that exist; plans not yet executed are marked open.
+Status `accepted` 2026-12-05 after the human flight (plan 14-14). Evidence lists only files that exist.
 
 | # | Success criterion (ROADMAP Phase 14) | Evidence | Status |
 |---|---|---|---|
 | 1 | Deterministic bake, 1 and 4 workers identical bytes | `14-01-SUMMARY.md`, `planetary-bake/tests/bake.rs`, `planetary-bake/tests/water.rs`; payload goldens `planetary-app/tests/dataset_goldens.rs` | done |
-| 2 | Orbit render recognisable (continents, coasts, ranges, ice) | `14-03-SUMMARY.md`, `14-05-SUMMARY.md` (inspected offscreen renders), `planetary-app/tests/orbit_review.rs`; sign-off by flight | open (flight, 14-14) |
-| 3 | Descent streams through the LOD path, never blocks, meets the descent budget | `14-02-SUMMARY.md`, `planetary-app/tests/dataset_planet.rs`, `dataset_streaming.rs`; gate on the dataset arm is plan 14-10 | open (14-10; budget on the user's machine) |
+| 2 | Orbit render recognisable (continents, coasts, ranges, ice) | `14-03-SUMMARY.md`, `14-05-SUMMARY.md` (inspected offscreen renders), `planetary-app/tests/orbit_review.rs`; sign-off by flight | done (flight approved 2026-12-05) |
+| 3 | Descent streams through the LOD path, never blocks, meets the descent budget | `14-02-SUMMARY.md`, `planetary-app/tests/dataset_planet.rs`, `dataset_streaming.rs`; gate on the dataset arm is plan 14-10 | done (flight approved 2026-12-05) |
 | 4 | Engine core unchanged, no trigonometry on the deterministic path | `14-02-SUMMARY.md`, `planetary-app/tests/sdk_only.rs`, `cargo xtask check-deps` | done |
-| 5 | Licences recorded, no dataset committed, ADR accepted after a flight | `THIRD_PARTY_DATA.md`, `14-07-SUMMARY.md`, `planetary-bake/tests/licences.rs`; acceptance itself | open (flight) |
+| 5 | Licences recorded, no dataset committed, ADR accepted after a flight | `THIRD_PARTY_DATA.md`, `14-07-SUMMARY.md`, `planetary-bake/tests/licences.rs`; acceptance itself | done (2026-12-05) |
 
-Open items that only the human can close: orbit recognisability sign-off by flight, the descent budget on the user's machine, and the veto on the fixed epoch (September 2004) and on taking snow from the photograph.
+Closed by the 2026-12-05 flight approval: orbit recognisability sign-off by flight, the descent budget on the user's machine, and the veto on the fixed epoch (September 2004) and on taking snow from the photograph.
 
 ## Evidence
 

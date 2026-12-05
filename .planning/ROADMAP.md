@@ -26,7 +26,7 @@ Phases 1-8 plus inserted Phase 7.1, 90 plans, 45/45 requirements. Full details: 
 - [x] **Phase 11: Terrain Relief & Normals** - Generator v3 with hills and mountains plus height-derived normals and bump shading
 - [x] **Phase 12: LOD Detail Transition** - Remove the blur-then-sharpen pop at level changes with a blended colour/detail transition
 - [x] **Phase 13: Validation & CI Debt Closure** - 03-VALIDATION, Nyquist for phases 1-5, macOS goldens decision, bench job decision
-- [ ] **Phase 14: Real Earth: dataset-backed planet** - USER-PRIORITISED NEXT: real elevation, bathymetry and colour baked into a cube-face tile pyramid and streamed through the existing LOD path
+- [x] **Phase 14: Real Earth: dataset-backed planet** - USER-PRIORITISED NEXT: real elevation, bathymetry and colour baked into a cube-face tile pyramid and streamed through the existing LOD path
 - [x] **Phase 15: Atmosphere, lighting and post (photographic orbit look)** - USER-PRIORITISED: HDR pipeline with filmic tone mapping and bloom, physically based atmosphere (LUTs, aerial perspective, limb glow), sun and ocean shading, clouds, grading
 
 - [x] **Phase 16: GPU offload** - USER-PRIORITISED: profile first (G-01), compute framework and GPU culling behind `--gpu-cull` (G-02), GPU cell generation spike (G-03); the CPU function stays the truth for collision and gameplay, every GPU path is off by default until a benchmark shows a win (completed 2026-12-05)
@@ -169,9 +169,9 @@ Plans:
 - [x] 14-09-PLAN.md - Bathymetry (depth tint) scale setting beside relief scale; ice-surface test for Antarctica and Greenland (wave 7)
 - [x] 14-10-PLAN.md - Descent gate on the dataset arm (fixture test plus recorded strict bench on the real pack) (wave 8)
 - [x] 14-11-PLAN.md - Fixture payload goldens, 14-VALIDATION.md, ADR-0021 acceptance checklist (wave 7)
-- [ ] 14-12-PLAN.md - DECISION (not autonomous): snow line and land cover from the photograph or modelled, coast refinement, epoch (wave 8)
-- [ ] 14-13-PLAN.md - NOT autonomous, big downloads and long bakes: dry-depression re-sparsify on a full level-6 bake, optional 90/30 m regional bakes, coast refinement per 14-12 (wave 9)
-- [ ] 14-14-PLAN.md - NOT autonomous: offscreen inspection, human flight, ADR-0021 acceptance (wave 9)
+- [x] 14-12-PLAN.md - DECISION (not autonomous): snow line and land cover from the photograph or modelled, coast refinement, epoch (wave 8)
+- [x] 14-13-PLAN.md - NOT autonomous, big downloads and long bakes: dry-depression re-sparsify on a full level-6 bake, optional 90/30 m regional bakes, coast refinement per 14-12 (wave 9)
+- [x] 14-14-PLAN.md - NOT autonomous: offscreen inspection, human flight, ADR-0021 acceptance (wave 9)
 
 Delivered so far: 14-01, 14-02, 14-03, 14-05, 14-05b (summaries in `.planning/phases/14-real-earth-dataset-planet/`). Reconciliation of delivered versus open: `14-CONTEXT.md`.
 
@@ -205,7 +205,7 @@ Plans:
 | 11. Terrain Relief & Normals | v1.1 | 17/17 | Complete | 2026-12-03 |
 | 12. LOD Detail Transition | v1.1 | 9/9 | Complete | 2026-12-03 |
 | 13. Validation & CI Debt Closure | v1.1 | 5/5 | Complete | 2026-12-03 |
-| 14. Real Earth: dataset-backed planet (user-prioritised next) | v1.1 | 4/8 | In progress | - |
+| 14. Real Earth: dataset-backed planet (user-prioritised next) | v1.1 | 14/14 | Complete | 2026-12-05 |
 | 15. Atmosphere, lighting and post (user-prioritised) | v1.1 | 0/5 | In progress | - |
 | 16. GPU offload (user-prioritised) | v1.1 | 8/8 | Complete   | 2026-12-05 |
 
