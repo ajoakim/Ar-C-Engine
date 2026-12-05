@@ -5,7 +5,7 @@ A general-purpose 3D engine in Rust with a strictly layered core and pluggable e
 - **Conventional 3D** (`extensions/conventional-3d`): lit meshes, materials, glTF, fly camera. Builds and runs with every planetary crate removed (enforced in CI).
 - **Planetary** (`extensions/planetary`): a streamed planet you can fly down to from orbit, with level-of-detail terrain on a hex-grid or cube-sphere topology. The planet is either procedurally generated or a real Earth baked from open datasets. The planetary work is the engine's stress test: it was chosen because it is hard, and every capability it needs lives in the core or a general extension, never in planetary-only code.
 
-> **Status: early development.** The v1.0 milestone (Phases 1-8, including the hex-grid planet, descent performance and hardening) is complete; its audit found all 45 requirements satisfied, with remaining tech debt in `.planning/v1.0-MILESTONE-AUDIT.md`. Milestone v1.1 (visual fidelity and flight) is in progress: Phases 9 (overlay, CI and test hygiene) and 10 (6DOF camera) are complete, Phase 11 (generator v3 terrain relief) is paused awaiting a flight verdict, and the real-Earth dataset planet (Phase 14, plans 14-01 to 14-03, 14-05 and 14-05b) the HDR atmosphere, lighting and cloud chain (Phase 15, plans 15-01 to 15-05) and a real-time sun and moon (ephemeris-driven, quick task 17) are built and under visual review. GPU offload of CPU work (Phase 16) and an experimental, feature-gated ray-tracing spike (Phase 17) are in progress. Streaming and the tile cache (14-04), the LOD detail transition (Phase 12) and validation cleanup (Phase 13) are still to do. A long-term roadmap of advanced engine capabilities (GPU-driven rendering, a surface mesh pipeline, shadows, animation, tooling) is in [.planning/research/advanced-engine-roadmap.md](.planning/research/advanced-engine-roadmap.md). APIs will change. Hosted CI for Linux, macOS and Windows is configured, but local verification has been Windows-first. See [.planning/ROADMAP.md](.planning/ROADMAP.md).
+> **Status: early development.** The v1.0 milestone (Phases 1-8, including the hex-grid planet, descent performance and hardening) is complete; its audit found all 45 requirements satisfied, with remaining tech debt in `.planning/v1.0-MILESTONE-AUDIT.md`. Milestone v1.1 (visual fidelity and flight) is nearly done: Phases 9 to 13, 15 (HDR atmosphere, lighting, clouds, real-time sun and moon) and 16 (GPU offload, with an experimental ray-tracing spike and its shadow cost options) are built; the real-Earth dataset planet (Phase 14) awaits a final data sign-off and a flight acceptance. A long-term roadmap of advanced engine capabilities (GPU-driven rendering, a surface mesh pipeline, shadows, animation, tooling) is in [.planning/research/advanced-engine-roadmap.md](.planning/research/advanced-engine-roadmap.md). APIs will change. Hosted CI for Linux, macOS and Windows is configured, but local verification has been Windows-first. See [.planning/ROADMAP.md](.planning/ROADMAP.md).
 
 ## Highlights
 
@@ -119,6 +119,47 @@ cargo run --release -p planetary-bake -- verify target/earth/gebco-l5
 ```
 
 A level-5 height pack (about 1.2 km) is about 750 MB; level 6 (about 0.6 km, sparse) is about 1.5 GB, and the colour layers add more.
+
+## Earth simulation options
+
+Fly the baked Earth with `--dataset <pack>`. The full flag table is in [docs/sdk-usage.md](docs/sdk-usage.md); the ones you will use most:
+
+```sh
+# A good starting point: Earth from orbit, post chain, atmosphere, clouds and auto exposure on
+cargo run --release -p planetary-app --features debug-overlay --example planetary_flight -- --dataset target/earth/gebco-l6s
+
+# Start over a place and time (UTC), with time running faster (3600 = one hour per second)
+... -- --dataset target/earth/gebco-l6s --target 46.5,10 --utc 2026-06-21T05:00:00Z --time-scale 3600
+```
+
+| Area | Options |
+|------|---------|
+| Place and sun | `--target <lat,lon>` start; `--sun <auto\|utc\|follow\|fixed:x,y,z\|subsolar:lat,lon\|cycle[:minutes]>`, or `--utc` / `--time-scale` for the real sun and moon (default for a dataset planet) |
+| Surface | `--relief <scale>` (generator 3 only), `--bathymetry-scale <0.1-10>` sea-floor relief, `--no-orbit-detail`, `--workers <n>` |
+| Atmosphere and light | `--no-post`, `--no-atmosphere`, `--no-haze`, `--no-clouds`, `--cloud-quality <low\|medium\|high>`, `--cloud-map <file.pgm>`, `--exposure <ev>`, `--no-auto-exposure`, `--sun-glare`, `--sun-size`, `--sun-streaks` |
+| Flight | free flight by default; `--record-path` / `--replay-path <file>` record and replay a path, `--descent` scripted descent |
+| Performance | `--present-mode`, `--gpu-cull` (experimental), `--lookahead <s>` |
+
+### Ray-traced shadows (experimental)
+
+Needs a build with `--features raytracing`, a GPU with ray query support and `ARC_RT=1` in the environment. Otherwise `--rt` is ignored with a warning.
+
+```sh
+$env:ARC_RT="1"    # PowerShell; use `export ARC_RT=1` in a POSIX shell
+cargo run --release -p planetary-app --features raytracing,debug-overlay --example planetary_flight -- --dataset target/earth/gebco-l6s --rt shadows,denoise,shadow_half
+```
+
+`--rt` takes a comma list: `shadows`, `ao`, `reflections` or `all`, plus modifiers. `denoise` filters the noisy rays over time. `--rt-casters` keeps frustum culling on and is the recommended CPU saving. Three opt-in options make shadows cheaper (measured on the review poses at 1080p; the look with none of them set is unchanged):
+
+| Token | Effect | Measured saving |
+|-------|--------|-----------------|
+| `shadow_half` | trace at half resolution, depth- and normal-aware upsample | about 64 % of the trace |
+| `shadow_rays=<1..16>` | sun rays per pixel (default 4) | `=2` about 48 %, `=1` about 71 % |
+| `shadow_km=<km>` | no shadow rays beyond this distance | about 27 % at 100 km |
+
+### Settings menu and settings file
+
+Build with `--features debug-overlay` and press **F1** in flight for a game-style settings window: switch the post chain, atmosphere, haze, clouds, exposure, sun, orbit detail, lookahead and the ray tracing options live, with greyed rows saying why they are unavailable (`needs post`, `needs ARC_RT=1`, `restart needed`). F3 shows the diagnostics overlay. The menu saves what you changed to `planetary_flight.ron` (git-ignored) when it closes, and the next run reads it, so you do not need long command lines. Precedence is defaults, then the file, then the command line. Scripted and benchmark runs (`--headless`, `--bench-*`, `--replay-path`) ignore the file. Details and the full precedence table: [docs/sdk-usage.md](docs/sdk-usage.md#settings-menu-f1-and-settings-file).
 
 ## Documentation
 
