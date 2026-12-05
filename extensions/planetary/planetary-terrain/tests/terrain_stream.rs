@@ -28,6 +28,8 @@ struct Harness<T: Topology = CubeSphere> {
     eyes: Vec<DVec3>,
     frame: usize,
     frustum: bool,
+    /// RT casters: relaxed selection frustum toward a fixed light, strict one for drawing.
+    casters: bool,
     /// Items seen at `gpu_frame` and how many violated the plan-23 invariants (morph layout,
     /// morph factor 0).
     items_seen: usize,
@@ -64,7 +66,14 @@ impl<T: Topology> App for Harness<T> {
         };
         if self.frustum {
             let cam = PlanetaryCamera::new(eye, CameraParams::default()).expect("camera");
-            view = view.with_frustum(cam.frustum_planes(16.0 / 9.0, 10.0));
+            let strict = cam.frustum_planes(16.0 / 9.0, 10.0);
+            if self.casters {
+                let l = DVec3::new(1.0, 0.3, 0.2).normalize();
+                self.sys.set_raster_frustum(Some(strict));
+                view = view.with_frustum(planetary_core::lod::caster_frustum(&strict, &[l], 2.0e5));
+            } else {
+                view = view.with_frustum(strict);
+            }
         }
         if let Some(log) = self.probe_log.as_mut() {
             self.sys.prepare_with(&view, &mut LogProbe(log));
@@ -123,6 +132,7 @@ fn start_with<T: Topology>(
         eyes,
         frame: 0,
         frustum: false,
+        casters: false,
         items_seen: 0,
         items_bad: 0,
         morph_nonzero: 0,
@@ -415,6 +425,25 @@ fn draw_items_plus_culled_equals_drawn() {
         culled_any |= r.culled_draws > 0;
     }
     assert!(culled_any, "no draw was ever culled");
+    app.sys.shutdown();
+}
+
+#[test]
+fn caster_frustum_submits_offscreen_cells_rt_only() {
+    let (mut rt, mut app) = start(test_cfg(), orbit(200, 2000.0));
+    app.frustum = true;
+    app.casters = true;
+    let mut rt_only_any = false;
+    for _ in 0..200 {
+        step(&mut rt, &mut app);
+        let r = app.sys.report();
+        assert_eq!(
+            r.draw_items + r.culled_draws as usize + r.rt_only_items + r.rt_only_dropped,
+            r.drawn_leaves
+        );
+        rt_only_any |= r.rt_only_items > 0;
+    }
+    assert!(rt_only_any, "no cell was ever RT-only");
     app.sys.shutdown();
 }
 

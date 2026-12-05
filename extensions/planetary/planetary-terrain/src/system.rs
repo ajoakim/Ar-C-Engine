@@ -475,6 +475,10 @@ pub struct TerrainReport {
     pub draw_items: usize,
     /// Effective-cut leaves skipped by draw culling.
     pub culled_draws: u32,
+    /// Items submitted RT-only (outside the raster frustum, inside the caster frustum).
+    pub rt_only_items: usize,
+    /// Casters dropped because the RT-only cap (`MAX_DRAWS_PER_FRAME`) was reached.
+    pub rt_only_dropped: usize,
     /// Wanted pieces plus ancestors, and how many of them are resident.
     pub closure_cells: usize,
     pub closure_resident: usize,
@@ -544,6 +548,8 @@ pub struct TerrainSystem<T: Topology> {
     requested: BTreeMap<T::Cell, (CellKey<T>, CancelToken)>,
     prev_split: BTreeSet<T::Cell>,
     last_view: Option<View>,
+    /// Strict raster frustum when `last_view` carries the relaxed caster frustum (RT casters).
+    raster_frustum: Option<[[f64; 4]; 6]>,
     wanted_split: BTreeSet<T::Cell>,
     wanted: Vec<T::Cell>,
     /// Wanted pieces plus all their ancestors (the fallback chains); kept resident.
@@ -786,6 +792,7 @@ impl<T: Topology> TerrainSystem<T> {
             requested: BTreeMap::new(),
             prev_split: BTreeSet::new(),
             last_view: None,
+            raster_frustum: None,
             wanted_split: BTreeSet::new(),
             wanted: Vec::new(),
             closure: BTreeSet::new(),
@@ -820,6 +827,13 @@ impl<T: Topology> TerrainSystem<T> {
     /// `prepare` on. Every selection, morph and bound computation reads it per frame, so the
     /// proofs hold for any value; an app that varies it must do so smoothly. Non-finite and
     /// non-positive values are ignored.
+    /// With `Some(strict)` the selection view's frustum is the relaxed caster frustum: leaves that
+    /// fail the strict raster test (horizon or frustum) but pass the caster frustum are submitted
+    /// RT-only instead of culled. `None` (default) changes nothing.
+    pub fn set_raster_frustum(&mut self, strict: Option<[[f64; 4]; 6]>) {
+        self.raster_frustum = strict;
+    }
+
     pub fn set_tau_px(&mut self, tau_px: f64) {
         if tau_px.is_finite() && tau_px > 0.0 {
             self.cfg.lod.tau_px = tau_px;
@@ -1435,13 +1449,22 @@ impl<T: Topology> TerrainSystem<T> {
         }
         probe.end(Scope::Effective);
         probe.begin(Scope::Draws);
-        let gpu_cull = self.cfg.gpu_cull && scene.caps.gpu_cull() && self.last_view.is_some();
+        let gpu_cull = self.cfg.gpu_cull
+            && scene.caps.gpu_cull()
+            && self.last_view.is_some()
+            && self.raster_frustum.is_none();
         scene.cull_bounds.clear();
         scene.cull_frame = None;
         scene.items.clear();
         self.drawn.clear();
         self.drawn_set.clear();
         let mut culled = 0u32;
+        let mut rt_only_items = 0usize;
+        let mut rt_only_dropped = 0usize;
+        let strict_view = self.raster_frustum.zip(self.last_view).map(|(f, v)| View {
+            frustum: Some(f),
+            ..v
+        });
         let mut culled_cells: BTreeSet<T::Cell> = BTreeSet::new();
         let occluder = self.model.radius + self.model.height.min;
         let mut new_shown: BTreeMap<T::Cell, f64> = BTreeMap::new();
@@ -1490,6 +1513,7 @@ impl<T: Topology> TerrainSystem<T> {
                 new_shown.insert(leaf, m);
                 m
             };
+            let mut rt_only = false;
             let record = |drawn: &mut Vec<T::Cell>, set: &mut BTreeSet<T::Cell>| {
                 if drawn.last() != Some(&leaf) {
                     drawn.push(leaf);
@@ -1510,10 +1534,16 @@ impl<T: Topology> TerrainSystem<T> {
                 scene.cull_bounds.push(b);
             } else if let Some(view) = &self.last_view {
                 let fp = self.topo.footprint(leaf);
-                let visible = horizon_visible(self.model.radius, view.eye, &fp, h.range, occluder)
-                    && (eye_in_cone(view.eye, &fp)
-                        || frustum_visible(view, &cell_bound(self.model.radius, &fp, h.range)));
-                if !visible {
+                let bound = cell_bound(self.model.radius, &fp, h.range);
+                // Strict raster test (the strict frustum when casters are on, else the view's).
+                let sv = strict_view.as_ref().unwrap_or(view);
+                let visible = horizon_visible(self.model.radius, sv.eye, &fp, h.range, occluder)
+                    && (eye_in_cone(sv.eye, &fp) || frustum_visible(sv, &bound));
+                // A caster skips the horizon test: a ridge beyond it can shadow visible slopes.
+                rt_only = !visible
+                    && strict_view.is_some()
+                    && (eye_in_cone(view.eye, &fp) || frustum_visible(view, &bound));
+                if !visible && !rt_only {
                     culled += 1;
                     if self.cfg.diagnostics {
                         culled_cells.insert(leaf);
@@ -1523,10 +1553,16 @@ impl<T: Topology> TerrainSystem<T> {
                     continue;
                 }
             }
-            if scene.items.len() >= MAX_DRAWS_PER_FRAME {
+            if rt_only {
+                if rt_only_items >= MAX_DRAWS_PER_FRAME {
+                    rt_only_dropped += 1;
+                    record(&mut self.drawn, &mut self.drawn_set);
+                    continue;
+                }
+            } else if scene.items.len() - rt_only_items >= MAX_DRAWS_PER_FRAME {
                 return Err(SdkError::App(format!(
                     "draw budget exceeded: {} items",
-                    scene.items.len() + 1
+                    scene.items.len() - rt_only_items + 1
                 )));
             }
             let Some(&(class, first, count)) = self.variant_ranges.get(usize::from(piece.variant))
@@ -1545,11 +1581,15 @@ impl<T: Topology> TerrainSystem<T> {
             let _ = self.manager.resolve(&h.key);
             let position =
                 WorldPos::from_xyz(scene.frames.root(), h.origin.x, h.origin.y, h.origin.z)?;
-            scene.items.push(
-                RenderItem::new(mesh, position)
-                    .with_material(self.material)
-                    .with_morph(morph as f32),
-            );
+            let item = RenderItem::new(mesh, position)
+                .with_material(self.material)
+                .with_morph(morph as f32);
+            if rt_only {
+                rt_only_items += 1;
+                scene.items.push(item.with_rt_only());
+            } else {
+                scene.items.push(item);
+            }
             record(&mut self.drawn, &mut self.drawn_set);
         }
 
@@ -1665,7 +1705,9 @@ impl<T: Topology> TerrainSystem<T> {
         self.report.held_meshes = self.held.len();
         self.report.upload_rejects = upload_rejects;
         self.report.destroyed = destroyed;
-        self.report.draw_items = scene.items.len();
+        self.report.draw_items = scene.items.len() - rt_only_items;
+        self.report.rt_only_items = rt_only_items;
+        self.report.rt_only_dropped = rt_only_dropped;
         self.report.culled_draws = culled;
         self.report.closure_cells = self.closure.len();
         self.report.closure_resident = closure_resident;
