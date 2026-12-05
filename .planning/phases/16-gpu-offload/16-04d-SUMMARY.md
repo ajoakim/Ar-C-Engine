@@ -126,7 +126,7 @@ Cause: ray bias, not the terminator. The BLAS holds the blend-0 mesh whose facet
 - `xtask sdk_usage_names_exist_in_source` fails on missing `--bathymetry-scale` in docs/sdk-usage.md: pre-existing (also noted in 16-04c), not touched.
 - `engine-render-wgpu` test `denoise_gpu::a_moving_camera_leaves_no_ghost_trail` (16-04c) fails when the crate is built WITHOUT the `raytracing` feature (0 vs 0, it does not skip); passes with the feature. Not touched.
 - No pose in the set demonstrates off-screen shadows (see above). Making `rt_casters` the default is a recommendation only: instance and raster savings are real, image effect in the set is zero, and the relaxed frustum takes selection budget (fjord).
-- planetary-app test suite: started in the background (`D:/arc-frames/04d/planetary-tests.log`); result recorded in the section below.
+- planetary-app test suite: UNFINISHED when this plan closed. Started once in the background (`D:/arc-frames/04d/planetary-tests.log`); lib tests (77) and `app_headless` (16) passed, `appearance_handover` and later binaries were still running (20+ minute binaries). Not re-run.
 
 ## Known Stubs
 
