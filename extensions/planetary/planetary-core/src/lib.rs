@@ -44,6 +44,8 @@ pub use heights::{
     SurfaceClass, SurfaceSample, VertexColour, WaterBound, depth_tint, level_offset, ocean_ramp,
     shore_field, water_colour,
 };
+pub mod profile;
+pub use profile::{Archetype, AtmosphereLevel, PlanetProfile};
 pub mod terrain;
 pub use terrain::{
     BASE_LAYER, BaseLayer, DETAIL_LAYER, DetailLayer, LAYER_VERSION, LayerSeeds, MASK_LAYER,
