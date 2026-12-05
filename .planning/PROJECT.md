@@ -12,9 +12,20 @@ The engine core must remain general-purpose and independent of any specialized c
 
 Shipped v1.0 (2026-11-27): about 55,300 lines of Rust across a tiered Cargo workspace (core, platform, render, world/spatial/assets, jobs/streaming/procedural, SDK, debug-ui, planetary extension), two SDK-only reference apps (conventional-3d, planetary-app) and ADRs 0001-0019. All 45 v1 requirements are complete; milestone accepted with tech debt (see `.planning/v1.0-MILESTONE-AUDIT.md`). The planetary reference runs on an H3-inspired hex topology with the cube-sphere kept as oracle.
 
-## Current Milestone: none (v1.1 shipped 2026-12-05)
+## Current Milestone: v1.2 Planet Generator
 
-v1.1 Visual Fidelity & Flight shipped with audit gaps accepted (see `.planning/milestones/v1.1-MILESTONE-AUDIT.md` and `.planning/MILESTONES.md`): 6DOF free flight, generator v3 relief with normals, smoother LOD handover, a dataset-backed real Earth (ADR-0021 accepted), a physical atmosphere with HDR post, and opt-in GPU ray tracing. Next milestone: run `/gsd-new-milestone`; the backlog (999.x) holds candidates such as planet generator from seed, multi-scale universe, and GPU compute foundation.
+**Goal:** Create a planet deterministically from a seed, as an archetype, entirely inside the planetary extension (engine core untouched).
+
+**Target features:**
+- `PlanetProfile::from_seed`, an archetype table and golden tests first (no rendering)
+- Airless rocky, desert and ice archetypes on the Earth terrain pipeline with new palettes and a crater layer
+- `--planet-seed <n>` and `--archetype <name>` flags; a seed alone picks a weighted random archetype; same seed gives the same planet on every platform
+- Per-archetype atmosphere, cloud and water settings; real-time sun, F1 menu and RT options keep working
+- One archetype at a time, reviewed with offscreen images before moving on
+
+**Deferred:** gas giants, rings, lava and ocean worlds, a RON profile file and menu picker, star systems. v1.3 is planned for backlog 999.2 (multi-scale, then strategy map).
+
+**Design source:** `docs/planetary-catalog.md`; locked decisions in `.planning/todos/pending/2026-11-27-planet-generator-from-seed.md`.
 
 ## Requirements
 
@@ -98,4 +109,4 @@ This document evolves at phase transitions and milestone boundaries.
 4. Update Context with current state
 
 ---
-*Last updated: 2026-12-05 after v1.1 milestone*
+*Last updated: 2026-12-05 after starting milestone v1.2*

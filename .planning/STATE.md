@@ -1,17 +1,16 @@
 ---
 gsd_state_version: 1.0
-milestone: v1.1
-milestone_name: Visual Fidelity & Flight
-status: verifying
-stopped_at: Completed 14-05b-PLAN.md; 11-06 re-flight still pending but Phase 14 is user-prioritised next
-last_updated: "2026-12-05T22:26:42.124Z"
+milestone: v1.2
+milestone_name: Planet Generator
+status: planning
+last_updated: "2026-12-05T22:31:22.568Z"
 last_activity: 2026-12-05
 progress:
-  total_phases: 41
-  completed_phases: 8
-  total_plans: 65
-  completed_plans: 65
-  percent: 100
+  total_phases: 0
+  completed_phases: 0
+  total_plans: 0
+  completed_plans: 0
+  percent: 0
 ---
 
 # Project State
@@ -25,10 +24,10 @@ See: .planning/PROJECT.md (updated 2026-11-27)
 
 ## Current Position
 
-Phase: 16 (gpu-offload) — EXECUTING
-Plan: 4 of 4
-Status: Phase complete — ready for verification
-Last activity: 2026-12-05
+Phase: Not started (defining requirements)
+Plan: —
+Status: Defining requirements
+Last activity: 2026-12-05 — Milestone v1.2 started
 
 ## Performance Metrics
 
