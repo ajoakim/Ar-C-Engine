@@ -296,3 +296,104 @@ fn acceleration_structure_build_cost_and_memory() {
         drop(tlas);
     }
 }
+
+/// 64 small meshes, `prepare` every frame: the cap defers builds, deferred meshes stay out of
+/// the TLAS, and the settled scene traces exactly like an uncapped one.
+#[test]
+fn capped_blas_builds_settle_to_the_uncapped_scene() {
+    use engine_render::{
+        BufferDesc, BufferUsage, DrawCommand, MeshHandle, PipelineDesc, ResourceTable, ShaderId,
+        VertexLayout,
+    };
+    use std::collections::HashMap;
+    let Some((device, queue, name)) = rt_device() else {
+        println!("skipped: no ray-query hardware adapter or no `raytracing` feature");
+        return;
+    };
+    println!("adapter: {name}");
+    let (pos, idx) = grid(2);
+    // PosNormalUv stride is 32: position then 20 bytes of padding.
+    let verts: Vec<f32> = pos
+        .chunks(3)
+        .flat_map(|p| [p[0], p[1], p[2], 0., 0., 1., 0., 0.])
+        .collect();
+    let mut table = ResourceTable::new();
+    let mut buffers = HashMap::new();
+    let pipeline = table
+        .alloc_pipeline(&PipelineDesc {
+            label: "t",
+            shader: ShaderId::UnlitVertexColor,
+            vertex_layout: VertexLayout::PosNormalUv,
+        })
+        .unwrap();
+    let mut make = |bytes: &[u8], usage: BufferUsage, bu: wgpu::BufferUsages| {
+        let id = table
+            .alloc_buffer(&BufferDesc { label: "t", usage }, bytes)
+            .unwrap();
+        let buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("t"),
+            contents: bytes,
+            usage: bu | wgpu::BufferUsages::BLAS_INPUT,
+        });
+        (id, buf)
+    };
+    let ib = make(
+        bytemuck::cast_slice(&idx),
+        BufferUsage::Index,
+        wgpu::BufferUsages::INDEX,
+    );
+    let ibid = ib.0;
+    buffers.insert(ib.0, ib.1);
+    let mut draws = Vec::new();
+    for i in 0..64u32 {
+        let (vb, buf) = make(
+            bytemuck::cast_slice(&verts),
+            BufferUsage::Vertex,
+            wgpu::BufferUsages::VERTEX,
+        );
+        buffers.insert(vb, buf);
+        let model = engine_render::Mat4::from_translation(glam::Vec3::new(
+            -2.5 + 0.08 * i as f32,
+            0.0,
+            -0.02 * i as f32,
+        ));
+        draws.push(DrawCommand {
+            pipeline,
+            mesh: MeshHandle::new(VertexLayout::PosNormalUv, vb, verts.len() as u32 / 8)
+                .with_indices(ibid, idx.len() as u32),
+            mvp: glam::Mat4::IDENTITY,
+            model,
+            normal: glam::Mat3::IDENTITY,
+            base_color: [1.0; 4],
+            texture: None,
+            morph: 0.0,
+        });
+    }
+    let refs: Vec<&DrawCommand> = draws.iter().collect();
+    let run = |cap: usize, frames: usize| {
+        let mut scene = super::scene::RtScene::default();
+        scene.set_blas_cap(cap);
+        let mut first = None;
+        for _ in 0..frames {
+            let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+            scene.prepare(&device, &mut enc, &refs, &buffers);
+            queue.submit(Some(enc.finish()));
+            first.get_or_insert(scene.stats());
+        }
+        let hits = trace_row(&device, &queue, scene.tlas().expect("tlas"), 13);
+        (first.unwrap(), scene.stats(), hits)
+    };
+    let (f1, last, capped) = run(8, 8);
+    assert_eq!((f1.blas_built, f1.blas_deferred, f1.instances), (8, 56, 8));
+    assert_eq!(
+        (last.blas_deferred, last.instances, last.blas_count),
+        (0, 64, 64)
+    );
+    let (u1, _, uncapped) = run(0, 1);
+    assert_eq!((u1.blas_built, u1.blas_deferred), (64, 0));
+    assert_eq!(capped, uncapped);
+    assert!(
+        capped.iter().any(|h| *h > 0.0),
+        "rays must hit something: {capped:?}"
+    );
+}
