@@ -11,9 +11,11 @@ pub mod flight_path;
 pub mod free_flight;
 pub mod lookahead;
 pub mod overlay_snapshot;
+mod settings_menu;
 pub mod stream_bench;
 pub mod telemetry;
 pub mod title;
+pub mod user_settings;
 
 use std::collections::BTreeSet;
 
@@ -40,6 +42,16 @@ pub use telemetry::{
     ALTITUDE_BANDS, Clock, FrameSample, PerfSettings, PerfSummary, SimClock, Telemetry, WallClock,
     band_of, spin_for_ms, summarize,
 };
+
+/// Largest `|exposure|` in stops accepted by `--exposure` and the menu.
+pub const EXPOSURE_EV_MAX: f32 = 12.0;
+/// Largest sun glare scale (`--sun-glare`).
+pub const SUN_GLARE_MAX: f32 = 8.0;
+/// Range of the sun size multiplier (`--sun-size`).
+pub const SUN_SIZE_MIN: f32 = 0.1;
+pub const SUN_SIZE_MAX: f32 = 16.0;
+/// Longest lookahead horizon in seconds (`--lookahead`).
+pub const LOOKAHEAD_MAX_S: f64 = 10.0;
 
 /// Altitude (m) below which the haze is at full density.
 pub const HAZE_FULL_ALTITUDE: f64 = 20_000.0;
@@ -429,13 +441,35 @@ pub struct AppSettings {
     /// Real cloud cover map replacing the procedural one (`--cloud-map`, see
     /// [`cloud_map::load_pgm`]).
     pub cloud_map: Option<std::sync::Arc<engine_sdk::CloudMap>>,
+    /// The ray-tracing device is active (set by [`AppSettings::set_ray_tracing`]); the F1 menu
+    /// offers the RT items only then.
+    pub rt_device: bool,
+    /// Where the F1 menu saves its changes and what the file held; `None` (the default for
+    /// library and test runs) turns persistence off.
+    pub user_settings: Option<(std::path::PathBuf, user_settings::UserSettings)>,
+}
+
+/// Frustum culling and RT caster selection for a configuration: `(culling, casters active)`.
+/// Culling is off while ray tracing runs on an active device without caster selection (off-screen
+/// shadow casters must be in the acceleration structure); casters need culling and RT shadows.
+#[must_use]
+pub fn rt_culling(
+    culling_cfg: bool,
+    rt: Option<engine_sdk::RayTracingSettings>,
+    rt_casters: bool,
+    rt_active: bool,
+) -> (bool, bool) {
+    (
+        culling_cfg && !(rt.is_some() && !rt_casters && rt_active),
+        rt_casters && culling_cfg && rt.is_some_and(|r| r.shadows),
+    )
 }
 
 impl AppSettings {
-    /// Applies `--rt`: stores the settings and, with the ray-tracing device `rt_active`, turns
-    /// frustum culling off (off-screen shadow casters must be in the acceleration structure)
-    /// unless `rt_casters` selects them. Without a device culling stays on, so the leaf budget
-    /// is not spent off-screen; returns true when the request cannot be honoured (warn then).
+    /// Applies `--rt`: stores the settings and the device state `rt_active`; the app then turns
+    /// frustum culling off with an active device unless `rt_casters` selects the casters (see
+    /// [`rt_culling`]). Without a device culling stays on, so the leaf budget is not spent
+    /// off-screen; returns true when the request cannot be honoured (warn then).
     pub fn set_ray_tracing(
         &mut self,
         rt: Option<engine_sdk::RayTracingSettings>,
@@ -444,9 +478,7 @@ impl AppSettings {
     ) -> bool {
         self.ray_tracing = rt;
         self.rt_casters = rt_casters;
-        if rt.is_some() && !rt_casters && rt_active {
-            self.frustum_culling = false;
-        }
+        self.rt_device = rt_active;
         rt.is_some() && !rt_active
     }
 
@@ -569,6 +601,8 @@ impl Default for AppSettings {
             clouds: true,
             cloud_quality: engine_sdk::CloudQuality::Medium,
             cloud_map: None,
+            rt_device: false,
+            user_settings: None,
         }
     }
 }
@@ -785,6 +819,25 @@ pub struct PlanetaryApp {
     /// Camera motion history and settings of the streaming lookahead.
     motion: lookahead::MotionTracker,
     lookahead: lookahead::LookaheadParams,
+    /// F1 settings menu state and the configured values the menu restores or edits (see
+    /// `settings_menu.rs`).
+    menu_open: bool,
+    culling_cfg: bool,
+    rt_device: bool,
+    rt_casters_cfg: bool,
+    post_cfg: engine_sdk::PostSettings,
+    clouds_cfg: engine_sdk::CloudSettings,
+    lookahead_s: f64,
+    /// Start and scale of the real-time sky (what a restart with `--sun utc` would give).
+    utc_cfg: (f64, f64),
+    /// Index into the menu's sun choice (0 = configured).
+    sun_choice: usize,
+    /// Read-only startup values listed in the menu.
+    startup_lines: Vec<(&'static str, String)>,
+    /// Settings file path, its content, and whether the menu changed it since the last save.
+    user: Option<(std::path::PathBuf, user_settings::UserSettings, bool)>,
+    /// The file's `sun` value at start, restored by the menu's "configured" choice.
+    sun_file_orig: Option<String>,
     /// F3 toggles the read-only debug overlay (hidden at start).
     #[cfg(feature = "debug-overlay")]
     overlay_visible: bool,
@@ -894,6 +947,29 @@ impl PlanetaryApp {
         let free = FreeFlight::new(camera.position(), camera.orientation(), settings.camera)
             .ok_or_else(|| SdkError::App("invalid camera start pose".into()))?;
         let viewport_h = settings.viewport_height.max(1);
+        let (culling, casters) = rt_culling(
+            settings.frustum_culling,
+            settings.ray_tracing,
+            settings.rt_casters,
+            settings.rt_device,
+        );
+        let post_cfg = engine_sdk::PostSettings {
+            exposure_ev: settings.exposure_ev,
+            ray_tracing: settings.ray_tracing,
+            saturation: 1.2,
+            sun_glare: settings.sun_glare,
+            sun_size: settings.sun_size,
+            sun_streaks: settings.sun_streaks,
+            auto_exposure: settings
+                .auto_exposure
+                .then(engine_sdk::AutoExposure::earth_like),
+            ..engine_sdk::PostSettings::photographic()
+        };
+        let clouds_cfg = engine_sdk::CloudSettings {
+            quality: settings.cloud_quality,
+            map: settings.cloud_map.clone(),
+            ..engine_sdk::CloudSettings::earth_like()
+        };
         let telemetry = Telemetry::new(clock, &settings.perf)
             .map_err(|e| SdkError::App(format!("perf log: {e}")))?;
         Ok(Self {
@@ -907,23 +983,26 @@ impl PlanetaryApp {
             orbit_detail: settings.orbit_detail && settings.terrain.dataset.is_some(),
             haze: settings.haze,
             atmosphere: settings.atmosphere,
-            post: settings.post.then(|| engine_sdk::PostSettings {
-                exposure_ev: settings.exposure_ev,
-                ray_tracing: settings.ray_tracing,
-                saturation: 1.2,
-                sun_glare: settings.sun_glare,
-                sun_size: settings.sun_size,
-                sun_streaks: settings.sun_streaks,
-                auto_exposure: settings
-                    .auto_exposure
-                    .then(engine_sdk::AutoExposure::earth_like),
-                ..engine_sdk::PostSettings::photographic()
-            }),
-            clouds: settings.clouds.then(|| engine_sdk::CloudSettings {
-                quality: settings.cloud_quality,
-                map: settings.cloud_map.clone(),
-                ..engine_sdk::CloudSettings::earth_like()
-            }),
+            post: settings.post.then(|| post_cfg.clone()),
+            clouds: settings.clouds.then(|| clouds_cfg.clone()),
+            post_cfg,
+            clouds_cfg,
+            menu_open: false,
+            culling_cfg: settings.frustum_culling,
+            rt_device: settings.rt_device,
+            rt_casters_cfg: settings.rt_casters,
+            lookahead_s: settings.lookahead.max_horizon_s,
+            utc_cfg: (
+                settings.utc_start.unwrap_or(DEFAULT_UTC_START),
+                settings.time_scale,
+            ),
+            sun_choice: 0,
+            startup_lines: settings_menu::startup_lines(&settings),
+            sun_file_orig: settings
+                .user_settings
+                .as_ref()
+                .and_then(|(_, u)| u.sun.clone()),
+            user: settings.user_settings.map(|(p, u)| (p, u, false)),
             sun_run,
             sun_cfg: sun_run,
             sky: None,
@@ -953,10 +1032,8 @@ impl PlanetaryApp {
             free,
             viewport_h,
             viewport_w: settings.viewport_width.max(1),
-            frustum_culling: settings.frustum_culling,
-            rt_casters: settings.rt_casters
-                && settings.frustum_culling
-                && settings.ray_tracing.is_some_and(|r| r.shadows),
+            frustum_culling: culling,
+            rt_casters: casters,
             time: 0.0,
             last_view: View::new(pos, viewport_h, TAN_HALF_FOV_Y),
             quit: false,
@@ -1477,6 +1554,9 @@ impl App for PlanetaryApp {
         scene: &mut SceneState,
     ) -> Result<(), SdkError> {
         self.terrain.setup(resources, scene)?;
+        if let Some(p) = &scene.startup.present {
+            self.startup_lines.push(("present mode", p.active.clone()));
+        }
         self.apply_camera(scene);
         if !scene.startup.adapter.is_empty() {
             println!("{} | {}", startup_line(&scene.startup), self.look_line());
@@ -1505,12 +1585,18 @@ impl App for PlanetaryApp {
         ) {
             self.overlay_visible = !self.overlay_visible;
         }
+        if self.menu_key(event) {
+            return;
+        }
         match *event {
             InputEvent::Resized { width, height } if height > 0 => {
                 self.viewport_h = height;
                 self.viewport_w = width.max(1);
             }
-            InputEvent::CloseRequested => self.quit = true,
+            InputEvent::CloseRequested => {
+                self.save_user_settings();
+                self.quit = true;
+            }
             _ => {}
         }
         if self.script.is_none() {
@@ -1536,6 +1622,16 @@ impl App for PlanetaryApp {
     #[cfg(feature = "debug-overlay")]
     fn overlay_frame(&mut self) -> Option<engine_sdk::DiagnosticsSnapshot> {
         self.overlay_visible.then(|| self.diagnostics_snapshot())
+    }
+
+    #[cfg(feature = "debug-overlay")]
+    fn settings_menu(&mut self) -> Option<Vec<engine_sdk::SettingItem>> {
+        self.menu_open.then(|| self.settings_items())
+    }
+
+    #[cfg(feature = "debug-overlay")]
+    fn settings_changed(&mut self, items: &[engine_sdk::SettingItem], changed: &[&'static str]) {
+        self.apply_settings(items, changed);
     }
 
     fn update(&mut self, dt: f64, scene: &mut SceneState) -> AppControl {
@@ -1728,13 +1824,32 @@ mod look_tests {
         let rt = Some(engine_sdk::RayTracingSettings::all());
         let mut s = AppSettings::default();
         assert!(s.set_ray_tracing(rt, false, false), "must warn");
-        assert!(s.frustum_culling);
+        assert_eq!(
+            rt_culling(true, s.ray_tracing, s.rt_casters, s.rt_device),
+            (true, false)
+        );
         let mut s = AppSettings::default();
         assert!(!s.set_ray_tracing(rt, false, true));
-        assert!(!s.frustum_culling);
+        assert_eq!(
+            rt_culling(true, s.ray_tracing, s.rt_casters, s.rt_device),
+            (false, false)
+        );
         let mut s = AppSettings::default();
         s.set_ray_tracing(None, false, true);
-        assert!(s.frustum_culling);
+        assert_eq!(
+            rt_culling(true, s.ray_tracing, s.rt_casters, s.rt_device),
+            (true, false)
+        );
+        // Casters keep culling on and need RT shadows.
+        assert_eq!(rt_culling(true, rt, true, true), (true, true));
+        assert_eq!(rt_culling(false, rt, true, true), (false, false));
+        let ao = engine_sdk::RayTracingSettings::from_mode("ao");
+        assert_eq!(rt_culling(true, ao, true, true), (true, false));
+        // The built app applies the same rule.
+        let mut s = AppSettings::default();
+        s.set_ray_tracing(rt, false, true);
+        let app = PlanetaryApp::new(s).unwrap();
+        assert!(!app.frustum_culling && !app.rt_casters);
     }
 
     #[test]

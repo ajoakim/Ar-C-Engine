@@ -149,7 +149,10 @@ fn manifest_dependencies_are_sdk_and_planetary_only() {
             "engine-sdk",
             "planetary-core",
             "planetary-dataset",
-            "planetary-terrain"
+            "planetary-terrain",
+            // The settings file (user_settings.rs) is plain data; the example never names them.
+            "ron",
+            "serde"
         ]
     );
     assert_eq!(
@@ -225,6 +228,8 @@ fn sources_use_only_allowed_roots() {
                 "planetary_core",
                 "planetary_dataset",
                 "planetary_terrain",
+                "ron",
+                "serde",
                 "crate",
                 "self",
                 "super",

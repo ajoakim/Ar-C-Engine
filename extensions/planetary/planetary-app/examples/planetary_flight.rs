@@ -450,14 +450,18 @@ fn main() -> Result<(), SdkError> {
                 sun_glare = args
                     .next()
                     .and_then(|v| v.parse::<f32>().ok())
-                    .filter(|v| v.is_finite() && (0.0..=8.0).contains(v))
+                    .filter(|v| v.is_finite() && (0.0..=planetary_app::SUN_GLARE_MAX).contains(v))
                     .ok_or_else(usage)?;
             }
             "--sun-size" => {
                 sun_size = args
                     .next()
                     .and_then(|v| v.parse::<f32>().ok())
-                    .filter(|v| v.is_finite() && (0.1..=16.0).contains(v))
+                    .filter(|v| {
+                        v.is_finite()
+                            && (planetary_app::SUN_SIZE_MIN..=planetary_app::SUN_SIZE_MAX)
+                                .contains(v)
+                    })
                     .ok_or_else(usage)?;
             }
             "--no-orbit-detail" => orbit_detail = false,
@@ -482,7 +486,7 @@ fn main() -> Result<(), SdkError> {
                 exposure_ev = args
                     .next()
                     .and_then(|v| v.parse::<f32>().ok())
-                    .filter(|v| v.is_finite() && v.abs() <= 12.0)
+                    .filter(|v| v.is_finite() && v.abs() <= planetary_app::EXPOSURE_EV_MAX)
                     .ok_or_else(usage)?;
             }
             "--sun" => {
@@ -511,7 +515,9 @@ fn main() -> Result<(), SdkError> {
                 lookahead = Some(
                     args.next()
                         .and_then(|v| v.parse::<f64>().ok())
-                        .filter(|v| v.is_finite() && (0.0..=10.0).contains(v))
+                        .filter(|v| {
+                            v.is_finite() && (0.0..=planetary_app::LOOKAHEAD_MAX_S).contains(v)
+                        })
                         .ok_or_else(usage)?,
                 );
             }
@@ -719,7 +725,7 @@ fn main() -> Result<(), SdkError> {
     if settings.set_ray_tracing(
         ray_tracing,
         rt_casters,
-        engine_render_wgpu::rt::ray_tracing_device_expected(),
+        engine_sdk::ray_tracing_device_expected(),
     ) {
         eprintln!(
             "warning: --rt needs the ray-tracing device: set ARC_RT=1 and build with \
@@ -762,15 +768,7 @@ fn main() -> Result<(), SdkError> {
     } else {
         3.0
     });
-    settings.lookahead = if horizon > 0.0 {
-        LookaheadParams {
-            max_horizon_s: horizon,
-            base_horizon_s: 0.5 * horizon,
-            ..LookaheadParams::default()
-        }
-    } else {
-        LookaheadParams::off()
-    };
+    settings.lookahead = LookaheadParams::with_horizon(horizon);
     // The upload byte cap follows the same rule (the library default is unlimited).
     let kb = upload_kb.unwrap_or(if bench_descent || headless.is_some() {
         0

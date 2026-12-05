@@ -54,6 +54,20 @@ impl LookaheadParams {
         }
     }
 
+    /// Horizon `h` seconds (base half of it), or off for `h <= 0`; the example's `--lookahead`.
+    #[must_use]
+    pub fn with_horizon(h: f64) -> Self {
+        if h > 0.0 {
+            Self {
+                max_horizon_s: h,
+                base_horizon_s: 0.5 * h,
+                ..Self::default()
+            }
+        } else {
+            Self::off()
+        }
+    }
+
     /// Whether the lookahead is on.
     #[must_use]
     pub fn enabled(&self) -> bool {

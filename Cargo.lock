@@ -2083,6 +2083,8 @@ dependencies = [
  "planetary-dataset",
  "planetary-terrain",
  "png",
+ "ron",
+ "serde",
 ]
 
 [[package]]
