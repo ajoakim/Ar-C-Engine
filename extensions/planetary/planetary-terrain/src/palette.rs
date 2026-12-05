@@ -215,6 +215,32 @@ pub fn palette_rgba8_v3() -> Vec<u8> {
     out
 }
 
+/// Rocky airless RGBA8 palette, `PALETTE_W * PALETTE_H_V2 * 4` bytes (D-airless-palette). Columns
+/// go from dark low ground to bright high ground and crater rims (luminance 0.07..0.55); each row
+/// gets a seeded albedo offset of up to +-25 per cent, so the mask/slope row picked by the mesh
+/// yields maria-versus-highland variation. Neutral grey with a faint warm bias; integer-free
+/// maths only on the offsets, so one seed always gives the same bytes.
+#[must_use]
+pub fn palette_rgba8_airless(seed: u64) -> Vec<u8> {
+    use engine_sdk::procedural::{splitmix64, unit_f64};
+    let offs: Vec<f64> = (0..u64::from(PALETTE_H_V2))
+        .map(|r| 0.5 * unit_f64(splitmix64(seed ^ splitmix64(0xA1B3_D0 + r))) - 0.25)
+        .collect();
+    let mut out = Vec::with_capacity((PALETTE_W * PALETTE_H_V2 * 4) as usize);
+    for off in &offs {
+        for x in 0..PALETTE_W {
+            let t = f64::from(x) / f64::from(PALETTE_W - 1);
+            let lum = ((0.14 + 0.36 * t) * (1.0 + off)).clamp(0.07, 0.55);
+            let v = lum * 255.0;
+            out.push((v + 0.5) as u8);
+            out.push((v * 0.99 + 0.5) as u8);
+            out.push((v * 0.97 + 0.5) as u8);
+            out.push(255);
+        }
+    }
+    out
+}
+
 /// Ocean colour per depth tint row of the earth palette (row `r` is the tint `q = r / 7`, see
 /// `planetary_core::depth_tint`): turquoise shelf water to deep navy.
 const EARTH_OCEAN: [[i32; 3]; 8] = [

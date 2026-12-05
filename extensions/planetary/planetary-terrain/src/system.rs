@@ -19,14 +19,14 @@ use planetary_core::lod::{
 use planetary_core::topology::select::{
     CellSelection, retain_culled_known, select_cells_with, unsplit_reasons,
 };
-use planetary_core::{DatasetSource, MAX_LEVEL, PlanetTerrain, TerrainParams, Topology};
+use planetary_core::{DatasetSource, MAX_LEVEL, PlanetTerrain, Surface, TerrainParams, Topology};
 
 use crate::churn::{ChurnFlags, ChurnTracker};
 use crate::effective::effective_cut;
 use crate::key::CellKey;
 use crate::palette::{
     DEBUG_PALETTE_H, PALETTE_H, PALETTE_H_V2, PALETTE_W, debug_palette_rgba8, palette_rgba8,
-    palette_rgba8_earth, palette_rgba8_v2, palette_rgba8_v3,
+    palette_rgba8_airless, palette_rgba8_earth, palette_rgba8_v2, palette_rgba8_v3,
 };
 use crate::requests::{
     plan_requests_scored, priority_for_level, request_score, stale_requests, wanted_closure,
@@ -399,12 +399,20 @@ pub(crate) fn palette_for(
     terrain: &TerrainParams,
     dataset: bool,
     debug_cells: bool,
+    seed: u64,
 ) -> (&'static str, u32, Vec<u8>) {
     if debug_cells {
         (
             "planet-debug-palette",
             DEBUG_PALETTE_H,
             debug_palette_rgba8(),
+        )
+    } else if terrain.surface == Surface::Airless && !dataset {
+        // D-airless-palette
+        (
+            "planet-palette-airless",
+            PALETTE_H_V2,
+            palette_rgba8_airless(seed),
         )
     } else if dataset {
         ("planet-palette-earth", PALETTE_H_V2, palette_rgba8_earth())
@@ -886,6 +894,7 @@ impl<T: Topology> TerrainSystem<T> {
             &self.cfg.terrain,
             self.cfg.dataset.is_some(),
             self.cfg.debug_cells,
+            self.cfg.world_seed,
         );
         let tex = resources.create_texture(label, PALETTE_W, rows, &data)?;
         let mut lists: Vec<Vec<u32>> = vec![Vec::new(); self.shared.len()];
@@ -1814,19 +1823,40 @@ mod palette_tests {
     fn palette_follows_the_generator_version() {
         let v2 = TerrainParams::demo_v2();
         let v1 = TerrainParams::default();
-        let (_, rows, data) = palette_for(&v2, false, false);
+        let (_, rows, data) = palette_for(&v2, false, false, 0);
         assert_eq!((rows, data.len()), (8, (PALETTE_W * 8 * 4) as usize));
-        let (_, rows, data) = palette_for(&v1, false, false);
+        let (_, rows, data) = palette_for(&v1, false, false, 0);
         assert_eq!((rows, data.len()), (4, (PALETTE_W * 4 * 4) as usize));
         // A dataset planet uses the earth palette (8 rows); the debug palette wins over it.
-        let (label, rows, _) = palette_for(&v2, true, false);
+        let (label, rows, _) = palette_for(&v2, true, false, 0);
         assert_eq!((label, rows), ("planet-palette-earth", 8));
-        let (label, _, _) = palette_for(&v2, true, true);
+        let (label, _, _) = palette_for(&v2, true, true, 0);
         assert_eq!(label, "planet-debug-palette");
         // The debug palette wins for both versions.
         for p in [&v1, &v2] {
-            let (_, rows, data) = palette_for(p, false, true);
+            let (_, rows, data) = palette_for(p, false, true, 0);
             assert_eq!((rows, data.len()), (16, (PALETTE_W * 16 * 4) as usize));
         }
+    }
+
+    #[test]
+    fn airless_palette_is_neutral_grey_and_seeded() {
+        let p = TerrainParams::rocky_airless(1_737_000.0);
+        let (label, rows, data) = palette_for(&p, false, false, 5);
+        assert_eq!((label, rows), ("planet-palette-airless", 8));
+        assert_eq!(data.len(), (PALETTE_W * 8 * 4) as usize);
+        let (mut lo, mut hi) = (255u8, 0u8);
+        for px in data.chunks(4) {
+            assert!(px[0].abs_diff(px[1]) <= 3 && px[1].abs_diff(px[2]) <= 3);
+            lo = lo.min(px[0]);
+            hi = hi.max(px[0]);
+        }
+        assert!(lo >= 17 && hi <= 142 && hi - lo > 60, "{lo}..{hi}");
+        assert_eq!(data, palette_for(&p, false, false, 5).2);
+        assert_ne!(data, palette_for(&p, false, false, 6).2);
+        let (_, _, dbg) = palette_for(&p, false, true, 5);
+        assert_eq!(dbg.len(), (PALETTE_W * 16 * 4) as usize);
+        let (label, _, _) = palette_for(&TerrainParams::demo_v3(), false, false, 5);
+        assert_eq!(label, "planet-palette-v3");
     }
 }
