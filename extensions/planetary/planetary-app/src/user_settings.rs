@@ -233,7 +233,11 @@ pub fn file_args(file: &UserSettings, cli: &[String]) -> (Vec<String>, Vec<Strin
     }
     // The example rejects `--dataset` with `--generator`: the CLI wins, else the dataset wins.
     let file_dataset = file.dataset.is_some();
-    if file_dataset && e.has(&["--generator"]) && !e.has(&["--dataset"]) {
+    // A generated planet (`--planet-seed` / `--archetype`) replaces both the dataset and the generator.
+    let gen_cli = e.has(&["--planet-seed", "--archetype"]);
+    if file_dataset && gen_cli && !e.has(&["--dataset"]) {
+        e.drop_with_warning("dataset", "the command line sets a generated planet");
+    } else if file_dataset && e.has(&["--generator"]) && !e.has(&["--dataset"]) {
         e.drop_with_warning("dataset", "the command line sets --generator");
     } else {
         e.value(
@@ -246,7 +250,9 @@ pub fn file_args(file: &UserSettings, cli: &[String]) -> (Vec<String>, Vec<Strin
             |_| true,
         );
     }
-    if (file_dataset || e.has(&["--dataset"]))
+    if gen_cli && file.generator.is_some() && !e.has(&["--generator"]) {
+        e.drop_with_warning("generator", "the command line sets a generated planet");
+    } else if (file_dataset || e.has(&["--dataset"]))
         && file.generator.is_some()
         && !e.has(&["--generator"])
     {
@@ -567,6 +573,23 @@ mod tests {
         // CLI --generator alone beats a file generator silently.
         let (t, w) = file_args(&gen3, &sv(&["--generator", "1"]));
         assert!(t.is_empty() && w.is_empty());
+    }
+
+    #[test]
+    fn generated_planet_flags_drop_file_dataset_and_generator() {
+        let both = UserSettings {
+            dataset: Some(PathBuf::from("pack")),
+            generator: Some(3),
+            ..UserSettings::default()
+        };
+        for flag in [["--planet-seed", "7"], ["--archetype", "ice"]] {
+            let (t, w) = file_args(&both, &sv(&flag));
+            assert!(t.is_empty(), "{t:?}");
+            assert_eq!(w.len(), 2, "{w:?}");
+        }
+        // CLI flags themselves are never persisted into the emitted tokens.
+        let (t, _) = file_args(&UserSettings::default(), &sv(&["--planet-seed", "7"]));
+        assert!(t.is_empty());
     }
 
     #[test]
