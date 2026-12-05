@@ -36,6 +36,14 @@ pub const BATHYMETRY_SCALE_MIN: f64 = 0.1;
 /// Largest accepted [`TerrainParams::bathymetry_scale`].
 pub const BATHYMETRY_SCALE_MAX: f64 = 10.0;
 
+/// Surface family. `Airless` adds the seeded crater layer (Phase 19) on top of the generator.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Surface {
+    #[default]
+    Earthlike,
+    Airless,
+}
+
 /// Terrain configuration (meters). See [`TerrainParams::validate`] for the accepted ranges.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TerrainParams {
@@ -75,6 +83,10 @@ pub struct TerrainParams {
     /// (6000 m at 1.0, bit-identical). Colour only, water stays flat. Accepted range
     /// [`BATHYMETRY_SCALE_MIN`]..=[`BATHYMETRY_SCALE_MAX`].
     pub bathymetry_scale: f64,
+    /// Surface family; `Airless` adds craters to the sampled height.
+    pub surface: Surface,
+    /// Crater height multiplier (Airless only), 0..=4.
+    pub crater_scale: f64,
 }
 
 impl Default for TerrainParams {
@@ -104,6 +116,8 @@ impl Default for TerrainParams {
             range_gate_hi: 0.60,
             relief_scale: 1.0,
             bathymetry_scale: 1.0,
+            surface: Surface::Earthlike,
+            crater_scale: 1.0,
         }
     }
 }
@@ -142,9 +156,37 @@ impl TerrainParams {
         }
     }
 
+    /// Rocky airless world (Moon/Mercury-like): `demo_v3` with relief scaled to `radius_m`, no sea
+    /// (the sea floor clamp never triggers) and the crater layer on.
+    #[must_use]
+    pub fn rocky_airless(radius_m: f64) -> Self {
+        let k = radius_m / 6_371_000.0 * 0.5;
+        let v3 = Self::demo_v3();
+        Self {
+            radius: radius_m,
+            sea_level: -1.0e9,
+            base_amplitude: v3.base_amplitude * k,
+            detail_amplitude: v3.detail_amplitude * k,
+            ridge_amplitude: v3.ridge_amplitude * k,
+            hills_amplitude: v3.hills_amplitude * k,
+            mountains_amplitude: v3.mountains_amplitude * k,
+            surface: Surface::Airless,
+            ..v3
+        }
+    }
+
     /// Upper bound of any height above the reference radius.
     #[must_use]
     pub fn max_relief(&self) -> f64 {
+        let rim = if self.surface == Surface::Airless {
+            crate::craters::crater_rim_max_m(self.radius) * self.crater_scale
+        } else {
+            0.0
+        };
+        rim + self.max_relief_procedural()
+    }
+
+    fn max_relief_procedural(&self) -> f64 {
         if self.generator_version >= 3 {
             let s = self.relief_scale;
             return self.base_amplitude
@@ -178,6 +220,9 @@ impl TerrainParams {
         }
         if self.radius <= 0.0 {
             return Err(TerrainError::InvalidParams("radius must be positive"));
+        }
+        if !(self.crater_scale.is_finite() && (0.0..=4.0).contains(&self.crater_scale)) {
+            return Err(TerrainError::InvalidParams("crater_scale must be in 0..=4"));
         }
         if self.base_amplitude < 0.0 || self.detail_amplitude < 0.0 {
             return Err(TerrainError::InvalidParams("amplitude must be >= 0"));
@@ -264,6 +309,8 @@ pub struct LayerSeeds {
     pub hills: u64,
     /// Mountains layer seed (0 below generator version 3).
     pub mountains: u64,
+    /// Crater layer seed (0 unless the surface is airless).
+    pub craters: u64,
 }
 
 /// Height (meters above the reference radius) and mask at one direction.
@@ -1066,6 +1113,20 @@ impl PlanetTerrain {
     /// Height and mask at unit direction `d`.
     #[must_use]
     pub fn sample(&self, d: DVec3) -> TerrainSample {
+        let mut s = self.sample_base(d);
+        if self.params.surface == Surface::Airless {
+            s.height += self.crater_at(d);
+            s.raw = s.height;
+        }
+        s
+    }
+
+    fn crater_at(&self, d: DVec3) -> f64 {
+        crate::craters::crater_height(self.seeds.craters, self.params.radius, d)
+            * self.params.crater_scale
+    }
+
+    fn sample_base(&self, d: DVec3) -> TerrainSample {
         if let Some(arm) = &self.dataset {
             return arm.sample(d, arm.finest_level());
         }
@@ -1379,6 +1440,11 @@ impl PlanetTerrain {
             } else {
                 0
             },
+            craters: if params.surface == Surface::Airless {
+                layer_seed(world_seed, "planet.craters", 1)
+            } else {
+                0
+            },
         };
         Ok(Self {
             params,
@@ -1519,6 +1585,20 @@ impl PlanetTerrain {
     /// `(n + 1)^2` samples, row-major index `j * (n + 1) + i`, produced through the layer stack.
     #[must_use]
     pub fn patch_samples(&self, id: PatchId) -> Vec<TerrainSample> {
+        let mut v = self.patch_samples_base(id);
+        if self.params.surface == Surface::Airless && !v.is_empty() {
+            let n = self.cells_per_edge;
+            let w = n + 1;
+            for (k, s) in v.iter_mut().enumerate() {
+                let k = k as u32;
+                s.height += self.crater_at(vertex_dir(id, n, k % w, k / w));
+                s.raw = s.height;
+            }
+        }
+        v
+    }
+
+    fn patch_samples_base(&self, id: PatchId) -> Vec<TerrainSample> {
         if self.dataset.is_some() {
             // Dataset heights are level-dependent: callers sample per vertex with `sample_lv`.
             return Vec::new();

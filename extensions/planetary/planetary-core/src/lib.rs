@@ -17,6 +17,7 @@ pub use mapping::{
     patch_corner_dirs, vertex_dir,
 };
 pub mod cell_payload;
+pub mod craters;
 pub mod hex;
 pub mod lod;
 pub mod mesh;
@@ -50,5 +51,5 @@ pub mod terrain;
 pub use terrain::{
     BASE_LAYER, BaseLayer, DETAIL_LAYER, DetailLayer, LAYER_VERSION, LayerSeeds, MASK_LAYER,
     MaskLayer, PlanetTerrain, RIDGE_LAYER, RIDGE_LAYER_VERSION, RidgeLayer, TerrainError,
-    TerrainParams, TerrainSample, base_at, compose, compose_v2, detail_at, mask_at, ridge_at,
+    Surface, TerrainParams, TerrainSample, base_at, compose, compose_v2, detail_at, mask_at, ridge_at,
 };
