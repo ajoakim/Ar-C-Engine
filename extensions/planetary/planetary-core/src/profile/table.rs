@@ -79,7 +79,10 @@ pub const TABLE: [ArchetypeSpec; 3] = [
 ];
 
 pub fn spec_for(a: Archetype) -> &'static ArchetypeSpec {
-    TABLE.iter().find(|s| s.archetype == a).expect("every archetype has a table row")
+    TABLE
+        .iter()
+        .find(|s| s.archetype == a)
+        .expect("every archetype has a table row")
 }
 
 /// Walks cumulative weights in table order; `u` in `[0, 1)`.
@@ -98,13 +101,16 @@ pub fn pick_archetype(u: f64) -> &'static ArchetypeSpec {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::profile::stream::{stream_unit, ProfileParam};
+    use crate::profile::stream::{ProfileParam, stream_unit};
 
     #[test]
     fn weights_sum_and_boundaries() {
         assert_eq!(TABLE.iter().map(|s| s.weight).sum::<u32>(), TOTAL_WEIGHT);
         assert_eq!(pick_archetype(0.0).archetype, Archetype::RockyAirless);
-        assert_eq!(pick_archetype(13.9 / 36.0).archetype, Archetype::RockyAirless);
+        assert_eq!(
+            pick_archetype(13.9 / 36.0).archetype,
+            Archetype::RockyAirless
+        );
         assert_eq!(pick_archetype(14.0 / 36.0).archetype, Archetype::Desert);
         assert_eq!(pick_archetype(28.0 / 36.0).archetype, Archetype::Ice);
         assert_eq!(pick_archetype(1.0 - f64::EPSILON).archetype, Archetype::Ice);
@@ -123,9 +129,17 @@ mod tests {
                 (s.star_au, 0.1, 50.0),
                 (s.thickness, 0.0, 1.0),
             ] {
-                assert!(r.0 <= r.1 && r.0 >= lo && r.1 <= hi, "{:?} {:?}", s.archetype, r);
+                assert!(
+                    r.0 <= r.1 && r.0 >= lo && r.1 <= hi,
+                    "{:?} {:?}",
+                    s.archetype,
+                    r
+                );
             }
-            assert_eq!(s.atmosphere == AtmosphereLevel::None, s.thickness == (0.0, 0.0));
+            assert_eq!(
+                s.atmosphere == AtmosphereLevel::None,
+                s.thickness == (0.0, 0.0)
+            );
             assert!(!s.clouds);
         }
     }
@@ -141,7 +155,11 @@ mod tests {
         for (i, s) in TABLE.iter().enumerate() {
             let got = c[i] as f64 / n as f64;
             let want = s.weight as f64 / TOTAL_WEIGHT as f64;
-            assert!((got - want).abs() < 0.03, "{:?} {got} vs {want}", s.archetype);
+            assert!(
+                (got - want).abs() < 0.03,
+                "{:?} {got} vs {want}",
+                s.archetype
+            );
         }
     }
 }

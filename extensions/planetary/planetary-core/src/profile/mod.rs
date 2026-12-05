@@ -5,7 +5,7 @@ pub mod stream;
 pub mod table;
 
 use engine_sdk::procedural::{splitmix64, unit_f64};
-use stream::{stream_seed, ProfileParam};
+use stream::{ProfileParam, stream_seed};
 use table::{pick_archetype, spec_for};
 
 /// First-phase archetypes (D-01).
@@ -120,7 +120,12 @@ impl PlanetProfile {
     pub fn to_bytes(&self) -> Vec<u8> {
         let mut b = Vec::with_capacity(124);
         b.extend_from_slice(&self.seed.to_le_bytes());
-        b.push(Archetype::ALL.iter().position(|&a| a == self.archetype).unwrap_or(0) as u8);
+        b.push(
+            Archetype::ALL
+                .iter()
+                .position(|&a| a == self.archetype)
+                .unwrap_or(0) as u8,
+        );
         let fs = [
             self.radius_earth,
             self.mass_earth,
@@ -216,7 +221,10 @@ mod tests {
         for seed in (0..2000u64).chain([u64::MAX]) {
             let free = PlanetProfile::from_seed(seed, None);
             assert_eq!(free, PlanetProfile::from_seed(seed, Some(free.archetype)));
-            assert_eq!(free.to_bytes(), PlanetProfile::from_seed(seed, Some(free.archetype)).to_bytes());
+            assert_eq!(
+                free.to_bytes(),
+                PlanetProfile::from_seed(seed, Some(free.archetype)).to_bytes()
+            );
         }
     }
 
@@ -224,7 +232,12 @@ mod tests {
     fn total_finite_in_range_constant_length() {
         let len = PlanetProfile::from_seed(0, None).to_bytes().len();
         for seed in (0..20000u64).chain([u64::MAX]) {
-            for forced in [None, Some(Archetype::RockyAirless), Some(Archetype::Desert), Some(Archetype::Ice)] {
+            for forced in [
+                None,
+                Some(Archetype::RockyAirless),
+                Some(Archetype::Desert),
+                Some(Archetype::Ice),
+            ] {
                 let p = PlanetProfile::from_seed(seed, forced);
                 let s = spec_for(p.archetype);
                 let ok = |v: f64, r: (f64, f64)| v.is_finite() && v >= r.0 && v <= r.1;
@@ -236,10 +249,18 @@ mod tests {
                 assert!(ok(p.atmosphere_thickness, s.thickness));
                 assert!(p.mass_earth.is_finite() && p.mass_earth > 0.0);
                 assert!(p.surface_gravity_ms2.is_finite() && p.surface_gravity_ms2 > 0.0);
-                assert!(p.star_colour.iter().chain(&p.atmosphere_colour).all(|c| (0.0..=1.0).contains(c)));
+                assert!(
+                    p.star_colour
+                        .iter()
+                        .chain(&p.atmosphere_colour)
+                        .all(|c| (0.0..=1.0).contains(c))
+                );
                 assert_eq!(p.to_bytes().len(), len);
                 if p.archetype != Archetype::Desert {
-                    assert_eq!((p.atmosphere, p.atmosphere_thickness), (AtmosphereLevel::None, 0.0));
+                    assert_eq!(
+                        (p.atmosphere, p.atmosphere_thickness),
+                        (AtmosphereLevel::None, 0.0)
+                    );
                 }
                 assert!(!p.clouds);
                 assert_eq!(p.water, p.archetype == Archetype::Ice);
@@ -262,7 +283,12 @@ mod tests {
     #[test]
     fn override_changes_only_its_param() {
         let a = PlanetProfile::from_seed(9, Some(Archetype::Desert));
-        let b = PlanetProfile::from_seed_with_stream(9, Some(Archetype::Desert), ProfileParam::Radius, 12345);
+        let b = PlanetProfile::from_seed_with_stream(
+            9,
+            Some(Archetype::Desert),
+            ProfileParam::Radius,
+            12345,
+        );
         assert_ne!(a.radius_earth, b.radius_earth);
         assert_eq!(a.rotation_period_h, b.rotation_period_h);
         assert_eq!(a.axial_tilt_deg, b.axial_tilt_deg);
