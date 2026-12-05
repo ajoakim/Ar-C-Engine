@@ -54,6 +54,7 @@ fn packet(index: u64, draws: Vec<DrawCommand>) -> FramePacket {
             clear_depth: REVERSE_Z_CLEAR_DEPTH,
             draws,
         }],
+        ..Default::default()
     }
 }
 

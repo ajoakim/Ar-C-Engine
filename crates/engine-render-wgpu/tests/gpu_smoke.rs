@@ -63,6 +63,7 @@ fn gpu_offscreen_triangle_submits() {
                 morph: 0.0,
             }],
         }],
+        ..Default::default()
     };
     backend.submit(&packet).expect("submit 1");
     backend.submit(&packet).expect("submit 2");

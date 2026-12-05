@@ -114,6 +114,7 @@ fn packet(draws: Vec<DrawCommand>) -> FramePacket {
             clear_depth: 0.0,
             draws,
         }],
+        ..Default::default()
     }
 }
 

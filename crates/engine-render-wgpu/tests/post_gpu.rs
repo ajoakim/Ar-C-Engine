@@ -80,6 +80,7 @@ fn scene(b: &mut WgpuBackend) -> FramePacket {
                 morph: 0.0,
             }],
         }],
+        ..Default::default()
     }
 }
 

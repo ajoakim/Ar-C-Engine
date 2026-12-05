@@ -388,6 +388,7 @@ fn render(b: &mut WgpuBackend, s: &Scene, radial: bool) -> Vec<u8> {
                 morph: 0.0,
             }],
         }],
+        ..Default::default()
     };
     b.submit(&packet).expect("submit");
     let buf = b.read_offscreen_rgba8().expect("readback");

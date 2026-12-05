@@ -1066,6 +1066,7 @@ impl WgpuBackend {
                     .passes
                     .iter()
                     .flat_map(|p| p.draws.iter())
+                    .chain(packet.rt_only_draws.iter())
                     .filter(|d| crate::rt::casts(d.mesh.layout) && d.mesh.vertex_count >= 3)
                     .collect();
                 // Scene ring stamps 4/5 bracket the BLAS and TLAS builds (empty compute passes:

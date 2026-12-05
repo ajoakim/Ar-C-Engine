@@ -231,22 +231,7 @@ impl CompiledGraph {
                 .iter()
                 .any(|w| w == DEPTH)
                 .then_some(TextureId::DEPTH);
-            let draws = scene
-                .draws
-                .iter()
-                .map(|d| {
-                    Ok(DrawCommand {
-                        pipeline: pipelines.get(d.mesh.layout)?,
-                        mesh: d.mesh,
-                        mvp: scene.view_proj * d.model,
-                        model: d.model,
-                        normal: d.normal,
-                        base_color: d.material.base_color,
-                        texture: d.material.base_color_texture,
-                        morph: d.morph,
-                    })
-                })
-                .collect::<Result<Vec<_>, RenderError>>()?;
+            let draws = convert_draws(&scene.draws, scene.view_proj, pipelines)?;
             passes.push(PassPacket {
                 name: p.name.clone(),
                 color_target: TextureId::BACKBUFFER,
@@ -261,8 +246,31 @@ impl CompiledGraph {
             light: scene.light,
             fog: scene.fog,
             passes,
+            rt_only_draws: convert_draws(&scene.rt_only, scene.view_proj, pipelines)?,
         })
     }
+}
+
+fn convert_draws(
+    items: &[crate::scene::DrawItem],
+    view_proj: glam::Mat4,
+    pipelines: &PipelineSet,
+) -> Result<Vec<DrawCommand>, RenderError> {
+    items
+        .iter()
+        .map(|d| {
+            Ok(DrawCommand {
+                pipeline: pipelines.get(d.mesh.layout)?,
+                mesh: d.mesh,
+                mvp: view_proj * d.model,
+                model: d.model,
+                normal: d.normal,
+                base_color: d.material.base_color,
+                texture: d.material.base_color_texture,
+                morph: d.morph,
+            })
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -393,6 +401,13 @@ mod tests {
                     morph: 0.5,
                 },
             ],
+            rt_only: vec![DrawItem {
+                mesh: handle(),
+                model: m2,
+                normal: Mat3::IDENTITY,
+                material: Material::default(),
+                morph: 0.0,
+            }],
         };
         let pipe = PipelineId::from_raw(3);
         let mut set = PipelineSet::new();
@@ -409,6 +424,9 @@ mod tests {
         assert_eq!(p.color_target, TextureId::BACKBUFFER);
         assert_eq!(p.depth_target, Some(TextureId::DEPTH));
         assert_eq!(p.clear_depth, REVERSE_Z_CLEAR_DEPTH);
+        assert_eq!(pk.rt_only_draws.len(), 1);
+        assert_eq!(pk.rt_only_draws[0].mvp, v * m2);
+        assert_eq!(pk.rt_only_draws[0].pipeline, pipe);
         assert_eq!(p.draws[0].mvp, v * m1);
         assert_eq!(p.draws[1].mvp, v * m2);
         assert_eq!(p.draws[0].pipeline, pipe);
@@ -536,6 +554,7 @@ mod tests {
                     morph: 0.0,
                 },
             ],
+            ..Default::default()
         };
         let pk = RenderGraph::main_p0()
             .compile()

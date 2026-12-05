@@ -410,6 +410,7 @@ fn packet(draws: Vec<DrawCommand>, fog: DistanceFog) -> FramePacket {
             clear_depth: 0.0,
             draws,
         }],
+        ..Default::default()
     }
 }
 

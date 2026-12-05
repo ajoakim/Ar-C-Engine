@@ -142,6 +142,7 @@ fn packet(draws: Vec<DrawCommand>, sun_to: glam::Vec3) -> FramePacket {
             clear_depth: 0.0,
             draws,
         }],
+        ..Default::default()
     }
 }
 
@@ -234,4 +235,56 @@ fn ray_tracing_off_is_unchanged_and_unavailable_builds_fall_back() {
     let plain = shot(None);
     let asked = shot(Some(RayTracingSettings::all()));
     assert_eq!(plain, asked, "unavailable ray tracing falls back to raster");
+}
+
+#[test]
+fn an_rt_only_plate_shadows_but_is_never_rasterised() {
+    let Ok(mut b) = WgpuBackend::new_offscreen_ray_tracing(W as u32, H as u32) else {
+        println!("skipped: no ray tracing adapter");
+        return;
+    };
+    let centre = glam::Vec3::new(0.0, 0.0, -2.0 * R_M);
+    let sun_to = glam::Vec3::new(1.0, 0.0, 1.0).normalize();
+    let ground = sphere(&mut b, centre);
+    let roof = plate(&mut b, glam::Vec3::new(3.0e6, 0.0, -R_M + 3.0e5), 3.0e6);
+    let alone = packet(vec![ground.clone()], sun_to);
+    let mut hidden = packet(vec![ground.clone()], sun_to);
+    hidden.rt_only_draws = vec![roof.clone()];
+    let rt = Some(RayTracingSettings {
+        shadows: true,
+        ambient_occlusion: false,
+        reflections: false,
+        ..RayTracingSettings::all()
+    });
+    let mut shot = |pk: &FramePacket, rt| {
+        b.set_post(Some(&post(centre, sun_to, rt)));
+        b.submit(pk).expect("submit");
+        b.read_offscreen_rgba8().expect("readback")
+    };
+    let off_alone = shot(&alone, None);
+    let off_hidden = shot(&hidden, None);
+    assert_eq!(off_alone, off_hidden, "RT off ignores RT-only draws");
+    let on_alone = shot(&alone, rt);
+    let on_hidden = shot(&hidden, rt);
+    let (lit, strip) = ((40usize, H / 2), (60usize, H / 2));
+    println!(
+        "strip: sphere alone {} rt-only plate {}",
+        luma(&on_alone, strip.0, strip.1),
+        luma(&on_hidden, strip.0, strip.1)
+    );
+    assert!(luma(&on_hidden, strip.0, strip.1) < 0.7 * luma(&off_alone, strip.0, strip.1));
+    // The plate rasterised (a normal draw) differs from the RT-only one where it covers the sphere.
+    let drawn = packet(vec![ground.clone(), roof.clone()], sun_to);
+    let on_drawn = shot(&drawn, rt);
+    let under = (90usize, H / 2);
+    println!(
+        "under plate: rt-only {} drawn {}",
+        luma(&on_hidden, under.0, under.1),
+        luma(&on_drawn, under.0, under.1)
+    );
+    assert_ne!(on_hidden, on_drawn, "the RT-only plate is not rasterised");
+    assert!(luma(&on_hidden, under.0, under.1) < 0.7 * luma(&on_drawn, under.0, under.1));
+    assert!((luma(&on_hidden, lit.0, lit.1) - luma(&on_alone, lit.0, lit.1)).abs() < 2.0);
+    let st = b.rt_stats().expect("stats");
+    assert_eq!(st.instances, 2);
 }

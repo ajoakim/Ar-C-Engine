@@ -116,6 +116,7 @@ fn packet(draws: Vec<DrawCommand>, sun_to: glam::Vec3) -> FramePacket {
             clear_depth: 0.0,
             draws,
         }],
+        ..Default::default()
     }
 }
 

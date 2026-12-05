@@ -3,8 +3,8 @@
 use std::collections::HashMap;
 
 use crate::backend::{
-    BufferDesc, BufferUsage, FramePacket, MAX_BUFFER_BYTES, MAX_DRAWS_PER_FRAME, PipelineDesc,
-    REVERSE_Z_CLEAR_DEPTH,
+    BufferDesc, BufferUsage, DrawCommand, FramePacket, MAX_BUFFER_BYTES, MAX_DRAWS_PER_FRAME,
+    PipelineDesc, REVERSE_Z_CLEAR_DEPTH,
 };
 use crate::error::RenderError;
 use crate::handles::{BufferId, PipelineId, TextureId};
@@ -250,73 +250,87 @@ impl ResourceTable {
                 });
             }
             for d in &pass.draws {
-                if !(0.0..=1.0).contains(&d.morph) {
-                    return Err(RenderError::NonFiniteTransform);
-                }
-                let pipe = self.pipeline(d.pipeline)?;
-                let buf = self.buffer(d.mesh.vertex_buffer)?;
-                if buf.usage != BufferUsage::Vertex {
-                    return Err(RenderError::WrongBufferUsage {
-                        id: d.mesh.vertex_buffer.raw(),
-                    });
-                }
-                if d.mesh.vertex_count == 0 {
-                    return Err(RenderError::EmptyMesh);
-                }
-                if pipe.vertex_layout != d.mesh.layout {
-                    return Err(RenderError::LayoutMismatch {
-                        pipeline: d.pipeline.raw(),
-                    });
-                }
-                let required = u64::from(d.mesh.vertex_count) * d.mesh.layout.stride();
-                if required > buf.size {
-                    return Err(RenderError::MeshOutOfBounds {
-                        buffer: d.mesh.vertex_buffer.raw(),
-                        required,
-                        size: buf.size,
-                    });
-                }
-                if let Some(ix) = d.mesh.index {
-                    let ib = self.buffer(ix.buffer)?;
-                    if ib.usage != BufferUsage::Index {
-                        return Err(RenderError::WrongBufferUsage {
-                            id: ix.buffer.raw(),
-                        });
-                    }
-                    if ix.count == 0 || !ix.count.is_multiple_of(3) {
-                        return Err(RenderError::InvalidIndices(
-                            "index count must be a positive multiple of 3",
-                        ));
-                    }
-                    if ib.max_index.is_some_and(|m| m >= d.mesh.vertex_count) {
-                        return Err(RenderError::InvalidIndices("index exceeds vertex count"));
-                    }
-                    let required = (u64::from(ix.first) + u64::from(ix.count)) * 4;
-                    if required > ib.size {
-                        return Err(RenderError::MeshOutOfBounds {
-                            buffer: ix.buffer.raw(),
-                            required,
-                            size: ib.size,
-                        });
-                    }
-                }
-                if let Some(t) = d.texture {
-                    if t.is_surface_target() {
-                        return Err(RenderError::InvalidHandle {
-                            kind: "texture",
-                            id: t.raw(),
-                        });
-                    }
-                    self.texture(t)?;
-                }
-                if !d.mvp.is_finite()
-                    || !d.model.is_finite()
-                    || !d.normal.is_finite()
-                    || !d.base_color.iter().all(|c| c.is_finite())
-                {
-                    return Err(RenderError::NonFiniteTransform);
-                }
+                self.validate_draw(d)?;
             }
+        }
+        if packet.rt_only_draws.len() > MAX_DRAWS_PER_FRAME {
+            return Err(RenderError::TooManyDraws {
+                count: packet.rt_only_draws.len(),
+                max: MAX_DRAWS_PER_FRAME,
+            });
+        }
+        for d in &packet.rt_only_draws {
+            self.validate_draw(d)?;
+        }
+        Ok(())
+    }
+
+    fn validate_draw(&self, d: &DrawCommand) -> Result<(), RenderError> {
+        if !(0.0..=1.0).contains(&d.morph) {
+            return Err(RenderError::NonFiniteTransform);
+        }
+        let pipe = self.pipeline(d.pipeline)?;
+        let buf = self.buffer(d.mesh.vertex_buffer)?;
+        if buf.usage != BufferUsage::Vertex {
+            return Err(RenderError::WrongBufferUsage {
+                id: d.mesh.vertex_buffer.raw(),
+            });
+        }
+        if d.mesh.vertex_count == 0 {
+            return Err(RenderError::EmptyMesh);
+        }
+        if pipe.vertex_layout != d.mesh.layout {
+            return Err(RenderError::LayoutMismatch {
+                pipeline: d.pipeline.raw(),
+            });
+        }
+        let required = u64::from(d.mesh.vertex_count) * d.mesh.layout.stride();
+        if required > buf.size {
+            return Err(RenderError::MeshOutOfBounds {
+                buffer: d.mesh.vertex_buffer.raw(),
+                required,
+                size: buf.size,
+            });
+        }
+        if let Some(ix) = d.mesh.index {
+            let ib = self.buffer(ix.buffer)?;
+            if ib.usage != BufferUsage::Index {
+                return Err(RenderError::WrongBufferUsage {
+                    id: ix.buffer.raw(),
+                });
+            }
+            if ix.count == 0 || !ix.count.is_multiple_of(3) {
+                return Err(RenderError::InvalidIndices(
+                    "index count must be a positive multiple of 3",
+                ));
+            }
+            if ib.max_index.is_some_and(|m| m >= d.mesh.vertex_count) {
+                return Err(RenderError::InvalidIndices("index exceeds vertex count"));
+            }
+            let required = (u64::from(ix.first) + u64::from(ix.count)) * 4;
+            if required > ib.size {
+                return Err(RenderError::MeshOutOfBounds {
+                    buffer: ix.buffer.raw(),
+                    required,
+                    size: ib.size,
+                });
+            }
+        }
+        if let Some(t) = d.texture {
+            if t.is_surface_target() {
+                return Err(RenderError::InvalidHandle {
+                    kind: "texture",
+                    id: t.raw(),
+                });
+            }
+            self.texture(t)?;
+        }
+        if !d.mvp.is_finite()
+            || !d.model.is_finite()
+            || !d.normal.is_finite()
+            || !d.base_color.iter().all(|c| c.is_finite())
+        {
+            return Err(RenderError::NonFiniteTransform);
         }
         Ok(())
     }

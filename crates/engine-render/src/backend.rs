@@ -347,6 +347,9 @@ pub struct FramePacket {
     pub fog: DistanceFog,
     /// Passes in order.
     pub passes: Vec<PassPacket>,
+    /// Draws for the ray-tracing acceleration structure only; never rasterised, ignored with RT
+    /// off.
+    pub rt_only_draws: Vec<DrawCommand>,
 }
 
 /// GPU time of the passes of one frame in milliseconds, measured with timestamp queries and read

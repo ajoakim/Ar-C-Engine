@@ -23,6 +23,8 @@ pub struct RenderItem {
     pub material: MaterialId,
     /// Blend factor toward the second position and uv of a morph layout, clamped to [0, 1].
     pub morph: f32,
+    /// Acceleration structure only: never rasterised (ray-traced shadow/reflection caster).
+    pub rt_only: bool,
 }
 
 impl RenderItem {
@@ -35,6 +37,7 @@ impl RenderItem {
             scale: Vec3::ONE,
             material: MaterialId::DEFAULT,
             morph: 0.0,
+            rt_only: false,
         }
     }
 
@@ -42,6 +45,13 @@ impl RenderItem {
     #[must_use]
     pub fn with_material(mut self, material: MaterialId) -> Self {
         self.material = material;
+        self
+    }
+
+    /// Mark the item RT-only: it reaches the ray-tracing acceleration structure but is not drawn.
+    #[must_use]
+    pub fn with_rt_only(mut self) -> Self {
+        self.rt_only = true;
         self
     }
 
@@ -81,6 +91,8 @@ pub struct RenderScene {
     pub fog: DistanceFog,
     /// Draws in input order.
     pub draws: Vec<DrawItem>,
+    /// Items flagged RT-only, in input order (acceleration structure only).
+    pub rt_only: Vec<DrawItem>,
 }
 
 /// Extract a camera-relative scene; positions are subtracted in f64 before the f32 cast.
@@ -96,6 +108,7 @@ pub fn extract(
     light.validate()?;
     let view_proj = camera.projection(aspect)? * camera.view();
     let mut draws = Vec::with_capacity(items.len());
+    let mut rt_only = Vec::new();
     for item in items {
         let rel = frames.camera_relative_f32(item.position, camera.position)?;
         let model = Mat4::from_scale_rotation_translation(item.scale, item.rotation, rel);
@@ -112,13 +125,18 @@ pub fn extract(
             return Err(RenderError::NonFiniteTransform);
         }
         let material = *materials.get(item.material)?;
-        draws.push(DrawItem {
+        let d = DrawItem {
             mesh: item.mesh,
             model,
             normal,
             material,
             morph: item.morph.clamp(0.0, 1.0),
-        });
+        };
+        if item.rt_only {
+            rt_only.push(d);
+        } else {
+            draws.push(d);
+        }
     }
     Ok(RenderScene {
         frame_index,
@@ -126,6 +144,7 @@ pub fn extract(
         light: *light,
         fog: DistanceFog::default(),
         draws,
+        rt_only,
     })
 }
 
@@ -223,6 +242,24 @@ mod tests {
         .unwrap();
         assert_eq!(d.draws[0].morph, 0.0);
         assert_eq!(d.fog, DistanceFog::default());
+    }
+
+    #[test]
+    fn extract_splits_rt_only_items() {
+        let f = FrameRegistry::new();
+        let cam = Camera::new(pos(&f, 0.0, 0.0, 0.0));
+        let a = RenderItem::new(mesh(1), pos(&f, 1.0, 0.0, 0.0));
+        let b = RenderItem::new(mesh(2), pos(&f, 2.0, 0.0, 0.0)).with_rt_only();
+        let c = RenderItem::new(mesh(3), pos(&f, 3.0, 0.0, 0.0));
+        let s = extract(&f, &cam, 1.0, &[a, b, c], 0, &mt(), &lt()).unwrap();
+        assert_eq!(s.draws.len(), 2);
+        assert_eq!(s.draws[0].mesh, a.mesh);
+        assert_eq!(s.draws[1].mesh, c.mesh);
+        assert_eq!(s.rt_only.len(), 1);
+        assert_eq!(
+            s.rt_only[0].model.w_axis.truncate(),
+            Vec3::new(2.0, 0.0, 0.0)
+        );
     }
 
     #[test]

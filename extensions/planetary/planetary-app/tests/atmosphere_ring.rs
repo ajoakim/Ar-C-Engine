@@ -251,6 +251,7 @@ fn scene_atmosphere_ring(b: &mut WgpuBackend) -> Vec<u8> {
                 draw(unlit, ring_mesh, ring_mvp),
             ],
         }],
+        ..Default::default()
     };
     b.submit(&packet).expect("submit");
     let buf = b.read_offscreen_rgba8().expect("readback");
