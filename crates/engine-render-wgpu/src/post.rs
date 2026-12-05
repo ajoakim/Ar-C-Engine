@@ -66,7 +66,8 @@ pub(crate) struct PostUniform {
     pub r1: [f32; 4],
     /// Camera-relative view-projection (the inverse of `inv_view_proj`).
     pub view_proj: [[f32; 4]; 4],
-    /// Ray tracing: x denoise on (blue-noise sampling), yzw unused.
+    /// Ray tracing: x denoise on (blue-noise sampling), y half-resolution shadows on, z shadow
+    /// distance cap in metres (0 = none), w unused.
     pub r2: [f32; 4],
 }
 
@@ -107,6 +108,8 @@ impl PostUniform {
             ];
             u.view_proj = p.inv_view_proj.inverse().to_cols_array_2d();
             u.r2[0] = f32::from(u8::from(r.denoise));
+            u.r2[1] = f32::from(u8::from(r.shadow_half));
+            u.r2[2] = r.shadow_max_m;
         }
         if let Some(e) = &p.auto_exposure {
             u.x0 = [1.0, e.min_ev, e.max_ev, e.key];

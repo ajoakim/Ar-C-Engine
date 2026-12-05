@@ -96,7 +96,8 @@ fn cs_trace(@builtin(global_invocation_id) gid: vec3<u32>) {
       noise = ign(vec2<f32>(gid.xy), post.r0.w);
     }
     let sun = post.a_sun.xyz;
-    if (post.r0.x > 0.5) {
+    // r2.z: shadow distance cap in metres (0 = none); beyond it the pixel stays unshadowed.
+    if (post.r0.x > 0.5 && !(post.r2.z > 0.0 && dist > post.r2.z)) {
       if (dot(n, sun) > 0.0) {
         let o = pv + n * bias + sun * bias;
         vis.x = disc_visibility(o, sun, post.a_radii.z, u32(post.r1.x), bias, noise);

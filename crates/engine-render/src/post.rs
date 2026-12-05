@@ -189,6 +189,12 @@ pub struct RayTracingSettings {
     /// kernel writes each morph mesh's positions at the draw's blend and the BLAS is rebuilt
     /// when the blend moves (mode token `morph_blas`; default off, not part of `all`).
     pub morph_blas: bool,
+    /// Shadow rays are traced only for pixels nearer than this many metres from the camera;
+    /// farther pixels stay unshadowed (mode token `shadow_km=<km>`; 0 = no cap, the default).
+    pub shadow_max_m: f32,
+    /// Trace sun and moon shadows at half resolution and upsample them with depth and normal
+    /// weights (mode token `shadow_half`; default off, not part of `all`).
+    pub shadow_half: bool,
 }
 
 impl RayTracingSettings {
@@ -204,12 +210,15 @@ impl RayTracingSettings {
             frame: 0,
             denoise: false,
             morph_blas: false,
+            shadow_max_m: 0.0,
+            shadow_half: false,
         }
     }
 
     /// Parse a mode string: `shadows`, `ao`, `reflections`, `all` (comma-separated combinations
-    /// such as `shadows,ao` work too) and the modifiers `denoise` and `morph_blas`; `off`, `none` and `0` give
-    /// `None`. `denoise` alone enables no effect and so gives `None`.
+    /// such as `shadows,ao` work too) and the modifiers `denoise`, `morph_blas`, `shadow_half`,
+    /// `shadow_rays=<1..16>` and `shadow_km=<km>`; `off`, `none` and `0` give `None`. A modifier
+    /// alone enables no effect and so gives `None`. Unknown or out-of-range tokens are ignored.
     pub fn from_mode(text: &str) -> Option<Self> {
         let mut s = Self {
             shadows: false,
@@ -217,22 +226,46 @@ impl RayTracingSettings {
             reflections: false,
             ..Self::all()
         };
-        for part in text.split(',').map(str::trim) {
-            match part {
-                "denoise" => s.denoise = true,
-                "morph_blas" => s.morph_blas = true,
-                "shadows" => s.shadows = true,
-                "ao" => s.ambient_occlusion = true,
-                "reflections" => s.reflections = true,
-                "all" => {
-                    s.shadows = true;
-                    s.ambient_occlusion = true;
-                    s.reflections = true;
+        for part in text.split(',') {
+            s.apply_token(part);
+        }
+        s.any().then_some(s)
+    }
+
+    /// Apply one mode token (trimmed; see `from_mode`). Returns whether it was known and valid;
+    /// on false `self` is unchanged. The one parser behind the CLI, the settings file and the menu.
+    pub fn apply_token(&mut self, token: &str) -> bool {
+        match token.trim() {
+            "denoise" => self.denoise = true,
+            "morph_blas" => self.morph_blas = true,
+            "shadow_half" => self.shadow_half = true,
+            "shadows" => self.shadows = true,
+            "ao" => self.ambient_occlusion = true,
+            "reflections" => self.reflections = true,
+            "all" => {
+                self.shadows = true;
+                self.ambient_occlusion = true;
+                self.reflections = true;
+            }
+            t => {
+                if let Some(v) = t.strip_prefix("shadow_rays=") {
+                    match v.parse::<u32>() {
+                        Ok(n) if (1..=16).contains(&n) => self.shadow_samples = n,
+                        _ => return false,
+                    }
+                } else if let Some(v) = t.strip_prefix("shadow_km=") {
+                    match v.parse::<f32>() {
+                        Ok(km) if km.is_finite() && km > 0.0 && (km * 1000.0).is_finite() => {
+                            self.shadow_max_m = km * 1000.0;
+                        }
+                        _ => return false,
+                    }
+                } else {
+                    return false;
                 }
-                _ => {}
             }
         }
-        (s.shadows || s.ambient_occlusion || s.reflections).then_some(s)
+        true
     }
 
     /// True when at least one effect is on.
@@ -247,6 +280,8 @@ impl RayTracingSettings {
             && self.ao_radius_m.is_finite()
             && self.ao_radius_m > 0.0
             && self.ao_radius_m <= 1.0e5
+            && self.shadow_max_m.is_finite()
+            && self.shadow_max_m >= 0.0
     }
 }
 
