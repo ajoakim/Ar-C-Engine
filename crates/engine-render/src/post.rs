@@ -455,6 +455,67 @@ mod tests {
         assert!(RayTracingSettings::from_mode("morph_blas").is_none());
     }
 
+    #[test]
+    fn shadow_cost_tokens_are_modifiers_with_checked_values() {
+        let plain = RayTracingSettings::from_mode("shadows").unwrap();
+        assert_eq!(plain.shadow_max_m, 0.0);
+        assert!(!plain.shadow_half);
+        assert_eq!(plain.shadow_samples, 4);
+        let capped = RayTracingSettings::from_mode("shadows,shadow_km=30").unwrap();
+        assert_eq!(capped.shadow_max_m, 30_000.0);
+        assert_eq!(
+            RayTracingSettings::from_mode("shadows, shadow_rays=1")
+                .unwrap()
+                .shadow_samples,
+            1
+        );
+        assert!(
+            RayTracingSettings::from_mode("shadows,shadow_half")
+                .unwrap()
+                .shadow_half
+        );
+        for bad in [
+            "shadow_rays=0",
+            "shadow_rays=17",
+            "shadow_rays=x",
+            "shadow_km=-1",
+            "shadow_km=0",
+            "shadow_km=nan",
+            "shadow_km=inf",
+            "shadow_km=x",
+            "shadow_km=",
+        ] {
+            let s = RayTracingSettings::from_mode(&format!("shadows,{bad}")).unwrap();
+            assert_eq!(s, plain, "{bad} is ignored");
+            let mut t = RayTracingSettings::all();
+            assert!(!t.apply_token(bad), "{bad} rejected");
+            assert_eq!(t, RayTracingSettings::all(), "{bad} leaves the value");
+        }
+        for good in [
+            "shadows",
+            "ao",
+            "reflections",
+            "all",
+            "denoise",
+            "morph_blas",
+            "shadow_half",
+            "shadow_rays=16",
+            "shadow_km=0.5",
+        ] {
+            assert!(RayTracingSettings::all().apply_token(good), "{good}");
+        }
+        assert!(!RayTracingSettings::all().apply_token("foo"));
+        assert!(RayTracingSettings::from_mode("shadow_km=30").is_none());
+        assert!(RayTracingSettings::from_mode("shadow_half,shadow_rays=2").is_none());
+        let mut v = RayTracingSettings::all();
+        v.shadow_max_m = -1.0;
+        assert!(!v.validate());
+        v.shadow_max_m = f32::NAN;
+        assert!(!v.validate());
+        v.shadow_max_m = 0.0;
+        assert!(v.validate());
+    }
+
     use super::*;
 
     #[test]

@@ -215,6 +215,53 @@ fn a_plate_casts_a_ray_traced_shadow_on_the_sphere_below_it() {
 }
 
 #[test]
+fn shadow_distance_cap_and_ray_count_tokens() {
+    let Ok(mut b) = WgpuBackend::new_offscreen_ray_tracing(W as u32, H as u32) else {
+        println!("skipped: no ray tracing adapter");
+        return;
+    };
+    let centre = glam::Vec3::new(0.0, 0.0, -2.0 * R_M);
+    let sun_to = glam::Vec3::new(1.0, 0.0, 1.0).normalize();
+    let ground = sphere(&mut b, centre);
+    let roof = plate(&mut b, glam::Vec3::new(3.0e6, 0.0, -R_M + 3.0e5), 3.0e6);
+    let pk = packet(vec![ground, roof], sun_to);
+    let mut shot = |mode: &str| {
+        b.set_post(Some(&post(
+            centre,
+            sun_to,
+            RayTracingSettings::from_mode(mode),
+        )));
+        b.submit(&pk).expect("submit");
+        b.read_offscreen_rgba8().expect("readback")
+    };
+    let off = shot("off");
+    let base = shot("shadows");
+    // The camera sits at the origin, the strip about 6371 km away: a 20000 km cap keeps every
+    // shadow ray, a 5000 km cap drops the strip's.
+    let far = shot("shadows,shadow_km=20000");
+    let near = shot("shadows,shadow_km=5000");
+    let one = shot("shadows,shadow_rays=1");
+    let strip = (60usize, H / 2);
+    let l = |img: &[u8]| luma(img, strip.0, strip.1);
+    println!(
+        "strip: raster {} base {} far cap {} near cap {} one ray {}",
+        l(&off),
+        l(&base),
+        l(&far),
+        l(&near),
+        l(&one)
+    );
+    assert_eq!(base, shot("shadows"), "no new token: reproducible");
+    assert_eq!(far, base, "a cap beyond the shadow changes nothing");
+    assert!(l(&base) < 0.7 * l(&off), "strip in shadow");
+    assert!(
+        (l(&near) - l(&off)).abs() < 0.1 * l(&off),
+        "a cap nearer than the strip leaves it lit"
+    );
+    assert!(l(&one) < 0.7 * l(&off), "one shadow ray still darkens the strip");
+}
+
+#[test]
 fn ray_tracing_off_is_unchanged_and_unavailable_builds_fall_back() {
     // On any adapter: a backend without ray tracing ignores the settings and renders the raster
     // frame (the settings only reach the shaders as zero flags).
