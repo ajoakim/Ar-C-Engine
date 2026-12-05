@@ -1089,9 +1089,13 @@ impl WgpuBackend {
                     }
                 };
                 stamp(&mut encoder, "as-build-begin", Some(4), None);
-                traced = rt
-                    .scene
-                    .prepare(&self.device, &mut encoder, &draws, &self.buffers);
+                traced = rt.scene.prepare(
+                    &self.device,
+                    &mut encoder,
+                    &draws,
+                    &self.buffers,
+                    post.ray_tracing.is_some_and(|r| r.morph_blas),
+                );
                 stamp(&mut encoder, "as-build-end", None, Some(5));
                 as_timed = as_ts.is_some();
             }
@@ -1177,7 +1181,13 @@ impl RenderBackend for WgpuBackend {
             _ => return Err(RenderError::Backend("unsupported buffer usage".into())),
         };
         let usage = if self.rt.is_some() {
-            usage | wgpu::BufferUsages::BLAS_INPUT
+            // STORAGE on vertex buffers lets the morph kernel read them (`morph_blas`).
+            let storage = if desc.usage == BufferUsage::Vertex {
+                wgpu::BufferUsages::STORAGE
+            } else {
+                wgpu::BufferUsages::empty()
+            };
+            usage | wgpu::BufferUsages::BLAS_INPUT | storage
         } else {
             usage
         };

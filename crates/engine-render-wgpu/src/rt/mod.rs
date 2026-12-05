@@ -10,6 +10,7 @@
 mod caps;
 #[cfg(test)]
 mod gpu_tests;
+mod morph;
 #[cfg(feature = "raytracing")]
 mod optin;
 mod scene;

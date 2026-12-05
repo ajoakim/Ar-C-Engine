@@ -185,6 +185,10 @@ pub struct RayTracingSettings {
     /// Temporal accumulation and spatial filter of the traced visibility, with blue-noise
     /// sampling (mode token `denoise`; default off, not part of `all`).
     pub denoise: bool,
+    /// Trace the geomorphed surface the raster draws instead of the blend-0 mesh: a compute
+    /// kernel writes each morph mesh's positions at the draw's blend and the BLAS is rebuilt
+    /// when the blend moves (mode token `morph_blas`; default off, not part of `all`).
+    pub morph_blas: bool,
 }
 
 impl RayTracingSettings {
@@ -199,11 +203,12 @@ impl RayTracingSettings {
             ao_radius_m: 400.0,
             frame: 0,
             denoise: false,
+            morph_blas: false,
         }
     }
 
     /// Parse a mode string: `shadows`, `ao`, `reflections`, `all` (comma-separated combinations
-    /// such as `shadows,ao` work too) and the modifier `denoise`; `off`, `none` and `0` give
+    /// such as `shadows,ao` work too) and the modifiers `denoise` and `morph_blas`; `off`, `none` and `0` give
     /// `None`. `denoise` alone enables no effect and so gives `None`.
     pub fn from_mode(text: &str) -> Option<Self> {
         let mut s = Self {
@@ -215,6 +220,7 @@ impl RayTracingSettings {
         for part in text.split(',').map(str::trim) {
             match part {
                 "denoise" => s.denoise = true,
+                "morph_blas" => s.morph_blas = true,
                 "shadows" => s.shadows = true,
                 "ao" => s.ambient_occlusion = true,
                 "reflections" => s.reflections = true,
@@ -436,6 +442,17 @@ mod tests {
         );
         assert!(RayTracingSettings::from_mode("denoise").is_none());
         assert!(!RayTracingSettings::all().denoise);
+    }
+
+    #[test]
+    fn morph_blas_is_a_modifier_token_and_off_by_default() {
+        assert!(!RayTracingSettings::from_mode("all").unwrap().morph_blas);
+        assert!(
+            RayTracingSettings::from_mode("all,morph_blas")
+                .unwrap()
+                .morph_blas
+        );
+        assert!(RayTracingSettings::from_mode("morph_blas").is_none());
     }
 
     use super::*;

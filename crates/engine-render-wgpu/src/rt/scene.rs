@@ -16,6 +16,8 @@ use std::time::Instant;
 
 use engine_render::{BufferId, DrawCommand, Mat4, VertexLayout};
 
+use super::morph::{MorphKernel, is_morph_layout};
+
 /// Counters of the last prepared frame plus running totals.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct RtStats {
@@ -35,6 +37,9 @@ pub struct RtStats {
     pub triangles_total: u64,
     /// Meshes whose BLAS build waits for a later frame (per-frame cap); not in the TLAS yet.
     pub blas_deferred: usize,
+    /// BLASes rebuilt this frame because their mesh's blend moved (`morph_blas`); they share the
+    /// per-frame cap with new builds and are not in `blas_built`.
+    pub blas_rebuilt: usize,
 }
 
 struct BlasEntry {
@@ -42,7 +47,22 @@ struct BlasEntry {
     size: wgpu::BlasTriangleGeometrySizeDescriptor,
     stride: u64,
     built: bool,
+    /// Built from the per-mesh position buffer (`morph_blas`), not the mesh vertex buffer.
+    morph: bool,
+    /// Blend the BLAS was last built at.
+    built_t: f32,
+    layout: VertexLayout,
 }
+
+/// Per vertex buffer of a morph layout: the geomorphed positions the BLASes are built from.
+struct MorphPositions {
+    buf: wgpu::Buffer,
+    /// Blend the buffer was last written at.
+    written_t: f32,
+}
+
+/// A morph BLAS is rebuilt when its mesh's blend moved by more than this since its last build.
+const MORPH_REBUILD_THRESHOLD: f32 = 0.05;
 
 /// Key of a BLAS: vertex buffer, index buffer, first index, index count.
 type BlasKey = (BufferId, Option<BufferId>, u32, u32);
@@ -58,6 +78,8 @@ pub(crate) struct RtScene {
     prev_instances: usize,
     stats: RtStats,
     blas_cap: usize,
+    morph_kernel: Option<MorphKernel>,
+    morph_pos: HashMap<BufferId, MorphPositions>,
 }
 
 impl Default for RtScene {
@@ -76,6 +98,8 @@ impl Default for RtScene {
             prev_instances: 0,
             stats: RtStats::default(),
             blas_cap,
+            morph_kernel: None,
+            morph_pos: HashMap::new(),
         }
     }
 }
@@ -124,6 +148,11 @@ impl RtScene {
         self.blas_cap = cap;
     }
 
+    #[cfg(test)]
+    pub(crate) fn morph_pos_len(&self) -> usize {
+        self.morph_pos.len()
+    }
+
     pub(crate) fn tlas(&self) -> Option<&wgpu::Tlas> {
         self.tlas.as_ref()
     }
@@ -131,6 +160,7 @@ impl RtScene {
     /// Drop the acceleration structures that were built from a destroyed vertex buffer.
     pub(crate) fn forget_buffer(&mut self, id: BufferId) {
         self.blas.retain(|k, _| k.0 != id && k.1 != Some(id));
+        self.morph_pos.remove(&id);
     }
 
     /// Create missing BLASes, record their builds and the TLAS build for this frame's draws.
@@ -141,6 +171,7 @@ impl RtScene {
         encoder: &mut wgpu::CommandEncoder,
         draws: &[&DrawCommand],
         buffers: &HashMap<BufferId, wgpu::Buffer>,
+        morph_blas: bool,
     ) -> bool {
         let t0 = Instant::now();
         let mut stats = RtStats {
@@ -158,6 +189,7 @@ impl RtScene {
                 m.index.map_or(m.vertex_count, |i| i.count),
             );
             keys.push(key);
+            let morph = morph_blas && is_morph_layout(m.layout);
             if self.blas.contains_key(&key) {
                 continue;
             }
@@ -183,30 +215,87 @@ impl RtScene {
                 BlasEntry {
                     blas,
                     size,
-                    stride: m.layout.stride(),
+                    stride: if morph { 12 } else { m.layout.stride() },
                     built: false,
+                    morph,
+                    built_t: 0.0,
+                    layout: m.layout,
                 },
             );
         }
         // 2. Build the new ones, at most `blas_cap` per frame, nearest first (vertex and index
         // buffers need BLAS_INPUT usage; the backend adds it when ray tracing is active).
         let mut pending: Vec<(BlasKey, f32)> = Vec::new();
+        // Blend of the nearest draw of each pending key (what the raster draws at).
+        let mut want_t: HashMap<BlasKey, (f32, f32)> = HashMap::new();
         for (d, k) in draws.iter().zip(&keys) {
             if let Some(e) = self.blas.get(k)
-                && !e.built
-                && buffers.contains_key(&k.0)
+                && (!e.built || (e.morph && (d.morph - e.built_t).abs() > MORPH_REBUILD_THRESHOLD))
+                && buffers.get(&k.0).is_some_and(|b| {
+                    !e.morph || b.size() >= d.mesh.layout.stride() * u64::from(d.mesh.vertex_count)
+                })
                 && k.1.is_none_or(|b| buffers.contains_key(&b))
             {
-                pending.push((*k, d.model.w_axis.truncate().length()));
+                let dist = d.model.w_axis.truncate().length();
+                pending.push((*k, dist));
+                let w = want_t.entry(*k).or_insert((dist, d.morph));
+                if dist < w.0 {
+                    *w = (dist, d.morph);
+                }
             }
         }
         let (build_keys, deferred) = schedule_builds(&mut pending, self.blas_cap);
         stats.blas_deferred = deferred;
+        // Morph BLASes: write each vertex buffer's positions once at the blend of its nearest
+        // build key, in one compute pass ahead of the builds (same encoder, so wgpu orders the
+        // storage write before the BLAS read).
+        let mut vb_t: HashMap<BufferId, (f32, f32)> = HashMap::new();
+        for k in build_keys.iter().filter(|k| self.blas[*k].morph) {
+            let (dist, t) = want_t[k];
+            let w = vb_t.entry(k.0).or_insert((dist, t));
+            if dist < w.0 {
+                *w = (dist, t);
+            }
+        }
+        if !vb_t.is_empty() {
+            let kernel = self
+                .morph_kernel
+                .get_or_insert_with(|| MorphKernel::new(device));
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("rt-morph-positions"),
+                timestamp_writes: None,
+            });
+            for (vb, (_, t)) in &vb_t {
+                let key = build_keys
+                    .iter()
+                    .find(|k| k.0 == *vb)
+                    .expect("vb of a build key");
+                let (count, layout) = (self.blas[key].size.vertex_count, self.blas[key].layout);
+                let pos = self.morph_pos.entry(*vb).or_insert_with(|| MorphPositions {
+                    buf: device.create_buffer(&wgpu::BufferDescriptor {
+                        label: Some("rt-morph-positions"),
+                        size: 12 * u64::from(count),
+                        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::BLAS_INPUT,
+                        mapped_at_creation: false,
+                    }),
+                    written_t: f32::NAN,
+                });
+                if pos.written_t != *t
+                    && kernel.dispatch(device, &mut pass, &buffers[vb], &pos.buf, layout, count, *t)
+                {
+                    pos.written_t = *t;
+                }
+            }
+        }
         {
             let mut entries = Vec::with_capacity(build_keys.len());
             for k in &build_keys {
                 let e = &self.blas[k];
-                let vb = &buffers[&k.0];
+                let vb = if e.morph {
+                    &self.morph_pos[&k.0].buf
+                } else {
+                    &buffers[&k.0]
+                };
                 let ib = k.1.map(|b| &buffers[&b]);
                 entries.push(wgpu::BlasBuildEntry {
                     blas: &e.blas,
@@ -226,7 +315,8 @@ impl RtScene {
                 stats.triangles_built +=
                     u64::from(e.size.index_count.unwrap_or(e.size.vertex_count) / 3);
             }
-            stats.blas_built = entries.len();
+            stats.blas_rebuilt = build_keys.iter().filter(|k| self.blas[*k].built).count();
+            stats.blas_built = entries.len() - stats.blas_rebuilt;
             // 3. TLAS: grow when needed, then set this frame's instances.
             let need = draws.len() as u32;
             if self.tlas.is_none() || need > self.tlas_capacity {
@@ -271,6 +361,9 @@ impl RtScene {
         for k in &build_keys {
             if let Some(e) = self.blas.get_mut(k) {
                 e.built = true;
+                if let Some(pos) = self.morph_pos.get(&k.0).filter(|_| e.morph) {
+                    e.built_t = pos.written_t;
+                }
             }
         }
         stats.blas_count = self.blas.len();
