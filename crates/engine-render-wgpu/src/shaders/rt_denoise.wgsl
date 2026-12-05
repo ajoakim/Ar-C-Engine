@@ -111,8 +111,12 @@ fn cs_spatial(@builtin(global_invocation_id) gid: vec3<u32>) {
         if (dq <= 0.0 || gq.w < 0.5 || abs(dq - dc) > 0.02 * dc) {
           continue;
         }
-        let w = smoothstep(0.8, 0.98, dot(normalize(gq.xyz), nc));
-        sum = sum + textureLoad(hist_r, q, 0).rgb * w;
+        // The temporal pass already removed most noise, so a visibility step between the two
+        // pixels is a real shadow edge and must not be blurred across.
+        let v = textureLoad(hist_r, q, 0).rgb;
+        let dv = abs(v - vis.rgb);
+        let w = smoothstep(0.8, 0.98, dot(normalize(gq.xyz), nc)) * exp(-12.0 * max(dv.x, max(dv.y, dv.z)));
+        sum = sum + v * w;
         wsum = wsum + w;
       }
     }
