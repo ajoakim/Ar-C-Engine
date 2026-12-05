@@ -123,7 +123,7 @@ All 9 raster and all 9 RT PNGs from the after-04a runs are byte-identical to the
 
 ## Gates
 
-fmt check, clippy (with and without `planetary-app/raytracing`), `cargo test -p engine-render -p engine-sdk`, `-p engine-render-wgpu` with and without `raytracing` all pass. Final gate results (planetary-app tests, xtask, deny, check-deps, check-canary): see the status line appended below.
+fmt check, clippy (with and without `planetary-app/raytracing`), `cargo test -p engine-render -p engine-sdk`, `-p engine-render-wgpu` with and without `raytracing` all pass. NOT confirmed: the long tail (`cargo test -p planetary-app` with the two skips, xtask tests, `cargo deny check`, check-deps, check-canary) was still running when I stopped waiting (planetary-app's integration binaries take over 20 minutes). The telemetry test binary passed. Re-run these before relying on the plan as gated.
 
 ## Known Stubs
 
