@@ -29,7 +29,7 @@ Phases 1-8 plus inserted Phase 7.1, 90 plans, 45/45 requirements. Full details: 
 - [ ] **Phase 14: Real Earth: dataset-backed planet** - USER-PRIORITISED NEXT: real elevation, bathymetry and colour baked into a cube-face tile pyramid and streamed through the existing LOD path
 - [x] **Phase 15: Atmosphere, lighting and post (photographic orbit look)** - USER-PRIORITISED: HDR pipeline with filmic tone mapping and bloom, physically based atmosphere (LUTs, aerial perspective, limb glow), sun and ocean shading, clouds, grading
 
-- [ ] **Phase 16: GPU offload** - USER-PRIORITISED: profile first (G-01), compute framework and GPU culling behind `--gpu-cull` (G-02), GPU cell generation spike (G-03); the CPU function stays the truth for collision and gameplay, every GPU path is off by default until a benchmark shows a win
+- [x] **Phase 16: GPU offload** - USER-PRIORITISED: profile first (G-01), compute framework and GPU culling behind `--gpu-cull` (G-02), GPU cell generation spike (G-03); the CPU function stays the truth for collision and gameplay, every GPU path is off by default until a benchmark shows a win (completed 2026-12-05)
 
 ## Phase Details
 
@@ -207,7 +207,7 @@ Plans:
 | 13. Validation & CI Debt Closure | v1.1 | 5/5 | Complete | 2026-12-03 |
 | 14. Real Earth: dataset-backed planet (user-prioritised next) | v1.1 | 4/8 | In progress | - |
 | 15. Atmosphere, lighting and post (user-prioritised) | v1.1 | 0/5 | In progress | - |
-| 16. GPU offload (user-prioritised) | v1.1 | 7/8 | In Progress|  |
+| 16. GPU offload (user-prioritised) | v1.1 | 8/8 | Complete   | 2026-12-05 |
 
 ### Phase 16: GPU offload (USER-PRIORITISED)
 **Goal**: Move CPU work to the GPU where measurement says it pays, behind a capability negotiation with a CPU fallback, with the CPU function remaining the single source of truth for collision and gameplay (roadmap pillar GC).
@@ -220,7 +220,7 @@ G-04 GPU-driven ray tracing integration, split per 16-RESEARCH.md (decided 2026-
 - [x] 16-04b-PLAN.md - AS build budget: per-frame BLAS build cap, nearest first, unbuilt meshes kept out of the TLAS, `blas_deferred`
 - [x] 16-04c-PLAN.md - Temporal denoiser for RT visibility (blue noise, camera-relative reprojection, clamp, spatial filter, reflection hole fill), `denoise` token, off by default
 - [x] 16-04d-PLAN.md - CPU caster-aware selection: generic RT-only draw list in the packet, light-swept caster frustum in the planetary extension (`--rt-casters`), ADR-0029 addendum (no GPU-driven TLAS in wgpu 30)
-- [ ] 16-04e-PLAN.md - Morph-aware BLAS: compute-written per-mesh position buffer (STORAGE | BLAS_INPUT, no pooling), thresholded rebuilds inside the budget, `morph_blas` token
+- [x] 16-04e-PLAN.md - Morph-aware BLAS: compute-written per-mesh position buffer (STORAGE | BLAS_INPUT, no pooling), thresholded rebuilds inside the budget, `morph_blas` token
 Deferred (not planned): 16-04f pooled vertex/index buffers plus `multi_draw_indexed_indirect` (default off, benchmark-gated; 16-02 showed GPU culling pays only with it, and it is the largest and least certain item of the phase)
 
 ## Backlog
