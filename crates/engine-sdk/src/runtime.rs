@@ -189,6 +189,11 @@ impl<B: RenderBackend> Runtime<B> {
                 let mut p = p.clone();
                 p.inv_view_proj = scene.view_proj.inverse();
                 p.z_near = self.scene.camera.z_near;
+                // The denoiser needs a new sampling pattern every frame; without it the frame
+                // counter stays the app's (0 keeps stills reproducible).
+                if let Some(r) = p.ray_tracing.as_mut().filter(|r| r.denoise) {
+                    r.frame = self.frame_index as u32;
+                }
                 (p.camera_motion_m, p.history_reset) = camera_motion(
                     &self.scene.frames,
                     &mut self.prev_camera,
