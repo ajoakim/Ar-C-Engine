@@ -1,0 +1,123 @@
+//! Seeded impact-crater layer for rocky airless worlds (Phase 19, ARCH-01).
+//!
+//! Craters sit on a jittered 3D lattice per size bin: the cell holding the sample direction and its
+//! 26 neighbours are checked, so a crater crossing a cell border stays continuous. The profile is a
+//! parabolic bowl plus a polynomial rim and only uses `+ - * /` and `sqrt` (correctly rounded), so
+//! results are bit-identical on every platform. Heights scale with the planet radius.
+
+use engine_sdk::DVec3;
+use engine_sdk::procedural::{splitmix64, unit_f64};
+
+/// One crater size class. Lengths are fractions of the planet radius.
+#[derive(Clone, Copy, Debug)]
+pub struct CraterBin {
+    /// Lattice cell edge.
+    pub cell: f64,
+    /// Crater radius range as a fraction of `cell` (max 0.6 so 1.5 radii stay inside one cell).
+    pub radius_frac: (f64, f64),
+    /// Depth over radius at full depth (each crater uses 0.5..1.0 of it).
+    pub depth_ratio: f64,
+    /// Probability that a cell holds a crater.
+    pub presence: f64,
+}
+
+/// Large, medium and small craters; smaller ones are more numerous.
+pub const CRATER_BINS: [CraterBin; 3] = [
+    CraterBin {
+        cell: 0.30,
+        radius_frac: (0.25, 0.60),
+        depth_ratio: 0.08,
+        presence: 0.35,
+    },
+    CraterBin {
+        cell: 0.06,
+        radius_frac: (0.25, 0.60),
+        depth_ratio: 0.13,
+        presence: 0.50,
+    },
+    CraterBin {
+        cell: 0.012,
+        radius_frac: (0.25, 0.60),
+        depth_ratio: 0.20,
+        presence: 0.60,
+    },
+];
+
+/// Rim height over crater radius.
+pub const RIM_RATIO: f64 = 0.04;
+/// Largest bowl depth as a fraction of the planet radius (output is clamped to it).
+pub const CRATER_DEPTH_MAX_FRAC: f64 = 0.0144;
+/// Largest rim height as a fraction of the planet radius (output is clamped to it).
+pub const CRATER_RIM_MAX_FRAC: f64 = 0.0072;
+
+/// Largest bowl depth in metres on a planet of `radius_m`.
+#[must_use]
+pub fn crater_depth_max_m(radius_m: f64) -> f64 {
+    CRATER_DEPTH_MAX_FRAC * radius_m
+}
+
+/// Largest rim height in metres on a planet of `radius_m`.
+#[must_use]
+pub fn crater_rim_max_m(radius_m: f64) -> f64 {
+    CRATER_RIM_MAX_FRAC * radius_m
+}
+
+fn cell_hash(seed: u64, bin: u64, c: [f64; 3]) -> u64 {
+    // Cell coordinates are small integers held in f64; `as i64 as u64` keeps negatives distinct.
+    let mut h = splitmix64(seed ^ bin.wrapping_mul(0x9E37_79B9_7F4A_7C15));
+    for v in c {
+        h = splitmix64(h.wrapping_add(v as i64 as u64));
+    }
+    h
+}
+
+/// Crater height offset (metres, bowl negative, rim positive) at unit direction `d` on a planet
+/// of `radius_m`. Pure in its inputs; finite for any seed.
+#[must_use]
+pub fn crater_height(seed: u64, radius_m: f64, d: DVec3) -> f64 {
+    let mut sum = 0.0;
+    for (b, bin) in CRATER_BINS.iter().enumerate() {
+        let k = 1.0 / bin.cell;
+        let base = [
+            (d.x * k).floor(),
+            (d.y * k).floor(),
+            (d.z * k).floor(),
+        ];
+        for dx in -1..=1 {
+            for dy in -1..=1 {
+                for dz in -1..=1 {
+                    let cell = [
+                        base[0] + f64::from(dx),
+                        base[1] + f64::from(dy),
+                        base[2] + f64::from(dz),
+                    ];
+                    let h = cell_hash(seed, b as u64, cell);
+                    if unit_f64(splitmix64(h ^ 1)) >= bin.presence {
+                        continue;
+                    }
+                    let cx = (cell[0] + unit_f64(splitmix64(h ^ 2))) * bin.cell;
+                    let cy = (cell[1] + unit_f64(splitmix64(h ^ 3))) * bin.cell;
+                    let cz = (cell[2] + unit_f64(splitmix64(h ^ 4))) * bin.cell;
+                    let (rl, rh) = bin.radius_frac;
+                    let r = (rl + (rh - rl) * unit_f64(splitmix64(h ^ 5))) * bin.cell;
+                    let depth =
+                        bin.depth_ratio * (0.5 + 0.5 * unit_f64(splitmix64(h ^ 6))) * r * radius_m;
+                    let (ex, ey, ez) = (d.x - cx, d.y - cy, d.z - cz);
+                    let t2 = (ex * ex + ey * ey + ez * ez) / (r * r);
+                    if t2 >= 2.25 {
+                        continue;
+                    }
+                    if t2 < 1.0 {
+                        sum -= depth * (1.0 - t2);
+                    }
+                    let u = (t2.sqrt() - 1.1) / 0.4;
+                    if u.abs() < 1.0 {
+                        let w = 1.0 - u * u;
+                        sum += RIM_RATIO * r * radius_m * w * w;
+                    }
+                }
+            }
+        }
+    }
+    sum.clamp(-crater_depth_max_m(radius_m), crater_rim_max_m(radius_m))
+}
