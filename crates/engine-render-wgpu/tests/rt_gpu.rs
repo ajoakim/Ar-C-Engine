@@ -262,6 +262,68 @@ fn shadow_distance_cap_and_ray_count_tokens() {
 }
 
 #[test]
+fn half_resolution_shadows_match_full_resolution_away_from_edges() {
+    let Ok(mut b) = WgpuBackend::new_offscreen_ray_tracing(W as u32, H as u32) else {
+        println!("skipped: no ray tracing adapter");
+        return;
+    };
+    let centre = glam::Vec3::new(0.0, 0.0, -2.0 * R_M);
+    let sun_to = glam::Vec3::new(1.0, 0.0, 1.0).normalize();
+    let ground = sphere(&mut b, centre);
+    let roof = plate(&mut b, glam::Vec3::new(3.0e6, 0.0, -R_M + 3.0e5), 3.0e6);
+    let pk = packet(vec![ground, roof], sun_to);
+    let mut shot = |mode: &str| {
+        b.set_post(Some(&post(
+            centre,
+            sun_to,
+            RayTracingSettings::from_mode(mode),
+        )));
+        b.submit(&pk).expect("submit");
+        b.read_offscreen_rgba8().expect("readback")
+    };
+    let full = shot("shadows");
+    let half = shot("shadows,shadow_half");
+    assert_eq!(full, shot("shadows"), "flag off: unchanged");
+    // Odd columns and rows are interpolated, so the strip's edges cannot be bit-equal.
+    assert_ne!(full, half, "the half-resolution path runs");
+    let rows = H / 2 - 8..H / 2 + 8;
+    let mean = |img: &[u8], cols: std::ops::RangeInclusive<usize>| {
+        let mut s = 0.0;
+        let mut n = 0.0;
+        for y in rows.clone() {
+            for x in cols.clone() {
+                s += luma(img, x, y);
+                n += 1.0;
+            }
+        }
+        s / n
+    };
+    let (sf, sh) = (mean(&full, 59..=63), mean(&half, 59..=63));
+    println!("strip mean: full {sf} half {sh}");
+    assert!((sh - sf).abs() < 0.1 * sf, "strip shadow kept at half resolution");
+    // Away from the strip edges (lit sphere, the limb that faces away from the sun, the plate):
+    // equal within 2 luma.
+    let mut worst = 0.0f32;
+    for y in rows.clone() {
+        for x in (14..=54).chain(70..=120) {
+            worst = worst.max((luma(&full, x, y) - luma(&half, x, y)).abs());
+        }
+    }
+    println!("worst away from edges: {worst}");
+    assert!(worst < 2.0, "away from edges: {worst}");
+    // The strip pixels next to the lit plate edge (a 300 km depth step): no bleed of the lit
+    // plate into the shadowed sphere.
+    let mut edge = 0.0f32;
+    for y in rows {
+        for x in 62..=63 {
+            edge = edge.max((luma(&full, x, y) - luma(&half, x, y)).abs());
+        }
+    }
+    println!("worst at the depth edge: {edge}");
+    assert!(edge < 8.0, "depth edge: {edge}");
+}
+
+#[test]
 fn ray_tracing_off_is_unchanged_and_unavailable_builds_fall_back() {
     // On any adapter: a backend without ray tracing ignores the settings and renders the raster
     // frame (the settings only reach the shaders as zero flags).
