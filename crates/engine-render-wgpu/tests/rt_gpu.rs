@@ -258,7 +258,10 @@ fn shadow_distance_cap_and_ray_count_tokens() {
         (l(&near) - l(&off)).abs() < 0.1 * l(&off),
         "a cap nearer than the strip leaves it lit"
     );
-    assert!(l(&one) < 0.7 * l(&off), "one shadow ray still darkens the strip");
+    assert!(
+        l(&one) < 0.7 * l(&off),
+        "one shadow ray still darkens the strip"
+    );
 }
 
 #[test]
@@ -300,7 +303,10 @@ fn half_resolution_shadows_match_full_resolution_away_from_edges() {
     };
     let (sf, sh) = (mean(&full, 59..=63), mean(&half, 59..=63));
     println!("strip mean: full {sf} half {sh}");
-    assert!((sh - sf).abs() < 0.1 * sf, "strip shadow kept at half resolution");
+    assert!(
+        (sh - sf).abs() < 0.1 * sf,
+        "strip shadow kept at half resolution"
+    );
     // Away from the strip edges (lit sphere, the limb that faces away from the sun, the plate):
     // equal within 2 luma.
     let mut worst = 0.0f32;

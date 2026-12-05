@@ -19,6 +19,10 @@
 @group(2) @binding(0) var tlas: acceleration_structure;
 @group(2) @binding(1) var out_vis: texture_storage_2d<rgba8unorm, write>;
 @group(2) @binding(2) var out_refl: texture_storage_2d<rgba32float, write>;
+// Half-resolution shadows (r2.y, `shadow_half`): cs_shadow_half writes x sun, y moon visibility and
+// z the source pixel's view distance (0 = sky or unlit) per 2x2 block; cs_trace upsamples it.
+@group(2) @binding(3) var half_tex: texture_2d<f32>;
+@group(2) @binding(4) var out_half: texture_storage_2d<rgba16float, write>;
 
 const TMAX: f32 = 1.0e7;
 
@@ -67,6 +71,129 @@ fn disc_visibility(o: vec3<f32>, dir: vec3<f32>, radius: f32, n: u32, tmin: f32,
   return vis / f32(n);
 }
 
+// Camera-relative surface position of pixel `p` at reverse-Z `depth`.
+fn surface(p: vec2<u32>, depth: f32) -> vec3<f32> {
+  let uv = (vec2<f32>(p) + vec2<f32>(0.5)) * post.screen.zw;
+  let ndc = vec2<f32>(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
+  let wp = post.inv_view_proj * vec4<f32>(ndc, depth, 1.0);
+  return wp.xyz / wp.w;
+}
+
+fn pixel_noise(p: vec2<u32>) -> f32 {
+  if (post.r2.x > 0.5) {
+    return blue(p, post.r0.w);
+  }
+  return ign(vec2<f32>(p), post.r0.w);
+}
+
+// Origin bias along the normal and the ray: f32 position error grows with distance from the
+// camera (ulp 0.06 m at 1000 km), and the BLAS holds the blend-0 mesh while the raster draws
+// the geomorphed one, so the bias is a floor plus a distance term, scaled by r1.w.
+fn ray_bias(dist: f32) -> f32 {
+  return (0.05 + 1.0e-4 * dist) * post.r1.w;
+}
+
+// Ray tracing is skipped beyond the r2.z shadow distance cap (metres, 0 = none).
+fn shadow_capped(dist: f32) -> bool {
+  return post.r2.z > 0.0 && dist > post.r2.z;
+}
+
+fn moon_lit(n: vec3<f32>) -> bool {
+  return post.m0.w > 0.0 && dot(n, post.m0.xyz) > 0.0;
+}
+
+// Sun (x) and moon (y) disc visibility; 1 where a ray is skipped (facing away, moon down).
+fn shadow_rays(pv: vec3<f32>, n: vec3<f32>, bias: f32, noise: f32) -> vec2<f32> {
+  var v = vec2<f32>(1.0);
+  let sun = post.a_sun.xyz;
+  if (dot(n, sun) > 0.0) {
+    let o = pv + n * bias + sun * bias;
+    v.x = disc_visibility(o, sun, post.a_radii.z, u32(post.r1.x), bias, noise);
+  }
+  if (moon_lit(n)) {
+    let md = post.m0.xyz;
+    let o = pv + n * bias + md * bias;
+    v.y = disc_visibility(o, md, post.m0.w, max(u32(post.r1.x) / 2u, 1u), bias, noise);
+  }
+  return v;
+}
+
+fn half_size() -> vec2<u32> {
+  return (vec2<u32>(u32(post.screen.x), u32(post.screen.y)) + vec2<u32>(1u)) / 2u;
+}
+
+// Source pixel offset inside each 2x2 block: top-left, cycling through the block under denoise.
+fn half_offset() -> vec2<u32> {
+  if (post.r2.x > 0.5) {
+    let f = u32(post.r0.w) & 3u;
+    return vec2<u32>(f & 1u, f >> 1u);
+  }
+  return vec2<u32>(0u);
+}
+
+@compute @workgroup_size(8, 8, 1)
+fn cs_shadow_half(@builtin(global_invocation_id) gid: vec3<u32>) {
+  let hs = half_size();
+  if (gid.x >= hs.x || gid.y >= hs.y) {
+    return;
+  }
+  let size = vec2<u32>(u32(post.screen.x), u32(post.screen.y));
+  let src = min(gid.xy * 2u + half_offset(), size - vec2<u32>(1u));
+  var out = vec4<f32>(1.0, 1.0, 0.0, 0.0);
+  let depth = textureLoad(depth_tex, vec2<i32>(src), 0);
+  let g = textureLoad(gbuf, vec2<i32>(src), 0);
+  if (depth > 0.0 && g.w > 0.5) {
+    let pv = surface(src, depth);
+    let dist = length(pv);
+    out.z = dist;
+    if (!shadow_capped(dist)) {
+      let v = shadow_rays(pv, normalize(g.xyz), ray_bias(dist), pixel_noise(src));
+      out.x = v.x;
+      out.y = v.y;
+    }
+  }
+  textureStore(out_half, vec2<i32>(gid.xy), out);
+}
+
+// Depth- and normal-aware bilinear upsample of the half-resolution sun/moon visibility at pixel p.
+fn shadow_upsample(p: vec2<u32>, dist: f32, n: vec3<f32>) -> vec2<f32> {
+  let hs = vec2<i32>(half_size());
+  let off = vec2<f32>(half_offset());
+  // Half texel h holds source pixel 2h + off, so pixel p sits at (p - off) / 2 in texel units.
+  let hf = (vec2<f32>(p) - off) * 0.5;
+  let h0 = vec2<i32>(floor(hf));
+  let f = hf - floor(hf);
+  let sigma = 0.02 * dist + 0.1;
+  let size = vec2<i32>(i32(post.screen.x), i32(post.screen.y));
+  var acc = vec2<f32>(0.0);
+  var wsum = 0.0;
+  var best = vec2<f32>(1.0);
+  var best_dz = 3.4e38;
+  for (var k = 0; k < 4; k = k + 1) {
+    let o = vec2<i32>(k & 1, k >> 1);
+    let h = clamp(h0 + o, vec2<i32>(0), hs - vec2<i32>(1));
+    let t = textureLoad(half_tex, h, 0);
+    if (t.z <= 0.0) {
+      continue;
+    }
+    let dz = abs(t.z - dist);
+    if (dz < best_dz) {
+      best_dz = dz;
+      best = t.xy;
+    }
+    let src = min(h * 2 + vec2<i32>(half_offset()), size - vec2<i32>(1));
+    let ni = normalize(textureLoad(gbuf, src, 0).xyz);
+    let wb = select(1.0 - f.x, f.x, o.x == 1) * select(1.0 - f.y, f.y, o.y == 1);
+    let w = wb * exp(-dz / sigma) * pow(max(dot(n, ni), 0.0), 8.0);
+    acc = acc + t.xy * w;
+    wsum = wsum + w;
+  }
+  if (wsum < 1.0e-4) {
+    return best;
+  }
+  return acc / wsum;
+}
+
 @compute @workgroup_size(8, 8, 1)
 fn cs_trace(@builtin(global_invocation_id) gid: vec3<u32>) {
   let size = vec2<u32>(u32(post.screen.x), u32(post.screen.y));
@@ -79,35 +206,28 @@ fn cs_trace(@builtin(global_invocation_id) gid: vec3<u32>) {
   let depth = textureLoad(depth_tex, ip, 0);
   let g = textureLoad(gbuf, ip, 0);
   if (depth > 0.0 && g.w > 0.5) {
-    let uv = (vec2<f32>(gid.xy) + vec2<f32>(0.5)) * post.screen.zw;
-    let ndc = vec2<f32>(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
-    let wp = post.inv_view_proj * vec4<f32>(ndc, depth, 1.0);
-    let pv = wp.xyz / wp.w;
+    let pv = surface(gid.xy, depth);
     let dist = length(pv);
     let n = normalize(g.xyz);
-    // Origin bias along the normal and the ray: f32 position error grows with distance from the
-    // camera (ulp 0.06 m at 1000 km), and the BLAS holds the blend-0 mesh while the raster draws
-    // the geomorphed one, so the bias is a floor plus a distance term, scaled by r1.w.
-    let bias = (0.05 + 1.0e-4 * dist) * post.r1.w;
-    var noise: f32;
-    if (post.r2.x > 0.5) {
-      noise = blue(gid.xy, post.r0.w);
-    } else {
-      noise = ign(vec2<f32>(gid.xy), post.r0.w);
-    }
-    let sun = post.a_sun.xyz;
-    // r2.z: shadow distance cap in metres (0 = none); beyond it the pixel stays unshadowed.
-    if (post.r0.x > 0.5 && !(post.r2.z > 0.0 && dist > post.r2.z)) {
-      if (dot(n, sun) > 0.0) {
-        let o = pv + n * bias + sun * bias;
-        vis.x = disc_visibility(o, sun, post.a_radii.z, u32(post.r1.x), bias, noise);
-      }
-      if (post.m0.w > 0.0) {
-        let md = post.m0.xyz;
-        if (dot(n, md) > 0.0) {
-          let o = pv + n * bias + md * bias;
-          vis.y = disc_visibility(o, md, post.m0.w, max(u32(post.r1.x) / 2u, 1u), bias, noise);
+    let bias = ray_bias(dist);
+    let noise = pixel_noise(gid.xy);
+    if (post.r0.x > 0.5 && !shadow_capped(dist)) {
+      if (post.r2.y > 0.5) {
+        let sun_lit = dot(n, post.a_sun.xyz) > 0.0;
+        let ml = moon_lit(n);
+        if (sun_lit || ml) {
+          let up = shadow_upsample(gid.xy, dist, n);
+          if (sun_lit) {
+            vis.x = up.x;
+          }
+          if (ml) {
+            vis.y = up.y;
+          }
         }
+      } else {
+        let v = shadow_rays(pv, n, bias, noise);
+        vis.x = v.x;
+        vis.y = v.y;
       }
     }
     if (post.r0.y > 0.5) {

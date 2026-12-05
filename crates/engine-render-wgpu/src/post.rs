@@ -1197,6 +1197,7 @@ impl PostChain {
                     &self.blue.1,
                     tlas,
                     ts.map(|set| (set, 10, 11)),
+                    post.ray_tracing.is_some_and(|r| r.shadows && r.shadow_half),
                 );
                 let (vis, refl) = if denoise {
                     if self

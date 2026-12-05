@@ -10,13 +10,22 @@ const SHADER_RT: &str = include_str!("../shaders/rt.wgsl");
 pub(crate) const VIS_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 /// Reflection hit texture format: x hit distance in metres, y hit flag.
 pub(crate) const REFL_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba32Float;
+/// Half-resolution shadow texture format: x sun, y moon visibility, z source view distance.
+const HALF_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 
 pub(crate) struct RtTrace {
     pipeline: wgpu::ComputePipeline,
+    half_pipeline: wgpu::ComputePipeline,
     layout0: wgpu::BindGroupLayout,
     layout2: wgpu::BindGroupLayout,
+    half_layout2: wgpu::BindGroupLayout,
     vis: (wgpu::Texture, wgpu::TextureView),
     refl: (wgpu::Texture, wgpu::TextureView),
+    /// Half-resolution shadows (`shadow_half`), created on the first frame that asks for them;
+    /// the trace is rebuilt on resize, so this follows the size.
+    half: std::cell::OnceCell<(wgpu::Texture, wgpu::TextureView)>,
+    /// Bound in place of `half` while the flag is off.
+    half_dummy: (wgpu::Texture, wgpu::TextureView),
     size: (u32, u32),
 }
 
@@ -119,6 +128,30 @@ impl RtTrace {
                 },
                 storage(1, VIS_FORMAT),
                 storage(2, REFL_FORMAT),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: compute,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+            ],
+        });
+        let half_layout2 = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("rt-shadow-half-layout2"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: compute,
+                    ty: wgpu::BindingType::AccelerationStructure {
+                        vertex_return: false,
+                    },
+                    count: None,
+                },
+                storage(4, HALF_FORMAT),
             ],
         });
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -140,10 +173,27 @@ impl RtTrace {
             compilation_options: wgpu::PipelineCompilationOptions::default(),
             cache: None,
         });
+        let half_pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("rt-shadow-half-pipeline-layout"),
+            bind_group_layouts: &[Some(&layout0), None, Some(&half_layout2)],
+            immediate_size: 0,
+        });
+        let half_pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("rt-shadow-half"),
+            layout: Some(&half_pl),
+            module: &module,
+            entry_point: Some("cs_shadow_half"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            cache: None,
+        });
         Self {
             pipeline,
+            half_pipeline,
             layout0,
             layout2,
+            half_layout2,
+            half: std::cell::OnceCell::new(),
+            half_dummy: storage_target(device, "rt-shadow-half-dummy", (1, 1), HALF_FORMAT),
             vis: storage_target(device, "rt-visibility", size, VIS_FORMAT),
             refl: storage_target(device, "rt-reflection-hit", size, REFL_FORMAT),
             size,
@@ -158,7 +208,9 @@ impl RtTrace {
         (&self.vis.1, &self.refl.1)
     }
 
-    /// Record the trace dispatch against `tlas`. `ts` is an optional `(set, begin, end)`.
+    /// Record the trace dispatch against `tlas`. `ts` is an optional `(set, begin, end)`. With
+    /// `half` (the `shadow_half` setting) a half-resolution shadow dispatch runs first and the
+    /// timestamps bracket both.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn record(
         &self,
@@ -170,7 +222,18 @@ impl RtTrace {
         blue_noise: &wgpu::TextureView,
         tlas: &wgpu::Tlas,
         ts: Option<(&wgpu::QuerySet, u32, u32)>,
+        half: bool,
     ) {
+        let half_tex = half.then(|| {
+            self.half.get_or_init(|| {
+                storage_target(
+                    device,
+                    "rt-shadow-half",
+                    (self.size.0.div_ceil(2), self.size.1.div_ceil(2)),
+                    HALF_FORMAT,
+                )
+            })
+        });
         let g0 = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("rt-trace-group0"),
             layout: &self.layout0,
@@ -209,13 +272,48 @@ impl RtTrace {
                     binding: 2,
                     resource: wgpu::BindingResource::TextureView(&self.refl.1),
                 },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(
+                        &half_tex.unwrap_or(&self.half_dummy).1,
+                    ),
+                },
             ],
         });
+        if let Some(h) = half_tex {
+            let gh = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("rt-shadow-half-group2"),
+                layout: &self.half_layout2,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: tlas.as_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 4,
+                        resource: wgpu::BindingResource::TextureView(&h.1),
+                    },
+                ],
+            });
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("rt-shadow-half"),
+                timestamp_writes: ts.map(|(set, b, _)| wgpu::ComputePassTimestampWrites {
+                    query_set: set,
+                    beginning_of_pass_write_index: Some(b),
+                    end_of_pass_write_index: None,
+                }),
+            });
+            pass.set_pipeline(&self.half_pipeline);
+            pass.set_bind_group(0, &g0, &[]);
+            pass.set_bind_group(2, &gh, &[]);
+            let hs = (self.size.0.div_ceil(2), self.size.1.div_ceil(2));
+            pass.dispatch_workgroups(hs.0.div_ceil(8), hs.1.div_ceil(8), 1);
+        }
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
             label: Some("rt-trace"),
             timestamp_writes: ts.map(|(set, b, e)| wgpu::ComputePassTimestampWrites {
                 query_set: set,
-                beginning_of_pass_write_index: Some(b),
+                beginning_of_pass_write_index: (!half).then_some(b),
                 end_of_pass_write_index: Some(e),
             }),
         });
