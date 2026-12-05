@@ -84,6 +84,7 @@ None yet.
 | Date | Task | Commit | Notes |
 |------|------|--------|-------|
 | 2026-11-27 | 261127-upl record and replay flight paths | cdf5cbd | `--record-path` / `--replay-path` in planetary_flight |
+| 2026-12-05 | 261205-bgj fix rt culling without device | 79af65d | `--rt` disables culling only with an active RT device; warns to set ARC_RT=1 |
 | 2026-11-27 | smooth free-flight speed | 7c7d2a2 | altitude smoothing, boost ramp |
 | 2026-11-28 | 20261128-streaming-lookahead | e8370ac | velocity lookahead prefetch (low priority) and per-frame upload byte cap; replay `drawn != wanted` 30% to 6% (GPU) |
 | 2026-11-28 | 20261128-fetch-partial-download | (this commit) | planetary-bake fetch: .part + resume + size check, never hash a partial file |
