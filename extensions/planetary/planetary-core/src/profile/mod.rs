@@ -120,12 +120,12 @@ impl PlanetProfile {
     pub fn to_bytes(&self) -> Vec<u8> {
         let mut b = Vec::with_capacity(124);
         b.extend_from_slice(&self.seed.to_le_bytes());
-        b.push(
-            Archetype::ALL
-                .iter()
-                .position(|&a| a == self.archetype)
-                .unwrap_or(0) as u8,
-        );
+        // Exhaustive on purpose: a new archetype must get an index here (compile error otherwise).
+        b.push(match self.archetype {
+            Archetype::RockyAirless => 0,
+            Archetype::Desert => 1,
+            Archetype::Ice => 2,
+        });
         let fs = [
             self.radius_earth,
             self.mass_earth,
@@ -273,7 +273,9 @@ mod tests {
         let p = PlanetProfile::from_seed(5, Some(Archetype::Desert));
         let r = p.radius_earth;
         let d = p.mass_earth / (r * r * r);
-        assert!((d - 0.6..=d + 1.0).contains(&d) && p.mass_earth == d * (r * r * r));
+        // Desert density range of the table (0.6 to 1.0 Earth), with division round-trip slack.
+        assert!((0.6 - 1e-12..=1.0 + 1e-12).contains(&d), "density {d}");
+        assert!((p.mass_earth - d * (r * r * r)).abs() <= 1e-12 * p.mass_earth);
         assert_eq!(p.surface_gravity_ms2, 9.80665 * p.mass_earth / (r * r));
         assert_eq!(star_colour(1000.0), STAR_KNOTS[0].1);
         assert_eq!(star_colour(9500.0), STAR_KNOTS[5].1);

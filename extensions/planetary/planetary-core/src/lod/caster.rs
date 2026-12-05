@@ -80,8 +80,12 @@ mod tests {
         let (mut kept, mut strict_kept, mut total) = (0u64, 0u64, 0u64);
         let mut tested = 0;
         for _ in 0..200 {
-            let u = rng.next();
-            let alt = 50.0 + 2000e3 * u * u * u; // spread over 50 m to 2000 km, denser near the ground
+            // altitude log-uniform over 50 m to 2000 km without powf: a random decade times 1..10
+            let mut alt = 50.0 * (1.0 + 9.0 * rng.next());
+            for _ in 0..(rng.next() * 4.0) as u32 {
+                alt *= 10.0;
+            }
+            alt = alt.min(2000e3);
             let up = rng.dir();
             let eye = up * (6.371e6 + alt);
             let f = rng.dir();
@@ -92,7 +96,16 @@ mod tests {
             // receivers inside the strict frustum, within 400 km of the eye
             let mut found = 0;
             while found < 40 {
-                let q = eye + (rng.dir() * rng.next()) * 400e3;
+                // uniform in the 400 km ball without cbrt: rejection from the cube
+                let v = DVec3::new(
+                    2.0 * rng.next() - 1.0,
+                    2.0 * rng.next() - 1.0,
+                    2.0 * rng.next() - 1.0,
+                );
+                if v.length_squared() > 1.0 {
+                    continue;
+                }
+                let q = eye + v * 400e3;
                 if !inside(&strict, q) {
                     continue;
                 }
