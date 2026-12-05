@@ -259,6 +259,9 @@ Crops are in `D:/arc-frames/clm/t4/crops_<option>/`, with zooms `zoom_half_andes
 
 ### Verdicts
 
+(The `shadow_half` numbers and descriptions above are superseded by "Task 4b" below: that build had a
+saturating distance channel.)
+
 All three shipped options save far more than 0.2 ms and 10 % on the poses, and more than the pose spread. Sahara does not regress. Their visual costs are listed above. They ship as opt-in, as the plan specifies.
 
 Verdict shadow_km: SHIP
@@ -268,3 +271,106 @@ Verdict shadow_half: SHIP
 - **`shadow_km`:** the replay saving is weak (0.10 to 0.19 ms, close to the A spread). The cap pays at high and low-sun poses and does nothing for near-field shadows.
 - **Menu values:** the measured values 10, 30 and 100 km stay as the menu choices.
 - **Combination:** `shadow_half,shadow_rays=2` was the cheapest at 0.593 ms median (73 % saved), with the same image cost as `shadow_half`. In the replay, `shadow_half` alone saves the most, 0.45 ms (55 %).
+
+## Task 4b: `shadow_half` fix and re-measurement (HEAD 354f86a)
+
+**Output:** `D:/arc-frames/clm/t4b/`.
+
+**Bug, found in review after Task 4.** The half texture was `rgba16float`, and its z channel holds the view
+distance in metres. A half float saturates at 65504, so for every pixel beyond about 65 km all four depth
+weights underflowed. The upsample then fell back to the first texel, which is 2x2 block replication. The
+Task 3 GPU test could not see it: its strip edge happens to lie on a block boundary, so the replicated
+value equalled the full-resolution one. That is why Task 4 showed "2 px stair steps".
+
+**Fix (354f86a):**
+- The texture is now `rgba32float` (8 MB at 1080p instead of 4 MB).
+- With working depth weights, the plan's sigma (2 % of the distance) let the lit plate 300 km in front
+  (5 %) bleed 12 luma into the shadow behind it, over the 8-luma test limit. Sigma is now 0.5 % of the
+  distance. The plan says to fix the weights, not the assert.
+- The GPU test now also requires interpolated odd columns.
+
+**No-token identity (re-checked on 354f86a):** byte-identical. That covers `shadows`, `all` and raster on
+the four poses, and Sahara `shadows`, `all` and raster, against Task 1.
+
+**Machine:** foreign `cargo`/`rustc` processes appeared intermittently during this batch:
+- before `base_all` (11:06)
+- before `sah_half_dn` and `sah_half_rays2`
+- before the first half replay triple
+
+The affected runs:
+- `base_all` and the Sahara runs are images only, so the load does not matter for them.
+- The first half triple had an A spread of 0.24 ms, so I discarded it and re-ran it at 11:24 with no
+  foreign process in the snapshots.
+
+Pose timings, 1920x1080, rt / denoise ms:
+
+| setting | himalaya | coast | andes | terminator | median rt+dn | saving vs base | % |
+|---------|----------|-------|-------|------------|--------------|----------------|---|
+| base `shadows` | 1.459 | 1.835 | 5.089 | 2.451 | 2.143 | - | - |
+| `shadow_half` | 0.761 | 0.638 | 1.444 | 0.803 | 0.782 | 1.36 | 64 |
+| `shadow_half,denoise` | 0.564/0.405 | 0.645/0.494 | 1.954/0.533 | 0.818/0.468 | 1.212 | 0.93 | 43 |
+| `shadow_half,shadow_rays=2` | 0.349 | 0.412 | 0.824 | 0.505 | 0.459 | 1.68 | 79 |
+
+The f32 texture costs about nothing against Task 4: andes 1.444 against 1.431, coast 0.638 against 0.630.
+
+Replay A/B/A (idle re-run, mean / p99 / max). The B saving is 0.364 ms (51 %) and the A spread is 0.012 ms.
+
+| run | frame_ms mean | gpu_rt_ms |
+|-----|---------------|-----------|
+| A1 `shadows` | 16.673 | 0.714 / 1.257 / 2.647 |
+| B `shadows,shadow_half` | 16.705 | 0.356 / 0.729 / 5.928 |
+| A2 `shadows` | 16.668 | 0.726 / 1.749 / 9.746 |
+
+**Default-cost check.** The Task 4 and 4b `shadows` A legs (0.56 to 0.83 ms) ran above Task 1's 0.664 to
+0.671 ms. To tell code from machine, I built HEAD 1b238db (Task 1) in a worktree on D: and ran old / new
+/ old / new back to back, `--rt shadows`:
+
+| binary | run 1 gpu_rt_ms mean | run 2 gpu_rt_ms mean | frame_ms |
+|--------|----------------------|----------------------|----------|
+| old (1b238db) | 0.684 | 0.771 | 16.695 / 16.688 |
+| new (354f86a) | 0.712 | 0.695 | 16.668 / 16.671 |
+
+New (mean 0.704) sits inside old's spread (mean 0.728), so the default path has no regression. The machine
+simply ran the replay slower than in Task 1, for both binaries.
+
+Pixels differing by more than 8 from base (share of the RT-affected pixels):
+
+| setting | andes | coast | himalaya | terminator |
+|---------|-------|-------|----------|------------|
+| `shadow_half` | 8533 (10.5 %) | 20 | 1629 (2.3 %) | 1358 (29.9 %) |
+| `shadow_half,denoise` | 8278 (12.5 %) | 17 | 1470 (2.3 %) | 1072 (40.8 %) |
+| `shadow_half,shadow_rays=2` | 8938 (11.0 %) | 20 | 1783 (2.5 %) | 1392 (30.9 %) |
+
+Sahara frame 1500, pixels differing from raster:
+
+| run | > 10 | > 40 |
+|-----|------|------|
+| `shadow_half` | 3 | 0 |
+| `shadow_half,denoise` | 1 | 0 |
+| `shadow_half,shadow_rays=2` | 3 | 0 |
+
+The base is 8 px, so there is no regression.
+
+Viewed: `crops_half/` (all four poses), `crops_sah_half/` and `zoom_half_andes.png` (base | fixed |
+the Task 4 block version):
+
+- **Edges:** shadow edges now blend over one pixel instead of showing 2 px blocks. They are slightly softer
+  than full resolution, and the 1 px stair steps of the base become soft intermediate steps.
+- **Shape:** I saw no edge shift. Shapes match the base.
+- **Terminator:** the small dark speckles in the shadowed band are softened. In the diff they show as
+  rings around each speckle.
+- **Coast:** 2 isolated pixels differ.
+- **Sahara:** no visible change.
+- **Halos:** none seen at depth edges (ridges against far terrain).
+- Not viewed: the look under camera motion, which needs a windowed run.
+
+Also viewed after Task 4 (they had been listed but not read):
+- `crops_rays2/` himalaya and terminator: isolated edge pixels, not visible at 1:1.
+- `crops_km100/` coast: identical.
+- `crops_sah_km100`: a faint diff on the haze at the right edge, max 12 levels.
+- `crops_sah_rays2`: no diff.
+
+Verdict for `shadow_half` after the fix:
+- It saves 1.36 ms (64 %) on the poses and 0.36 ms (51 %) in the replay.
+- Both savings exceed the spread, and Sahara does not regress.
+- It stays **SHIP** (the verdict line above stands).

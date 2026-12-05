@@ -70,7 +70,7 @@ Measured first on the Arc B580, at 1920x1080 on four review poses (offscreen, mi
 - **Drop rule.** An option ships if its median saving over the four poses (trace + denoise + any new pass) is at least 0.2 ms or 10 %, and larger than the run-to-run spread.
 - **Shipped, all opt-in modifiers.** None is part of `all`, and each changes nothing alone. With none of them, output is byte-identical to before (poses and Sahara frame 1500).
   - `shadow_rays=<1..16>`: the existing sample count, now on the mode string.
-  - `shadow_half`: a second dispatch, `cs_shadow_half`, traces one source pixel per 2x2 block into an rgba16float texture (sun, moon, distance), created on first use. `cs_trace` then upsamples it with bilinear x depth x normal weights. The timestamps bracket both dispatches.
+  - `shadow_half`: a second dispatch, `cs_shadow_half`, traces one source pixel per 2x2 block into an rgba32float texture (sun, moon, distance), created on first use. A half float saturates at 65504 m and degrades the upsample to block copies. `cs_trace` then upsamples it with bilinear x depth x normal weights; the depth sigma is 0.5 % of the distance, because 2 % let a caster 5 % nearer bleed light into its shadow. The timestamps bracket both dispatches.
   - `shadow_km=<km>`: a per-pixel camera-distance cap. It is a generic metre value (`RayTracingSettings::shadow_max_m`, uniform `r2.z`), so the core stays planet-agnostic. It also stands in for "skip sub-pixel far shadows", which would need caster heights (planet data).
 - **Already skipped before this work:** sky pixels, unlit pixels, N.L <= 0, and a moon below the horizon.
 - **Dropped.** None.
