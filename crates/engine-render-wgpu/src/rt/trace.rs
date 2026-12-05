@@ -10,8 +10,9 @@ const SHADER_RT: &str = include_str!("../shaders/rt.wgsl");
 pub(crate) const VIS_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 /// Reflection hit texture format: x hit distance in metres, y hit flag.
 pub(crate) const REFL_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba32Float;
-/// Half-resolution shadow texture format: x sun, y moon visibility, z source view distance.
-const HALF_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+/// Half-resolution shadow texture format: x sun, y moon visibility, z source view distance in
+/// metres (f32: a half float saturates at 65504 m and the depth weights then fail).
+const HALF_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba32Float;
 
 pub(crate) struct RtTrace {
     pipeline: wgpu::ComputePipeline,

@@ -301,6 +301,23 @@ fn half_resolution_shadows_match_full_resolution_away_from_edges() {
         }
         s / n
     };
+    // A real bilinear upsample puts an odd column between its two even (traced) neighbours where
+    // they differ; block replication (e.g. a saturated distance channel at 6371 km) copies one.
+    let mut between = 0;
+    for y in (H / 2 - 8..H / 2 + 8).step_by(2) {
+        for x in (41..90).step_by(2) {
+            let (l, r, h) = (
+                luma(&full, x - 1, y),
+                luma(&full, x + 1, y),
+                luma(&half, x, y),
+            );
+            if (l - r).abs() > 20.0 && (h - l).abs() > 3.0 && (h - r).abs() > 3.0 {
+                between += 1;
+            }
+        }
+    }
+    println!("interpolated edge pixels: {between}");
+    assert!(between > 0, "odd columns are interpolated, not replicated");
     let (sf, sh) = (mean(&full, 59..=63), mean(&half, 59..=63));
     println!("strip mean: full {sf} half {sh}");
     assert!(

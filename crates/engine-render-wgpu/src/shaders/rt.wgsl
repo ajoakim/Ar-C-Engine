@@ -22,7 +22,7 @@
 // Half-resolution shadows (r2.y, `shadow_half`): cs_shadow_half writes x sun, y moon visibility and
 // z the source pixel's view distance (0 = sky or unlit) per 2x2 block; cs_trace upsamples it.
 @group(2) @binding(3) var half_tex: texture_2d<f32>;
-@group(2) @binding(4) var out_half: texture_storage_2d<rgba16float, write>;
+@group(2) @binding(4) var out_half: texture_storage_2d<rgba32float, write>;
 
 const TMAX: f32 = 1.0e7;
 
@@ -163,7 +163,8 @@ fn shadow_upsample(p: vec2<u32>, dist: f32, n: vec3<f32>) -> vec2<f32> {
   let hf = (vec2<f32>(p) - off) * 0.5;
   let h0 = vec2<i32>(floor(hf));
   let f = hf - floor(hf);
-  let sigma = 0.02 * dist + 0.1;
+  // 0.5 % of the distance: 2 % let a caster 5 % nearer bleed its light into the shadow behind it.
+  let sigma = 0.005 * dist + 0.1;
   let size = vec2<i32>(i32(post.screen.x), i32(post.screen.y));
   var acc = vec2<f32>(0.0);
   var wsum = 0.0;
