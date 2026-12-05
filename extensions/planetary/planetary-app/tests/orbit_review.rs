@@ -477,6 +477,14 @@ fn orbit_review() {
         write_png(&dir.join(format!("{}{}.png", p.name, suffix)), &rgba, w, h);
         let levels = app.drawn_levels();
         let (raster, rt_only) = app.draw_counts();
+        let morphs = app.drawn_morphs();
+        let mid = morphs.iter().filter(|&&m| (0.2..0.8).contains(&m)).count();
+        let part = morphs.iter().filter(|&&m| m > 0.0 && m < 1.0).count();
+        println!(
+            "{}: morph cells {} of which 0<m<1 {part}, 0.2<=m<0.8 {mid}",
+            p.name,
+            morphs.len()
+        );
         println!(
             "{}: {w}x{h}, {} frames, raster draws {raster} rt-only {rt_only}, drawn cells {} max level {:?}",
             p.name,
