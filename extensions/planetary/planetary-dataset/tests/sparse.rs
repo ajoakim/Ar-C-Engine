@@ -159,3 +159,67 @@ fn heights_fall_back_to_the_nearest_ancestor_deterministically() {
     assert_eq!(sparse.missing_lookups(), 0);
     assert_eq!(sparse.read_errors(), 0);
 }
+
+/// A dry depression lies below sea level yet is land: with a water sidecar the tiles that hold
+/// land (and their ancestors) stay present, everything else below sea level is still dropped.
+#[test]
+fn tiles_with_land_below_sea_level_are_kept_when_a_water_sidecar_says_so() {
+    use planetary_dataset::water::{
+        FLAG_HAS_LAND, WATER_INDEX_FILE, WaterEntry, WaterHeader, WaterIndex,
+    };
+    let t = temp("dry");
+    let cfg = BuildConfig {
+        tile_intervals: T,
+        finest_level: FINEST,
+        workers: 2,
+        radius_m: 6_371_000.0,
+        manifest_hash: [3; 32],
+    };
+    let full = t.0.join("full");
+    write_pyramid_dir(&full, &cfg, &|id: PatchId| tile_from_fn(id, T, |_| -300.0)).expect("build");
+    let index = planetary_dataset::index::Index::from_bytes(
+        &std::fs::read(full.join(planetary_dataset::INDEX_FILE)).expect("index"),
+    )
+    .expect("parse");
+    let plain = sparsify_dir(&full, &t.0.join("plain"), FROM).expect("plain");
+    let at_or_below = index
+        .entries()
+        .iter()
+        .filter(|e| PatchId::from_raw(e.raw).expect("id").level() >= FROM)
+        .count();
+    assert_eq!(
+        plain.dropped, at_or_below,
+        "all-water pack drops every tile"
+    );
+
+    // One finest tile holds land: it and its level-2 parent must stay.
+    let land = index
+        .entries()
+        .iter()
+        .find(|e| PatchId::from_raw(e.raw).expect("id").level() == FINEST)
+        .expect("finest tile");
+    let entry = WaterEntry {
+        raw: land.raw,
+        offset: 0,
+        len: 0,
+        flags: FLAG_HAS_LAND,
+        value: 0,
+        land_lo: -300,
+        land_hi: -300,
+        lake_lo: 0,
+        lake_hi: 0,
+    };
+    let header = WaterHeader {
+        tile_intervals: T,
+        finest_level: FINEST,
+        pack_len: 0,
+    };
+    let water = WaterIndex::new(header, vec![entry]).expect("water index");
+    std::fs::write(full.join(WATER_INDEX_FILE), water.to_bytes()).expect("write water");
+    let kept = sparsify_dir(&full, &t.0.join("kept"), FROM).expect("kept");
+    assert_eq!(
+        kept.dropped,
+        at_or_below - 2,
+        "land tile and its parent stay"
+    );
+}

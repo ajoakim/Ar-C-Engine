@@ -8,7 +8,7 @@
 //! nearest present ancestor, deterministically (see `Dataset::height_at_dir`). Tiles that are not
 //! absent are copied byte for byte.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::Path;
 
@@ -17,6 +17,7 @@ use planetary_core::PatchId;
 use crate::codec::FLAG_ABSENT;
 use crate::error::DatasetError;
 use crate::index::{Index, IndexEntry, IndexHeader};
+use crate::water::{FLAG_HAS_LAND, WATER_INDEX_FILE, WaterIndex};
 use crate::{INDEX_FILE, PACK_FILE};
 
 /// What a sparsify run did.
@@ -32,6 +33,33 @@ pub struct SparseReport {
 /// stored maximum of the tile and of every tile below it at or below sea level.
 #[must_use]
 pub fn absent_set(index: &Index, from_level: u8) -> Vec<bool> {
+    absent_set_keeping(index, from_level, &BTreeSet::new())
+}
+
+/// Raw ids of every tile (and all its ancestors) that holds land nodes according to the water
+/// sidecar index: dry depressions such as Qattara or Danakil lie below sea level yet are land.
+#[must_use]
+pub fn land_tiles(water: &WaterIndex) -> BTreeSet<u64> {
+    let mut out = BTreeSet::new();
+    for e in water
+        .entries()
+        .iter()
+        .filter(|e| e.flags & FLAG_HAS_LAND != 0)
+    {
+        let mut id = PatchId::from_raw(e.raw).ok();
+        while let Some(i) = id {
+            if !out.insert(i.raw()) {
+                break; // ancestors already marked
+            }
+            id = i.parent();
+        }
+    }
+    out
+}
+
+/// [`absent_set`] that never drops a tile whose raw id is in `keep` (see [`land_tiles`]).
+#[must_use]
+pub fn absent_set_keeping(index: &Index, from_level: u8, keep: &BTreeSet<u64>) -> Vec<bool> {
     let entries = index.entries();
     let pos: BTreeMap<u64, usize> = entries
         .iter()
@@ -56,7 +84,12 @@ pub fn absent_set(index: &Index, from_level: u8) -> Vec<bool> {
     entries
         .iter()
         .enumerate()
-        .map(|(i, e)| level(e) >= from_level && sub[i] <= 0 && e.flags & FLAG_ABSENT == 0)
+        .map(|(i, e)| {
+            level(e) >= from_level
+                && sub[i] <= 0
+                && e.flags & FLAG_ABSENT == 0
+                && !keep.contains(&e.raw)
+        })
         .collect()
 }
 
@@ -65,7 +98,12 @@ pub fn absent_set(index: &Index, from_level: u8) -> Vec<bool> {
 /// (bake them beside the new pack).
 pub fn sparsify_dir(src: &Path, dst: &Path, from_level: u8) -> Result<SparseReport, DatasetError> {
     let index = Index::from_bytes(&std::fs::read(src.join(INDEX_FILE))?)?;
-    let drop = absent_set(&index, from_level);
+    // A water sidecar beside the source pack protects tiles that hold land below sea level.
+    let keep = match std::fs::read(src.join(WATER_INDEX_FILE)) {
+        Ok(b) => land_tiles(&WaterIndex::from_bytes(&b)?),
+        Err(_) => BTreeSet::new(),
+    };
+    let drop = absent_set_keeping(&index, from_level, &keep);
     std::fs::create_dir_all(dst)?;
     let mut input = std::fs::File::open(src.join(PACK_FILE))?;
     let mut out = std::io::BufWriter::new(std::fs::File::create(dst.join(PACK_FILE))?);
