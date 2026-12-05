@@ -716,11 +716,15 @@ fn main() -> Result<(), SdkError> {
     settings.atmosphere = atmosphere;
     settings.post = post && headless.is_none() && !bench_descent && !bench_stream_flag;
     settings.exposure_ev = exposure_ev;
-    settings.ray_tracing = ray_tracing;
-    settings.rt_casters = rt_casters;
-    if ray_tracing.is_some() && !rt_casters {
-        // Shadow casters outside the view must be in the acceleration structure.
-        settings.frustum_culling = false;
+    if settings.set_ray_tracing(
+        ray_tracing,
+        rt_casters,
+        engine_render_wgpu::rt::ray_tracing_device_expected(),
+    ) {
+        eprintln!(
+            "warning: --rt needs the ray-tracing device: set ARC_RT=1 and build with \
+             --features raytracing (and a ray-query GPU); frustum culling stays on"
+        );
     }
     settings.auto_exposure = auto_exposure;
     settings.sun_glare = sun_glare;

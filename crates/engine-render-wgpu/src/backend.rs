@@ -218,7 +218,7 @@ impl WgpuBackend {
             .create_surface(Target(target.clone()))
             .map_err(backend_err)?;
         // `ARC_RT=1` asks for the experimental ray tracing device (ADR-0029).
-        let want_rt = std::env::var("ARC_RT").is_ok_and(|v| v == "1");
+        let want_rt = crate::rt::ray_tracing_requested();
         let rt_adapter = if want_rt {
             crate::rt::pick_adapter(&instance).filter(|a| a.is_surface_supported(&surface))
         } else {

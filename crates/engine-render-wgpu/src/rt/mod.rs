@@ -38,6 +38,21 @@ pub fn ray_tracing_available() -> bool {
     experimental_token().is_some()
 }
 
+/// `ARC_RT=1`: the user asked for the experimental ray tracing device.
+pub fn ray_tracing_requested() -> bool {
+    std::env::var("ARC_RT").is_ok_and(|v| v == "1")
+}
+
+/// True when a ray-query device will be opened: requested via `ARC_RT=1`, built with
+/// `raytracing`, and a non-software ray-query adapter exists. Ignores surface support, so a
+/// windowed run can still fall back (the backend then warns).
+pub fn ray_tracing_device_expected() -> bool {
+    ray_tracing_requested() && ray_tracing_available() && {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        pick_adapter(&instance).is_some()
+    }
+}
+
 /// Pick the best ray-query adapter: a non-software adapter that reports ray query, Vulkan first
 /// (override with `ARC_RT_BACKEND=dx12|vulkan`).
 pub(crate) fn pick_adapter(instance: &wgpu::Instance) -> Option<wgpu::Adapter> {

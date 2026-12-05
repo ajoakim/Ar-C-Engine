@@ -432,6 +432,24 @@ pub struct AppSettings {
 }
 
 impl AppSettings {
+    /// Applies `--rt`: stores the settings and, with the ray-tracing device `rt_active`, turns
+    /// frustum culling off (off-screen shadow casters must be in the acceleration structure)
+    /// unless `rt_casters` selects them. Without a device culling stays on, so the leaf budget
+    /// is not spent off-screen; returns true when the request cannot be honoured (warn then).
+    pub fn set_ray_tracing(
+        &mut self,
+        rt: Option<engine_sdk::RayTracingSettings>,
+        rt_casters: bool,
+        rt_active: bool,
+    ) -> bool {
+        self.ray_tracing = rt;
+        self.rt_casters = rt_casters;
+        if rt.is_some() && !rt_casters && rt_active {
+            self.frustum_culling = false;
+        }
+        rt.is_some() && !rt_active
+    }
+
     /// Makes the planet dataset-backed: opens the baked pack in `dir` (`index.bin` and
     /// `tiles.pack`, written by `planetary-bake`), takes the planet radius from it and selects the
     /// level-dependent dataset terrain with the invented `detail` (off by default). An earlier
@@ -1704,6 +1722,20 @@ impl App for PlanetaryApp {
 #[cfg(test)]
 mod look_tests {
     use super::*;
+
+    #[test]
+    fn rt_turns_culling_off_only_with_an_active_device() {
+        let rt = Some(engine_sdk::RayTracingSettings::all());
+        let mut s = AppSettings::default();
+        assert!(s.set_ray_tracing(rt, false, false), "must warn");
+        assert!(s.frustum_culling);
+        let mut s = AppSettings::default();
+        assert!(!s.set_ray_tracing(rt, false, true));
+        assert!(!s.frustum_culling);
+        let mut s = AppSettings::default();
+        s.set_ray_tracing(None, false, true);
+        assert!(s.frustum_culling);
+    }
 
     #[test]
     fn orbit_tau_scale_is_bounded_monotone_and_one_below_500_km() {
