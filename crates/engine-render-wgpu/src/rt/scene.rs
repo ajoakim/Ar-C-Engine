@@ -33,6 +33,8 @@ pub struct RtStats {
     pub record_ms: f64,
     /// Sum of triangles over every BLAS alive.
     pub triangles_total: u64,
+    /// Meshes whose BLAS build waits for a later frame (per-frame cap); not in the TLAS yet.
+    pub blas_deferred: usize,
 }
 
 struct BlasEntry {
@@ -45,13 +47,54 @@ struct BlasEntry {
 /// Key of a BLAS: vertex buffer, index buffer, first index, index count.
 type BlasKey = (BufferId, Option<BufferId>, u32, u32);
 
-#[derive(Default)]
+/// BLAS builds per frame. 8 x ~0.13 ms (ADR-0029) keeps the AS build span near 1 ms in a
+/// streaming burst (measured in 16-04b); 0 means unlimited.
+const DEFAULT_BLAS_BUILDS_PER_FRAME: usize = 8;
+
 pub(crate) struct RtScene {
     blas: HashMap<BlasKey, BlasEntry>,
     tlas: Option<wgpu::Tlas>,
     tlas_capacity: u32,
     prev_instances: usize,
     stats: RtStats,
+    blas_cap: usize,
+}
+
+impl Default for RtScene {
+    fn default() -> Self {
+        let blas_cap = match std::env::var("ARC_RT_BLAS_PER_FRAME") {
+            Ok(v) => v.trim().parse().unwrap_or_else(|_| {
+                tracing::warn!("ARC_RT_BLAS_PER_FRAME={v:?} is not a count; using the default");
+                DEFAULT_BLAS_BUILDS_PER_FRAME
+            }),
+            Err(_) => DEFAULT_BLAS_BUILDS_PER_FRAME,
+        };
+        Self {
+            blas: HashMap::new(),
+            tlas: None,
+            tlas_capacity: 0,
+            prev_instances: 0,
+            stats: RtStats::default(),
+            blas_cap,
+        }
+    }
+}
+
+/// Choose this frame's builds from the pending (key, distance) pairs: each key once (nearest
+/// draw), nearest first, ties by key; `cap` 0 means all. Returns the keys and how many are left.
+fn schedule_builds(pending: &mut Vec<(BlasKey, f32)>, cap: usize) -> (Vec<BlasKey>, usize) {
+    pending.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
+    pending.dedup_by_key(|p| p.0);
+    pending.sort_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)));
+    let take = if cap == 0 {
+        pending.len()
+    } else {
+        cap.min(pending.len())
+    };
+    (
+        pending[..take].iter().map(|p| p.0).collect(),
+        pending.len() - take,
+    )
 }
 
 /// Row-major 3x4 transform of a column-major `Mat4`.
@@ -74,6 +117,11 @@ pub(crate) fn casts(layout: VertexLayout) -> bool {
 impl RtScene {
     pub(crate) fn stats(&self) -> RtStats {
         self.stats
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_blas_cap(&mut self, cap: usize) {
+        self.blas_cap = cap;
     }
 
     pub(crate) fn tlas(&self) -> Option<&wgpu::Tlas> {
@@ -140,19 +188,20 @@ impl RtScene {
                 },
             );
         }
-        // 2. Build the new ones (vertex and index buffers need BLAS_INPUT usage; the backend adds
-        // it when ray tracing is active).
-        let mut build_keys: Vec<BlasKey> = Vec::new();
-        for k in &keys {
+        // 2. Build the new ones, at most `blas_cap` per frame, nearest first (vertex and index
+        // buffers need BLAS_INPUT usage; the backend adds it when ray tracing is active).
+        let mut pending: Vec<(BlasKey, f32)> = Vec::new();
+        for (d, k) in draws.iter().zip(&keys) {
             if let Some(e) = self.blas.get(k)
                 && !e.built
-                && !build_keys.contains(k)
                 && buffers.contains_key(&k.0)
                 && k.1.is_none_or(|b| buffers.contains_key(&b))
             {
-                build_keys.push(*k);
+                pending.push((*k, d.model.w_axis.truncate().length()));
             }
         }
+        let (build_keys, deferred) = schedule_builds(&mut pending, self.blas_cap);
+        stats.blas_deferred = deferred;
         {
             let mut entries = Vec::with_capacity(build_keys.len());
             for k in &build_keys {
@@ -245,6 +294,57 @@ mod tests {
         let m = Mat4::from_translation(glam::Vec3::new(1.0, 2.0, 3.0));
         let t = transform_3x4(&m);
         assert_eq!(t, [1., 0., 0., 1., 0., 1., 0., 2., 0., 0., 1., 3.]);
+    }
+
+    fn keys(n: usize) -> Vec<BlasKey> {
+        let mut t = engine_render::ResourceTable::new();
+        let d = engine_render::BufferDesc {
+            label: "k",
+            usage: engine_render::BufferUsage::Vertex,
+        };
+        (0..n)
+            .map(|_| (t.alloc_buffer(&d, &[0; 4]).unwrap(), None, 0, 3))
+            .collect()
+    }
+
+    #[test]
+    fn burst_of_100_drains_in_13_frames_nearest_first() {
+        let mut left: Vec<(BlasKey, f32)> = keys(100)
+            .into_iter()
+            .enumerate()
+            .map(|(n, k)| (k, n as f32 + 1.0))
+            .collect();
+        let mut frames = 0;
+        let mut last = 0.0f32;
+        while !left.is_empty() {
+            let (b, deferred) = schedule_builds(&mut left, 8);
+            assert!(b.len() <= 8);
+            assert_eq!(deferred, left.len() - b.len());
+            for k in &b {
+                let d = left.iter().find(|p| p.0 == *k).unwrap().1;
+                assert!(d > last, "nearest first across frames");
+            }
+            last = left.iter().find(|p| p.0 == *b.last().unwrap()).unwrap().1;
+            left.retain(|p| !b.contains(&p.0));
+            frames += 1;
+        }
+        assert_eq!(frames, 13);
+    }
+
+    #[test]
+    fn order_ties_dupes_and_unlimited() {
+        let k = keys(3);
+        let mut p = vec![
+            (k[2], 5.0),
+            (k[0], 5.0),
+            (k[1], 9.0),
+            (k[1], 1.0),
+            (k[2], 7.0),
+        ];
+        let (b, d) = schedule_builds(&mut p, 0);
+        assert_eq!((b, d), (vec![k[1], k[0], k[2]], 0));
+        let mut p = vec![(k[0], 2.0), (k[1], 1.0)];
+        assert_eq!(schedule_builds(&mut p, 1), (vec![k[1]], 1));
     }
 
     #[test]
