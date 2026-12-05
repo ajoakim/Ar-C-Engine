@@ -154,3 +154,117 @@ Viewed images, `D:/arc-frames/clm/t1/crops_spp1/` (base | 1 ray | amplified diff
   slightly more stair-stepped. 1772 px differ by more than 8 (3 % of the RT-affected pixels).
 - **Terminator:** a few bright peaks near the terminator band get blockier edges. 178 px differ.
 - **Coast:** 39 px, invisible.
+
+## Task 4: built options, measured (HEAD 4926184, release)
+
+**Output:** `D:/arc-frames/clm/t4/` (renders, logs, CSVs, crops, `progress.txt`).
+
+**Machine:** before Task 4 a short foreign `cargo` and `planetary_flight` run was seen at 10:01. It had exited by 10:02, before the batch started. The batch snapshots show no cargo, rustc or gate-target process before any of the 24 offscreen runs or the 12 replays. The desktop apps were the same as in Task 1. The replay tails were heavier than in Task 1 (p99 2 to 3 ms against 1 ms) for reasons I could not identify, so I re-ran the most variable triple (km100) once.
+
+No-token identity: byte-identical
+
+That covers `shadows`, `all` and raster on the four poses against `t1/base_shadows`, `t1/base_all` and `t1/raster`, and Sahara `shadows`, `all` and raster against `t1/sahara_*`. All 15 files are byte-identical. The shader refactor (the shared `shadow_rays` fn) did not change the default output.
+
+### Pose timings, 1920x1080 (gpu min over 15 frames; rt / denoise ms)
+
+| setting | himalaya | coast | andes | terminator | median rt+dn | saving vs base | % |
+|---------|----------|-------|-------|------------|--------------|----------------|---|
+| base `shadows` | 1.462 | 1.843 | 5.085 | 2.590 | 2.216 | - | - |
+| `shadow_km=10` | 0.071 | 1.785 | 0.073 | 0.077 | 0.075 | 2.14 | 97 |
+| `shadow_km=30` | 0.761 | 2.088 | 0.073 | 0.086 | 0.423 | 1.79 | 81 |
+| `shadow_km=100` | 1.341 | 1.907 | 3.913 | 0.306 | 1.624 | 0.59 | 27 |
+| `shadow_rays=1` | 0.437 | 0.549 | 1.397 | 0.728 | 0.639 | 1.58 | 71 |
+| `shadow_rays=2` | 0.885 | 0.983 | 2.661 | 1.319 | 1.151 | 1.07 | 48 |
+| `shadow_rays=1,denoise` | 0.439/0.394 | 0.553/0.496 | 1.400/0.406 | 1.322/0.824 | 1.427 | 0.79 | 36 |
+| `shadow_rays=2,denoise` | 0.789/0.395 | 0.999/0.497 | 2.656/0.407 | 1.694/0.593 | 1.891 | 0.33 | 15 |
+| `shadow_half` | 0.530 | 0.630 | 1.431 | 0.802 | 0.716 | 1.50 | 68 |
+| `shadow_half,denoise` | 0.537/0.391 | 0.639/0.494 | 1.444/0.403 | 0.810/0.468 | 1.206 | 1.01 | 46 |
+| `shadow_half,shadow_rays=2` | 0.345 | 0.405 | 0.818 | 0.781 | 0.593 | 1.62 | 73 |
+
+- `shadow_half` rt_ms includes the half pass, because the timestamps bracket both dispatches.
+- The AS build is unchanged by every option (0.10 to 0.19 ms, with one 0.38 outlier on terminator/km100).
+- **Pose spread:** base terminator moved from 2.46 (Task 1) to 2.59 ms. The worst per-pose spread across Task 1 and Task 4 bases is 0.13 ms. The terminator readings of the denoise runs are also noisier (rays1_dn terminator rt 1.32 against 0.73 without denoise).
+- Every saving above is larger than 0.13 ms.
+- **coast_norway_150m:** with any cap, its shadows are all near and the cap saves nothing there (1.79 to 2.09 ms against 1.84). Its cost is AO-like near-field rays.
+- **terminator_himalaya:** at 900 km altitude, every cap removes all of its shadows.
+
+### Replay A/B/A (flight.path, fifo, `ARC_RT=1`), mean / p99 / max
+
+All runs are vsync-locked (frame_ms mean 16.669 to 16.721, inside 16.67 +- 0.1).
+
+| triple | A1 gpu_rt_ms | B gpu_rt_ms | A2 gpu_rt_ms | A spread | B saving vs mean(A) | frame_ms A1 / B / A2 |
+|--------|--------------|-------------|--------------|----------|---------------------|----------------------|
+| `shadow_km=100` (1st) | 0.564 / 1.913 / 2.968 | 0.545 / 1.392 / 1.621 | 0.734 / 1.417 / 2.401 | 0.170 | 0.104 (16 %) | 16.689 / 16.670 / 16.669 |
+| `shadow_km=100` (re-run) | 0.681 / 1.158 / 1.359 | 0.557 / 1.053 / 1.442 | 0.802 / 1.238 / 1.391 | 0.121 | 0.185 (25 %) | 16.669 / 16.670 / 16.698 |
+| `shadow_rays=2` | 0.737 / 1.427 / 1.689 | 0.443 / 0.832 / 1.997 | 0.760 / 2.632 / 5.293 | 0.023 | 0.306 (41 %) | 16.721 / 16.669 / 16.669 |
+| `shadow_half` | 0.789 / 2.979 / 6.006 | 0.363 / 0.921 / 3.864 | 0.829 / 3.266 / 6.511 | 0.040 | 0.446 (55 %) | 16.670 / 16.694 / 16.673 |
+
+- gpu_denoise_ms is 0 in all of these runs.
+- gpu_as_build_ms means are 0.17 to 0.32 ms in every run, with no option effect.
+- `shadow_km=100` in the replay: the first triple's saving (0.10) is smaller than its A spread (0.17). The re-run's saving (0.185, 25 %) is larger than its spread (0.12) but under 0.2 ms. The replay evidence for the cap is weak.
+- The written drop rule is judged on the four poses, where the cap saves 0.59 ms (27 %), well above the spread. So the cap ships, with this caveat recorded.
+
+### Image comparison (px differing > 8 from base_shadows; share of the RT-affected px)
+
+RT-affected is base vs raster > 8. Per pose: andes 52804, coast 139694, himalaya 46468, terminator 2142 px.
+
+| setting | andes | coast | himalaya | terminator |
+|---------|-------|-------|----------|------------|
+| `shadow_km=10` | 28863 (52.4 %) | 26 (0.01 %) | 34899 (70.9 %) | 2131 (99.5 %) |
+| `shadow_km=30` | 28863 (52.4 %) | 0 | 14447 (26.6 %) | 2131 (99.5 %) |
+| `shadow_km=100` | 10409 (18.5 %) | 0 | 1816 (2.9 %) | 2131 (99.5 %) |
+| `shadow_rays=1` | 1772 (3.0 %) | 39 (0 %) | 764 (1.2 %) | 178 (7.0 %) |
+| `shadow_rays=2` | 1291 (2.1 %) | 0 | 348 (0.6 %) | 91 (3.8 %) |
+| `shadow_rays=1,denoise` | 976 (1.7 %) | 0 | 230 (0.4 %) | 60 (2.3 %) |
+| `shadow_rays=2,denoise` | 655 (1.2 %) | 0 | 185 (0.4 %) | 45 (1.8 %) |
+| `shadow_half` | 7664 (9.2 %) | 19 (0.01 %) | 1816 (2.6 %) | 1051 (26.0 %) |
+| `shadow_half,denoise` | 9154 (12.9 %) | 16 (0.01 %) | 1900 (3.1 %) | 1127 (39.8 %) |
+| `shadow_half,shadow_rays=2` | 7936 (9.6 %) | 19 (0.01 %) | 1962 (2.9 %) | 1084 (27.6 %) |
+
+**Sahara flight.path frame 1500** (1280x720), px differing from raster:
+
+| run | > 10 | > 40 |
+|-----|------|------|
+| `shadows` (base) | 8 | 0 |
+| `shadow_km=10` | 0 | 0 |
+| `shadow_km=30` | 0 | 0 |
+| `shadow_km=100` | 7 | 0 |
+| `shadow_rays=1` | 8 | 0 |
+| `shadow_rays=2` | 8 | 0 |
+| `shadow_half` | 7 | 0 |
+| `shadow_half,denoise` | 2 | 0 |
+| `shadow_half,shadow_rays=2` | 7 | 0 |
+
+None exceeds the base 8 px (noise floor 0), so the 16-04d blotch fix holds for every option.
+
+### Viewed crops (base | option | amplified diff)
+
+Crops are in `D:/arc-frames/clm/t4/crops_<option>/`, with zooms `zoom_half_andes.png` and `zoom_km100_andes.png`. I viewed them with the Read tool:
+
+- **`shadow_rays=2`** (andes): the shadow shapes are unchanged. The diff is isolated single pixels along shadow edges, where the penumbra has two levels instead of four. It is hard to see at 1:1.
+- **`shadow_rays=1`** (andes, terminator, Task 1 crops): the penumbra gradient is gone, so edges become hard and slightly more stair-stepped. On the terminator, a few bright peaks get blockier edges.
+- **`shadow_half`** (andes, himalaya, terminator; zoom on andes):
+  - Shadow edges keep their position. I saw no systematic half-pixel shift: the edge lines in the diff sit on both sides of the edges.
+  - The stair steps along edges become 2 px instead of 1 px, which is visibly coarser at 5x zoom and faintly visible at 1:1 on long diagonal edges.
+  - On the terminator pose, small dark speckles in the shadowed band change shape (26 % of its few RT pixels).
+  - I saw no halos across depth edges.
+- **`shadow_half,denoise`** (andes): the edges are slightly softer than base (spatial filter), with the same 2 px structure underneath.
+- **`shadow_km=100`** (andes, himalaya, terminator; zoom on andes):
+  - Beyond 100 km, valley and lee-slope shadows vanish and the far slopes look flatly lit. In the andes zoom, a large lee shadow on a far snow face is gone.
+  - I saw no hard straight line at the cap distance. The cut follows terrain at constant camera distance, and where a shadow crosses it, it shows as a shadow that ends early, not as a seam across the image.
+  - I added no fade band. Measure-first: no seam was visible, and a fade would trace the band anyway.
+  - On the terminator pose (900 km up), all of the low-sun relief shadows disappear.
+- **`shadow_km=30`** (himalaya): the shadows on the middle-distance ranges are gone. The mountains read much flatter. This is a clear visual cost.
+- **Sahara frame 1500** (`shadow_half`, `shadow_km=100`, `shadow_rays=2`): no visible change. At most 96 px differ by more than 0, max 20 levels, on the haze layer at the right edge.
+
+### Verdicts
+
+All three shipped options save far more than 0.2 ms and 10 % on the poses, and more than the pose spread. Sahara does not regress. Their visual costs are listed above. They ship as opt-in, as the plan specifies.
+
+Verdict shadow_km: SHIP
+Verdict shadow_rays: SHIP
+Verdict shadow_half: SHIP
+
+- **`shadow_km`:** the replay saving is weak (0.10 to 0.19 ms, close to the A spread). The cap pays at high and low-sun poses and does nothing for near-field shadows.
+- **Menu values:** the measured values 10, 30 and 100 km stay as the menu choices.
+- **Combination:** `shadow_half,shadow_rays=2` was the cheapest at 0.593 ms median (73 % saved), with the same image cost as `shadow_half`. In the replay, `shadow_half` alone saves the most, 0.45 ms (55 %).
