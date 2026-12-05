@@ -214,7 +214,13 @@ Plans:
   2. A test changes one parameter's stream and shows every other parameter unchanged (independent seeded streams)
   3. Golden tests pin the profiles of a fixed seed set byte-for-byte, and the same goldens pass at different thread counts and on the CI platforms
   4. An ADR records the profile and seed scheme and the limitations (no gas giants, rings, lava, ocean worlds, RON file, menu picker, star systems), and `check-deps` stays green with no planetary type in any generic crate
-**Plans**: TBD
+**Plans**: 4 plans
+
+Plans:
+- [ ] 18-01-PLAN.md - Profile types (Archetype, AtmosphereLevel, PlanetProfile) and independent seeded streams (layer_seed scheme)
+- [ ] 18-02-PLAN.md - Archetype table with weights 14:14:8 and ranges, weighted pick, `PlanetProfile::from_seed`, canonical bytes
+- [ ] 18-03-PLAN.md - Independence, golden, thread-count and distribution tests (tests only, no rendering)
+- [ ] 18-04-PLAN.md - ADR-0033 profile and seed scheme with limitations, check-deps gate
 
 ### Phase 19: Generated Planet Selection and Rocky Airless
 **Goal**: The user can start `planetary_flight` on a generated planet from a seed and fly a Moon/Mercury-like airless world, with the offscreen review routine established for all archetypes
