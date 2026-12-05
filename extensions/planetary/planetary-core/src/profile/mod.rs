@@ -2,6 +2,7 @@
 //! rendering here (D-03). `from_seed` and the archetype table arrive in plan 18-02.
 
 pub mod stream;
+pub mod table;
 
 /// First-phase archetypes (D-01).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
