@@ -32,5 +32,6 @@ To add an ADR, copy `0000-template.md` to the next free number (4-digit zero-pad
 | [0030](0030-clock-and-timeline.md) | Clock and timeline (clamp, game time, pause, fixed step) | proposed |
 | [0031](0031-appearance-morph.md) | Appearance morph (normal and surface attributes follow the geomorph factor; extends ADR-0014) | accepted |
 | [0032](0032-ci-macos-goldens-and-bench-policy.md) | CI policy: macOS goldens skipped, bench non-blocking | accepted |
+| [0033](0033-seeded-planet-profile.md) | Seeded planet profile and seed scheme | accepted |
 
 The LOD transition technique (WS-05) is the combination of [ADR-0010](0010-terrain-lod-skirts-and-shared-border-sampling.md) (skirts, shared-border sampling) and [ADR-0014](0014-vertex-morph-attribute-geomorphing.md) (geomorphing), extended by [ADR-0031](0031-appearance-morph.md) (appearance morph).
