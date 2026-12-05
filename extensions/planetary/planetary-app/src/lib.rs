@@ -28,7 +28,9 @@ use planetary_core::lod::View;
 use planetary_core::terrain::{
     BATHYMETRY_SCALE_MAX, BATHYMETRY_SCALE_MIN, RELIEF_SCALE_MAX, RELIEF_SCALE_MIN,
 };
-use planetary_core::{CubeSphere, HexSphere, TerrainParams, Topology};
+use planetary_core::{
+    Archetype, AtmosphereLevel, CubeSphere, HexSphere, PlanetProfile, TerrainParams, Topology,
+};
 use planetary_terrain::{
     CameraParams, PlanetaryCamera, StreamBudget, TAN_HALF_FOV_Y, TerrainConfig, TerrainReport,
     TerrainSystem,
@@ -63,6 +65,36 @@ pub const HAZE_DENSITY: f32 = 1.0e-5;
 pub const SKY_COLOR: [f32; 3] = [0.30, 0.45, 0.70];
 /// Clear colour of space (the scene default).
 pub const SPACE_COLOR: [f32; 4] = [0.02, 0.02, 0.05, 1.0];
+/// World seed used by `--archetype` without `--planet-seed`.
+pub const DEFAULT_PLANET_SEED: u64 = 1;
+/// Earth radius in metres (profile radii are in Earth radii).
+const EARTH_RADIUS_M: f64 = 6_371_000.0;
+
+/// Builds the generated-planet profile for `--planet-seed` / `--archetype` (`None` when neither
+/// flag is given). `archetype` is the raw CLI text, matched exactly against the fixed list.
+///
+/// # Errors
+/// An unknown archetype name (the message lists the valid ones).
+pub fn parse_generated(
+    seed: Option<u64>,
+    archetype: Option<&str>,
+) -> Result<Option<PlanetProfile>, String> {
+    if seed.is_none() && archetype.is_none() {
+        return Ok(None);
+    }
+    let arch = match archetype {
+        None => None,
+        Some(name) => Some(Archetype::from_name(name).ok_or_else(|| {
+            let valid: Vec<&str> = Archetype::ALL.iter().map(|a| a.name()).collect();
+            format!("unknown archetype {name:?}; valid: {}", valid.join(", "))
+        })?),
+    };
+    Ok(Some(PlanetProfile::from_seed(
+        seed.unwrap_or(DEFAULT_PLANET_SEED),
+        arch,
+    )))
+}
+
 /// Sun elevation above the local horizon at the descent target (degrees).
 pub const SUN_ELEVATION_DEG: f64 = 35.0;
 /// Light intensity multiplier of the relief light.
@@ -394,6 +426,9 @@ pub struct AppSettings {
     /// Baked dataset pack the planet was loaded from (`--dataset`); `None` is the procedural
     /// planet. Set by [`AppSettings::set_dataset`].
     pub dataset_dir: Option<std::path::PathBuf>,
+    /// Generated planet profile (`--planet-seed` / `--archetype`); `None` is the Earth-like demo.
+    /// Set by [`AppSettings::set_generated`].
+    pub generated: Option<PlanetProfile>,
     /// HDR scene, tone mapping, bloom, black space with stars (plan 15-01; default off so the
     /// headless runs and goldens are unchanged, the flight example turns it on).
     pub post: bool,
@@ -509,6 +544,36 @@ impl AppSettings {
         Ok(())
     }
 
+    /// Makes the planet a generated one (`--planet-seed` / `--archetype`): radius, world seed and
+    /// terrain parameters come from `profile` (Phase 18 D-02: no RON file, no picker). Only the
+    /// rocky airless archetype exists so far. An earlier relief or bathymetry scale is kept. On
+    /// error the settings are unchanged.
+    ///
+    /// # Errors
+    /// A dataset planet is set, or the archetype is not implemented yet.
+    pub fn set_generated(&mut self, profile: &PlanetProfile) -> Result<(), String> {
+        if self.dataset_dir.is_some() {
+            return Err("a generated planet replaces --dataset: do not combine them".into());
+        }
+        let radius_m = profile.radius_earth * EARTH_RADIUS_M;
+        let mut p = match profile.archetype {
+            Archetype::RockyAirless => TerrainParams::rocky_airless(radius_m),
+            a => {
+                return Err(format!(
+                    "archetype {} is not implemented yet (implemented: rocky-airless)",
+                    a.name()
+                ));
+            }
+        };
+        p.relief_scale = self.terrain.terrain.relief_scale;
+        p.bathymetry_scale = self.terrain.terrain.bathymetry_scale;
+        self.terrain.terrain = p;
+        self.terrain.world_seed = profile.seed;
+        self.start_altitude = radius_m;
+        self.generated = Some(*profile);
+        Ok(())
+    }
+
     /// Selects the terrain generator version (1, 2 or 3 as the example's `--generator`).
     /// Returns false (settings unchanged) for any other value.
     /// An earlier [`AppSettings::set_relief_scale`] is kept, so the two setters commute.
@@ -586,6 +651,7 @@ impl Default for AppSettings {
             replay: None,
             lookahead: lookahead::LookaheadParams::off(),
             dataset_dir: None,
+            generated: None,
             post: false,
             exposure_ev: -0.7,
             ray_tracing: None,
@@ -794,6 +860,8 @@ pub struct PlanetaryApp {
     orbit_detail: bool,
     haze: bool,
     atmosphere: bool,
+    /// The generated planet has no atmosphere: black sky, no haze, no ambient light.
+    generated_airless: bool,
     /// Post-processing settings sent to the scene every frame (`None`: render straight).
     post: Option<engine_sdk::PostSettings>,
     /// Cloud layer template (time is filled per frame); `None` is a clear sky.
@@ -927,6 +995,16 @@ impl PlanetaryApp {
     /// `SdkError::App` for an invalid configuration, camera start or perf log.
     #[allow(clippy::result_large_err)]
     pub fn with_clock(settings: AppSettings, clock: Box<dyn Clock>) -> Result<Self, SdkError> {
+        let mut settings = settings;
+        let generated_airless = settings
+            .generated
+            .is_some_and(|g| g.atmosphere == AtmosphereLevel::None);
+        if generated_airless {
+            // Airless forcing wins over the flags (ARCH-01).
+            settings.atmosphere = false;
+            settings.haze = false;
+            settings.clouds = false;
+        }
         let mut terrain_cfg = settings.terrain.clone();
         terrain_cfg.adaptive |= settings.adaptive_streaming;
         terrain_cfg.diagnostics |= settings.diagnostics;
@@ -996,6 +1074,7 @@ impl PlanetaryApp {
             orbit_detail: settings.orbit_detail && settings.terrain.dataset.is_some(),
             haze: settings.haze,
             atmosphere: settings.atmosphere,
+            generated_airless,
             post: settings.post.then(|| post_cfg.clone()),
             clouds: settings.clouds.then(|| clouds_cfg.clone()),
             post_cfg,
@@ -1533,6 +1612,11 @@ impl PlanetaryApp {
             tracing::warn!(error = %e, "camera pose rejected, keeping previous camera");
         }
         scene.light = self.light;
+        if self.generated_airless {
+            // No atmosphere, no sky light: the unlit side stays black (sharp terminator).
+            scene.light.ambient = [0.0; 3];
+            scene.clear_color = [0.0, 0.0, 0.0, 1.0];
+        }
         scene.post = self.post.clone();
         let physical_sky = self.post.is_some() && self.atmosphere;
         if let Some(post) = &mut scene.post
@@ -1543,7 +1627,11 @@ impl PlanetaryApp {
         if self.post.is_some() {
             // Scene-referred light for the HDR chain: a white surface facing the sun reads 1.
             scene.light.intensity = 1.0;
-            scene.light.ambient = [0.02; 3];
+            scene.light.ambient = if self.generated_airless {
+                [0.0; 3]
+            } else {
+                [0.02; 3]
+            };
         }
         if physical_sky {
             // The atmosphere pass supplies the haze, the sky and the limb glow.

@@ -1,0 +1,71 @@
+use planetary_app::{AppSettings, DEFAULT_PLANET_SEED, PlanetaryApp, parse_generated};
+use planetary_core::{Archetype, PlanetProfile, Surface};
+
+fn airless() -> PlanetProfile {
+    PlanetProfile::from_seed(3, Some(Archetype::RockyAirless))
+}
+
+#[test]
+fn flags_pick_seed_and_archetype() {
+    assert_eq!(parse_generated(None, None), Ok(None));
+    let p = parse_generated(Some(5), None).unwrap().unwrap();
+    assert_eq!(p, PlanetProfile::from_seed(5, None));
+    let p = parse_generated(None, Some("ice")).unwrap().unwrap();
+    assert_eq!((p.seed, p.archetype), (DEFAULT_PLANET_SEED, Archetype::Ice));
+    let p = parse_generated(Some(9), Some("desert")).unwrap().unwrap();
+    assert_eq!((p.seed, p.archetype), (9, Archetype::Desert));
+}
+
+#[test]
+fn unknown_archetype_names_the_valid_ones() {
+    let e = parse_generated(None, Some("nope")).unwrap_err();
+    assert!(
+        e.contains("\"nope\"") && e.contains("rocky-airless, desert, ice"),
+        "{e}"
+    );
+}
+
+#[test]
+fn set_generated_takes_radius_seed_and_surface_from_the_profile() {
+    let mut s = AppSettings::default();
+    let g = airless();
+    s.set_generated(&g).unwrap();
+    assert_eq!(s.terrain.world_seed, g.seed);
+    assert_eq!(s.terrain.terrain.surface, Surface::Airless);
+    assert!((s.terrain.terrain.radius - g.radius_earth * 6_371_000.0).abs() < 1e-6);
+    assert_eq!(s.start_altitude, s.terrain.terrain.radius);
+}
+
+#[test]
+fn unimplemented_archetypes_and_datasets_are_errors() {
+    let mut s = AppSettings::default();
+    let e = s
+        .set_generated(&PlanetProfile::from_seed(1, Some(Archetype::Ice)))
+        .unwrap_err();
+    assert!(e.contains("ice") && e.contains("rocky-airless"), "{e}");
+    assert!(s.generated.is_none());
+    s.dataset_dir = Some("somewhere".into());
+    assert!(
+        s.set_generated(&airless())
+            .unwrap_err()
+            .contains("--dataset")
+    );
+}
+
+#[test]
+fn airless_world_disables_sky_rows_but_not_sun_or_rt() {
+    let mut s = AppSettings {
+        post: true,
+        ..AppSettings::default()
+    };
+    s.set_generated(&airless()).unwrap();
+    let app = PlanetaryApp::new(s).expect("app");
+    let items = app.settings_items();
+    let get = |id: &str| items.iter().find(|i| i.id == id).expect("row");
+    for id in ["atmosphere", "haze", "clouds", "cloud_quality"] {
+        assert_eq!(get(id).disabled, Some("airless world"), "{id}");
+    }
+    assert_eq!(get("sun").disabled, None);
+    assert_ne!(get("rt_shadows").disabled, Some("airless world"));
+    assert_ne!(get("exposure_ev").disabled, Some("airless world"));
+}

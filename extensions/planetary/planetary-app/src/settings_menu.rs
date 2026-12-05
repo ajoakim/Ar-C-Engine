@@ -115,7 +115,9 @@ impl PlanetaryApp {
     pub fn settings_items(&self) -> Vec<SettingItem> {
         let post_on = self.post.is_some();
         let needs_post = (!post_on).then_some("needs post");
-        let sky_off = (!(post_on && self.atmosphere)).then_some("needs post and atmosphere");
+        let airless = self.generated_airless.then_some("airless world");
+        let sky_off = airless
+            .or_else(|| (!(post_on && self.atmosphere)).then_some("needs post and atmosphere"));
         let rt_off = if !self.rt_device {
             Some("needs ARC_RT=1")
         } else {
@@ -148,8 +150,8 @@ impl PlanetaryApp {
             .unwrap_or(1);
         let mut items = vec![
             bool_row("post", "HDR post chain", post_on, None),
-            bool_row("atmosphere", "Atmosphere", self.atmosphere, None),
-            bool_row("haze", "Haze", self.haze, None),
+            bool_row("atmosphere", "Atmosphere", self.atmosphere, airless),
+            bool_row("haze", "Haze", self.haze, airless),
             bool_row("clouds", "Clouds", self.clouds.is_some(), sky_off),
             SettingItem {
                 id: "cloud_quality",
