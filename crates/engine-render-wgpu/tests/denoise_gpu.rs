@@ -325,6 +325,10 @@ fn ghost_pixels(report_motion: bool) -> usize {
 
 #[test]
 fn a_moving_camera_leaves_no_ghost_trail() {
+    // Without ray tracing there is no scene to denoise; `ghost_pixels` would return 0 for both runs.
+    if !cfg!(feature = "raytracing") {
+        return;
+    }
     let with = ghost_pixels(true);
     let without = ghost_pixels(false);
     println!(
