@@ -47,10 +47,12 @@ fn render(post: bool, menu: bool, f3: bool) -> Option<(Vec<u8>, bool)> {
         println!("settings_menu_png: post-on render skipped on a software adapter");
         return None;
     }
-    let mut s = AppSettings::default();
-    s.post = post;
-    s.viewport_width = W;
-    s.viewport_height = H;
+    let mut s = AppSettings {
+        post,
+        viewport_width: W,
+        viewport_height: H,
+        ..AppSettings::default()
+    };
     s.terrain.settle_each_frame = true;
     s.terrain.cells_per_edge = 8;
     s.terrain.lod.max_level = 6;
@@ -74,8 +76,10 @@ fn render(post: bool, menu: bool, f3: bool) -> Option<(Vec<u8>, bool)> {
 }
 
 fn differing_pixels(a: &[u8], b: &[u8]) -> usize {
-    a.chunks_exact(4)
-        .zip(b.chunks_exact(4))
+    a.as_chunks::<4>()
+        .0
+        .iter()
+        .zip(b.as_chunks::<4>().0)
         .filter(|(x, y)| x != y)
         .count()
 }

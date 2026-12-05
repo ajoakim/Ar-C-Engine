@@ -190,7 +190,7 @@ Before `setup`, the host fills `scene.startup` (`StartupInfo`: adapter string, `
 
 ## Debug overlay (F3)
 
-The overlay is read-only and off by default (ADR-0018). It needs two feature flags, both off in the default build so no egui code is compiled:
+The F3 overlay is read-only and off by default (ADR-0018); the interactive F1 menu is the next section. It needs two feature flags, both off in the default build so no egui code is compiled:
 
 - `engine-sdk` feature `egui-overlay` adds `App::overlay_frame(&mut self) -> Option<DiagnosticsSnapshot>`, called once per frame after `update`, just before submit. Return `Some(snapshot)` to draw the overlay and `None` to draw nothing. The SDK owns the egui context and the painter in `engine-render-wgpu`; the application never names egui or GPU types. `DiagnosticsSnapshot`, `Budget` and `Histogram` are re-exported by the SDK.
 - `planetary-app` feature `debug-overlay` turns that on for the planetary app: F3 toggles an overlay with LOD histograms, the streaming queue, memory and upload budgets and frame and prepare times. It is hidden at start.
@@ -200,6 +200,31 @@ cargo run --release -p planetary-app --features debug-overlay --example planetar
 ```
 
 Press F3 in the window to show it. Headless runs ignore the overlay.
+
+## Settings menu (F1) and settings file
+
+F1 opens an interactive "Settings (F1)" window in the planetary flight; Esc or F1 closes it. The F3 overlay stays unchanged and both can show together. The menu needs the cargo feature, which is the price of the menu: default builds stay egui-free, so without `--features debug-overlay` F1 only prints a hint once. The settings file is still read at start without the feature.
+
+```sh
+cargo run --release -p planetary-app --features debug-overlay --example planetary_flight
+```
+
+What changes live (next frame, no restart): HDR post chain, atmosphere, haze, clouds and cloud quality, exposure, auto exposure, sun glare, sun size, sun streaks, sun mode (configured, follow, day cycle, real time), orbit detail, lookahead, RT shadows, ambient occlusion, reflections, denoise and off-screen casters. Greyed items show their reason on the same row: `needs post`, `needs post and atmosphere`, `needs --dataset` (orbit detail on a procedural planet), `needs ARC_RT=1` (no RT device), `needs an RT effect` (denoise), `restart needed` (dataset, topology, generator, relief, bathymetry scale, workers, RT device, present mode: set them by flag or by editing the file). Keyboard: arrows, Enter and Space. A mouse press or wheel over the window does not reach flight; everything else does. The list scrolls when it is taller than the screen.
+
+Settings file: `planetary_flight.ron` in the current directory (git-ignored). The menu rewrites it when it closes or the window closes, with only the settings you touched; start-up fields (`dataset`, `topology`, `generator`, `relief`, `bathymetry_scale`, `workers`, `present_mode`) are hand-edit only. Precedence is defaults, then file, then command line: each file value becomes the flag you would have typed, placed before the real flags. Rules:
+
+| File setting | Overridden by CLI flag |
+|--------------|------------------------|
+| `clouds`, `atmosphere`, `haze`, `post`, `auto_exposure`, `orbit_detail` (only `Some(false)` has an effect) | the matching `--no-*` flag (a flag can only turn things off, so the CLI cannot turn on what the file turned off: use the menu or edit the file) |
+| `sun_streaks`, `rt_casters` (only `Some(true)`) | `--sun-streaks`, `--rt-casters` |
+| `cloud_quality`, `exposure_ev`, `sun_glare`, `sun_size`, `lookahead_s`, `rt`, `topology`, `relief`, `bathymetry_scale`, `workers`, `present_mode` | `--cloud-quality`, `--exposure`, `--sun-glare`, `--sun-size`, `--lookahead`, `--rt`, `--topology`, `--relief`, `--bathymetry-scale`, `--workers`, `--present-mode` |
+| `sun` | `--sun`, `--utc` or `--time-scale` (so the real-time sky rule still fires) |
+| `dataset` | `--dataset`; also dropped with a warning when the CLI has `--generator` |
+| `generator` | `--generator`; dropped with a warning when the CLI has `--dataset` or the file itself has a `dataset` |
+
+A value that fails the flag's own check (range, unknown token) is ignored with a warning and the rest applies. A file that fails to parse is reported, left untouched and never overwritten that run. `--headless`, `--bench-descent`, `--bench-stream` and `--replay-path` runs neither read nor write the file. The `rt` value is a comma list of `shadows`, `ao`, `reflections`, `all`, `denoise`, `morph_blas`, or `off`.
+
+For applications: with `engine-sdk` feature `egui-overlay`, `App::settings_menu(&mut self) -> Option<Vec<SettingItem>>` returns the rows while the menu is open (the app owns the open state and builds the items fresh each frame) and `App::settings_changed(&mut self, items, changed_ids)` receives the edits. `SettingItem` and `SettingValue` (Bool, Choice, Slider, Label) are plain data in `engine-diagnostics`, re-exported by the SDK, so apps stay egui-free. The public `engine_sdk::OverlayHost` is the surface a headless runtime uses to draw the overlay and menu: `push_input` queues an `InputEvent` for egui and returns true when it is consumed, `stage` draws the frame from the `Runtime::frame_with` hook (the offscreen test `tests/settings_menu_png.rs` does this).
 
 ## Tests, goldens and benchmarks
 

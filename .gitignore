@@ -1,3 +1,7 @@
 /target
 /xtask/fixtures/**/target
 /xtask/fixtures/**/Cargo.lock
+
+# Planetary flight settings file (written by the F1 menu)
+planetary_flight.ron
+planetary_flight.ron.tmp

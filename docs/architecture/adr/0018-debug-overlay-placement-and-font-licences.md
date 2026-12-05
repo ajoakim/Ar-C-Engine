@@ -40,3 +40,7 @@ The Phase 8 debug overlay (QA-02) draws a `DiagnosticsSnapshot` with egui. Two c
 - CI step "Negative - egui-wgpu misplaced (must fail)".
 - `cargo deny check` passes with the two font licences and the `egui-wgpu` wrapper.
 - Policy test `adr_0018_present` in `xtask/tests/docs_policy.rs`.
+
+## Addendum (2026-12-05): interactive settings window
+
+The F1 key opens an interactive "Settings (F1)" egui window beside the unchanged read-only F3 overlay. Input is translated from the engine `InputEvent` inside `engine-sdk` (`OverlayHost::push_input`), not through `egui-winit`, so that decision is unchanged. Pointer presses and wheel events over the window are consumed so they do not reach flight; F1, Esc and F3 are never consumed. The settings data types (`SettingItem`, `SettingValue`) sit in `engine-diagnostics` so applications build items without egui; drawing stays in `debug-ui`. Persistence (`planetary_flight.ron`, precedence defaults < file < CLI) lives in the planetary app, not in the engine.
