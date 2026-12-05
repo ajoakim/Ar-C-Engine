@@ -84,6 +84,16 @@ impl RtTrace {
                     },
                     count: None,
                 },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 6,
+                    visibility: compute,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
             ],
         });
         let storage = |binding, format| wgpu::BindGroupLayoutEntry {
@@ -157,6 +167,7 @@ impl RtTrace {
         uniform: &wgpu::Buffer,
         depth: &wgpu::TextureView,
         gbuf: &wgpu::TextureView,
+        blue_noise: &wgpu::TextureView,
         tlas: &wgpu::Tlas,
         ts: Option<(&wgpu::QuerySet, u32, u32)>,
     ) {
@@ -175,6 +186,10 @@ impl RtTrace {
                 wgpu::BindGroupEntry {
                     binding: 5,
                     resource: wgpu::BindingResource::TextureView(gbuf),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 6,
+                    resource: wgpu::BindingResource::TextureView(blue_noise),
                 },
             ],
         });

@@ -70,6 +70,12 @@ pub struct PostSettings {
     pub sun_streaks: bool,
     /// Experimental hardware ray tracing (ADR-0029); `None` is the raster-only result.
     pub ray_tracing: Option<RayTracingSettings>,
+    /// Camera movement since the previous frame in metres (world axes), subtracted in f64 and then
+    /// cast. Filled by the runtime; apps leave it default. Used to reproject the denoiser history.
+    pub camera_motion_m: [f32; 3],
+    /// True on the first frame and after a resize: temporal history must not be used. Filled by
+    /// the runtime; apps leave it default.
+    pub history_reset: bool,
 }
 
 /// Veiling glare of a bright point source (here the sun) as a sum of blur levels of the HDR scene.
@@ -176,6 +182,9 @@ pub struct RayTracingSettings {
     pub ao_radius_m: f32,
     /// Advances the per-pixel sampling pattern (0 keeps stills reproducible).
     pub frame: u32,
+    /// Temporal accumulation and spatial filter of the traced visibility, with blue-noise
+    /// sampling (mode token `denoise`; default off, not part of `all`).
+    pub denoise: bool,
 }
 
 impl RayTracingSettings {
@@ -189,11 +198,13 @@ impl RayTracingSettings {
             ao_samples: 8,
             ao_radius_m: 400.0,
             frame: 0,
+            denoise: false,
         }
     }
 
     /// Parse a mode string: `shadows`, `ao`, `reflections`, `all` (comma-separated combinations
-    /// such as `shadows,ao` work too); `off`, `none` and `0` give `None`.
+    /// such as `shadows,ao` work too) and the modifier `denoise`; `off`, `none` and `0` give
+    /// `None`. `denoise` alone enables no effect and so gives `None`.
     pub fn from_mode(text: &str) -> Option<Self> {
         let mut s = Self {
             shadows: false,
@@ -203,6 +214,7 @@ impl RayTracingSettings {
         };
         for part in text.split(',').map(str::trim) {
             match part {
+                "denoise" => s.denoise = true,
                 "shadows" => s.shadows = true,
                 "ao" => s.ambient_occlusion = true,
                 "reflections" => s.reflections = true,
@@ -309,6 +321,8 @@ impl Default for PostSettings {
             sun_size: 1.0,
             sun_streaks: false,
             ray_tracing: None,
+            camera_motion_m: [0.0; 3],
+            history_reset: false,
         }
     }
 }
@@ -407,6 +421,23 @@ pub fn grade_rgb(c: [f32; 3], saturation: f32, contrast: f32) -> [f32; 3] {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn denoise_is_a_modifier_token_and_off_by_default() {
+        assert!(!RayTracingSettings::from_mode("all").unwrap().denoise);
+        assert!(
+            RayTracingSettings::from_mode("all,denoise")
+                .unwrap()
+                .denoise
+        );
+        assert!(
+            RayTracingSettings::from_mode("shadows, denoise")
+                .unwrap()
+                .denoise
+        );
+        assert!(RayTracingSettings::from_mode("denoise").is_none());
+        assert!(!RayTracingSettings::all().denoise);
+    }
+
     use super::*;
 
     #[test]

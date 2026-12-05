@@ -6,6 +6,7 @@
 //! All passes are full-screen triangles so the chain runs on any adapter that renders (software
 //! adapters included).
 
+use crate::denoise::{BLUE_SIZE, Denoiser, blue_noise_64};
 use crate::gpu_timing::{TsRing, ticks_ms};
 use engine_render::{
     AtmosphereSettings, GlarePsf, MULTISCATTER_SIZE, PostSettings, TRANSMITTANCE_SIZE,
@@ -18,6 +19,8 @@ const SHADER_RT_LIGHT: &str = include_str!("shaders/rt_light.wgsl");
 const SHADER_LUT: &str = include_str!("shaders/atmo_lut.wgsl");
 const SHADER_CLOUDS: &str = include_str!("shaders/clouds.wgsl");
 /// Size of the procedurally generated cloud cover map.
+/// Seed of the blue-noise tile (fixed: the pattern is part of the look).
+const BLUE_SEED: u64 = 0x5EED_B10E;
 const CLOUD_MAP_SIZE: (u32, u32) = (4096, 2048);
 const CLOUD_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 /// Largest number of bloom levels (each is half the size of the previous).
@@ -63,6 +66,8 @@ pub(crate) struct PostUniform {
     pub r1: [f32; 4],
     /// Camera-relative view-projection (the inverse of `inv_view_proj`).
     pub view_proj: [[f32; 4]; 4],
+    /// Ray tracing: x denoise on (blue-noise sampling), yzw unused.
+    pub r2: [f32; 4],
 }
 
 impl PostUniform {
@@ -101,6 +106,7 @@ impl PostUniform {
                 bias,
             ];
             u.view_proj = p.inv_view_proj.inverse().to_cols_array_2d();
+            u.r2[0] = f32::from(u8::from(r.denoise));
         }
         if let Some(e) = &p.auto_exposure {
             u.x0 = [1.0, e.min_ev, e.max_ev, e.key];
@@ -400,6 +406,12 @@ pub(crate) struct PostChain {
     rt_dummy: wgpu::BindGroup,
     /// Whether the last recorded frame ran the ray-traced visibility pass.
     rt_on: bool,
+    /// Whether the last recorded frame ran the denoiser.
+    denoise_on: bool,
+    denoiser: Option<Denoiser>,
+    /// 64x64 blue-noise tile read by the trace pass; filled on the first denoise frame.
+    blue: TexView,
+    blue_ready: bool,
 }
 
 impl PostChain {
@@ -843,6 +855,17 @@ impl PostChain {
             layout_rt_read,
             rt_dummy,
             rt_on: false,
+            denoise_on: false,
+            denoiser: None,
+            blue: make_texture(
+                device,
+                "rt-blue-noise",
+                BLUE_SIZE as u32,
+                BLUE_SIZE as u32,
+                wgpu::TextureFormat::R8Unorm,
+                false,
+            ),
+            blue_ready: false,
         }
     }
 
@@ -1138,6 +1161,28 @@ impl PostChain {
         }
         // 0b. ray-traced visibility (ADR-0029): shadows, sky visibility and mirror-ray hits from
         // the depth and g-buffer, read by the sky pass below.
+        let denoise = rt.is_some() && post.ray_tracing.is_some_and(|r| r.any() && r.denoise);
+        if !denoise && let Some(d) = self.denoiser.as_mut() {
+            d.invalidate();
+        }
+        self.denoise_on = denoise;
+        if denoise && !self.blue_ready {
+            queue.write_texture(
+                self.blue.0.as_image_copy(),
+                &blue_noise_64(BLUE_SEED),
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(BLUE_SIZE as u32),
+                    rows_per_image: Some(BLUE_SIZE as u32),
+                },
+                wgpu::Extent3d {
+                    width: BLUE_SIZE as u32,
+                    height: BLUE_SIZE as u32,
+                    depth_or_array_layers: 1,
+                },
+            );
+            self.blue_ready = true;
+        }
         let rt_group = match (rt, post.ray_tracing.is_some_and(|r| r.any())) {
             (Some((trace, tlas)), true) => {
                 trace.record(
@@ -1146,10 +1191,35 @@ impl PostChain {
                     &self.uniform,
                     depth,
                     &self.gbuf.1,
+                    &self.blue.1,
                     tlas,
                     ts.map(|set| (set, 10, 11)),
                 );
-                let (vis, refl) = trace.views();
+                let (vis, refl) = if denoise {
+                    if self
+                        .denoiser
+                        .as_ref()
+                        .is_none_or(|d| d.size() != trace.size())
+                    {
+                        self.denoiser = Some(Denoiser::new(device, trace.size()));
+                    }
+                    let d = self.denoiser.as_mut().expect("denoiser was just created");
+                    d.record(
+                        device,
+                        queue,
+                        encoder,
+                        &self.uniform,
+                        &pu,
+                        post,
+                        depth,
+                        &self.gbuf.1,
+                        trace,
+                        ts.map(|set| (set, 12, 13)),
+                    );
+                    d.views()
+                } else {
+                    trace.views()
+                };
                 Some(device.create_bind_group(&wgpu::BindGroupDescriptor {
                     label: Some("rt-read-group"),
                     layout: &self.layout_rt_read,
@@ -1320,7 +1390,8 @@ impl PostChain {
             let tag = u32::from(self.bloom_on)
                 | (u32::from(self.clouds_on) << 1)
                 | (u32::from(glare_n > 0) << 2)
-                | (u32::from(self.rt_on) << 3);
+                | (u32::from(self.rt_on) << 3)
+                | (u32::from(self.denoise_on) << 4);
             t.finish(i, tag, encoder);
             self.pending_slot = Some(i);
         }
@@ -1381,7 +1452,7 @@ mod tests {
 
     #[test]
     fn post_uniform_size_is_a_multiple_of_16() {
-        assert_eq!(std::mem::size_of::<PostUniform>(), 480);
+        assert_eq!(std::mem::size_of::<PostUniform>(), 496);
         let u = PostUniform::from_settings(&PostSettings::photographic(), (100, 50), false);
         assert_eq!(u.screen, [100.0, 50.0, 0.01, 0.02]);
         assert_eq!(u.p0[0], 1.0);

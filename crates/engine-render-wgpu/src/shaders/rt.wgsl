@@ -15,6 +15,7 @@
 
 @group(0) @binding(4) var depth_tex: texture_depth_2d;
 @group(0) @binding(5) var gbuf: texture_2d<f32>;
+@group(0) @binding(6) var blue_tex: texture_2d<f32>;
 @group(2) @binding(0) var tlas: acceleration_structure;
 @group(2) @binding(1) var out_vis: texture_storage_2d<rgba8unorm, write>;
 @group(2) @binding(2) var out_refl: texture_storage_2d<rgba32float, write>;
@@ -24,6 +25,14 @@ const TMAX: f32 = 1.0e7;
 fn ign(p: vec2<f32>, frame: f32) -> f32 {
   let q = p + vec2<f32>(5.588238 * frame);
   return fract(52.9829189 * fract(dot(q, vec2<f32>(0.06711056, 0.00583715))));
+}
+
+// Blue-noise tile (64x64, R8) shifted by the R2 low-discrepancy sequence each frame, so a pixel's
+// rotation changes every frame and neighbouring pixels stay decorrelated (denoise mode only).
+fn blue(p: vec2<u32>, frame: f32) -> f32 {
+  let off = vec2<u32>(floor(fract(vec2<f32>(0.7548776662, 0.5698402910) * frame) * 64.0));
+  let t = textureLoad(blue_tex, vec2<i32>((p + off) & vec2<u32>(63u)), 0).x;
+  return (t * 255.0 + 0.5) / 256.0;
 }
 
 fn basis(n: vec3<f32>) -> mat3x3<f32> {
@@ -80,7 +89,12 @@ fn cs_trace(@builtin(global_invocation_id) gid: vec3<u32>) {
     // camera (ulp 0.06 m at 1000 km), and the BLAS holds the blend-0 mesh while the raster draws
     // the geomorphed one, so the bias is a floor plus a distance term, scaled by r1.w.
     let bias = (0.05 + 1.0e-5 * dist) * post.r1.w;
-    let noise = ign(vec2<f32>(gid.xy), post.r0.w);
+    var noise: f32;
+    if (post.r2.x > 0.5) {
+      noise = blue(gid.xy, post.r0.w);
+    } else {
+      noise = ign(vec2<f32>(gid.xy), post.r0.w);
+    }
     let sun = post.a_sun.xyz;
     if (post.r0.x > 0.5) {
       if (dot(n, sun) > 0.0) {

@@ -34,6 +34,7 @@ struct Post {
   r0: vec4<f32>, // ray tracing: shadows, ambient occlusion, reflections flags, frame
   r1: vec4<f32>, // ray tracing: shadow samples, ao samples, ao radius (m), bias scale
   view_proj: mat4x4<f32>,
+  r2: vec4<f32>, // ray tracing: denoise on (blue-noise sampling)
 };
 @group(0) @binding(0) var<uniform> post: Post;
 @group(1) @binding(0) var trans_lut: texture_2d<f32>;

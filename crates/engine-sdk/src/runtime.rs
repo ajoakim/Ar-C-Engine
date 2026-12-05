@@ -1,6 +1,7 @@
 //! Backend-generic frame driver shared by `run_app` and headless tests.
 
 use engine_core::{Engine, EnginePhase};
+use engine_math::{FrameRegistry, WorldPos};
 use engine_platform::InputEvent;
 use engine_render::{
     CompiledGraph, PipelineDesc, PipelineSet, RenderBackend, RenderError, RenderGraph, ShaderId,
@@ -20,6 +21,26 @@ pub struct Runtime<B: RenderBackend> {
     compiled: CompiledGraph,
     pipelines: PipelineSet,
     frame_index: u64,
+    /// Camera position and backend size of the previous frame (post history reprojection).
+    prev_camera: Option<(WorldPos, (u32, u32))>,
+}
+
+/// Movement of the camera since the previous frame (subtracted in f64, then cast) and whether
+/// temporal history is unusable (first frame, resize, or a position that cannot be compared).
+fn camera_motion(
+    frames: &FrameRegistry,
+    prev: &mut Option<(WorldPos, (u32, u32))>,
+    cur: WorldPos,
+    size: (u32, u32),
+) -> ([f32; 3], bool) {
+    let last = prev.replace((cur, size));
+    match last {
+        Some((p, s)) if s == size => match frames.delta(p, cur) {
+            Ok(d) => (d.as_vec3().to_array(), false),
+            Err(_) => ([0.0; 3], true),
+        },
+        _ => ([0.0; 3], true),
+    }
 }
 
 impl<B: RenderBackend> Runtime<B> {
@@ -73,6 +94,7 @@ impl<B: RenderBackend> Runtime<B> {
             compiled,
             pipelines,
             frame_index: 0,
+            prev_camera: None,
         })
     }
 
@@ -167,6 +189,12 @@ impl<B: RenderBackend> Runtime<B> {
                 let mut p = p.clone();
                 p.inv_view_proj = scene.view_proj.inverse();
                 p.z_near = self.scene.camera.z_near;
+                (p.camera_motion_m, p.history_reset) = camera_motion(
+                    &self.scene.frames,
+                    &mut self.prev_camera,
+                    self.scene.camera.position,
+                    (w, h),
+                );
                 Some(p)
             }
             None => None,
@@ -240,5 +268,36 @@ impl<B: RenderBackend> Runtime<B> {
     /// The scene.
     pub fn scene(&self) -> &SceneState {
         &self.scene
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use engine_math::DVec3;
+
+    #[test]
+    fn camera_motion_is_an_f64_difference_and_resets_on_first_frame_and_resize() {
+        let frames = FrameRegistry::new();
+        let at =
+            |x: f64, y: f64, z: f64| WorldPos::new(frames.root(), DVec3::new(x, y, z)).unwrap();
+        let mut prev = None;
+        let a = at(6.4e6 + 0.1, 0.0, 0.0);
+        assert_eq!(
+            camera_motion(&frames, &mut prev, a, (64, 64)),
+            ([0.0; 3], true)
+        );
+        let b = at(6.4e6 + 0.1 + 1000.25, 0.0, -3.5);
+        let (m, reset) = camera_motion(&frames, &mut prev, b, (64, 64));
+        assert!(!reset);
+        assert!(
+            (m[0] - 1000.25).abs() < 1e-3 && m[1] == 0.0 && (m[2] + 3.5).abs() < 1e-3,
+            "{m:?}"
+        );
+        assert!(
+            camera_motion(&frames, &mut prev, b, (32, 32)).1,
+            "resize resets"
+        );
+        assert!(!camera_motion(&frames, &mut prev, b, (32, 32)).1);
     }
 }
