@@ -90,18 +90,15 @@ pub fn parse_present_mode(v: Option<&str>) -> Option<engine_sdk::PresentModeSett
     engine_sdk::PresentModeSetting::parse(v?).ok()
 }
 
-/// True for a valid `--rt` token list: `off`, `none`, `0`, or comma-joined `shadows`, `ao`,
-/// `reflections`, `all`, `denoise`, `morph_blas`. (`RayTracingSettings::from_mode` ignores unknown
-/// tokens, so it cannot validate.)
+/// True for a valid `--rt` token list: `off`, `none`, `0`, or comma-joined tokens that
+/// `RayTracingSettings::apply_token` accepts (`shadows`, `ao`, `reflections`, `all`, `denoise`,
+/// `morph_blas`, `shadow_half`, `shadow_rays=<1..16>`, `shadow_km=<km>`). The same parser as the
+/// CLI, so the file accepts exactly what `--rt` does; `from_mode` itself ignores unknown tokens.
 #[must_use]
 pub fn rt_tokens_valid(s: &str) -> bool {
     matches!(s.trim(), "off" | "none" | "0")
-        || s.split(',').map(str::trim).all(|t| {
-            matches!(
-                t,
-                "shadows" | "ao" | "reflections" | "all" | "denoise" | "morph_blas"
-            )
-        })
+        || s.split(',')
+            .all(|t| engine_sdk::RayTracingSettings::all().apply_token(t))
 }
 
 /// True when the run must be reproducible: the file is neither read nor written.
@@ -514,10 +511,23 @@ mod tests {
             "shadows",
             "ao,reflections",
             "all,denoise,morph_blas",
+            "shadows,shadow_km=30",
+            "shadows,shadow_rays=2,shadow_half",
+            "shadows, shadow_km=0.5, denoise",
         ] {
             assert!(rt_tokens_valid(ok), "{ok}");
         }
-        for bad in ["", "shadow", "shadows,,ao", "on"] {
+        for bad in [
+            "",
+            "shadow",
+            "shadows,,ao",
+            "on",
+            "foo",
+            "shadows,shadow_rays=0",
+            "shadows,shadow_rays=17",
+            "shadows,shadow_km=x",
+            "shadows,shadow_km=-1",
+        ] {
             assert!(!rt_tokens_valid(bad), "{bad}");
         }
         let (t, w) = file_args(

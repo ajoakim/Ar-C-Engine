@@ -59,3 +59,20 @@ Everything below is behind `--rt` flags; the default stays raster. Measurements 
 - **Not done (16-04f, deferred).** Pooled position buffers and multi-draw-indirect. A refit path needs wgpu to implement `ALLOW_UPDATE`.
 
 **Recommendation update.** Candidates for the RT default once a longer flight confirms them: `rt-casters` (fewer raster draws and instances, no image cost seen) and the `ray bias` fix (already default). `denoise` helps the penumbra grain but needs a flight review for ghosting at speed. `morph_blas` fixes a small, real artefact at a modest cost (memory, rebuild frames inside the cap) but its visible effect on stills is small, so keep it opt-in until the rebuild cost in a flight replay is acceptable on lower-end ray-query hardware.
+
+## Addendum 2026-12-05: shadow cost options (quick 261205-clm)
+
+Measured first on the Arc B580, at 1920x1080 on four review poses (offscreen, minimum over 15 frames) and in the vsync-locked flight.path replay. The full tables are in `.planning/quick/261205-clm-rt-shadow-optimizations/261205-clm-MEASURE.md`.
+
+- **Per pass.** The AS build costs 0.10 to 0.18 ms whatever the effect. The shadow trace costs 1.46 to 5.11 ms per pose (median 2.15 ms) and 0.67 ms mean in the replay. The denoiser costs 0.4 to 0.5 ms.
+- **Rays per pixel.** The trace scales almost linearly with shadow rays per pixel: 1, 2 and 4 rays give 0.64, 1.15 and 2.15 ms. At 960x540 it costs 0.93 ms, because part of the cost does not scale with the pixel count.
+- **Denoise.** "Trace 4x slower with denoise" (16-04c) is not a mean effect: the mean is 0.68 against 0.67 ms. It shows only in the tail, where p99 is 2.2 against 1.0 ms.
+- **Drop rule.** An option ships if its median saving over the four poses (trace + denoise + any new pass) is at least 0.2 ms or 10 %, and larger than the run-to-run spread.
+- **Shipped, all opt-in modifiers.** None is part of `all`, and each changes nothing alone. With none of them, output is byte-identical to before (poses and Sahara frame 1500).
+  - `shadow_rays=<1..16>`: the existing sample count, now on the mode string.
+  - `shadow_half`: a second dispatch, `cs_shadow_half`, traces one source pixel per 2x2 block into an rgba16float texture (sun, moon, distance), created on first use. `cs_trace` then upsamples it with bilinear x depth x normal weights. The timestamps bracket both dispatches.
+  - `shadow_km=<km>`: a per-pixel camera-distance cap. It is a generic metre value (`RayTracingSettings::shadow_max_m`, uniform `r2.z`), so the core stays planet-agnostic. It also stands in for "skip sub-pixel far shadows", which would need caster heights (planet data).
+- **Already skipped before this work:** sky pixels, unlit pixels, N.L <= 0, and a moon below the horizon.
+- **Dropped.** None.
+- **Single parser.** `RayTracingSettings::apply_token` is the one parser. `from_mode` (CLI), `rt_tokens_valid` (settings file) and the F1 menu's token writer all go through it, so the three accept the same set.
+- **CPU side.** `--rt-casters` remains the recommended CPU-side saving and is unchanged.

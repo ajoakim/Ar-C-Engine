@@ -16,6 +16,12 @@ use crate::{
 const QUALITIES: &[&str] = &["low", "medium", "high"];
 const SUNS: &[&str] = &["configured", "follow", "day cycle", "real time"];
 const RESTART: Option<&str> = Some("restart needed");
+/// RT shadow cost choices (quick 261205-clm): resolution, rays per pixel, distance cap in metres.
+const SHADOW_RES: &[&str] = &["full", "half"];
+const SHADOW_RAYS: &[&str] = &["4", "2", "1"];
+const SHADOW_RAY_COUNTS: [u32; 3] = [4, 2, 1];
+const SHADOW_DIST: &[&str] = &["unlimited", "100 km", "30 km", "10 km"];
+const SHADOW_DIST_M: [f32; 4] = [0.0, 100_000.0, 30_000.0, 10_000.0];
 
 /// Read-only startup values the menu lists (the present mode is added at setup).
 pub(crate) fn startup_lines(s: &crate::AppSettings) -> Vec<(&'static str, String)> {
@@ -44,7 +50,8 @@ pub(crate) fn startup_lines(s: &crate::AppSettings) -> Vec<(&'static str, String
     ]
 }
 
-/// The `--rt` token of a combination, `None` when no effect is on.
+/// The `--rt` token of a combination, `None` when no effect is on. Every field that differs from
+/// the default is written, so a menu edit keeps what the file or the CLI set.
 fn rt_token(rt: Option<RayTracingSettings>) -> Option<String> {
     let r = rt.filter(RayTracingSettings::any)?;
     let parts = [
@@ -53,15 +60,20 @@ fn rt_token(rt: Option<RayTracingSettings>) -> Option<String> {
         (r.reflections, "reflections"),
         (r.denoise, "denoise"),
         (r.morph_blas, "morph_blas"),
+        (r.shadow_half, "shadow_half"),
     ];
-    Some(
-        parts
-            .iter()
-            .filter(|(on, _)| *on)
-            .map(|(_, n)| *n)
-            .collect::<Vec<_>>()
-            .join(","),
-    )
+    let mut out: Vec<String> = parts
+        .iter()
+        .filter(|(on, _)| *on)
+        .map(|(_, n)| (*n).to_string())
+        .collect();
+    if r.shadow_samples != RayTracingSettings::all().shadow_samples {
+        out.push(format!("shadow_rays={}", r.shadow_samples));
+    }
+    if r.shadow_max_m > 0.0 {
+        out.push(format!("shadow_km={}", r.shadow_max_m / 1000.0));
+    }
+    Some(out.join(","))
 }
 
 fn value_of<'a>(items: &'a [SettingItem], id: &str) -> Option<&'a SettingValue> {
@@ -111,6 +123,25 @@ impl PlanetaryApp {
         };
         let rt = self.post_cfg.ray_tracing;
         let flag = |f: fn(&RayTracingSettings) -> bool| rt.as_ref().is_some_and(f);
+        let shadow_off = rt_off.or_else(|| (!flag(|r| r.shadows)).then_some("needs RT shadows"));
+        let choice = |id, label, options, selected| SettingItem {
+            id,
+            label,
+            value: SettingValue::Choice { options, selected },
+            disabled: shadow_off,
+        };
+        let (rays, dist) = rt.map_or((0, 0), |r| {
+            (
+                SHADOW_RAY_COUNTS
+                    .iter()
+                    .position(|n| *n == r.shadow_samples)
+                    .unwrap_or(0),
+                SHADOW_DIST_M
+                    .iter()
+                    .position(|m| *m == r.shadow_max_m)
+                    .unwrap_or(0),
+            )
+        });
         let quality = QUALITIES
             .iter()
             .position(|q| *q == quality_name(self.clouds_cfg.quality))
@@ -185,6 +216,14 @@ impl PlanetaryApp {
                 None,
             ),
             bool_row("rt_shadows", "RT shadows", flag(|r| r.shadows), rt_off),
+            choice(
+                "rt_shadow_res",
+                "RT shadow resolution",
+                SHADOW_RES,
+                usize::from(flag(|r| r.shadow_half)),
+            ),
+            choice("rt_shadow_rays", "RT shadow rays", SHADOW_RAYS, rays),
+            choice("rt_shadow_dist", "RT shadow distance", SHADOW_DIST, dist),
             bool_row(
                 "rt_ao",
                 "RT ambient occlusion",
@@ -310,6 +349,22 @@ impl PlanetaryApp {
             "rt_ao" => self.edit_rt(|r| r.ambient_occlusion = on),
             "rt_reflections" => self.edit_rt(|r| r.reflections = on),
             "rt_denoise" => self.edit_rt(|r| r.denoise = on),
+            "rt_shadow_res" | "rt_shadow_rays" | "rt_shadow_dist" => {
+                let SettingValue::Choice { selected, .. } = *value else {
+                    return;
+                };
+                match id {
+                    "rt_shadow_res" => self.edit_rt(|r| r.shadow_half = selected == 1),
+                    "rt_shadow_rays" => {
+                        let n = SHADOW_RAY_COUNTS[selected.min(SHADOW_RAY_COUNTS.len() - 1)];
+                        self.edit_rt(|r| r.shadow_samples = n);
+                    }
+                    _ => {
+                        let m = SHADOW_DIST_M[selected.min(SHADOW_DIST_M.len() - 1)];
+                        self.edit_rt(|r| r.shadow_max_m = m);
+                    }
+                }
+            }
             "rt_casters" => {
                 self.rt_casters_cfg = on;
                 self.refresh_rt();
@@ -527,6 +582,9 @@ mod tests {
             "orbit_detail",
             "lookahead_s",
             "rt_shadows",
+            "rt_shadow_res",
+            "rt_shadow_rays",
+            "rt_shadow_dist",
             "rt_ao",
             "rt_reflections",
             "rt_denoise",
@@ -655,13 +713,18 @@ mod tests {
     fn rt_items_need_the_device_and_follow_the_culling_rule() {
         let a = app(post_settings());
         assert_eq!(row(&a, "rt_shadows").disabled, Some("needs ARC_RT=1"));
+        for id in ["rt_shadow_res", "rt_shadow_rays", "rt_shadow_dist"] {
+            assert_eq!(row(&a, id).disabled, Some("needs ARC_RT=1"), "{id}");
+        }
         let mut s = post_settings();
         s.set_ray_tracing(None, false, true);
         let mut a = app(s);
         assert_eq!(row(&a, "rt_shadows").disabled, None);
         assert_eq!(row(&a, "rt_denoise").disabled, Some("needs an RT effect"));
+        assert_eq!(row(&a, "rt_shadow_res").disabled, Some("needs RT shadows"));
         let on = SettingValue::Bool(true);
         with(&mut a, "rt_shadows", on.clone());
+        assert_eq!(row(&a, "rt_shadow_res").disabled, None);
         assert!(!a.frustum_culling, "RT without casters turns culling off");
         assert!(
             a.post
@@ -737,6 +800,40 @@ mod tests {
             Some((true, true, true))
         );
         assert_eq!(rt_token(None), None);
+        for mode in [
+            "shadows,ao,denoise",
+            "shadows,shadow_half",
+            "shadows,shadow_rays=1",
+            "shadows,shadow_rays=16,shadow_km=100",
+            "shadows,shadow_km=0.5",
+            "shadows,shadow_km=30,shadow_half,shadow_rays=2,denoise,morph_blas",
+        ] {
+            let r = RayTracingSettings::from_mode(mode).unwrap();
+            let t = rt_token(Some(r)).unwrap();
+            assert!(user_settings::rt_tokens_valid(&t), "{t}");
+            assert_eq!(RayTracingSettings::from_mode(&t), Some(r), "{mode} -> {t}");
+        }
+    }
+
+    #[test]
+    fn shadow_cost_rows_edit_the_rt_settings_and_the_file_token() {
+        let mut s = post_settings();
+        s.set_ray_tracing(RayTracingSettings::from_mode("shadows"), false, true);
+        s.user_settings = Some(("unused.ron".into(), UserSettings::default()));
+        let mut a = app(s);
+        let pick = |options, selected| SettingValue::Choice { options, selected };
+        with(&mut a, "rt_shadow_res", pick(SHADOW_RES, 1));
+        with(&mut a, "rt_shadow_rays", pick(SHADOW_RAYS, 2));
+        with(&mut a, "rt_shadow_dist", pick(SHADOW_DIST, 1));
+        let r = a.post.as_ref().unwrap().ray_tracing.unwrap();
+        assert!(r.shadow_half && r.shadow_samples == 1 && r.shadow_max_m == 100_000.0);
+        assert_eq!(row(&a, "rt_shadow_res").value, pick(SHADOW_RES, 1));
+        assert_eq!(row(&a, "rt_shadow_rays").value, pick(SHADOW_RAYS, 2));
+        assert_eq!(row(&a, "rt_shadow_dist").value, pick(SHADOW_DIST, 1));
+        let (_, u, _) = a.user.as_ref().unwrap();
+        let t = u.rt.as_deref().unwrap();
+        assert_eq!(t, "shadows,shadow_half,shadow_rays=1,shadow_km=100");
+        assert!(user_settings::rt_tokens_valid(t));
     }
 
     #[test]
