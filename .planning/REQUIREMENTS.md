@@ -38,3 +38,14 @@ Scope rule for every requirement below: planet generation, archetypes, palettes 
 ## Traceability
 | Requirement | Phase | Status |
 |---|---|---|
+| GEN-01 | Phase 17 | Pending |
+| GEN-02 | Phase 17 | Pending |
+| GEN-03 | Phase 17 | Pending |
+| GEN-04 | Phase 17 | Pending |
+| CLI-01 | Phase 18 | Pending |
+| CLI-02 | Phase 18 | Pending |
+| ARCH-01 | Phase 18 | Pending |
+| ARCH-02 | Phase 19 | Pending |
+| ARCH-03 | Phase 20 | Pending |
+| ARCH-04 | Phase 18 | Pending |
+| DOC-01 | Phase 17 | Pending |
