@@ -16,8 +16,8 @@ mod scene;
 mod trace;
 
 pub use caps::{AdapterRtReport, probe_adapters, rt_features};
-pub(crate) use scene::RtScene;
 pub use scene::RtStats;
+pub(crate) use scene::{RtScene, casts};
 pub(crate) use trace::{REFL_FORMAT, RtTrace, VIS_FORMAT};
 
 /// The wgpu opt-in token for experimental features, only when built with `raytracing`.

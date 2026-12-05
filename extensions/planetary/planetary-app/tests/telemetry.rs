@@ -6,6 +6,20 @@ use planetary_app::{
     ALTITUDE_BANDS, AppSettings, Clock, FrameSample, PlanetaryApp, SimClock, band_of, summarize,
 };
 
+const MASTER_HEADER: &str = "frame,sim_time_s,frame_ms,prepare_ms,gpu_frame_ms,prep_select_ms,prep_closure_ms,prep_score_ms,prep_cull_ms,prep_setbuild_ms,prep_requests_ms,reselect_skipped,prep_lookups,altitude_m,nominal_altitude_m,center_distance_m,nodes_visited,leaves,wanted_leaves,drawn_leaves,held_meshes,pending,in_flight,awaiting_upload,started,completions,uploads,uploaded_bytes,evicted,cancelled,destroyed,upload_rejects,pending_requests,draw_items,culled_draws,tau_eff,forced_splits,trimmed_splits,culled_horizon,culled_frustum,node_budget_hit,leaf_budget_hit,level_changes,drawn_appeared,drawn_disappeared,cull_toggles,overlap_pairs,flipflops,flipflops_unexplained,morph_min,morph_mean,morph_first_frame_defects,handover_gap_max,multi_level_handovers,rt_update_ms,rt_tick_ms,rt_gpu_frame_ms,rt_extract_ms,rt_packet_ms,rt_submit_ms,be_hdr_compile_ms,be_uniforms_ms,be_scene_encode_ms,be_post_encode_ms,be_queue_submit_ms,be_acquire_present_ms,gpu_scene_ms,gpu_sky_ms,gpu_bloom_ms,gpu_composite_ms,gpu_clouds_ms,gpu_total_ms,gf_upload_ms,gf_effective_ms,gf_draws_ms,gf_bookkeeping_ms,gpu_cull_ms,cull_total,cull_visible,ds_height_hits,ds_height_misses,ds_colour_hits,ds_colour_misses,ds_water_hits,ds_water_misses,ds_resident_bytes,ds_missing_lookups";
+
+#[test]
+fn gpu_total_ignores_the_appended_fields() {
+    let g = engine_sdk::GpuPassTimings {
+        glare_ms: 1.0,
+        rt_ms: 2.0,
+        as_build_ms: 3.0,
+        denoise_ms: 4.0,
+        ..Default::default()
+    };
+    assert_eq!(g.total_ms(), 0.0);
+}
+
 #[test]
 fn p95_nearest_rank() {
     assert_eq!(summarize(&[]).count, 0);
@@ -45,6 +59,9 @@ fn csv_columns_match_header() {
     assert_eq!(row.split(',').count(), n);
     assert_eq!(csv_columns(), n);
     assert!(csv_header().starts_with("frame,sim_time_s,frame_ms"));
+    // Every master column keeps its position; new columns are only appended.
+    assert!(csv_header().starts_with(MASTER_HEADER));
+    assert!(csv_header().ends_with(",gpu_glare_ms,gpu_rt_ms,gpu_as_build_ms,gpu_denoise_ms"));
     assert!(csv_header().contains("gpu_frame_ms,prep_select_ms,prep_closure_ms,prep_score_ms,prep_cull_ms,prep_setbuild_ms,prep_requests_ms,reselect_skipped,prep_lookups,altitude_m"));
     let churn = [
         "level_changes",

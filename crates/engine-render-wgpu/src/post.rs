@@ -331,8 +331,9 @@ struct AtmoTables {
     cloud_key: Option<usize>,
 }
 
-/// Indices into the timestamp set: sky pass begin/end, bloom begin/end, composite begin/end.
-const TS_COUNT: u32 = 12;
+/// Indices into the timestamp set: sky, bloom, composite, clouds, glare, rt, denoise (begin/end
+/// pairs in that order).
+const TS_COUNT: u32 = 14;
 
 /// GPU time of the post passes in milliseconds.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -349,6 +350,8 @@ pub struct PostTimings {
     pub glare_ms: f64,
     /// Ray-traced visibility compute pass (0 when ray tracing is off).
     pub rt_ms: f64,
+    /// Denoise pass (0 until the pass exists).
+    pub denoise_ms: f64,
 }
 
 pub(crate) struct PostChain {
@@ -1344,6 +1347,7 @@ impl PostChain {
             clouds_ms: if r.tag & 2 != 0 { ms(6, 7) } else { 0.0 },
             glare_ms: if r.tag & 4 != 0 { ms(8, 9) } else { 0.0 },
             rt_ms: if r.tag & 8 != 0 { ms(10, 11) } else { 0.0 },
+            denoise_ms: if r.tag & 16 != 0 { ms(12, 13) } else { 0.0 },
         })
     }
 

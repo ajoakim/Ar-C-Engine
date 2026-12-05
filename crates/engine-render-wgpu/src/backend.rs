@@ -507,7 +507,7 @@ impl WgpuBackend {
             1,
             &[255, 255, 255, 255],
         );
-        let scene_ts = TsRing::new(&device, &queue, "scene", 4);
+        let scene_ts = TsRing::new(&device, &queue, "scene", 6);
         let caps = negotiate(&adapter, &device);
         let culler = caps.gpu_cull().then(|| GpuCuller::new(&device));
         let cull_rb = culler.is_some().then(|| {
@@ -1047,6 +1047,7 @@ impl WgpuBackend {
             }
         }
         timings.scene_encode_ms = ms_since(t_scene);
+        let mut as_timed = false;
         let t_post = std::time::Instant::now();
         if let (Some(chain), Some(post)) = (&mut self.post_chain, &self.post)
             && hdr
@@ -1061,9 +1062,37 @@ impl WgpuBackend {
                 if rt.trace.as_ref().map(crate::rt::RtTrace::size) != Some(self.size) {
                     rt.trace = Some(crate::rt::RtTrace::new(&self.device, self.size));
                 }
+                let draws: Vec<&engine_render::DrawCommand> = packet
+                    .passes
+                    .iter()
+                    .flat_map(|p| p.draws.iter())
+                    .filter(|d| crate::rt::casts(d.mesh.layout) && d.mesh.vertex_count >= 3)
+                    .collect();
+                // Scene ring stamps 4/5 bracket the BLAS and TLAS builds (empty compute passes:
+                // pass-boundary stamps need no encoder-level timestamp feature).
+                let as_ts = self
+                    .scene_ts
+                    .as_ref()
+                    .zip(scene_slot)
+                    .filter(|_| !packet.passes.is_empty());
+                let stamp = |encoder: &mut wgpu::CommandEncoder, label, begin, end| {
+                    if let Some((t, i)) = as_ts {
+                        drop(encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                            label: Some(label),
+                            timestamp_writes: Some(wgpu::ComputePassTimestampWrites {
+                                query_set: t.set(i),
+                                beginning_of_pass_write_index: begin,
+                                end_of_pass_write_index: end,
+                            }),
+                        }));
+                    }
+                };
+                stamp(&mut encoder, "as-build-begin", Some(4), None);
                 traced = rt
                     .scene
-                    .prepare(&self.device, &mut encoder, packet, &self.buffers);
+                    .prepare(&self.device, &mut encoder, &draws, &self.buffers);
+                stamp(&mut encoder, "as-build-end", None, Some(5));
+                as_timed = as_ts.is_some();
             }
             let rt_inputs = match (self.rt.as_ref(), traced) {
                 (Some(RtState { scene, trace }), true) => trace.as_ref().zip(scene.tlas()),
@@ -1083,7 +1112,11 @@ impl WgpuBackend {
         if let (Some(t), Some(i)) = (self.scene_ts.as_mut(), scene_slot)
             && !packet.passes.is_empty()
         {
-            t.finish(i, u32::from(cull_active), &mut encoder);
+            t.finish(
+                i,
+                u32::from(cull_active) | (u32::from(as_timed) << 1),
+                &mut encoder,
+            );
         }
         let t_submit = std::time::Instant::now();
         #[cfg(feature = "egui-overlay")]
@@ -1287,10 +1320,14 @@ impl RenderBackend for WgpuBackend {
         out.cull_total = self.cull_stats.0;
         out.cull_visible = self.cull_stats.1;
         let mut cull_ms = 0.0;
+        let mut as_build_ms = 0.0;
         let scene = self.scene_ts.as_mut().and_then(|t| {
             let (r, period) = t.collect()?;
             if r.tag & 1 != 0 {
                 cull_ms = ticks_ms(&r.ticks, 2, 3, period);
+            }
+            if r.tag & 2 != 0 {
+                as_build_ms = ticks_ms(&r.ticks, 4, 5, period);
             }
             Some(ticks_ms(&r.ticks, 0, 1, period))
         });
@@ -1306,6 +1343,10 @@ impl RenderBackend for WgpuBackend {
                     composite_ms: p.composite_ms,
                     clouds_ms: p.clouds_ms,
                     cull_ms,
+                    glare_ms: p.glare_ms,
+                    rt_ms: p.rt_ms,
+                    as_build_ms,
+                    denoise_ms: p.denoise_ms,
                 })
             }
         };

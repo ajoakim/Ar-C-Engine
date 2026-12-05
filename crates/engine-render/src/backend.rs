@@ -365,10 +365,20 @@ pub struct GpuPassTimings {
     pub clouds_ms: f64,
     /// The culling compute pass (0 when culling did not run on the GPU).
     pub cull_ms: f64,
+    /// Glare pass (0 when it did not run).
+    pub glare_ms: f64,
+    /// Ray-traced shadow and reflection pass (0 when ray tracing did not run).
+    pub rt_ms: f64,
+    /// One span around the BLAS and TLAS builds (0 when ray tracing did not run).
+    pub as_build_ms: f64,
+    /// Denoise pass (0 when it did not run).
+    pub denoise_ms: f64,
 }
 
 impl GpuPassTimings {
-    /// Sum of all measured passes.
+    /// Sum of the six original passes (scene, sky, bloom, composite, clouds, cull); the ray
+    /// tracing, glare and denoise fields are reported separately and not added, so the
+    /// `gpu_total_ms` column keeps its meaning.
     #[must_use]
     pub fn total_ms(&self) -> f64 {
         self.scene_ms

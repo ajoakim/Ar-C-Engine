@@ -14,7 +14,7 @@
 use std::collections::HashMap;
 use std::time::Instant;
 
-use engine_render::{BufferId, DrawCommand, FramePacket, Mat4, VertexLayout};
+use engine_render::{BufferId, DrawCommand, Mat4, VertexLayout};
 
 /// Counters of the last prepared frame plus running totals.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -67,7 +67,7 @@ pub(crate) fn transform_3x4(m: &Mat4) -> [f32; 12] {
 }
 
 /// Layouts that carry a surface (position first, a normal after).
-fn casts(layout: VertexLayout) -> bool {
+pub(crate) fn casts(layout: VertexLayout) -> bool {
     !matches!(layout, VertexLayout::PosColor)
 }
 
@@ -91,23 +91,17 @@ impl RtScene {
         &mut self,
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
-        packet: &FramePacket,
+        draws: &[&DrawCommand],
         buffers: &HashMap<BufferId, wgpu::Buffer>,
     ) -> bool {
         let t0 = Instant::now();
-        let draws: Vec<&DrawCommand> = packet
-            .passes
-            .iter()
-            .flat_map(|p| p.draws.iter())
-            .filter(|d| casts(d.mesh.layout) && d.mesh.vertex_count >= 3)
-            .collect();
         let mut stats = RtStats {
             instances: draws.len() as u32,
             ..RtStats::default()
         };
         // 1. Missing BLASes.
         let mut keys: Vec<BlasKey> = Vec::with_capacity(draws.len());
-        for d in &draws {
+        for d in draws {
             let m = &d.mesh;
             let key: BlasKey = (
                 m.vertex_buffer,
