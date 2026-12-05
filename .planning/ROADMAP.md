@@ -37,7 +37,7 @@ Phases 1-8 plus inserted Phase 7.1, 90 plans, 45/45 requirements. Full details: 
 **Milestone Goal:** Create a planet from a seed (size, mass, star, atmosphere, water settings) as one of three archetypes (rocky airless, desert, ice), reusing the Earth terrain, atmosphere and lighting pipeline with new palettes and a crater layer; all in the planetary extension, engine core untouched.
 
 - [x] **Phase 18: Seeded Planet Profile** - `PlanetProfile::from_seed`, archetype table and golden tests, no rendering, plus the ADR
-- [ ] **Phase 19: Generated Planet Selection and Rocky Airless** - `--planet-seed` / `--archetype` flags, airless switches, first archetype and the offscreen review routine
+- [x] **Phase 19: Generated Planet Selection and Rocky Airless** - `--planet-seed` / `--archetype` flags, airless switches, first archetype and the offscreen review routine
 - [ ] **Phase 20: Desert Archetype** - Mars-like palette, thin atmosphere, craters and dry basins
 - [ ] **Phase 21: Ice Archetype** - Europa-like ice palette and specular, ridges, few craters
 
@@ -231,7 +231,13 @@ Plans:
   2. A rocky airless planet shows a grey palette with craters, a black sky with stars and a sharp terminator, with atmosphere and clouds switched off
   3. The real-time sun, F1 menu and RT options still work on the generated planet
   4. Offscreen images of the rocky world (orbit, limb, near surface, terminator) were rendered and viewed by the executor and any mismatch fixed before the phase closes; the same routine gates Phases 19 and 20
-**Plans**: TBD
+**Plans**: 4 plans
+
+Plans:
+- [x] 19-01-PLAN.md - Seeded crater layer and `Surface::Airless` rocky_airless terrain parameters
+- [x] 19-02-PLAN.md - Grey airless palette with seeded albedo variation
+- [x] 19-03-PLAN.md - `--planet-seed` / `--archetype`, `set_generated`, airless forcing, menu rows
+- [x] 19-04-PLAN.md - Offscreen review routine and the executor's render-and-look pass
 **UI hint**: yes
 
 ### Phase 20: Desert Archetype
@@ -270,7 +276,7 @@ Plans:
 | 15. Atmosphere, lighting and post (user-prioritised) | v1.1 | 0/5 | In progress | - |
 | 16. GPU offload (user-prioritised) | v1.1 | 8/8 | Complete   | 2026-12-05 |
 | 18. Seeded Planet Profile | v1.2 | 4/4 | Complete | 2026-12-05 |
-| 19. Generated Planet Selection and Rocky Airless | v1.2 | 0/0 | Not started | - |
+| 19. Generated Planet Selection and Rocky Airless | v1.2 | 4/4 | Complete | 2026-12-05 |
 | 20. Desert Archetype | v1.2 | 0/0 | Not started | - |
 | 21. Ice Archetype | v1.2 | 0/0 | Not started | - |
 

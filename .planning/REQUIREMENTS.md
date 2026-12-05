@@ -15,14 +15,14 @@ Scope rule for every requirement below: planet generation, archetypes, palettes 
 - [x] **GEN-04**: Profile carries radius, mass and gravity, rotation and tilt, star colour and distance, and per-archetype atmosphere, cloud and water settings
 
 ### CLI: Selection
-- [ ] **CLI-01**: `--planet-seed <n>` and `--archetype <name>` flags on `planetary_flight`, with clear errors for unknown names and for combining with `--dataset` or `--generator`
-- [ ] **CLI-02**: Real-time sun, F1 menu and RT options keep working on generated planets; airless worlds switch atmosphere and clouds off
+- [x] **CLI-01**: `--planet-seed <n>` and `--archetype <name>` flags on `planetary_flight`, with clear errors for unknown names and for combining with `--dataset` or `--generator`
+- [x] **CLI-02**: Real-time sun, F1 menu and RT options keep working on generated planets; airless worlds switch atmosphere and clouds off
 
 ### ARCH: Archetypes (one at a time, each reviewed offscreen)
-- [ ] **ARCH-01**: Rocky airless (Moon/Mercury-like): palette, crater layer, black sky with stars, sharp terminator
+- [x] **ARCH-01**: Rocky airless (Moon/Mercury-like): palette, crater layer, black sky with stars, sharp terminator
 - [ ] **ARCH-02**: Desert (Mars-like): iron-oxide palette, thin butterscotch atmosphere, craters, dry basins
 - [ ] **ARCH-03**: Ice (Europa-like): ice palette and specular, ridges and few craters, no or thin atmosphere
-- [ ] **ARCH-04**: Each archetype is reviewed from offscreen images the executor views itself before the next one starts
+- [x] **ARCH-04**: Each archetype is reviewed from offscreen images the executor views itself before the next one starts
 
 ### DOC: Decisions
 - [x] **DOC-01**: ADR for the planet profile and seed scheme; limitations (no gas giants, rings, lava, ocean worlds, RON file, menu picker, star systems) recorded
@@ -42,10 +42,10 @@ Scope rule for every requirement below: planet generation, archetypes, palettes 
 | GEN-02 | Phase 18 | Complete (goldens: Windows only until hosted CI) |
 | GEN-03 | Phase 18 | Complete |
 | GEN-04 | Phase 18 | Complete |
-| CLI-01 | Phase 19 | Pending |
-| CLI-02 | Phase 19 | Pending |
-| ARCH-01 | Phase 19 | Pending |
+| CLI-01 | Phase 19 | Complete |
+| CLI-02 | Phase 19 | Complete |
+| ARCH-01 | Phase 19 | Complete |
 | ARCH-02 | Phase 20 | Pending |
 | ARCH-03 | Phase 21 | Pending |
-| ARCH-04 | Phase 19 | Pending |
+| ARCH-04 | Phase 19 | Complete |
 | DOC-01 | Phase 18 | Complete |
