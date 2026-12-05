@@ -843,6 +843,19 @@ pub struct PlanetaryApp {
     overlay_visible: bool,
 }
 
+/// Smallest elevation used for the shadow reach (rad, 2 degrees): below it the reach is clamped.
+const CASTER_MIN_ELEVATION_RAD: f64 = 2.0 * std::f64::consts::PI / 180.0;
+const CASTER_MIN_REACH_M: f64 = 2_000.0;
+const CASTER_MAX_REACH_M: f64 = 300_000.0;
+
+/// Shadow reach of terrain relief: `relief / tan(max(elevation, 2 degrees))`, clamped to
+/// [2 km, 300 km]. Monotone: grows with relief, shrinks with elevation. Render-side only: it
+/// uses `tan`, which `planetary-core` bans (moved here from `planetary_core::lod`).
+fn caster_reach_m(relief_m: f64, elevation_rad: f64) -> f64 {
+    let e = elevation_rad.max(CASTER_MIN_ELEVATION_RAD);
+    (relief_m / e.tan()).clamp(CASTER_MIN_REACH_M, CASTER_MAX_REACH_M)
+}
+
 /// Light travel direction for a sun run at sim time `t`, or `None` for the follow sun.
 fn sun_travel_at(run: SunRun, t: f64) -> Option<Vec3> {
     match run {
@@ -1393,7 +1406,7 @@ impl PlanetaryApp {
         planetary_core::lod::caster_frustum(
             strict,
             &lights,
-            planetary_core::lod::caster_reach_m(self.terrain.relief_m(), min_elev),
+            caster_reach_m(self.terrain.relief_m(), min_elev),
         )
     }
 
@@ -2256,5 +2269,24 @@ mod look_tests {
         assert!(l.validate().is_ok());
         assert_eq!(l.intensity, LIGHT_INTENSITY);
         assert_eq!(l.ambient, [LIGHT_AMBIENT; 3]);
+    }
+}
+
+#[cfg(test)]
+mod caster_reach_tests {
+    use super::{CASTER_MAX_REACH_M, CASTER_MIN_REACH_M, caster_reach_m};
+
+    #[test]
+    fn reach_is_clamped_and_monotone() {
+        assert_eq!(caster_reach_m(1.0, 1.0), CASTER_MIN_REACH_M);
+        assert_eq!(caster_reach_m(1e6, 0.0), CASTER_MAX_REACH_M);
+        let mut prev = 0.0;
+        for r in [500.0, 2e3, 5e3, 9e3] {
+            let v = caster_reach_m(r, 0.1);
+            assert!(v >= prev);
+            prev = v;
+        }
+        assert!(caster_reach_m(4e3, 0.1) >= caster_reach_m(4e3, 0.3));
+        assert!(caster_reach_m(4e3, 0.03) >= caster_reach_m(4e3, 0.1));
     }
 }

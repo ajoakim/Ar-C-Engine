@@ -9,7 +9,7 @@ mod model;
 mod select;
 
 pub use balance::{balance, leaves_of};
-pub use caster::{caster_frustum, caster_reach_m};
+pub use caster::caster_frustum;
 pub use check::{is_balanced, is_partition, max_level_jump, reference_views};
 pub use cull::{
     Footprint, HeightRange, cell_bound, cell_distance, cone_margin_m, eye_in_cone, frustum_margin,
