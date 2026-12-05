@@ -107,8 +107,8 @@
 #![allow(clippy::result_large_err)]
 
 use engine_sdk::{
-    AppConfig, Engine, EngineConfig, FrameLatency, NullBackend, PresentConfig, PresentModeSetting,
-    Runtime, SdkError, WindowConfig, run_app,
+    AppConfig, Engine, EngineConfig, FrameLatency, NullBackend, PresentConfig, Runtime, SdkError,
+    WindowConfig, run_app,
 };
 use planetary_app::flight_path::DEFAULT_REPLAY_STEP;
 use planetary_app::lookahead::LookaheadParams;
@@ -292,11 +292,6 @@ fn bench_stream(
     Ok(())
 }
 
-/// Strictly parse the value of `--present-mode`; `None` for a missing or unknown value.
-fn parse_present_mode(v: Option<String>) -> Option<PresentModeSetting> {
-    PresentModeSetting::parse(&v?).ok()
-}
-
 /// Strictly parse the value of `--frame-latency` (1..=3); `None` otherwise.
 /// Unit direction of latitude and longitude in degrees on the engine axes (polar axis +Y,
 /// longitude 0 at +X, east towards -Z).
@@ -375,7 +370,21 @@ fn main() -> Result<(), SdkError> {
     let mut dump_frames: Option<std::path::PathBuf> = None;
     let mut dump_every: u32 = 30;
     let usage = || SdkError::App(USAGE.into());
-    let mut args = std::env::args().skip(1);
+    let cli: Vec<String> = std::env::args().skip(1).collect();
+    let prep = planetary_app::user_settings::prepare(
+        &cli,
+        std::path::Path::new(planetary_app::user_settings::USER_SETTINGS_FILE),
+    );
+    for w in &prep.warnings {
+        eprintln!("warning: planetary_flight.ron: {w}");
+    }
+    if prep.args.len() > cli.len() {
+        println!(
+            "planetary_flight.ron: {} setting token(s) applied (flags override the file)",
+            prep.args.len() - cli.len()
+        );
+    }
+    let mut args = prep.args.into_iter();
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--headless" => {
@@ -393,7 +402,9 @@ fn main() -> Result<(), SdkError> {
                     .ok_or_else(usage)?;
             }
             "--present-mode" => {
-                present.mode = parse_present_mode(args.next()).ok_or_else(usage)?;
+                present.mode =
+                    planetary_app::user_settings::parse_present_mode(args.next().as_deref())
+                        .ok_or_else(usage)?;
             }
             "--frame-latency" => {
                 present.frame_latency = parse_frame_latency(args.next()).ok_or_else(usage)?;
@@ -467,12 +478,10 @@ fn main() -> Result<(), SdkError> {
             "--no-orbit-detail" => orbit_detail = false,
             "--gpu-cull" => gpu_cull = true,
             "--cloud-quality" => {
-                cloud_quality = match args.next().as_deref() {
-                    Some("low") => engine_sdk::CloudQuality::Low,
-                    Some("medium") => engine_sdk::CloudQuality::Medium,
-                    Some("high") => engine_sdk::CloudQuality::High,
-                    _ => return Err(usage()),
-                };
+                cloud_quality = args
+                    .next()
+                    .and_then(|v| planetary_app::user_settings::parse_cloud_quality(&v))
+                    .ok_or_else(usage)?;
             }
             "--cloud-map" => cloud_map = Some(args.next().ok_or_else(usage)?.into()),
             "--rt" => {
@@ -717,6 +726,7 @@ fn main() -> Result<(), SdkError> {
             "--dataset-detail needs --dataset <dir>".into(),
         ));
     }
+    settings.user_settings = prep.persist;
     settings.diagnostics = diagnostics;
     settings.haze = haze;
     settings.atmosphere = atmosphere;
@@ -881,21 +891,6 @@ mod tests {
 
     fn some(s: &str) -> Option<String> {
         Some(s.to_string())
-    }
-
-    #[test]
-    fn present_mode_flag_is_strict() {
-        assert_eq!(super::parse_present_mode(some("bogus")), None);
-        assert_eq!(super::parse_present_mode(None), None);
-        assert_eq!(super::parse_present_mode(some("Fifo")), None);
-        assert_eq!(
-            super::parse_present_mode(some("mailbox")),
-            Some(engine_sdk::PresentModeSetting::Mailbox)
-        );
-        assert_eq!(
-            super::parse_present_mode(some("auto")),
-            Some(engine_sdk::PresentModeSetting::Auto)
-        );
     }
 
     #[test]
