@@ -18,6 +18,7 @@
 //!   backend to each in turn and render again before the image is taken
 //! - `ARC_ORBIT_TIME`: `1` also prints the GPU timestamp timings of the post passes after 60 settled frames
 //! - `ARC_ORBIT_PROC`: `1` renders the procedural planet (no dataset pack)
+//! - `ARC_ORBIT_FRAMES`: minimum number of held frames replacing each pose's own `frames`
 //! - `ARC_ORBIT_SUFFIX`: text appended to each output file name
 //! - `ARC_ORBIT_RT`: experimental hardware ray tracing (ADR-0029): `shadows`, `ao`, `reflections`,
 //!   `all` or a comma list (needs `--features raytracing` and a ray-query adapter; `0` or unset is
@@ -359,6 +360,10 @@ fn orbit_review() {
         app.set_pose_override(Some((pos, rot)));
         // Hold the pose until the drawn cut equals the wanted one for a few frames in a row
         // (at least `p.frames`, at most 800): detail streams in over many frames.
+        let min_frames = std::env::var("ARC_ORBIT_FRAMES")
+            .ok()
+            .and_then(|v| v.parse::<u32>().ok())
+            .unwrap_or(p.frames);
         let mut frames = 0u32;
         let mut stable = 0;
         while frames < 800 {
@@ -370,7 +375,7 @@ fn orbit_review() {
             } else {
                 stable = 0;
             }
-            if frames >= p.frames && stable >= 4 {
+            if frames >= min_frames && stable >= 4 {
                 break;
             }
         }
@@ -430,10 +435,20 @@ fn orbit_review() {
         if want_rt && let Some(st) = rt.backend().rt_stats() {
             // Minimum over 15 frames of each pass: other GPU clients on the machine inflate single
             // readings.
+            use engine_render::RenderBackend;
             let mut t = rt.backend_mut().post_timings();
+            // GPU spans from the backend (AS build bracket, glare, rt, denoise), minimum of 15.
+            let mut g = [f64::INFINITY; 4];
             for _ in 0..15 {
                 rt.frame(&mut app, 1.0 / 30.0).expect("frame");
-                if let (Some(a), Some(b)) = (t.as_mut(), rt.backend_mut().post_timings()) {
+                let post = rt.backend_mut().post_timings();
+                if let Some(b) = rt.backend_mut().timings().gpu {
+                    let v = [b.as_build_ms, b.glare_ms, b.rt_ms, b.denoise_ms];
+                    for (m, x) in g.iter_mut().zip(v) {
+                        *m = m.min(x);
+                    }
+                }
+                if let (Some(a), Some(b)) = (t.as_mut(), post) {
                     a.sky_ms = a.sky_ms.min(b.sky_ms);
                     a.clouds_ms = a.clouds_ms.min(b.clouds_ms);
                     a.rt_ms = a.rt_ms.min(b.rt_ms);
@@ -441,10 +456,14 @@ fn orbit_review() {
                 }
             }
             println!(
-                "{}: rt {:?}; post timings {:?}; gpu allocated {:?} bytes",
+                "{}: rt {:?}; post timings {:?}; gpu min as_build_ms {:.3} glare_ms {:.3} rt_ms {:.3} denoise_ms {:.3}; gpu allocated {:?} bytes",
                 p.name,
                 st,
                 t,
+                g[0],
+                g[1],
+                g[2],
+                g[3],
                 rt.backend().gpu_allocated_bytes()
             );
         }
