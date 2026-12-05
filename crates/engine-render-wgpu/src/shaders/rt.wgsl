@@ -88,7 +88,7 @@ fn cs_trace(@builtin(global_invocation_id) gid: vec3<u32>) {
     // Origin bias along the normal and the ray: f32 position error grows with distance from the
     // camera (ulp 0.06 m at 1000 km), and the BLAS holds the blend-0 mesh while the raster draws
     // the geomorphed one, so the bias is a floor plus a distance term, scaled by r1.w.
-    let bias = (0.05 + 1.0e-5 * dist) * post.r1.w;
+    let bias = (0.05 + 1.0e-4 * dist) * post.r1.w;
     var noise: f32;
     if (post.r2.x > 0.5) {
       noise = blue(gid.xy, post.r0.w);
