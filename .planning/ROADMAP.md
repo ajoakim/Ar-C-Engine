@@ -27,7 +27,7 @@ Phases 1-8 plus inserted Phase 7.1, 90 plans, 45/45 requirements. Full details: 
 - [x] **Phase 12: LOD Detail Transition** - Remove the blur-then-sharpen pop at level changes with a blended colour/detail transition
 - [x] **Phase 13: Validation & CI Debt Closure** - 03-VALIDATION, Nyquist for phases 1-5, macOS goldens decision, bench job decision
 - [ ] **Phase 14: Real Earth: dataset-backed planet** - USER-PRIORITISED NEXT: real elevation, bathymetry and colour baked into a cube-face tile pyramid and streamed through the existing LOD path
-- [ ] **Phase 15: Atmosphere, lighting and post (photographic orbit look)** - USER-PRIORITISED: HDR pipeline with filmic tone mapping and bloom, physically based atmosphere (LUTs, aerial perspective, limb glow), sun and ocean shading, clouds, grading
+- [x] **Phase 15: Atmosphere, lighting and post (photographic orbit look)** - USER-PRIORITISED: HDR pipeline with filmic tone mapping and bloom, physically based atmosphere (LUTs, aerial perspective, limb glow), sun and ocean shading, clouds, grading
 
 - [ ] **Phase 16: GPU offload** - USER-PRIORITISED: profile first (G-01), compute framework and GPU culling behind `--gpu-cull` (G-02), GPU cell generation spike (G-03); the CPU function stays the truth for collision and gameplay, every GPU path is off by default until a benchmark shows a win
 
