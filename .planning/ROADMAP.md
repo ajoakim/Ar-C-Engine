@@ -4,7 +4,7 @@
 
 - ✅ **v1.0 Engine Prototype** — Phases 1-8 incl. 7.1 (shipped 2026-11-27) — [archive](milestones/v1.0-ROADMAP.md)
 - ✅ **v1.1 Visual Fidelity & Flight** — Phases 9-16 (shipped 2026-12-05, audit gaps accepted) — [archive](milestones/v1.1-ROADMAP.md)
-- 🚧 **v1.2 Planet Generator** — Phases 17-20 (in progress): seeded planet profile and archetypes (rocky airless, desert, ice) in the planetary extension
+- 🚧 **v1.2 Planet Generator** — Phases 18-21 (in progress): seeded planet profile and archetypes (rocky airless, desert, ice) in the planetary extension
 - ⭐ **Phase 14 Real Earth: dataset-backed planet** — user-prioritised next (decided 2026-11-28); see below
 - ⭐ **Phase 15 Atmosphere, lighting and post (photographic orbit look)** - user-prioritised (decided 2026-11-28, after the user could not see a credible orbit view); see below
 - ⭐ **Phase 16 GPU offload (profile, compute framework, GPU-driven draw, GPU tile generation spike)** - user-prioritised (decided 2026-11-29: "focus on offloading work to the GPU from the CPU"); see below
@@ -36,10 +36,10 @@ Phases 1-8 plus inserted Phase 7.1, 90 plans, 45/45 requirements. Full details: 
 
 **Milestone Goal:** Create a planet from a seed (size, mass, star, atmosphere, water settings) as one of three archetypes (rocky airless, desert, ice), reusing the Earth terrain, atmosphere and lighting pipeline with new palettes and a crater layer; all in the planetary extension, engine core untouched.
 
-- [ ] **Phase 17: Seeded Planet Profile** - `PlanetProfile::from_seed`, archetype table and golden tests, no rendering, plus the ADR
-- [ ] **Phase 18: Generated Planet Selection and Rocky Airless** - `--planet-seed` / `--archetype` flags, airless switches, first archetype and the offscreen review routine
-- [ ] **Phase 19: Desert Archetype** - Mars-like palette, thin atmosphere, craters and dry basins
-- [ ] **Phase 20: Ice Archetype** - Europa-like ice palette and specular, ridges, few craters
+- [ ] **Phase 18: Seeded Planet Profile** - `PlanetProfile::from_seed`, archetype table and golden tests, no rendering, plus the ADR
+- [ ] **Phase 19: Generated Planet Selection and Rocky Airless** - `--planet-seed` / `--archetype` flags, airless switches, first archetype and the offscreen review routine
+- [ ] **Phase 20: Desert Archetype** - Mars-like palette, thin atmosphere, craters and dry basins
+- [ ] **Phase 21: Ice Archetype** - Europa-like ice palette and specular, ridges, few craters
 
 ## Phase Details
 
@@ -205,7 +205,7 @@ Plans:
 - [x] 15-04-PLAN.md - Clouds: procedural global cloud cover with weather structure, shell compositing, soft surface shadows, optional real cloud image
 - [x] 15-05-PLAN.md - Photographic polish: cloud weather map, half-resolution cloud pass, cirrus, auto exposure, shelf water and glint, far relief, dune fix, review sheets (ADR-0025)
 
-### Phase 17: Seeded Planet Profile
+### Phase 18: Seeded Planet Profile
 **Goal**: A seed (and optionally an archetype) deterministically yields a complete planet profile, verifiable by tests alone with no rendering
 **Depends on**: Nothing (v1.1 shipped; planetary extension only)
 **Requirements**: GEN-01, GEN-02, GEN-03, GEN-04, DOC-01
@@ -216,9 +216,9 @@ Plans:
   4. An ADR records the profile and seed scheme and the limitations (no gas giants, rings, lava, ocean worlds, RON file, menu picker, star systems), and `check-deps` stays green with no planetary type in any generic crate
 **Plans**: TBD
 
-### Phase 18: Generated Planet Selection and Rocky Airless
+### Phase 19: Generated Planet Selection and Rocky Airless
 **Goal**: The user can start `planetary_flight` on a generated planet from a seed and fly a Moon/Mercury-like airless world, with the offscreen review routine established for all archetypes
-**Depends on**: Phase 17
+**Depends on**: Phase 18
 **Requirements**: CLI-01, CLI-02, ARCH-01, ARCH-04
 **Success Criteria** (what must be TRUE):
   1. `--planet-seed <n>` and `--archetype <name>` start a generated planet; an unknown archetype name, or combining with `--dataset` or `--generator`, exits with a clear error message
@@ -228,9 +228,9 @@ Plans:
 **Plans**: TBD
 **UI hint**: yes
 
-### Phase 19: Desert Archetype
+### Phase 20: Desert Archetype
 **Goal**: A Mars-like desert planet renders convincingly from orbit to surface
-**Depends on**: Phase 18 (rocky airless reviewed first)
+**Depends on**: Phase 19 (rocky airless reviewed first)
 **Requirements**: ARCH-02
 **Success Criteria** (what must be TRUE):
   1. A desert seed shows an iron-oxide palette with dry basins and craters, not Earth colours
@@ -239,9 +239,9 @@ Plans:
 **Plans**: TBD
 **UI hint**: yes
 
-### Phase 20: Ice Archetype
+### Phase 21: Ice Archetype
 **Goal**: A Europa-like ice planet renders convincingly and the generator covers all three first-phase archetypes
-**Depends on**: Phase 19
+**Depends on**: Phase 20
 **Requirements**: ARCH-03
 **Success Criteria** (what must be TRUE):
   1. An ice seed shows a bright ice palette with a visible specular response under the sun, long ridges and few craters
@@ -263,10 +263,10 @@ Plans:
 | 14. Real Earth: dataset-backed planet (user-prioritised next) | v1.1 | 14/14 | Complete | 2026-12-05 |
 | 15. Atmosphere, lighting and post (user-prioritised) | v1.1 | 0/5 | In progress | - |
 | 16. GPU offload (user-prioritised) | v1.1 | 8/8 | Complete   | 2026-12-05 |
-| 17. Seeded Planet Profile | v1.2 | 0/0 | Not started | - |
-| 18. Generated Planet Selection and Rocky Airless | v1.2 | 0/0 | Not started | - |
-| 19. Desert Archetype | v1.2 | 0/0 | Not started | - |
-| 20. Ice Archetype | v1.2 | 0/0 | Not started | - |
+| 18. Seeded Planet Profile | v1.2 | 0/0 | Not started | - |
+| 19. Generated Planet Selection and Rocky Airless | v1.2 | 0/0 | Not started | - |
+| 20. Desert Archetype | v1.2 | 0/0 | Not started | - |
+| 21. Ice Archetype | v1.2 | 0/0 | Not started | - |
 
 ### Phase 16: GPU offload (USER-PRIORITISED)
 **Goal**: Move CPU work to the GPU where measurement says it pays, behind a capability negotiation with a CPU fallback, with the CPU function remaining the single source of truth for collision and gameplay (roadmap pillar GC).
@@ -288,7 +288,7 @@ Candidates live in `.planning/todos/pending/`; the post-Phase-8 visual feedback 
 
 ### Phase 999.1: Planet generator from seed (PROMOTED)
 
-Promoted to milestone v1.2 Planet Generator (Phases 17-20, 2026-12-05); gas giants, rings, lava, ocean worlds, RON profile file, menu picker and star systems remain future work. Detail: `.planning/todos/pending/2026-11-27-planet-generator-from-seed.md`
+Promoted to milestone v1.2 Planet Generator (Phases 18-21, 2026-12-05); gas giants, rings, lava, ocean worlds, RON profile file, menu picker and star systems remain future work. Detail: `.planning/todos/pending/2026-11-27-planet-generator-from-seed.md`
 
 ### Phase 999.2: Multi-scale universe and strategy-game versatility (BACKLOG)
 
