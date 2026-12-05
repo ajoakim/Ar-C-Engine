@@ -301,6 +301,12 @@ pub fn ramp_value(mask: f64, normal: DVec3, dir: DVec3) -> f64 {
     0.4 * (1.0 - m) + 0.6 * rock_t
 }
 
+/// Airless palette column of normalised height 0 and its span (`uv_v2` and its inverse in `v1_uv`).
+const AIRLESS_COL0: f64 = 0.04;
+const AIRLESS_COL_SPAN: f64 = 0.92;
+/// Albedo variation: the seeded mask shifts the column by up to half of this (maria versus highlands).
+const AIRLESS_MARIA: f64 = 0.5;
+
 /// Slope below which a generator-v3 vertex is not rock. Calibrated on the plan 11-03 land slopes
 /// (cube L8 p50 2.06 deg: `1 - cos` = 6.5e-4; p90 14 deg: 0.030; p99 27 deg: 0.11): LO sits
 /// below the hills/plains boundary, HI near the mountain slope.
@@ -334,6 +340,14 @@ pub(crate) fn uv_v2(uv: [f32; 2], normal: DVec3, dir: DVec3, terrain: &PlanetTer
         return uv_dataset(uv, normal, dir, p);
     }
     let mask = f64::from(uv[1]);
+    if p.surface == crate::terrain::Surface::Airless {
+        // Rocky airless: palette column is the normalised height (low ground dark, rims and
+        // highlands bright) shifted by the seeded mask (maria versus highland albedo); every
+        // quantity is continuous, so no terraces at palette row boundaries.
+        let t = (f64::from(uv[0]) + AIRLESS_MARIA * (mask.clamp(0.0, 1.0) - 0.5)).clamp(0.0, 1.0);
+        let col = AIRLESS_COL0 + AIRLESS_COL_SPAN * t;
+        return [col as f32, ramp_row(0.5) as f32];
+    }
     if p.generator_version >= 3 {
         // Coasts: the height clamp at sea level makes the first land vertices look steep; rock
         // fades in with altitude (slope scaled by `min(1, h / COAST_ROCK_FADE_M)`, exact for the
@@ -559,7 +573,11 @@ fn v1_uv(terrain: &PlanetTerrain, uv: [f32; 2], built: bool, dir: DVec3) -> [f32
         return [x as f32, y as f32];
     }
     let m = mask_at(terrain.seeds().mask, p, dir);
-    let x = if built && p.generator_version >= 3 {
+    let x = if built && p.surface == crate::terrain::Surface::Airless {
+        // Inverse of the airless column in `uv_v2` (height plus the seeded albedo shift).
+        ((f64::from(uv[0]) - AIRLESS_COL0) / AIRLESS_COL_SPAN - AIRLESS_MARIA * (m - 0.5))
+            .clamp(0.0, 1.0) as f32
+    } else if built && p.generator_version >= 3 {
         climate_height_norm_shore(f64::from(uv[0]), p, dir) as f32
     } else {
         uv[0]

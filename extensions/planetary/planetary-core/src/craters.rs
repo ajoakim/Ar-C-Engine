@@ -21,8 +21,9 @@ pub struct CraterBin {
     pub presence: f64,
 }
 
-/// Large, medium and small craters; smaller ones are more numerous.
-pub const CRATER_BINS: [CraterBin; 3] = [
+/// Large, medium, small and tiny craters; smaller ones are more numerous. The tiny bin keeps
+/// craters of a few kilometres visible from low altitude on a planet thousands of kilometres wide.
+pub const CRATER_BINS: [CraterBin; 4] = [
     CraterBin {
         cell: 0.30,
         radius_frac: (0.25, 0.60),
@@ -40,6 +41,12 @@ pub const CRATER_BINS: [CraterBin; 3] = [
         radius_frac: (0.25, 0.60),
         depth_ratio: 0.20,
         presence: 0.60,
+    },
+    CraterBin {
+        cell: 0.0025,
+        radius_frac: (0.25, 0.60),
+        depth_ratio: 0.20,
+        presence: 0.70,
     },
 ];
 
@@ -78,11 +85,7 @@ pub fn crater_height(seed: u64, radius_m: f64, d: DVec3) -> f64 {
     let mut sum = 0.0;
     for (b, bin) in CRATER_BINS.iter().enumerate() {
         let k = 1.0 / bin.cell;
-        let base = [
-            (d.x * k).floor(),
-            (d.y * k).floor(),
-            (d.z * k).floor(),
-        ];
+        let base = [(d.x * k).floor(), (d.y * k).floor(), (d.z * k).floor()];
         for dx in -1..=1 {
             for dy in -1..=1 {
                 for dz in -1..=1 {
@@ -120,4 +123,12 @@ pub fn crater_height(seed: u64, radius_m: f64, d: DVec3) -> f64 {
         }
     }
     sum.clamp(-crater_depth_max_m(radius_m), crater_rim_max_m(radius_m))
+}
+
+/// Bound (metres) of the height change the crater layer can cause across a sample spacing of
+/// `angle` radians (LOD residual): steepest bowl slope 2 x 0.2 plus the rim slope (about 0.154),
+/// rounded up, times the arc length, never more than the full depth-to-rim range.
+#[must_use]
+pub fn residual_bound_m(radius_m: f64, angle: f64) -> f64 {
+    (0.6 * angle * radius_m).min(crater_depth_max_m(radius_m) + crater_rim_max_m(radius_m))
 }

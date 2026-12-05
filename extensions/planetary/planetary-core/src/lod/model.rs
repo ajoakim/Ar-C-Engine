@@ -249,6 +249,10 @@ impl LodModel {
                     * (de.min(1.0) + dm + RIDGED_GAIN * vmt + dv).min(1.0)
                     + p.mountains_amplitude * rs * (dg + dcf);
                 model.residual[level] += hills + mountains;
+                if p.surface == crate::terrain::Surface::Airless {
+                    model.residual[level] +=
+                        crate::craters::residual_bound_m(p.radius, s) * p.crater_scale;
+                }
                 let span = model.height.max - model.height.min;
                 if model.residual[level] > span {
                     model.residual[level] = span;

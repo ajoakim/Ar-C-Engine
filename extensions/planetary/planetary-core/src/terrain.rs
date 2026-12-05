@@ -162,9 +162,13 @@ impl TerrainParams {
     pub fn rocky_airless(radius_m: f64) -> Self {
         let k = radius_m / 6_371_000.0 * 0.5;
         let v3 = Self::demo_v3();
+        // The "sea level" is the floor of the height range (the colour column and the LOD height
+        // range are measured from it), set just below the lowest possible height so it never clamps.
+        let floor = -((v3.base_amplitude + v3.detail_amplitude) * k)
+            - crate::craters::crater_depth_max_m(radius_m);
         Self {
             radius: radius_m,
-            sea_level: -1.0e9,
+            sea_level: floor,
             base_amplitude: v3.base_amplitude * k,
             detail_amplitude: v3.detail_amplitude * k,
             ridge_amplitude: v3.ridge_amplitude * k,

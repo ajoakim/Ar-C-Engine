@@ -217,14 +217,21 @@ pub fn palette_rgba8_v3() -> Vec<u8> {
 
 /// Rocky airless RGBA8 palette, `PALETTE_W * PALETTE_H_V2 * 4` bytes (D-airless-palette). Columns
 /// go from dark low ground to bright high ground and crater rims (luminance 0.07..0.55); each row
-/// gets a seeded albedo offset of up to +-25 per cent, so the mask/slope row picked by the mesh
-/// yields maria-versus-highland variation. Neutral grey with a faint warm bias; integer-free
+/// gets a small seeded albedo offset (+-6 per cent, a gentle tint). The main maria-versus-highland
+/// variation is the seeded mask shifting the column (`uv_v2` in planetary-core). Neutral grey with a faint warm bias; integer-free
 /// maths only on the offsets, so one seed always gives the same bytes.
 #[must_use]
 pub fn palette_rgba8_airless(seed: u64) -> Vec<u8> {
     use engine_sdk::procedural::{splitmix64, unit_f64};
-    let offs: Vec<f64> = (0..u64::from(PALETTE_H_V2))
-        .map(|r| 0.5 * unit_f64(splitmix64(seed ^ splitmix64(0xA1B3_D0 + r))) - 0.25)
+    // Three seeded knots joined linearly: neighbouring rows differ by at most about 11 per cent,
+    // so row boundaries never show as terraces.
+    let knot = |i: u64| 0.12 * unit_f64(splitmix64(seed ^ splitmix64(0x00A1_B3D0 + i))) - 0.06;
+    let offs: Vec<f64> = (0..PALETTE_H_V2)
+        .map(|r| {
+            let x = f64::from(r) / 3.5;
+            let (i, f) = if x < 1.0 { (0, x) } else { (1, x - 1.0) };
+            knot(i) + (knot(i + 1) - knot(i)) * f
+        })
         .collect();
     let mut out = Vec::with_capacity((PALETTE_W * PALETTE_H_V2 * 4) as usize);
     for off in &offs {

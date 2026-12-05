@@ -1,7 +1,5 @@
 use engine_sdk::DVec3;
-use planetary_core::craters::{
-    CRATER_BINS, crater_depth_max_m, crater_height, crater_rim_max_m,
-};
+use planetary_core::craters::{CRATER_BINS, crater_depth_max_m, crater_height, crater_rim_max_m};
 use planetary_core::{PlanetTerrain, Surface, TerrainParams};
 
 const R: f64 = 1_737_000.0;
@@ -56,7 +54,7 @@ fn bowl_and_rim_exist_and_cover_a_fair_share() {
 
 #[test]
 fn small_craters_are_more_numerous() {
-    assert!(CRATER_BINS[0].cell > CRATER_BINS[1].cell && CRATER_BINS[1].cell > CRATER_BINS[2].cell);
+    assert!(CRATER_BINS.windows(2).all(|w| w[0].cell > w[1].cell));
 }
 
 #[test]
@@ -99,7 +97,7 @@ fn airless_terrain_has_craters_and_earthlike_is_untouched() {
     assert!(lower && seed_differs);
     assert_eq!(airless.surface, Surface::Airless);
     assert_eq!(TerrainParams::demo_v3().surface, Surface::Earthlike);
-    assert_eq!(a.seeds().craters != 0, true);
+    assert!(a.seeds().craters != 0);
     let e = PlanetTerrain::new(9, TerrainParams::demo_v3(), 32).unwrap();
     assert_eq!(e.seeds().craters, 0);
 }
@@ -114,6 +112,11 @@ fn patch_samples_match_point_samples_for_airless() {
     for (k, s) in v.iter().enumerate() {
         let k = k as u32;
         let p = t.sample(vertex_dir(id, 16, k % 17, k / 17));
-        assert!((s.height - p.height).abs() < 1e-6, "{} vs {}", s.height, p.height);
+        assert!(
+            (s.height - p.height).abs() < 1e-6,
+            "{} vs {}",
+            s.height,
+            p.height
+        );
     }
 }
