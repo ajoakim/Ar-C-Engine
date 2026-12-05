@@ -1,5 +1,28 @@
 # Milestones
 
+## v1.1 Visual Fidelity & Flight (Shipped: 2026-12-05)
+
+**Delivered:** The planetary reference app now flies a dataset-backed real Earth (GEBCO heights, Blue Marble colour, water classes) in free 6DOF flight, with relief normals, smoother LOD handover, a physical atmosphere with HDR post, and an opt-in GPU ray-tracing path.
+
+**Phases completed:** 8 phases (9-16), 65 plans
+
+**Key accomplishments:**
+
+1. Free-flight 6DOF camera, overlay accuracy and CI/image-diff hygiene (phases 9-10).
+2. Generator v3 terrain relief with height-derived normals and bounded generation cost (phase 11); LOD detail transition without blur-then-sharpen pops (phase 12).
+3. Real Earth (phase 14, ADR-0021 accepted 2026-12-05): deterministic bake to a level-6 tile pyramid (about 460 m), sparse pack keeping land below sea level, tile-cache telemetry, hypsometric/ice/descent gates, licences recorded.
+4. Photographic orbit look (phase 15): HDR target, tone mapping, bloom, Rayleigh/Mie atmosphere LUTs, ocean Fresnel and glint, clouds.
+5. GPU offload (phase 16): capability-negotiated compute, GPU culling and opt-in ray-traced shadows/AO/reflections with a denoiser.
+
+**Known gaps accepted at close (see v1.1-MILESTONE-AUDIT.md, status gaps_found, user chose to proceed):**
+
+- No VERIFICATION.md for phases 12, 13, 14; DATA-04..09 left unchecked in REQUIREMENTS.md although evidence exists (14-VALIDATION.md, summaries, accepted ADR).
+- Phase 16 gaps_found: shoreline/reflection dashes unresolved; `xtask sdk_usage_names_exist_in_source` fails (docs/sdk-usage.md lacks `--bathymetry-scale`); `denoise_gpu` ghost test has no skip without raytracing.
+- Phases 11 and 15 human_needed (visual follow-ups). Antarctica rock-colour patches accepted.
+- Known deferred items at close: 21 (see STATE.md Deferred Items).
+
+---
+
 ## v1.0 Engine Prototype (Shipped: 2026-11-27)
 
 **Delivered:** A modular Rust 3D engine with an enforced core/extension boundary, validated by a conventional reference app and a planetary-scale reference app that flies from orbit to surface on a streamed, deterministic hex-grid planet.

@@ -3,7 +3,7 @@
 ## Milestones
 
 - ✅ **v1.0 Engine Prototype** — Phases 1-8 incl. 7.1 (shipped 2026-11-27) — [archive](milestones/v1.0-ROADMAP.md)
-- 🚧 **v1.1 Visual Fidelity & Flight** — Phases 9-13 (in progress)
+- ✅ **v1.1 Visual Fidelity & Flight** — Phases 9-16 (shipped 2026-12-05, audit gaps accepted) — [archive](milestones/v1.1-ROADMAP.md)
 - ⭐ **Phase 14 Real Earth: dataset-backed planet** — user-prioritised next (decided 2026-11-28); see below
 - ⭐ **Phase 15 Atmosphere, lighting and post (photographic orbit look)** - user-prioritised (decided 2026-11-28, after the user could not see a credible orbit view); see below
 - ⭐ **Phase 16 GPU offload (profile, compute framework, GPU-driven draw, GPU tile generation spike)** - user-prioritised (decided 2026-11-29: "focus on offloading work to the GPU from the CPU"); see below
@@ -17,7 +17,7 @@ Phases 1-8 plus inserted Phase 7.1, 90 plans, 45/45 requirements. Full details: 
 
 </details>
 
-### 🚧 v1.1 Visual Fidelity & Flight (In Progress)
+### ✅ v1.1 Visual Fidelity & Flight (Shipped 2026-12-05)
 
 **Milestone Goal:** Make the planetary reference look and fly better (seamless LOD detail transitions, real terrain relief with lit normals, 6DOF free flight) while closing the v1.0 tech debt, without adding planetary assumptions to the engine core.
 

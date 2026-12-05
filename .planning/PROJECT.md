@@ -12,17 +12,9 @@ The engine core must remain general-purpose and independent of any specialized c
 
 Shipped v1.0 (2026-11-27): about 55,300 lines of Rust across a tiered Cargo workspace (core, platform, render, world/spatial/assets, jobs/streaming/procedural, SDK, debug-ui, planetary extension), two SDK-only reference apps (conventional-3d, planetary-app) and ADRs 0001-0019. All 45 v1 requirements are complete; milestone accepted with tech debt (see `.planning/v1.0-MILESTONE-AUDIT.md`). The planetary reference runs on an H3-inspired hex topology with the cube-sphere kept as oracle.
 
-## Current Milestone: v1.1 Visual Fidelity & Flight
+## Current Milestone: none (v1.1 shipped 2026-12-05)
 
-**Goal:** Make the planetary reference look and fly better (seamless LOD detail transitions, real terrain relief with lit normals, 6DOF free flight) while closing the v1.0 tech debt, without adding planetary assumptions to the engine core.
-
-**Target features:**
-- LOD detail transition: no blur-then-sharpen pop at level changes (cross-fade or morph of colour/detail between levels)
-- Terrain relief and normals: generator v3 with hills and mountains, height-based normals / bump shading
-- Free-flight 6DOF camera (roll, strafe, vertical) in the planetary example/app
-- Tech-debt sweep: IN-01..03, 03-VALIDATION, Nyquist phases 1-5, macOS goldens (or documented skip), overlay count formatting and detail-patch cap display
-
-**Key context:** All planetary-specific work stays in the planetary extension; the engine core stays general-purpose (any generic render or camera capability must be expressed without planetary concepts). No ECS, physics, scripting or editor work.
+v1.1 Visual Fidelity & Flight shipped with audit gaps accepted (see `.planning/milestones/v1.1-MILESTONE-AUDIT.md` and `.planning/MILESTONES.md`): 6DOF free flight, generator v3 relief with normals, smoother LOD handover, a dataset-backed real Earth (ADR-0021 accepted), a physical atmosphere with HDR post, and opt-in GPU ray tracing. Next milestone: run `/gsd-new-milestone`; the backlog (999.x) holds candidates such as planet generator from seed, multi-scale universe, and GPU compute foundation.
 
 ## Requirements
 
@@ -106,4 +98,4 @@ This document evolves at phase transitions and milestone boundaries.
 4. Update Context with current state
 
 ---
-*Last updated: 2026-11-27 after starting milestone v1.1*
+*Last updated: 2026-12-05 after v1.1 milestone*

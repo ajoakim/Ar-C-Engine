@@ -4,14 +4,14 @@ milestone: v1.1
 milestone_name: Visual Fidelity & Flight
 status: verifying
 stopped_at: Completed 14-05b-PLAN.md; 11-06 re-flight still pending but Phase 14 is user-prioritised next
-last_updated: "2026-12-05T07:43:15.796Z"
+last_updated: "2026-12-05T22:26:42.124Z"
 last_activity: 2026-12-05
 progress:
   total_phases: 41
-  completed_phases: 7
+  completed_phases: 8
   total_plans: 65
-  completed_plans: 63
-  percent: 97
+  completed_plans: 65
+  percent: 100
 ---
 
 # Project State
@@ -115,3 +115,29 @@ Items acknowledged and deferred at milestone close on 2026-11-27:
 |----------|------|--------|
 | todo | 2026-11-27-post-phase8-visual-feedback | pending (see PROJECT.md Next Milestone Goals) |
 | tech_debt | IN-01, IN-02, IN-03, 03-VALIDATION, Nyquist 01-05, macOS goldens | open (see v1.0-MILESTONE-AUDIT.md) |
+
+Items acknowledged and deferred at milestone close on 2026-12-05 (v1.1; see v1.1-MILESTONE-AUDIT.md):
+
+| Category | Item | Status |
+|----------|------|--------|
+| quick_tasks | smooth-flight-speed | unknown |
+| quick_tasks | fetch-partial-download | unknown |
+| quick_tasks | streaming-lookahead | unknown |
+| quick_tasks | shoreline-cloud-bands | unknown |
+| quick_tasks | sun-follow-pole | unknown |
+| quick_tasks | sun-glare | unknown |
+| quick_tasks | engine-clock-timeline | missing |
+| quick_tasks | engine-review-backlog | unknown |
+| quick_tasks | master-test-fixes | unknown |
+| quick_tasks | 261127-upl-add-record-replay-path-flags-to-planetar | missing |
+| quick_tasks | 261205-bgj-fix-rt-culling-without-device | missing |
+| quick_tasks | 261205-bic-in-engine-settings-box-f1 | missing |
+| quick_tasks | 261205-clm-rt-shadow-optimizations | missing |
+| todos | 2026-11-27-planet-generator-from-seed.md | open |
+| todos | 2026-11-27-post-phase8-visual-feedback.md | open |
+| todos | 2026-11-27-surface-detail-and-biomes.md | open |
+| todos | 2026-11-28-advanced-engine-roadmap.md | open |
+| todos | 2026-11-28-multi-scale-universe-and-strategy-versatility.md | open |
+| verification_gaps | 11 | human_needed |
+| verification_gaps | 15 | human_needed |
+| verification_gaps | 16 | gaps_found |
