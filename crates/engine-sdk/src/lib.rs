@@ -21,7 +21,9 @@ pub use engine_core::{
     Engine, EngineConfig, EngineError, EnginePhase, FrameTime, Module, ModuleConfig, ModuleError,
     ScriptedClock, TimeSource, Timeline, TimelineConfig,
 };
-pub use engine_diagnostics::{Budget, DiagnosticsSnapshot, FrameStats, Histogram, tracing};
+pub use engine_diagnostics::{
+    Budget, DiagnosticsSnapshot, FrameStats, Histogram, SettingItem, SettingValue, tracing,
+};
 pub use engine_jobs::{CancelToken, JobError, JobHandle, JobStatus, JobSystem, Priority};
 pub use engine_math::{DQuat, DVec3, FrameId, FrameRegistry, MathError, Vec3, WorldPos};
 pub use engine_platform::{InputEvent, KeyCode, MouseButton, WindowConfig};

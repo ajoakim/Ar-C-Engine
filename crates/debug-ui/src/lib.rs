@@ -5,7 +5,7 @@
 //! in the application and backend crates, not here.
 
 use egui::{Align2, ClippedPrimitive, Color32, Context, RawInput, Rect, Sense, Ui, Vec2, Window};
-use engine_diagnostics::{DiagnosticsSnapshot, Histogram};
+use engine_diagnostics::{DiagnosticsSnapshot, Histogram, SettingItem, SettingValue};
 
 /// Height of one histogram, in points.
 const HIST_HEIGHT: f32 = 36.0;
@@ -111,6 +111,91 @@ pub fn overlay(ctx: &Context, snapshot: &DiagnosticsSnapshot) {
         .show(ctx, |ui| panel(ui, snapshot));
 }
 
+/// Draw `items` as rows (checkbox, radio row, slider, label) and return the ids whose value
+/// changed this frame. Disabled items are greyed with their reason and never report a change.
+pub fn settings_panel(ui: &mut Ui, items: &mut [SettingItem]) -> Vec<&'static str> {
+    let mut changed = Vec::new();
+    for item in items.iter_mut() {
+        let enabled = item.disabled.is_none();
+        let id = item.id;
+        let label = item.label;
+        let hit = ui
+            .horizontal(|ui| {
+                ui.add_enabled_ui(enabled, |ui| setting_row(ui, label, &mut item.value))
+                    .inner
+            })
+            .inner;
+        if let Some(reason) = item.disabled {
+            ui.horizontal(|ui| {
+                ui.add_space(24.0);
+                ui.weak(egui::RichText::new(reason).small());
+            });
+        }
+        if enabled && hit && !changed.contains(&id) {
+            changed.push(id);
+        }
+    }
+    changed
+}
+
+/// One row's widget; true when the user changed the value.
+fn setting_row(ui: &mut Ui, label: &str, value: &mut SettingValue) -> bool {
+    match value {
+        SettingValue::Bool(b) => ui.checkbox(b, label).changed(),
+        SettingValue::Choice { options, selected } => {
+            ui.label(label);
+            *selected = (*selected).min(options.len().saturating_sub(1));
+            let mut hit = false;
+            for (i, name) in options.iter().enumerate() {
+                hit |= ui.radio_value(selected, i, *name).changed();
+            }
+            hit
+        }
+        SettingValue::Slider { value, min, max } => {
+            ui.label(label);
+            if value.is_finite() && min.is_finite() && max.is_finite() && *min <= *max {
+                *value = value.clamp(*min, *max);
+                ui.add(egui::Slider::new(value, *min..=*max)).changed()
+            } else {
+                ui.add_enabled(false, egui::Label::new("n/a"));
+                false
+            }
+        }
+        SettingValue::Label(text) => {
+            ui.label(format!("{label}: {text}"));
+            false
+        }
+    }
+}
+
+/// Show `items` in a centred "Settings (F1)" window; returns the changed ids.
+pub fn settings_window(ctx: &Context, items: &mut [SettingItem]) -> Vec<&'static str> {
+    let max_h = ctx.content_rect().height() * 0.7;
+    Window::new("Settings (F1)")
+        .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
+        .resizable(false)
+        .collapsible(false)
+        .show(ctx, |ui| {
+            egui::ScrollArea::vertical()
+                .max_height(max_h)
+                .show(ui, |ui| settings_panel(ui, items))
+                .inner
+        })
+        .and_then(|r| r.inner)
+        .unwrap_or_default()
+}
+
+/// Result of [`frame_shapes_with`].
+pub struct FrameOutput {
+    pub shapes: FrameShapes,
+    /// Ids of settings changed this frame (deduplicated over both passes).
+    pub changed: Vec<&'static str>,
+    /// egui wants the pointer (over a window or dragging a widget).
+    pub wants_pointer: bool,
+    /// A widget has keyboard focus.
+    pub wants_keyboard: bool,
+}
+
 /// Run one headless egui frame of the overlay and tessellate it. `size` is the screen size in
 /// physical pixels, `scale_factor` the window scale (pixels per point; invalid values fall back
 /// to 1.0, capped at 8.0) and `time` the frame time in seconds; all are sanitised when not
@@ -135,6 +220,45 @@ fn frame_shapes_observed(
     snapshot: &DiagnosticsSnapshot,
     mut on_pass: impl FnMut(f64),
 ) -> FrameShapes {
+    run_passes(ctx, size, scale_factor, time, Vec::new(), |ctx| {
+        on_pass(ctx.input(|i| i.time));
+        overlay(ctx, snapshot);
+        Vec::new()
+    })
+    .shapes
+}
+
+/// [`frame_shapes`] with an optional interactive settings window. `events` (already in points)
+/// are delivered to the first pass only, so a click or wheel step applies once.
+#[must_use]
+pub fn frame_shapes_with(
+    ctx: &Context,
+    size: [f32; 2],
+    scale_factor: f32,
+    time: f64,
+    events: Vec<egui::Event>,
+    snapshot: Option<&DiagnosticsSnapshot>,
+    mut settings: Option<&mut [SettingItem]>,
+) -> FrameOutput {
+    run_passes(ctx, size, scale_factor, time, events, |ctx| {
+        if let Some(s) = snapshot {
+            overlay(ctx, s);
+        }
+        settings
+            .as_deref_mut()
+            .map_or_else(Vec::new, |items| settings_window(ctx, items))
+    })
+}
+
+/// Two passes (egui lays a new window out invisibly on its first), `draw` once per pass.
+fn run_passes(
+    ctx: &Context,
+    size: [f32; 2],
+    scale_factor: f32,
+    time: f64,
+    events: Vec<egui::Event>,
+    mut draw: impl FnMut(&Context) -> Vec<&'static str>,
+) -> FrameOutput {
     let sane = |v: f32| if v.is_finite() && v > 1.0 { v } else { 1.0 };
     let scale = if scale_factor.is_finite() && scale_factor > 0.0 {
         scale_factor.min(8.0)
@@ -147,31 +271,40 @@ fn frame_shapes_observed(
         Vec2::new(sane(size[0]) / scale, sane(size[1]) / scale),
     );
     let time = if time.is_finite() { time } else { 0.0 };
-    // egui lays a new window out invisibly on its first pass, so run two passes and keep the
-    // second one's shapes; texture deltas of both passes are merged for the painter. Both passes
-    // use the same `time`: offsetting the second by a fixed step would run egui's clock ahead of
-    // the caller's next frame whenever its dt is shorter than that step, so time went backwards.
+    // Both passes use the same `time`: offsetting the second by a fixed step would run egui's
+    // clock ahead of the caller's next frame whenever its dt is shorter than that step.
+    let mut events = Some(events);
     let mut textures_delta = egui::TexturesDelta::default();
     let mut pixels_per_point = 1.0;
     let mut primitives = Vec::new();
+    let mut changed: Vec<&'static str> = Vec::new();
     for _pass in 0..2 {
         let input = RawInput {
             screen_rect: Some(screen),
             time: Some(time),
+            events: events.take().unwrap_or_default(),
             ..RawInput::default()
         };
         let output = ctx.run_ui(input, |ui| {
-            on_pass(ui.ctx().input(|i| i.time));
-            overlay(ui.ctx(), snapshot);
+            for id in draw(ui.ctx()) {
+                if !changed.contains(&id) {
+                    changed.push(id);
+                }
+            }
         });
         pixels_per_point = output.pixels_per_point;
         primitives = ctx.tessellate(output.shapes, pixels_per_point);
         textures_delta.append(output.textures_delta);
     }
-    FrameShapes {
-        primitives,
-        textures_delta,
-        pixels_per_point,
+    FrameOutput {
+        shapes: FrameShapes {
+            primitives,
+            textures_delta,
+            pixels_per_point,
+        },
+        changed,
+        wants_pointer: ctx.egui_wants_pointer_input() || ctx.is_pointer_over_egui(),
+        wants_keyboard: ctx.egui_wants_keyboard_input(),
     }
 }
 
@@ -286,5 +419,151 @@ mod tests {
             let (p, _) = first_x(bad, [800.0, 600.0]);
             assert!((p - 1.0).abs() < 1e-6, "scale {bad} -> ppp {p}");
         }
+    }
+
+    fn items() -> Vec<SettingItem> {
+        vec![
+            SettingItem {
+                id: "clouds",
+                label: "Clouds",
+                value: SettingValue::Bool(false),
+                disabled: None,
+            },
+            SettingItem {
+                id: "quality",
+                label: "Quality",
+                value: SettingValue::Choice {
+                    options: &["low", "high"],
+                    selected: 0,
+                },
+                disabled: None,
+            },
+            SettingItem {
+                id: "exposure",
+                label: "Exposure",
+                value: SettingValue::Slider {
+                    value: 0.0,
+                    min: -4.0,
+                    max: 4.0,
+                },
+                disabled: None,
+            },
+            SettingItem {
+                id: "dataset",
+                label: "Dataset",
+                value: SettingValue::Label("procedural".into()),
+                disabled: Some("restart needed"),
+            },
+        ]
+    }
+
+    /// Run a settings frame at 800x600 points; returns the output and the first row's position.
+    fn settings_frame(
+        ctx: &Context,
+        items: &mut [SettingItem],
+        events: Vec<egui::Event>,
+    ) -> (FrameOutput, egui::Pos2) {
+        let mut first = egui::Pos2::ZERO;
+        let mut out = run_passes(ctx, [800.0, 600.0], 1.0, 0.0, events, |ctx| {
+            let w = Window::new("t")
+                .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
+                .show(ctx, |ui| {
+                    first = ui.next_widget_position();
+                    settings_panel(ui, items)
+                });
+            w.and_then(|r| r.inner).unwrap_or_default()
+        });
+        out.shapes.textures_delta.clear();
+        (out, first)
+    }
+
+    fn click(p: egui::Pos2) -> Vec<egui::Event> {
+        let btn = |pressed| egui::Event::PointerButton {
+            pos: p,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        vec![egui::Event::PointerMoved(p), btn(true), btn(false)]
+    }
+
+    #[test]
+    fn settings_tessellate_without_events() {
+        let ctx = Context::default();
+        let mut it = items();
+        let mut out =
+            frame_shapes_with(&ctx, [800.0, 600.0], 1.0, 0.0, vec![], None, Some(&mut it));
+        assert!(!out.shapes.primitives.is_empty());
+        assert!(out.changed.is_empty());
+        out.shapes.textures_delta.clear();
+    }
+
+    #[test]
+    fn click_flips_a_bool_exactly_once() {
+        let ctx = Context::default();
+        let mut it = items();
+        let (_, first) = settings_frame(&ctx, &mut it, vec![]);
+        let (out, _) = settings_frame(&ctx, &mut it, click(first + Vec2::new(6.0, 8.0)));
+        assert_eq!(out.changed, vec!["clouds"]);
+        assert_eq!(it[0].value, SettingValue::Bool(true));
+    }
+
+    #[test]
+    fn click_on_disabled_item_changes_nothing() {
+        let ctx = Context::default();
+        let mut it = items();
+        it[0].disabled = Some("restart needed");
+        let (_, first) = settings_frame(&ctx, &mut it, vec![]);
+        let (out, _) = settings_frame(&ctx, &mut it, click(first + Vec2::new(6.0, 8.0)));
+        assert!(out.changed.is_empty());
+        assert_eq!(it[0].value, SettingValue::Bool(false));
+    }
+
+    #[test]
+    fn bad_slider_and_choice_do_not_panic() {
+        let ctx = Context::default();
+        let mut it = items();
+        it[1].value = SettingValue::Choice {
+            options: &["a"],
+            selected: 9,
+        };
+        it[2].value = SettingValue::Slider {
+            value: f32::NAN,
+            min: 4.0,
+            max: -4.0,
+        };
+        let mut out =
+            frame_shapes_with(&ctx, [800.0, 600.0], 1.0, 0.0, vec![], None, Some(&mut it));
+        assert!(out.changed.is_empty());
+        out.shapes.textures_delta.clear();
+        assert_eq!(
+            it[1].value,
+            SettingValue::Choice {
+                options: &["a"],
+                selected: 0
+            }
+        );
+    }
+
+    #[test]
+    fn wants_pointer_only_over_the_window() {
+        let ctx = Context::default();
+        let mut it = items();
+        let over = |ctx: &Context, it: &mut [SettingItem], p| {
+            let mut out = frame_shapes_with(
+                ctx,
+                [800.0, 600.0],
+                1.0,
+                0.0,
+                vec![egui::Event::PointerMoved(p)],
+                None,
+                Some(it),
+            );
+            out.shapes.textures_delta.clear();
+            out.wants_pointer
+        };
+        let _ = over(&ctx, &mut it, egui::pos2(400.0, 300.0));
+        assert!(over(&ctx, &mut it, egui::pos2(400.0, 300.0)));
+        assert!(!over(&ctx, &mut it, egui::pos2(2.0, 2.0)));
     }
 }
