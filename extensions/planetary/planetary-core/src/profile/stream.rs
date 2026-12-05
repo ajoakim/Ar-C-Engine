@@ -76,11 +76,11 @@ pub fn stream_range(world_seed: u64, p: ProfileParam, lo: f64, hi: f64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::HashSet;
+    use std::collections::BTreeSet;
 
     #[test]
     fn names_distinct_and_prefixed() {
-        let names: HashSet<_> = ProfileParam::ALL.iter().map(|p| p.name()).collect();
+        let names: BTreeSet<_> = ProfileParam::ALL.iter().map(|p| p.name()).collect();
         assert_eq!(names.len(), ProfileParam::ALL.len());
         assert!(names.iter().all(|n| n.starts_with("profile.")));
     }
@@ -111,7 +111,7 @@ mod tests {
     #[test]
     fn streams_independent_across_params_and_seeds() {
         for seed in [0u64, 1, 42, u64::MAX] {
-            let seeds: HashSet<_> = ProfileParam::ALL
+            let seeds: BTreeSet<_> = ProfileParam::ALL
                 .iter()
                 .map(|&p| stream_seed(seed, p))
                 .collect();
