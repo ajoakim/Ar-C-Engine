@@ -392,6 +392,11 @@ pub struct AppSettings {
     /// ray-query adapter); `None` renders the raster result. The flight example takes
     /// `--rt shadows|ao|reflections|all`.
     pub ray_tracing: Option<engine_sdk::RayTracingSettings>,
+    /// With ray tracing and frustum culling on: keep raster draws frustum culled and submit the
+    /// off-screen cells whose shadow can reach the view RT-only (16-04d; default off, ray
+    /// tracing then turns culling off in the flight example). The flight example takes
+    /// `--rt-casters`.
+    pub rt_casters: bool,
     /// Automatic exposure adaptation on top of `exposure_ev` (plan 15-05; default on: dark
     /// terminator and night views are brought up within a clamped range, bright discs down).
     pub auto_exposure: bool,
@@ -534,6 +539,7 @@ impl Default for AppSettings {
             post: false,
             exposure_ev: -0.7,
             ray_tracing: None,
+            rt_casters: false,
             auto_exposure: true,
             sun_glare: 1.0,
             sun_size: 1.0,
@@ -630,6 +636,15 @@ impl AnyTerrain {
     fn set_frame_cost(&mut self, ms: f64) {
         each!(self, t => t.set_frame_cost(ms));
     }
+    fn set_raster_frustum(&mut self, f: Option<[[f64; 4]; 6]>) {
+        each!(self, t => t.set_raster_frustum(f));
+    }
+    fn relief_m(&self) -> f64 {
+        each!(self, t => {
+            let h = t.model().height;
+            h.max - h.min
+        })
+    }
     fn set_tau_px(&mut self, tau: f64) {
         each!(self, t => t.set_tau_px(tau));
     }
@@ -712,6 +727,8 @@ pub struct PlanetaryApp {
     viewport_h: u32,
     viewport_w: u32,
     frustum_culling: bool,
+    /// RT caster selection active (`rt_casters` with ray tracing and frustum culling on).
+    rt_casters: bool,
     time: f64,
     last_view: Option<View>,
     quit: bool,
@@ -919,6 +936,9 @@ impl PlanetaryApp {
             viewport_h,
             viewport_w: settings.viewport_width.max(1),
             frustum_culling: settings.frustum_culling,
+            rt_casters: settings.rt_casters
+                && settings.frustum_culling
+                && settings.ray_tracing.is_some_and(|r| r.shadows),
             time: 0.0,
             last_view: View::new(pos, viewport_h, TAN_HALF_FOV_Y),
             quit: false,
@@ -1018,6 +1038,13 @@ impl PlanetaryApp {
     #[must_use]
     pub fn drawn_levels(&self) -> Vec<u8> {
         self.terrain.drawn_levels()
+    }
+
+    /// Raster draw items and RT-only caster items of the last frame (16-04d review output).
+    #[must_use]
+    pub fn draw_counts(&self) -> (usize, usize) {
+        let r = self.terrain.report();
+        (r.draw_items, r.rt_only_items)
     }
 
     /// Raw ids of the wanted leaves, ascending.
@@ -1228,6 +1255,51 @@ impl PlanetaryApp {
             t.push_str(&sky);
         }
         scene.window_title = Some(t);
+    }
+
+    /// The strict frustum relaxed toward the sun (and the moon when it is up) by the shadow reach
+    /// of the planet's relief at the lowest sun elevation visible from the camera (16-04d).
+    fn caster_planes(&self, strict: &[[f64; 4]; 6], alt: f64) -> [[f64; 4]; 6] {
+        let pos = self.camera.position();
+        let len = pos.length();
+        if len <= 0.0 {
+            return *strict;
+        }
+        let up = pos / len;
+        let r = self.nominal_radius;
+        // Angle from the sub-camera point to the horizon: ground in view lies within it.
+        let horizon = (r / (r + alt.max(0.0))).acos();
+        let sun = -DVec3::new(
+            f64::from(self.light.direction.x),
+            f64::from(self.light.direction.y),
+            f64::from(self.light.direction.z),
+        );
+        let mut lights = Vec::with_capacity(2);
+        let mut min_elev = f64::INFINITY;
+        let mut add = |to_light: DVec3| {
+            let elev = to_light.dot(up).clamp(-1.0, 1.0).asin();
+            // A light below the horizon of the whole view casts no shadow into it.
+            if elev > -horizon {
+                lights.push(to_light);
+                min_elev = min_elev.min(elev - horizon);
+            }
+        };
+        add(sun.normalize_or_zero());
+        if let Some(m) = self.moon_settings(pos) {
+            add(DVec3::new(
+                f64::from(m.direction[0]),
+                f64::from(m.direction[1]),
+                f64::from(m.direction[2]),
+            ));
+        }
+        if lights.is_empty() {
+            return *strict;
+        }
+        planetary_core::lod::caster_frustum(
+            strict,
+            &lights,
+            planetary_core::lod::caster_reach_m(self.terrain.relief_m(), min_elev),
+        )
     }
 
     /// The selection view for the camera pose a short horizon ahead (see [`lookahead`]), or `None`
@@ -1520,10 +1592,16 @@ impl App for PlanetaryApp {
                     .set_tau_px(self.base_tau_px * orbit_tau_scale(alt));
             }
             let near = f64::from(PlanetaryCamera::near_plane(alt));
-            self.last_view = Some(if self.frustum_culling {
-                view.with_frustum(self.camera.frustum_planes(aspect, near))
-            } else {
-                view
+            let strict = self
+                .frustum_culling
+                .then(|| self.camera.frustum_planes(aspect, near));
+            let caster = strict
+                .filter(|_| self.rt_casters)
+                .map(|p| self.caster_planes(&p, alt));
+            self.terrain.set_raster_frustum(caster.and(strict));
+            self.last_view = Some(match caster.or(strict) {
+                Some(p) => view.with_frustum(p),
+                None => view,
             });
         }
         let predicted = self.predicted_view(dt);

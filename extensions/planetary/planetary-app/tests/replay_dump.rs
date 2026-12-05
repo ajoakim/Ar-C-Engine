@@ -10,6 +10,8 @@
 //! - `ARC_DUMP_RANGE`: `from,to` frame numbers: save only frames in that range (every n-th) and stop after `to`
 //! - `ARC_REPLAY_RT`: ray-tracing mode as for `--rt` (`all,denoise`, ...); needs the `raytracing` feature and
 //!   a ray-query adapter
+//! - `ARC_REPLAY_CASTERS`: `1` keeps frustum culling on with ray tracing and sends off-screen shadow casters
+//!   to the acceleration structure only (`--rt-casters`)
 //! - `ARC_REPLAY_PACK`: dataset pack directory (the Earth planet); the recorded fixed sun is applied
 //!
 //! Workers are awaited every frame (`settle_each_frame`) so the images show the fully streamed
@@ -83,7 +85,8 @@ fn replay_dump() {
         .ok()
         .and_then(|m| engine_sdk::RayTracingSettings::from_mode(&m));
     s.ray_tracing = want_rt;
-    if want_rt.is_some() {
+    s.rt_casters = std::env::var("ARC_REPLAY_CASTERS").is_ok_and(|v| v == "1");
+    if want_rt.is_some() && !s.rt_casters {
         s.frustum_culling = false;
     }
     let frames = path.frame_count(DEFAULT_REPLAY_STEP);

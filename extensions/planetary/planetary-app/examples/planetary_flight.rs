@@ -121,7 +121,7 @@ use planetary_app::{
 /// Default `--upload-kb` of a flight: about six cells of the default hex planet.
 const DEFAULT_UPLOAD_KB: u64 = 384;
 
-const USAGE: &str = "usage: planetary_flight [--topology <hex|cube>] [--debug-cells] [--headless <frames>] [--descent] [--ascent] [--frames <n>] [--perf-log <file.csv>] [--record-path <file>] [--replay-path <file>] [--replay-step <s>] [--dump-frames <dir>] [--dump-every <n>] [--no-console] [--bench-descent] [--budget-ms <ms>] [--strict] [--bench-stream] [--fast] [--settle] [--no-adaptive] [--frame-ms <ms>] [--out <file.csv>] [--diagnostics] [--retain-frames <n>] [--present-mode <fifo|mailbox|immediate|auto>] [--frame-latency <1|2|3>] [--no-haze] [--no-atmosphere] [--always-reselect] [--generator <1|2|3>] [--relief <scale>] [--bathymetry-scale <scale>] [--lookahead <seconds>] [--upload-kb <kib>] [--workers <n>] [--dataset <dir>] [--dataset-detail <metres>] [--target <lat,lon>] [--no-post] [--no-clouds] [--cloud-quality <low|medium|high>] [--cloud-map <file.pgm>] [--exposure <ev>] [--no-auto-exposure] [--sun-glare <scale>] [--sun-size <scale>] [--sun-streaks] [--gpu-cull] [--rt <shadows|ao|reflections|all>] [--no-orbit-detail] [--sun <auto|utc|follow|fixed:x,y,z|subsolar:lat,lon|cycle[:minutes]>] [--utc <YYYY-MM-DDThh:mm:ssZ>] [--time-scale <x>]";
+const USAGE: &str = "usage: planetary_flight [--topology <hex|cube>] [--debug-cells] [--headless <frames>] [--descent] [--ascent] [--frames <n>] [--perf-log <file.csv>] [--record-path <file>] [--replay-path <file>] [--replay-step <s>] [--dump-frames <dir>] [--dump-every <n>] [--no-console] [--bench-descent] [--budget-ms <ms>] [--strict] [--bench-stream] [--fast] [--settle] [--no-adaptive] [--frame-ms <ms>] [--out <file.csv>] [--diagnostics] [--retain-frames <n>] [--present-mode <fifo|mailbox|immediate|auto>] [--frame-latency <1|2|3>] [--no-haze] [--no-atmosphere] [--always-reselect] [--generator <1|2|3>] [--relief <scale>] [--bathymetry-scale <scale>] [--lookahead <seconds>] [--upload-kb <kib>] [--workers <n>] [--dataset <dir>] [--dataset-detail <metres>] [--target <lat,lon>] [--no-post] [--no-clouds] [--cloud-quality <low|medium|high>] [--cloud-map <file.pgm>] [--exposure <ev>] [--no-auto-exposure] [--sun-glare <scale>] [--sun-size <scale>] [--sun-streaks] [--gpu-cull] [--rt <shadows|ao|reflections|all>] [--rt-casters] [--no-orbit-detail] [--sun <auto|utc|follow|fixed:x,y,z|subsolar:lat,lon|cycle[:minutes]>] [--utc <YYYY-MM-DDThh:mm:ssZ>] [--time-scale <x>]";
 
 #[derive(Default, Clone, Copy)]
 struct BandMax {
@@ -347,6 +347,7 @@ fn main() -> Result<(), SdkError> {
     let mut cloud_map: Option<std::path::PathBuf> = None;
     let mut exposure_ev = -0.7_f32;
     let mut ray_tracing: Option<engine_sdk::RayTracingSettings> = None;
+    let mut rt_casters = false;
     let mut auto_exposure = true;
     let mut sun_glare = 1.0_f32;
     let mut sun_size = 1.0_f32;
@@ -476,6 +477,7 @@ fn main() -> Result<(), SdkError> {
                     .map(|v| engine_sdk::RayTracingSettings::from_mode(&v))
                     .ok_or_else(usage)?;
             }
+            "--rt-casters" => rt_casters = true,
             "--exposure" => {
                 exposure_ev = args
                     .next()
@@ -715,7 +717,8 @@ fn main() -> Result<(), SdkError> {
     settings.post = post && headless.is_none() && !bench_descent && !bench_stream_flag;
     settings.exposure_ev = exposure_ev;
     settings.ray_tracing = ray_tracing;
-    if ray_tracing.is_some() {
+    settings.rt_casters = rt_casters;
+    if ray_tracing.is_some() && !rt_casters {
         // Shadow casters outside the view must be in the acceleration structure.
         settings.frustum_culling = false;
     }
@@ -930,6 +933,7 @@ mod tests {
             "--cloud-quality",
             "--cloud-map",
             "--rt",
+            "--rt-casters",
             "--exposure",
             "--no-auto-exposure",
             "--sun-glare",

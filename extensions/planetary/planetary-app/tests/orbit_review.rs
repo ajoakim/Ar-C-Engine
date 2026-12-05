@@ -23,7 +23,9 @@
 //! - `ARC_ORBIT_RT`: experimental hardware ray tracing (ADR-0029): `shadows`, `ao`, `reflections`,
 //!   `all` or a comma list (needs `--features raytracing` and a ray-query adapter; `0` or unset is
 //!   the raster result). Frustum culling is turned off with it (shadow casters outside the view)
-//!   unless `ARC_ORBIT_RT_CULL=1`. `ARC_ORBIT_RT_SAMPLES=<shadow>,<ao>` and `ARC_ORBIT_RT_AO_M=<m>`
+//!   unless `ARC_ORBIT_RT_CULL=1`. `ARC_ORBIT_RT_CASTERS=1` keeps frustum culling on and sends the
+//!   off-screen cells whose shadow can reach the view to the acceleration structure only.
+//!   `ARC_ORBIT_RT_SAMPLES=<shadow>,<ao>` and `ARC_ORBIT_RT_AO_M=<m>`
 //!   tune the sampling; `ARC_RT_BACKEND=dx12|vulkan` picks the API; `ARC_RT_BIAS=<scale>` the ray bias.
 //!
 //! Each pose builds a fresh app on the dataset Earth, holds the pose with `set_pose_override`
@@ -319,7 +321,11 @@ fn orbit_review() {
             }
             r
         });
-        if s.ray_tracing.is_some() && !std::env::var("ARC_ORBIT_RT_CULL").is_ok_and(|v| v == "1") {
+        s.rt_casters = std::env::var("ARC_ORBIT_RT_CASTERS").is_ok_and(|v| v == "1");
+        if s.ray_tracing.is_some()
+            && !s.rt_casters
+            && !std::env::var("ARC_ORBIT_RT_CULL").is_ok_and(|v| v == "1")
+        {
             s.frustum_culling = false;
         }
         s.clouds = std::env::var("ARC_ORBIT_CLOUDS").map_or(true, |v| v != "0");
@@ -470,8 +476,9 @@ fn orbit_review() {
         let rgba = rt.backend().read_offscreen_rgba8().expect("readback");
         write_png(&dir.join(format!("{}{}.png", p.name, suffix)), &rgba, w, h);
         let levels = app.drawn_levels();
+        let (raster, rt_only) = app.draw_counts();
         println!(
-            "{}: {w}x{h}, {} frames, drawn cells {} max level {:?}",
+            "{}: {w}x{h}, {} frames, raster draws {raster} rt-only {rt_only}, drawn cells {} max level {:?}",
             p.name,
             frames,
             levels.len(),
