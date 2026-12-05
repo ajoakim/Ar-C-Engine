@@ -9,10 +9,10 @@ Scope rule for every requirement below: planet generation, archetypes, palettes 
 ## v1.2 Requirements
 
 ### GEN: Seeded planet profile
-- [ ] **GEN-01**: `PlanetProfile::from_seed(seed, Option<Archetype>)` derives every parameter from independent seeded streams, so changing one parameter never reshuffles the others
-- [ ] **GEN-02**: Same seed and archetype give byte-identical profiles on every platform and thread count, enforced by golden tests (no rendering needed)
-- [ ] **GEN-03**: Archetype table with weights; a seed alone picks a weighted random archetype among rocky airless, desert and ice
-- [ ] **GEN-04**: Profile carries radius, mass and gravity, rotation and tilt, star colour and distance, and per-archetype atmosphere, cloud and water settings
+- [x] **GEN-01**: `PlanetProfile::from_seed(seed, Option<Archetype>)` derives every parameter from independent seeded streams, so changing one parameter never reshuffles the others
+- [x] **GEN-02**: Same seed and archetype give byte-identical profiles on every platform and thread count, enforced by golden tests (no rendering needed)
+- [x] **GEN-03**: Archetype table with weights; a seed alone picks a weighted random archetype among rocky airless, desert and ice
+- [x] **GEN-04**: Profile carries radius, mass and gravity, rotation and tilt, star colour and distance, and per-archetype atmosphere, cloud and water settings
 
 ### CLI: Selection
 - [ ] **CLI-01**: `--planet-seed <n>` and `--archetype <name>` flags on `planetary_flight`, with clear errors for unknown names and for combining with `--dataset` or `--generator`
@@ -25,7 +25,7 @@ Scope rule for every requirement below: planet generation, archetypes, palettes 
 - [ ] **ARCH-04**: Each archetype is reviewed from offscreen images the executor views itself before the next one starts
 
 ### DOC: Decisions
-- [ ] **DOC-01**: ADR for the planet profile and seed scheme; limitations (no gas giants, rings, lava, ocean worlds, RON file, menu picker, star systems) recorded
+- [x] **DOC-01**: ADR for the planet profile and seed scheme; limitations (no gas giants, rings, lava, ocean worlds, RON file, menu picker, star systems) recorded
 
 ## Future Requirements
 - Gas giants with a virtual-surface pressure clamp; rings; lava and ocean worlds; RON profile file; menu picker; star systems (one to three stars)
@@ -38,14 +38,14 @@ Scope rule for every requirement below: planet generation, archetypes, palettes 
 ## Traceability
 | Requirement | Phase | Status |
 |---|---|---|
-| GEN-01 | Phase 18 | Pending |
-| GEN-02 | Phase 18 | Pending |
-| GEN-03 | Phase 18 | Pending |
-| GEN-04 | Phase 18 | Pending |
+| GEN-01 | Phase 18 | Complete |
+| GEN-02 | Phase 18 | Complete (goldens: Windows only until hosted CI) |
+| GEN-03 | Phase 18 | Complete |
+| GEN-04 | Phase 18 | Complete |
 | CLI-01 | Phase 19 | Pending |
 | CLI-02 | Phase 19 | Pending |
 | ARCH-01 | Phase 19 | Pending |
 | ARCH-02 | Phase 20 | Pending |
 | ARCH-03 | Phase 21 | Pending |
 | ARCH-04 | Phase 19 | Pending |
-| DOC-01 | Phase 18 | Pending |
+| DOC-01 | Phase 18 | Complete |

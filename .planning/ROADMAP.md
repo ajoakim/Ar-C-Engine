@@ -36,7 +36,7 @@ Phases 1-8 plus inserted Phase 7.1, 90 plans, 45/45 requirements. Full details: 
 
 **Milestone Goal:** Create a planet from a seed (size, mass, star, atmosphere, water settings) as one of three archetypes (rocky airless, desert, ice), reusing the Earth terrain, atmosphere and lighting pipeline with new palettes and a crater layer; all in the planetary extension, engine core untouched.
 
-- [ ] **Phase 18: Seeded Planet Profile** - `PlanetProfile::from_seed`, archetype table and golden tests, no rendering, plus the ADR
+- [x] **Phase 18: Seeded Planet Profile** - `PlanetProfile::from_seed`, archetype table and golden tests, no rendering, plus the ADR
 - [ ] **Phase 19: Generated Planet Selection and Rocky Airless** - `--planet-seed` / `--archetype` flags, airless switches, first archetype and the offscreen review routine
 - [ ] **Phase 20: Desert Archetype** - Mars-like palette, thin atmosphere, craters and dry basins
 - [ ] **Phase 21: Ice Archetype** - Europa-like ice palette and specular, ridges, few craters
@@ -217,10 +217,10 @@ Plans:
 **Plans**: 4 plans
 
 Plans:
-- [ ] 18-01-PLAN.md - Profile types (Archetype, AtmosphereLevel, PlanetProfile) and independent seeded streams (layer_seed scheme)
-- [ ] 18-02-PLAN.md - Archetype table with weights 14:14:8 and ranges, weighted pick, `PlanetProfile::from_seed`, canonical bytes
-- [ ] 18-03-PLAN.md - Independence, golden, thread-count and distribution tests (tests only, no rendering)
-- [ ] 18-04-PLAN.md - ADR-0033 profile and seed scheme with limitations, check-deps gate
+- [x] 18-01-PLAN.md - Profile types (Archetype, AtmosphereLevel, PlanetProfile) and independent seeded streams (layer_seed scheme)
+- [x] 18-02-PLAN.md - Archetype table with weights 14:14:8 and ranges, weighted pick, `PlanetProfile::from_seed`, canonical bytes
+- [x] 18-03-PLAN.md - Independence, golden, thread-count and distribution tests (tests only, no rendering)
+- [x] 18-04-PLAN.md - ADR-0033 profile and seed scheme with limitations, check-deps gate
 
 ### Phase 19: Generated Planet Selection and Rocky Airless
 **Goal**: The user can start `planetary_flight` on a generated planet from a seed and fly a Moon/Mercury-like airless world, with the offscreen review routine established for all archetypes
@@ -269,7 +269,7 @@ Plans:
 | 14. Real Earth: dataset-backed planet (user-prioritised next) | v1.1 | 14/14 | Complete | 2026-12-05 |
 | 15. Atmosphere, lighting and post (user-prioritised) | v1.1 | 0/5 | In progress | - |
 | 16. GPU offload (user-prioritised) | v1.1 | 8/8 | Complete   | 2026-12-05 |
-| 18. Seeded Planet Profile | v1.2 | 0/0 | Not started | - |
+| 18. Seeded Planet Profile | v1.2 | 4/4 | Complete | 2026-12-05 |
 | 19. Generated Planet Selection and Rocky Airless | v1.2 | 0/0 | Not started | - |
 | 20. Desert Archetype | v1.2 | 0/0 | Not started | - |
 | 21. Ice Archetype | v1.2 | 0/0 | Not started | - |
