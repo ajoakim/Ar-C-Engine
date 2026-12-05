@@ -119,18 +119,19 @@ pub fn settings_panel(ui: &mut Ui, items: &mut [SettingItem]) -> Vec<&'static st
         let enabled = item.disabled.is_none();
         let id = item.id;
         let label = item.label;
+        let reason = item.disabled;
         let hit = ui
             .horizontal(|ui| {
-                ui.add_enabled_ui(enabled, |ui| setting_row(ui, label, &mut item.value))
-                    .inner
+                let hit = ui
+                    .add_enabled_ui(enabled, |ui| setting_row(ui, label, &mut item.value))
+                    .inner;
+                // Same row: the reason must stay visible when the list scrolls.
+                if let Some(reason) = reason {
+                    ui.weak(egui::RichText::new(format!("({reason})")).small());
+                }
+                hit
             })
             .inner;
-        if let Some(reason) = item.disabled {
-            ui.horizontal(|ui| {
-                ui.add_space(24.0);
-                ui.weak(egui::RichText::new(reason).small());
-            });
-        }
         if enabled && hit && !changed.contains(&id) {
             changed.push(id);
         }
@@ -170,14 +171,19 @@ fn setting_row(ui: &mut Ui, label: &str, value: &mut SettingValue) -> bool {
 
 /// Show `items` in a centred "Settings (F1)" window; returns the changed ids.
 pub fn settings_window(ctx: &Context, items: &mut [SettingItem]) -> Vec<&'static str> {
-    let max_h = ctx.content_rect().height() * 0.7;
+    let max_h = ctx.content_rect().height() * 0.85;
     Window::new("Settings (F1)")
+        .default_height(max_h)
         .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
         .resizable(false)
         .collapsible(false)
         .show(ctx, |ui| {
+            // Solid bar: the floating style draws nothing visible until hovered.
+            ui.style_mut().spacing.scroll = egui::style::ScrollStyle::solid();
             egui::ScrollArea::vertical()
                 .max_height(max_h)
+                // A visible bar tells the user the list continues (long list at 720p).
+                .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
                 .show(ui, |ui| settings_panel(ui, items))
                 .inner
         })
@@ -565,5 +571,42 @@ mod tests {
         let _ = over(&ctx, &mut it, egui::pos2(400.0, 300.0));
         assert!(over(&ctx, &mut it, egui::pos2(400.0, 300.0)));
         assert!(!over(&ctx, &mut it, egui::pos2(2.0, 2.0)));
+    }
+
+    #[test]
+    fn long_list_window_uses_most_of_the_screen() {
+        let ctx = Context::default();
+        let mut many: Vec<SettingItem> = (0..40)
+            .map(|_| SettingItem {
+                id: "x",
+                label: "Row",
+                value: SettingValue::Bool(true),
+                disabled: None,
+            })
+            .collect();
+        let mut h = 0.0_f32;
+        for k in 0..20 {
+            let mut out = frame_shapes_with(
+                &ctx,
+                [1280.0, 720.0],
+                1.0,
+                f64::from(k) / 60.0,
+                vec![],
+                None,
+                Some(&mut many),
+            );
+            out.shapes.textures_delta.clear();
+            let (mut lo, mut hi) = (f32::MAX, f32::MIN);
+            for p in &out.shapes.primitives {
+                if let egui::epaint::Primitive::Mesh(m) = &p.primitive {
+                    for v in &m.vertices {
+                        lo = lo.min(v.pos.y);
+                        hi = hi.max(v.pos.y);
+                    }
+                }
+            }
+            h = hi - lo;
+        }
+        assert!(h > 720.0 * 0.7, "window only {h} tall");
     }
 }
