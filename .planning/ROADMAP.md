@@ -207,7 +207,7 @@ Plans:
 | 13. Validation & CI Debt Closure | v1.1 | 5/5 | Complete | 2026-12-03 |
 | 14. Real Earth: dataset-backed planet (user-prioritised next) | v1.1 | 4/8 | In progress | - |
 | 15. Atmosphere, lighting and post (user-prioritised) | v1.1 | 0/5 | In progress | - |
-| 16. GPU offload (user-prioritised) | v1.1 | 5/8 | In Progress|  |
+| 16. GPU offload (user-prioritised) | v1.1 | 6/8 | In Progress|  |
 
 ### Phase 16: GPU offload (USER-PRIORITISED)
 **Goal**: Move CPU work to the GPU where measurement says it pays, behind a capability negotiation with a CPU fallback, with the CPU function remaining the single source of truth for collision and gameplay (roadmap pillar GC).
@@ -218,7 +218,7 @@ Plans:
 G-04 GPU-driven ray tracing integration, split per 16-RESEARCH.md (decided 2026-12-04); order 16-04a, then b, c, d in parallel, then e:
 - [x] 16-04a-PLAN.md - Telemetry and baseline: RT review set defined, before-numbers and images from master, per-pass GPU ms (glare, RT trace, one bracket around the BLAS/TLAS build, denoise) in `GpuPassTimings` and appended CSV columns
 - [x] 16-04b-PLAN.md - AS build budget: per-frame BLAS build cap, nearest first, unbuilt meshes kept out of the TLAS, `blas_deferred`
-- [ ] 16-04c-PLAN.md - Temporal denoiser for RT visibility (blue noise, camera-relative reprojection, clamp, spatial filter, reflection hole fill), `denoise` token, off by default
+- [x] 16-04c-PLAN.md - Temporal denoiser for RT visibility (blue noise, camera-relative reprojection, clamp, spatial filter, reflection hole fill), `denoise` token, off by default
 - [ ] 16-04d-PLAN.md - CPU caster-aware selection: generic RT-only draw list in the packet, light-swept caster frustum in the planetary extension (`--rt-casters`), ADR-0029 addendum (no GPU-driven TLAS in wgpu 30)
 - [ ] 16-04e-PLAN.md - Morph-aware BLAS: compute-written per-mesh position buffer (STORAGE | BLAS_INPUT, no pooling), thresholded rebuilds inside the budget, `morph_blas` token
 Deferred (not planned): 16-04f pooled vertex/index buffers plus `multi_draw_indexed_indirect` (default off, benchmark-gated; 16-02 showed GPU culling pays only with it, and it is the largest and least certain item of the phase)
