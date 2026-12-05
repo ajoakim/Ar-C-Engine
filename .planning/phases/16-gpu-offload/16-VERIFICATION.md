@@ -2,7 +2,7 @@
 phase: 16-gpu-offload
 verified: 2026-12-05T00:00:00Z
 status: gaps_found
-score: 5/7 must-haves verified
+score: 6/7 must-haves verified (re-checked 2026-12-05: the workspace-tests gap is closed)
 gaps:
   - truth: "16-04c: dashed bright shoreline line and reflection dashes are gone (plan truth and success criterion)"
     status: failed
@@ -12,17 +12,6 @@ gaps:
         issue: "criterion explicitly not met"
     missing:
       - "Accept via override (denoiser is opt-in, partial value delivered) or add a follow-up plan for shoreline dash / reflection geometry"
-  - truth: "Workspace tests are green (xtask and engine-render-wgpu without raytracing)"
-    status: failed
-    reason: "Two known test failures left open across 04c, 04d, 04e."
-    artifacts:
-      - path: "docs/sdk-usage.md"
-        issue: "no mention of --bathymetry-scale (flag exists in planetary_flight.rs:416 and its doc comment); xtask sdk_usage_names_exist_in_source fails. Fix: add one line for --bathymetry-scale to the planetary_flight section."
-      - path: "crates/engine-render-wgpu/tests/denoise_gpu.rs"
-        issue: "a_moving_camera_leaves_no_ghost_trail has no skip: without raytracing, Scene::new returns None, ghost_pixels returns 0 and the assertion 0 > 2*5 fails. The file header says it skips cleanly; the other tests in the file pass without the feature only because their assertions are vacuous. Fix: early return when the scene is None (or cfg-gate the file on feature raytracing)."
-    missing:
-      - "One-line doc edit in docs/sdk-usage.md"
-      - "Skip/cfg gate in denoise_gpu.rs ghost test"
 deferred: []
 human_verification:
   - test: "View RT review set crops (D:/arc-frames/04c, 04d, 04e) for denoise grain, caster shadows, morph_blas look"
@@ -60,8 +49,8 @@ Score 5/7.
 
 ## Classification of the open items
 
-1. **xtask `--bathymetry-scale`**: BLOCKER-lite, trivial. The flag is real (planetary_flight.rs:416) and docs/sdk-usage.md has no mention. A one-line doc edit fixes it. Red xtask hides new regressions, so fix it before closing.
-2. **ghost-trail test without `raytracing`**: WARNING, a test bug. The test lacks the skip its header promises. Add `let Some(..) = Scene::new() else { return }` at the top of the test (or the file-level cfg). Not a code defect.
+1. **xtask `--bathymetry-scale`**: CLOSED. docs/sdk-usage.md now documents the flag (line 62, quick tasks 261205-*); `cargo test -p xtask` passes 11/11 on 2026-12-05.
+2. **ghost-trail test without `raytracing`**: CLOSED. `a_moving_camera_leaves_no_ghost_trail` returns early without the feature (denoise_gpu.rs:329); `denoise_gpu` passes 2026-12-05.
 3. **04c dash criterion not met**: BLOCKER against the plan criterion, mitigated because the denoiser is opt-in and the SUMMARY is honest. Nothing later in the roadmap covers it (04e did not touch it, and the deferred note "16-04e" is wrong). Needs an override or a follow-up.
 4. **99.5% tolerance on 4 poses**: WARNING, plausible explanation recorded, needs a human look at the crops (human_verification).
 5. **gpu_rt_ms 1.4 vs 9 ms**: UNCERTAIN, supported by a back-to-back table in 04e (1.29 to 1.60 under identical vsync state), but hardware dependent. Human item.

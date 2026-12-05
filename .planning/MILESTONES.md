@@ -17,7 +17,7 @@
 **Known gaps accepted at close (see v1.1-MILESTONE-AUDIT.md, status gaps_found, user chose to proceed):**
 
 - No VERIFICATION.md for phases 12, 13, 14; DATA-04..09 left unchecked in REQUIREMENTS.md although evidence exists (14-VALIDATION.md, summaries, accepted ADR).
-- Phase 16 gaps_found: shoreline/reflection dashes unresolved; `xtask sdk_usage_names_exist_in_source` fails (docs/sdk-usage.md lacks `--bathymetry-scale`); `denoise_gpu` ghost test has no skip without raytracing.
+- Phase 16 gaps_found: shoreline/reflection dashes unresolved. (The xtask docs test and `denoise_gpu` ghost test failures listed at audit time were fixed by 2026-12-05 quick tasks and pass.)
 - Phases 11 and 15 human_needed (visual follow-ups). Antarctica rock-colour patches accepted.
 - Known deferred items at close: 21 (see STATE.md Deferred Items).
 
