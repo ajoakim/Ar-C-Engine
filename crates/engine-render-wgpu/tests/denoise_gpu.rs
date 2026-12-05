@@ -121,6 +121,8 @@ fn plate(b: &mut WgpuBackend, centre: glam::Vec3, half: f32) -> DrawCommand {
     )
 }
 
+// `..Default::default()` keeps this building when 16-04d adds fields to FramePacket.
+#[allow(clippy::needless_update)]
 fn packet(draws: Vec<DrawCommand>, sun_to: glam::Vec3) -> FramePacket {
     FramePacket {
         frame_index: 0,
@@ -278,4 +280,59 @@ fn without_the_token_the_render_is_reproducible_and_differs_from_denoised() {
     assert_eq!(a, b, "denoise off is deterministic");
     let c = s.shot(rt(true, 3), false);
     assert_ne!(a, c, "denoise changes the image");
+}
+
+/// Camera slide: the scene moves by `-offset` (camera-relative) while `camera_motion_m` reports the
+/// step, as the runtime does. With 16 samples the single-frame result is nearly noise free, so a
+/// ghost trail (history lagging the moving shadow) shows as pixels where the accumulated image
+/// differs from the same frame rendered with a history reset.
+fn ghost_pixels(report_motion: bool) -> usize {
+    let Some(mut s) = Scene::new() else { return 0 };
+    let base: Vec<_> = s.pk.passes[0].draws.clone();
+    let step = 60_000.0_f32; // 60 km per frame, about 2 pixels
+    let mut worst = 0;
+    for k in 0..30u32 {
+        let off = glam::Vec3::new(step * k as f32, 0.0, 0.0);
+        let t = glam::Mat4::from_translation(-off);
+        for (d, b) in s.pk.passes[0].draws.iter_mut().zip(&base) {
+            d.model = t * b.model;
+            d.mvp = proj() * d.model;
+        }
+        let r = RayTracingSettings {
+            shadow_samples: 16,
+            ..rt(true, k)
+        };
+        let mut p = post(s.centre - off, s.sun_to, Some(r));
+        if k > 0 && report_motion {
+            p.camera_motion_m = [step, 0.0, 0.0];
+        }
+        s.b.set_post(Some(&p));
+        s.b.submit(&s.pk).expect("submit");
+        let acc = s.b.read_offscreen_rgba8().expect("readback");
+        p.history_reset = true;
+        s.b.set_post(Some(&p));
+        s.b.submit(&s.pk).expect("submit");
+        let fresh = s.b.read_offscreen_rgba8().expect("readback");
+        if k >= 10 {
+            let n = (0..W * H)
+                .filter(|&i| (luma(&acc, i) - luma(&fresh, i)).abs() > 8.0)
+                .count();
+            worst = worst.max(n);
+        }
+    }
+    worst
+}
+
+#[test]
+fn a_moving_camera_leaves_no_ghost_trail() {
+    let with = ghost_pixels(true);
+    let without = ghost_pixels(false);
+    println!(
+        "pixels where history differs from a fresh frame by >8: with motion {with}, motion ignored {without}"
+    );
+    assert!(with <= 60, "ghosting with correct motion: {with}");
+    assert!(
+        without > 2 * with.max(5),
+        "the test detects ghosting: {without} vs {with}"
+    );
 }

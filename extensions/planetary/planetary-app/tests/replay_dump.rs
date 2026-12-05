@@ -7,6 +7,9 @@
 //! - `ARC_DUMP_EVERY`: save every n-th frame (default 30; the last frame is always saved)
 //! - `ARC_DUMP_SIZE`: `WxH` (default 960x540)
 //! - `ARC_DUMP_NOSETTLE`: set to stream asynchronously (frames then depend on timing)
+//! - `ARC_DUMP_RANGE`: `from,to` frame numbers: save only frames in that range (every n-th) and stop after `to`
+//! - `ARC_REPLAY_RT`: ray-tracing mode as for `--rt` (`all,denoise`, ...); needs the `raytracing` feature and
+//!   a ray-query adapter
 //! - `ARC_REPLAY_PACK`: dataset pack directory (the Earth planet); the recorded fixed sun is applied
 //!
 //! Workers are awaited every frame (`settle_each_frame`) so the images show the fully streamed
@@ -72,13 +75,28 @@ fn replay_dump() {
     s.terrain.settle_each_frame = std::env::var_os("ARC_DUMP_NOSETTLE").is_none();
     s.viewport_width = w;
     s.viewport_height = h;
+    let range = std::env::var("ARC_DUMP_RANGE").ok().and_then(|v| {
+        let (a, b) = v.split_once(',')?;
+        Some((a.trim().parse::<u64>().ok()?, b.trim().parse::<u64>().ok()?))
+    });
+    let want_rt = std::env::var("ARC_REPLAY_RT")
+        .ok()
+        .and_then(|m| engine_sdk::RayTracingSettings::from_mode(&m));
+    s.ray_tracing = want_rt;
+    if want_rt.is_some() {
+        s.frustum_culling = false;
+    }
     let frames = path.frame_count(DEFAULT_REPLAY_STEP);
     s.replay = Some(Replay {
         path,
         step: DEFAULT_REPLAY_STEP,
     });
 
-    let backend = WgpuBackend::new_offscreen(w, h).expect("offscreen backend");
+    let backend = if want_rt.is_some() {
+        WgpuBackend::new_offscreen_ray_tracing(w, h).expect("ray-tracing offscreen backend")
+    } else {
+        WgpuBackend::new_offscreen(w, h).expect("offscreen backend")
+    };
     println!("replay_dump adapter: {}", backend.adapter_summary());
     let mut rt = Runtime::new(Engine::new(EngineConfig::default()), backend).expect("runtime");
     let mut app = PlanetaryApp::new(s).expect("app");
@@ -86,7 +104,11 @@ fn replay_dump() {
     let mut saved = 0;
     for f in 0..frames {
         rt.frame(&mut app, DEFAULT_REPLAY_STEP).expect("frame");
-        if f % every == 0 || f + 1 == frames {
+        if range.is_some_and(|(_, to)| f > to) {
+            break;
+        }
+        let in_range = range.is_none_or(|(from, to)| (from..=to).contains(&f));
+        if in_range && (f % every == 0 || f + 1 == frames) {
             let rgba = rt.backend().read_offscreen_rgba8().expect("readback");
             let out = dir.join(format!("frame_{f:05}.png"));
             write_png(&out, &rgba, w, h);
