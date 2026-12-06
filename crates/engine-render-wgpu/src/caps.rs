@@ -94,7 +94,13 @@ pub(crate) fn negotiate(adapter: &wgpu::Adapter, device: &wgpu::Device) -> GpuCa
     GpuCapabilities {
         backend: format!("{:?}", info.backend),
         adapter: info.name.clone(),
-        software: info.device_type == wgpu::DeviceType::Cpu,
+        // WARP can report a non-Cpu device type, so also match the known software names.
+        software: info.device_type == wgpu::DeviceType::Cpu || {
+            let n = info.name.to_lowercase();
+            ["basic render", "warp", "llvmpipe", "swiftshader"]
+                .iter()
+                .any(|s| n.contains(s))
+        },
         compute: down.flags.contains(wgpu::DownlevelFlags::COMPUTE_SHADERS)
             && limits.max_compute_workgroup_size_x > 0
             && limits.max_storage_buffers_per_shader_stage > 0,
