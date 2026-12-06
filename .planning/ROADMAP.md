@@ -5,6 +5,7 @@
 - ✅ **v1.0 Engine Prototype** — Phases 1-8 incl. 7.1 (shipped 2026-11-27) — [archive](milestones/v1.0-ROADMAP.md)
 - ✅ **v1.1 Visual Fidelity & Flight** — Phases 9-16 (shipped 2026-12-05, audit gaps accepted) — [archive](milestones/v1.1-ROADMAP.md)
 - ✅ **v1.2 Planet Generator** — Phases 18-21 (shipped 2026-12-06, tech debt accepted) — [archive](milestones/v1.2-ROADMAP.md)
+- 🚧 **v1.3 Renderer foundations** — Phases 22-24 (in progress, started 2026-12-06)
 - ⭐ **Phase 14 Real Earth: dataset-backed planet** — user-prioritised next (decided 2026-11-28); see below
 - ⭐ **Phase 15 Atmosphere, lighting and post (photographic orbit look)** - user-prioritised (decided 2026-11-28, after the user could not see a credible orbit view); see below
 - ⭐ **Phase 16 GPU offload (profile, compute framework, GPU-driven draw, GPU tile generation spike)** - user-prioritised (decided 2026-11-29: "focus on offloading work to the GPU from the CPU"); see below
@@ -39,6 +40,15 @@ Phases 1-8 plus inserted Phase 7.1, 90 plans, 45/45 requirements. Full details: 
 Phases 18-21, 18 plans, 11/11 requirements: seeded planet profile, `--planet-seed` / `--archetype`, rocky airless, desert and ice archetypes. Full details: [milestones/v1.2-ROADMAP.md](milestones/v1.2-ROADMAP.md).
 
 </details>
+
+### 🚧 v1.3 Renderer foundations (In progress)
+
+**Milestone Goal:** Give the renderer the foundations every later feature needs: a render graph that carries the real frame, a compute framework with capability negotiation and a GPU profiler, and GPU-driven rendering (culling, indirect draws, instancing, HZB occlusion). Engine core stays planet-independent; every GPU path keeps a CPU fallback.
+
+- [ ] **Phase 22: Render graph carries the real frame** - Declared passes, resource lifetimes, per-pass flags and timing, post/atmosphere/cull/RT migrated behind image-diff goldens (promoted from 999.16)
+- [ ] **Phase 23: Compute framework, capability negotiation and GPU profiler** - Capabilities struct, compute-pass abstraction, parity harness, timestamp profiler with CPU-timer fallback (promoted from 999.3)
+- [ ] **Phase 24: GPU-driven rendering** - Instancing, GPU culling to indirect draws, optional multi-draw, HZB occlusion, 100k-instance scene (promoted from 999.4)
+
 
 ## Phase Details
 
@@ -275,6 +285,41 @@ Plans:
 - [x] 21-05-PLAN.md - Full gate and docs
 **UI hint**: yes
 
+### Phase 22: Render graph carries the real frame
+**Goal**: Every pass of the real frame is a declared graph pass with typed resources, so features compose without hand-ordered passes; the graph stays GPU-type-free in `engine-render` (promoted from backlog 999.16; design: `.planning/research/engine-architecture-review.md` section 2.1).
+**Depends on**: Phase 16 (GPU cull, GPU timestamps), Phase 15 (HDR post chain)
+**Requirements**: GRAPH-01, GRAPH-02, GRAPH-03, GRAPH-04, GRAPH-05, GRAPH-06
+**Success Criteria** (what must be TRUE):
+  1. HDR post, atmosphere, bloom, composite, GPU cull and the ray tracing passes are scheduled only through declared graph passes
+  2. Image-diff goldens for the existing reference views are unchanged after each pass migration
+  3. Transient textures are pooled, and a history resource survives across frames for the denoiser
+  4. Disabling a pass by flag removes it and any pass that only fed it, with no validation errors
+  5. The overlay shows GPU time per graph pass name
+**Plans**: TBD
+
+### Phase 23: Compute framework, capability negotiation and GPU profiler
+**Goal**: One compute-pass abstraction, one place that negotiates optional GPU features with fallbacks, and a profiler so everything after is measured (promoted from backlog 999.3; GC1, GC12, GC13).
+**Depends on**: Phase 22
+**Requirements**: CAP-01, CAP-02, CAP-03, COMP-01, COMP-02, COMP-03, PROF-01, PROF-02
+**Success Criteria** (what must be TRUE):
+  1. The capabilities struct and its fallbacks are visible in telemetry and the overlay, and the default path starts on an adapter lacking every optional feature
+  2. The Phase 16 GPU cull kernel runs on the new compute abstraction with unchanged output
+  3. A parity test compares a GPU kernel with its CPU twin on the headless software adapter within a documented tolerance
+  4. Per-pass and per-dispatch GPU timings appear in the snapshot, or CPU timers with a visible notice when timestamps are unsupported
+**Plans**: TBD
+
+### Phase 24: GPU-driven rendering
+**Goal**: Many instances render with a handful of draws: CPU instancing first, then GPU frustum/distance culling into indirect draws, optional multi-draw, and HZB occlusion; the first prerequisite for surface props (promoted from backlog 999.4; GC3, GC4, A2).
+**Depends on**: Phase 23
+**Requirements**: DRAW-01, DRAW-02, DRAW-03, DRAW-04, DRAW-05
+**Success Criteria** (what must be TRUE):
+  1. 100k instances of a mesh render in the conventional scene with a bounded number of draw calls
+  2. The GPU cull output matches its CPU twin within tolerance, and turning the flag off falls back to the CPU path
+  3. Multi-draw indirect is used only when the capability is present and a benchmark justifies it
+  4. HZB occlusion culls hidden instances in a test scene and is off by default
+  5. Per-pass GPU timings for cull, depth pyramid and draw are published
+**Plans**: TBD
+
 ## Progress
 
 | Phase | Milestone | Plans Complete | Status | Completed |
@@ -292,6 +337,9 @@ Plans:
 | 19. Generated Planet Selection and Rocky Airless | v1.2 | 4/4 | Complete | 2026-12-05 |
 | 20. Desert Archetype | v1.2 | 5/5 | Complete | 2026-12-05 |
 | 21. Ice Archetype | v1.2 | 5/5 | Complete | 2026-12-05 |
+| 22. Render graph carries the real frame | v1.3 | 0/0 | Not started | - |
+| 23. Compute framework, capabilities, GPU profiler | v1.3 | 0/0 | Not started | - |
+| 24. GPU-driven rendering | v1.3 | 0/0 | Not started | - |
 
 ### Phase 16: GPU offload (USER-PRIORITISED)
 **Goal**: Move CPU work to the GPU where measurement says it pays, behind a capability negotiation with a CPU fallback, with the CPU function remaining the single source of truth for collision and gameplay (roadmap pillar GC).
@@ -326,19 +374,13 @@ Detail: `.planning/todos/pending/2026-11-28-multi-scale-universe-and-strategy-ve
 - [x] 14-05-PLAN.md - Credible close-up surface: GEBCO level 6 (sparse in the open ocean), bicubic sampling, data-driven fine detail on by default, 500 m Blue Marble colour via a streaming bake, colour morph, fragment albedo and bump detail; reviewed on hex and cube from 100 km to 100 m (flat water, rounded peaks and the 43 minute colour bake remain)
 - [x] 14-05b-PLAN.md - Water class sidecar and detail by distance (user review of 14-05): `planetary-bake bake-water` classifies every finest node as ocean (below-sea-level region connected to the global ocean, exact 4-connected labelling joined across the cube edges), inland water (found by colour, opened, levelled at its shallowest nodes) or land; land below sea level that the sea does not reach keeps its real negative heights (the Qattara depression, Death Valley), lakes are flat at their own level (Victoria, the Great Lakes, the Caspian, the Dead Sea), LOD bounds re-proved for negative land and both topologies, depth tint read one level coarser; fragment and geometry detail fade with distance and follow relief and cover (no pebble texture at 100 km), warped, drifting octave weights; a pack without the sidecar loads as before
 
-### Phase 999.3: Compute framework, capability negotiation and GPU profiler (GPU foundation) (BACKLOG)
+### Phase 999.3: Compute framework, capability negotiation and GPU profiler (GPU foundation) (PROMOTED)
 
-**Goal:** GC1, GC12, GC13, A1 minimal render graph; timestamp queries, parity harness. Vision backlog, not committed; scope wording awaits user approval.
-**Requirements:** TBD
-**Plans:** 0 plans
-Detail: `.planning/research/advanced-engine-roadmap.md` (section 1. Pillar GC)
+Promoted to milestone v1.3 Renderer foundations, Phase 23 (2026-12-06).
 
-### Phase 999.4: GPU-driven rendering: GPU culling, indirect draws, instancing, HZB occlusion (BACKLOG)
+### Phase 999.4: GPU-driven rendering: GPU culling, indirect draws, instancing, HZB occlusion (PROMOTED)
 
-**Goal:** GC3, GC4, A2; first prerequisite for surface props. Vision backlog, not committed; scope wording awaits user approval.
-**Requirements:** TBD
-**Plans:** 0 plans
-Detail: `.planning/research/advanced-engine-roadmap.md` (section 1. Pillar GC)
+Promoted to milestone v1.3 Renderer foundations, Phase 24 (2026-12-06).
 
 ### Phase 999.5: GPU generation and streaming: terrain detail/normals, colour synthesis, GPU-friendly tile decode (CPU stays truth, parity-tested) (BACKLOG)
 
@@ -423,12 +465,9 @@ Candidates from the internal engine architecture review (`.planning/research/eng
 
 Theme: Rendering
 
-### Phase 999.16: Render graph carries the real frame (BACKLOG)
+### Phase 999.16: Render graph carries the real frame (PROMOTED)
 
-**Goal:** Move HDR post, atmosphere, GPU cull and ray tracing passes into declared graph passes with transient, persistent and history resources, per-pass enable flags and per-pass GPU timing; migrate pass by pass behind image-diff goldens. Prerequisite for the 16-04 denoiser history; builds on 999.3 and 999.4.
-**Requirements:** TBD
-**Plans:** 0 plans
-Detail: `.planning/research/engine-architecture-review.md` (section 2.1)
+Promoted to milestone v1.3 Renderer foundations, Phase 22 (2026-12-06).
 
 ### Phase 999.17: Debug draw and per-pass debug groups (BACKLOG)
 

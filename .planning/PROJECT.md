@@ -12,11 +12,16 @@ The engine core must remain general-purpose and independent of any specialized c
 
 Shipped v1.0 (2026-11-27), v1.1 (2026-12-05) and v1.2 (2026-12-06). v1.0: about 55,300 lines of Rust across a tiered Cargo workspace (core, platform, render, world/spatial/assets, jobs/streaming/procedural, SDK, debug-ui, planetary extension), two SDK-only reference apps (conventional-3d, planetary-app) and ADRs 0001-0019. All 45 v1 requirements are complete; milestone accepted with tech debt (see `.planning/v1.0-MILESTONE-AUDIT.md`). The planetary reference runs on an H3-inspired hex topology with the cube-sphere kept as oracle.
 
-## Current Milestone
+## Current Milestone: v1.3 Renderer foundations
 
-None active. v1.2 Planet Generator shipped 2026-12-06: `PlanetProfile::from_seed`, `--planet-seed` / `--archetype`, and rocky airless, desert and ice archetypes in the planetary extension, engine core untouched (one `DirectionalLight.specular` addition, default 0). Accepted tech debt: `.planning/milestones/v1.2-MILESTONE-AUDIT.md`.
+**Goal:** Give the renderer the foundations later features need, without planetary assumptions in the core and with a CPU fallback for every GPU path.
 
-**Next candidates:** backlog 999.2 (multi-scale universe, then strategy map). Deferred generator work: gas giants, rings, lava and ocean worlds, a RON profile file and menu picker, star systems. Design source: `docs/planetary-catalog.md`.
+**Target features:**
+- Render graph carries the real frame: declared passes, resource lifetimes, per-pass flags and GPU timing (Phase 22)
+- Compute framework, capability negotiation and GPU profiler with a CPU/GPU parity harness (Phase 23)
+- GPU-driven rendering: instancing, GPU culling to indirect draws, optional multi-draw, HZB occlusion (Phase 24)
+
+Previous: v1.2 Planet Generator shipped 2026-12-06 (accepted tech debt: `.planning/milestones/v1.2-MILESTONE-AUDIT.md`). Deferred generator work (gas giants, rings, lava and ocean worlds, RON profile file, star systems) and backlog 999.2 remain future candidates. Design source: `.planning/research/advanced-engine-roadmap.md`.
 
 ## Requirements
 
@@ -39,7 +44,7 @@ None active. v1.2 Planet Generator shipped 2026-12-06: `PlanetProfile::from_seed
 
 ### Active
 
-None defined; run `/gsd-new-milestone`.
+v1.3 Renderer foundations: see `.planning/REQUIREMENTS.md` (GRAPH, CAP, COMP, PROF, DRAW; 19 requirements).
 
 ### Out of Scope (P0)
 
@@ -104,3 +109,5 @@ This document evolves at phase transitions and milestone boundaries.
 
 ---
 *Last updated: 2026-12-06 after v1.2 milestone*
+
+*Last updated: 2026-12-06 after starting milestone v1.3 Renderer foundations*
