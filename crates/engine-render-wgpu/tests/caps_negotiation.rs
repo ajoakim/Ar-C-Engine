@@ -67,8 +67,9 @@ fn default_set_reports_the_device_features() {
     let c = b.capabilities();
     println!("negotiated: {:#?}", c.summary_lines());
     assert!(!c.adapter.is_empty());
-    assert_eq!(
-        c.software,
-        b.adapter_summary().to_lowercase().contains("cpu")
-    );
+    // The flag comes from the adapter's device type; a name heuristic only works one way
+    // (WARP is named "Microsoft Basic Render Driver").
+    if b.adapter_summary().to_lowercase().contains("cpu") {
+        assert!(c.software);
+    }
 }
