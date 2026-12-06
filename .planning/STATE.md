@@ -20,14 +20,14 @@ progress:
 See: .planning/PROJECT.md (updated 2026-12-06)
 
 **Core value:** The engine core stays general-purpose and independent of any specialized capability (planetary, physics, scripting).
-**Current focus:** Planning next milestone (v1.3 candidate: backlog 999.2 multi-scale)
+**Current focus:** v1.3 Renderer foundations: Phase 22 done, Phase 23 next (compute framework, capabilities, GPU profiler)
 
 ## Current Position
 
-Phase: Not started (defining requirements)
-Plan: —
-Status: Defining requirements
-Last activity: 2026-12-06 — Milestone v1.3 started
+Phase: 22 complete (Render graph carries the real frame); next Phase 23
+Plan: 6/6
+Status: Phase 22 executed and verified (GRAPH-02 partial, see 22-VERIFICATION.md)
+Last activity: 2026-12-06 — Phase 22 executed
 
 ## Performance Metrics
 

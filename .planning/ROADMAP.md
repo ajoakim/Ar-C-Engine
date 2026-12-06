@@ -45,7 +45,7 @@ Phases 18-21, 18 plans, 11/11 requirements: seeded planet profile, `--planet-see
 
 **Milestone Goal:** Give the renderer the foundations every later feature needs: a render graph that carries the real frame, a compute framework with capability negotiation and a GPU profiler, and GPU-driven rendering (culling, indirect draws, instancing, HZB occlusion). Engine core stays planet-independent; every GPU path keeps a CPU fallback.
 
-- [ ] **Phase 22: Render graph carries the real frame** - Declared passes, resource lifetimes, per-pass flags and timing, post/atmosphere/cull/RT migrated behind image-diff goldens (promoted from 999.16)
+- [x] **Phase 22: Render graph carries the real frame** - Declared passes, resource lifetimes, per-pass flags and timing, post/atmosphere/cull/RT migrated behind image-diff goldens (promoted from 999.16)
 - [ ] **Phase 23: Compute framework, capability negotiation and GPU profiler** - Capabilities struct, compute-pass abstraction, parity harness, timestamp profiler with CPU-timer fallback (promoted from 999.3)
 - [ ] **Phase 24: GPU-driven rendering** - Instancing, GPU culling to indirect draws, optional multi-draw, HZB occlusion, 100k-instance scene (promoted from 999.4)
 
@@ -295,7 +295,15 @@ Plans:
   3. Transient textures are pooled, and a history resource survives across frames for the denoiser
   4. Disabling a pass by flag removes it and any pass that only fed it, with no validation errors
   5. The overlay shows GPU time per graph pass name
-**Plans**: TBD
+**Plans**: 6 plans
+
+Plans:
+- [x] 22-01-PLAN.md — Bit-exact frame baselines (engine views, planet views) captured before any migration (GRAPH-03)
+- [x] 22-02-PLAN.md — Graph core in engine-render: typed resources, flags, dead-pass culling, slots, history (GRAPH-01, GRAPH-02, GRAPH-05)
+- [x] 22-03-PLAN.md — Real-frame scheduler, scene and cull passes, name-keyed GPU timing, overlay rows (GRAPH-01, GRAPH-03, GRAPH-04, GRAPH-06)
+- [x] 22-04-PLAN.md — Atmosphere, clouds, sky, exposure, glare, bloom, composite as graph passes (GRAPH-01, GRAPH-03, GRAPH-05, GRAPH-06)
+- [x] 22-05-PLAN.md — Ray tracing passes, denoiser history resource, glare/bloom texture sharing (GRAPH-02 partial, GRAPH-04, GRAPH-05)
+- [x] 22-06-PLAN.md — Full gate, ADR-0034, bookkeeping (GRAPH-01..06)
 
 ### Phase 23: Compute framework, capability negotiation and GPU profiler
 **Goal**: One compute-pass abstraction, one place that negotiates optional GPU features with fallbacks, and a profiler so everything after is measured (promoted from backlog 999.3; GC1, GC12, GC13).
@@ -337,7 +345,7 @@ Plans:
 | 19. Generated Planet Selection and Rocky Airless | v1.2 | 4/4 | Complete | 2026-12-05 |
 | 20. Desert Archetype | v1.2 | 5/5 | Complete | 2026-12-05 |
 | 21. Ice Archetype | v1.2 | 5/5 | Complete | 2026-12-05 |
-| 22. Render graph carries the real frame | v1.3 | 0/0 | Not started | - |
+| 22. Render graph carries the real frame | v1.3 | 6/6 | Complete (GRAPH-02 partial) | 2026-12-06 |
 | 23. Compute framework, capabilities, GPU profiler | v1.3 | 0/0 | Not started | - |
 | 24. GPU-driven rendering | v1.3 | 0/0 | Not started | - |
 

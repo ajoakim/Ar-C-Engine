@@ -9,12 +9,12 @@ Scope rule for every requirement below: GPU-facing types stay in `engine-render-
 ## v1.3 Requirements
 
 ### GRAPH: Render graph carries the real frame (Phase 22, backlog 999.16)
-- [ ] **GRAPH-01**: A developer declares each render pass in the graph with its read and write resources, and the graph is the only way a pass is scheduled
-- [ ] **GRAPH-02**: Graph resources carry size, format and a lifetime class (transient, persistent, imported, history); transient textures are pooled and reused across passes
-- [ ] **GRAPH-03**: HDR post, atmosphere, bloom and composite run as declared graph passes, migrated one pass at a time with image-diff goldens unchanged
-- [ ] **GRAPH-04**: The GPU cull pass and the ray tracing passes are declared graph passes; history resources are available to a temporal denoiser
-- [ ] **GRAPH-05**: A pass can be disabled by a per-pass flag, and passes whose outputs nobody reads are culled from the compiled graph
-- [ ] **GRAPH-06**: GPU timing is reported per graph pass name in the diagnostics snapshot and overlay
+- [x] **GRAPH-01**: A developer declares each render pass in the graph with its read and write resources, and the graph is the only way a pass is scheduled
+- [ ] **GRAPH-02**: Graph resources carry size, format and a lifetime class (transient, persistent, imported, history); transient textures are pooled and reused across passes (partial after Phase 22: the planner realises sharing only for the glare/bloom levels, see ADR-0034)
+- [x] **GRAPH-03**: HDR post, atmosphere, bloom and composite run as declared graph passes, migrated one pass at a time with image-diff goldens unchanged
+- [x] **GRAPH-04**: The GPU cull pass and the ray tracing passes are declared graph passes; history resources are available to a temporal denoiser
+- [x] **GRAPH-05**: A pass can be disabled by a per-pass flag, and passes whose outputs nobody reads are culled from the compiled graph
+- [x] **GRAPH-06**: GPU timing is reported per graph pass name in the diagnostics snapshot and overlay
 
 ### CAP: Capability negotiation (Phase 23, backlog 999.3)
 - [ ] **CAP-01**: One place requests optional wgpu features and limits at device creation and exposes a capabilities struct
@@ -57,7 +57,8 @@ Scope rule for every requirement below: GPU-facing types stay in `engine-render-
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| GRAPH-01 to GRAPH-06 | Phase 22 | Pending |
+| GRAPH-01, GRAPH-03 to GRAPH-06 | Phase 22 | Complete |
+| GRAPH-02 | Phase 22 | Partial (declared resources and slot plan done; pooling realised for glare/bloom only) |
 | CAP-01 to CAP-03 | Phase 23 | Pending |
 | COMP-01 to COMP-03 | Phase 23 | Pending |
 | PROF-01 to PROF-02 | Phase 23 | Pending |
