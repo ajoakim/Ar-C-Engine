@@ -153,10 +153,20 @@ pub(crate) struct DrawUniform {
 }
 
 impl DrawUniform {
+    #[cfg(test)]
     pub(crate) fn from_draw(d: &DrawCommand) -> Self {
+        Self::from_draw_jittered(d, None)
+    }
+
+    /// The uniform with the TAA jitter (a clip-space translation) applied to the mvp.
+    pub(crate) fn from_draw_jittered(
+        d: &DrawCommand,
+        jitter: Option<&engine_render::Mat4>,
+    ) -> Self {
         let n = d.normal;
+        let mvp = jitter.map_or(d.mvp, |j| *j * d.mvp);
         Self {
-            mvp: d.mvp.to_cols_array_2d(),
+            mvp: mvp.to_cols_array_2d(),
             model: d.model.to_cols_array_2d(),
             normal: [
                 [n.x_axis.x, n.x_axis.y, n.x_axis.z, 0.0],
@@ -435,6 +445,15 @@ pub(crate) fn fragment_entry_point(layout: VertexLayout, hdr: bool) -> &'static 
         (VertexLayout::PosNormalUvMorphColor, true) => "fs_color_hdr",
         (_, false) => "fs_main",
         (_, true) => "fs_main_hdr",
+    }
+}
+
+/// Vertex stride of a layout whose position is the first three floats (the layouts the
+/// moving-draw velocity pass can draw), else `None`.
+pub(crate) fn position_first_stride(layout: VertexLayout) -> Option<u64> {
+    match layout {
+        VertexLayout::PosColor | VertexLayout::PosNormalUv => Some(layout.stride()),
+        _ => None,
     }
 }
 

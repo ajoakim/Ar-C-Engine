@@ -26,6 +26,7 @@ mod probe;
 mod resources;
 mod scene;
 mod shadow;
+mod taa;
 
 pub use ao::{
     AO_MAX_DENOISE, AO_SLICES, AO_STEPS, AoFrame, AoSettings, DepthImage, ao_factor,
@@ -106,4 +107,8 @@ pub use scene::{DrawItem, RenderItem, RenderScene, extract};
 pub use shadow::{
     CameraFrustum, Cascade, ContactShadowSettings, MAX_CASCADES, ShadowFrame, ShadowSettings,
     build_shadow_frame, cascade_splits, fit_cascade, light_basis,
+};
+pub use taa::{
+    DrawMotion, HistoryKey, HistoryTracker, MAX_JITTER_PHASES, MIN_RENDER_SCALE, TaaSettings,
+    halton, jitter_clip, jitter_pixels, taa_resolve,
 };

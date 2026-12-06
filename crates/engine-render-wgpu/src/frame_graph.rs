@@ -41,11 +41,13 @@ pub(crate) const EXPOSURE: &str = "exposure";
 pub(crate) const GLARE: &str = "glare";
 pub(crate) const BLOOM: &str = "bloom";
 pub(crate) const COMPOSITE: &str = "composite";
+pub(crate) const VELOCITY: &str = "velocity";
+pub(crate) const TAA: &str = "taa";
 pub(crate) const GRADE: &str = "grade";
 pub(crate) const OVERLAY: &str = "overlay";
 
 /// Every pass name the frame can run, in declaration (recording) order.
-const ALL: [&str; 30] = [
+const ALL: [&str; 32] = [
     CULL,
     INST_CULL,
     CLUSTER_CULL,
@@ -69,11 +71,13 @@ const ALL: [&str; 30] = [
     SKY,
     OIT_ACCUM,
     OIT_RESOLVE,
+    VELOCITY,
     EXPOSURE_HIST,
     EXPOSURE,
     GLARE,
     BLOOM,
     COMPOSITE,
+    TAA,
     GRADE,
     OVERLAY,
 ];
@@ -83,12 +87,14 @@ const ALL: [&str; 30] = [
 pub(crate) struct FinishPlan {
     /// The colour grade pass runs.
     pub grade: bool,
+    /// Motion vectors and the TAA resolve (also the upscaler) run.
+    pub taa: bool,
 }
 
 impl FinishPlan {
     /// `composite` writes the LDR intermediate instead of the display target.
     pub(crate) fn any(self) -> bool {
-        self.grade
+        self.grade || self.taa
     }
 }
 
@@ -219,6 +225,24 @@ pub(crate) fn declare(flags: FrameFlags) -> RenderGraph {
             Lifetime::Persistent,
         ),
         ok_desc(
+            "velocity",
+            SizeClass::Fixed(0, 0),
+            ResourceFormat::Rg16Float,
+            Lifetime::Persistent,
+        ),
+        ok_desc(
+            "taa-history",
+            SizeClass::Fixed(0, 0),
+            ResourceFormat::Rgba16Float,
+            Lifetime::Persistent,
+        ),
+        ok_desc(
+            "ldr-b",
+            SizeClass::Full,
+            ResourceFormat::Rgba8,
+            Lifetime::Transient,
+        ),
+        ok_desc(
             "exposure-hist",
             SizeClass::Fixed(0, 0),
             ResourceFormat::R32Float,
@@ -305,7 +329,17 @@ pub(crate) fn declare(flags: FrameFlags) -> RenderGraph {
     } else {
         &[BACKBUFFER]
     };
-    let passes: [(&str, &[&str], &[&str]); 30] = [
+    let taa_out: &[&str] = if flags.finish.grade {
+        &["ldr-b"]
+    } else {
+        &[BACKBUFFER]
+    };
+    let grade_in: &[&str] = if flags.finish.taa {
+        &["ldr-b"]
+    } else {
+        &["ldr-a"]
+    };
+    let passes: [(&str, &[&str], &[&str]); 32] = [
         (CULL, &[], &["draw-args"]),
         (INST_CULL, &[], &["inst-args"]),
         (CLUSTER_CULL, &[], &["cluster-lists"]),
@@ -358,6 +392,7 @@ pub(crate) fn declare(flags: FrameFlags) -> RenderGraph {
             &["oit-accum", "oit-reveal", "hdr-b"],
             &["hdr-b"],
         ),
+        (VELOCITY, &[DEPTH], &["velocity"]),
         (EXPOSURE_HIST, &["hdr-b"], &["exposure-hist"]),
         (
             EXPOSURE,
@@ -367,7 +402,8 @@ pub(crate) fn declare(flags: FrameFlags) -> RenderGraph {
         (GLARE, &["hdr-b", "exposure", DEPTH], &glare_writes),
         (BLOOM, &["hdr-b"], &bloom_writes),
         (COMPOSITE, &["hdr-b", "bloom-0", "exposure"], composite_out),
-        (GRADE, &["ldr-a"], &[BACKBUFFER]),
+        (TAA, &["ldr-a", "velocity", "taa-history"], taa_out),
+        (GRADE, grade_in, &[BACKBUFFER]),
         (OVERLAY, &[BACKBUFFER], &[BACKBUFFER]),
     ];
     for (name, reads, writes) in passes {
@@ -397,6 +433,8 @@ pub(crate) fn declare(flags: FrameFlags) -> RenderGraph {
         (RT_TRACE, on(p.rt)),
         (DENOISE, on(p.denoise)),
         (SKY, flags.hdr),
+        (VELOCITY, on(flags.finish.taa)),
+        (TAA, on(flags.finish.taa)),
         (OIT_ACCUM, on(flags.oit)),
         (OIT_RESOLVE, on(flags.oit)),
         (EXPOSURE_HIST, on(p.exposure_hist)),
@@ -559,7 +597,10 @@ mod tests {
     fn the_grade_pass_follows_the_composite_and_redirects_it_to_the_intermediate() {
         let mut f = flags(true, false, false, all_post());
         assert!(!order(f).contains(&GRADE));
-        f.finish = FinishPlan { grade: true };
+        f.finish = FinishPlan {
+            grade: true,
+            taa: false,
+        };
         let o = order(f);
         let at = |n| o.iter().position(|p| *p == n).expect(n);
         assert!(at(COMPOSITE) < at(GRADE));

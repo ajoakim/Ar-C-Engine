@@ -200,7 +200,40 @@ pub(crate) struct FinishChain {
     format: wgpu::TextureFormat,
     /// The composite output while the chain is on (display colour format, internal size).
     ldr: Option<((u32, u32), wgpu::TextureView)>,
+    /// The TAA output while a grade follows it (display size).
+    ldr_b: Option<((u32, u32), wgpu::TextureView)>,
     grade: Option<GradePass>,
+    pub(crate) taa: Option<crate::taa::TaaState>,
+}
+
+type Slot = Option<((u32, u32), wgpu::TextureView)>;
+
+fn ensure_ldr(
+    slot: &mut Slot,
+    device: &wgpu::Device,
+    format: wgpu::TextureFormat,
+    size: (u32, u32),
+) -> wgpu::TextureView {
+    if slot.as_ref().map(|l| l.0) != Some(size) {
+        let t = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("finish-ldr"),
+            size: wgpu::Extent3d {
+                width: size.0.max(1),
+                height: size.1.max(1),
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                | wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        *slot = Some((size, t.create_view(&wgpu::TextureViewDescriptor::default())));
+    }
+    slot.as_ref().map(|l| l.1.clone()).expect("just built")
 }
 
 impl FinishChain {
@@ -208,7 +241,9 @@ impl FinishChain {
         Self {
             format,
             ldr: None,
+            ldr_b: None,
             grade: None,
+            taa: None,
         }
     }
 
@@ -219,26 +254,23 @@ impl FinishChain {
         device: &wgpu::Device,
         size: (u32, u32),
     ) -> wgpu::TextureView {
-        if self.ldr.as_ref().map(|l| l.0) != Some(size) {
-            let t = device.create_texture(&wgpu::TextureDescriptor {
-                label: Some("finish-ldr"),
-                size: wgpu::Extent3d {
-                    width: size.0.max(1),
-                    height: size.1.max(1),
-                    depth_or_array_layers: 1,
-                },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: self.format,
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-                    | wgpu::TextureUsages::TEXTURE_BINDING
-                    | wgpu::TextureUsages::COPY_SRC,
-                view_formats: &[],
-            });
-            self.ldr = Some((size, t.create_view(&wgpu::TextureViewDescriptor::default())));
-        }
-        self.ldr.as_ref().map(|l| l.1.clone()).expect("just built")
+        ensure_ldr(&mut self.ldr, device, self.format, size)
+    }
+
+    /// The display-sized target the TAA writes when a grade follows it.
+    pub(crate) fn ldr_b_view(
+        &mut self,
+        device: &wgpu::Device,
+        size: (u32, u32),
+    ) -> wgpu::TextureView {
+        ensure_ldr(&mut self.ldr_b, device, self.format, size)
+    }
+
+    /// The TAA state, built on first use.
+    pub(crate) fn taa_state(&mut self, device: &wgpu::Device) -> &mut crate::taa::TaaState {
+        let format = self.format;
+        self.taa
+            .get_or_insert_with(|| crate::taa::TaaState::new(device, format))
     }
 
     /// Pass `grade`: `src` to `out` with the LUT and the vignette.

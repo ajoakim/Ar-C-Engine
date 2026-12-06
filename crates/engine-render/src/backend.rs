@@ -374,7 +374,7 @@ impl Default for PassTimeList {
 
 impl PassTimeList {
     /// Most passes and dispatches one frame can report.
-    pub const CAPACITY: usize = 24;
+    pub const CAPACITY: usize = 32;
 
     /// Append a pass time; passes beyond the capacity are dropped.
     pub fn push(&mut self, name: &'static str, ms: f64) {
@@ -540,6 +540,10 @@ pub trait RenderBackend {
     /// default, is the frame without them. They need the HDR post chain; a backend without OIT
     /// support, or a frame without post settings, ignores them.
     fn set_transparent(&mut self, _draws: &[DrawCommand], _settings: &crate::oit::OitSettings) {}
+    /// Draws that moved since the previous frame, for their own motion vectors under TAA
+    /// (Phase 27). Indices refer to the first pass of the next packet. Empty, the default, means
+    /// only the camera moved. Backends without TAA ignore it.
+    fn set_motion(&mut self, _motion: &[crate::taa::DrawMotion]) {}
     /// Culling inputs for the next [`RenderBackend::submit`]: `bounds[i]` belongs to draw `i` of
     /// every pass. A backend that can run the culling kernel (see
     /// [`GpuCapabilities::gpu_cull`](crate::compute::GpuCapabilities::gpu_cull)) uses them to

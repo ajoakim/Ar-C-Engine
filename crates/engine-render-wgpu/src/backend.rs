@@ -33,6 +33,13 @@ use crate::present::{PresentConfig, PresentInfo, resolve_present_mode};
 use crate::shadow::{CASCADE_STRIDE, CasterKind, ContactState, ContactUniform, ShadowState};
 use crate::target::Target;
 
+fn glam_vec3(x: f32, y: f32) -> engine_render::Mat4 {
+    // A translation helper without importing glam into this crate's public surface.
+    engine_render::Mat4::from_cols_array(&[
+        1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, x, y, 0.0, 1.0,
+    ])
+}
+
 /// Round to the nearest half float (ties away from zero; overflow to infinity).
 fn f32_to_f16(v: f32) -> u16 {
     let b = v.to_bits();
@@ -202,6 +209,8 @@ pub struct WgpuBackend {
     finish: Option<crate::finish::FinishChain>,
     /// Weighted blended OIT targets and pipelines (Phase 27), built on first use.
     oit: Option<crate::oit::OitState>,
+    /// Draws that moved by themselves since the last frame (one-shot, Phase 27).
+    motion_in: Vec<engine_render::DrawMotion>,
     /// Transparent draws for the next submit (one-shot).
     transparent_in: Option<(Vec<DrawCommand>, engine_render::OitSettings)>,
     /// Test switch: pretend compute is absent for the histogram exposure (the fallback path).
@@ -672,6 +681,7 @@ impl WgpuBackend {
             post_chain: None,
             finish: None,
             oit: None,
+            motion_in: Vec::new(),
             transparent_in: None,
             hist_off: false,
             rt: rt_token.map(|_| RtState {
@@ -1442,6 +1452,17 @@ impl WgpuBackend {
 
     /// Build the post chain for the current size and the HDR variant of every pipeline a draw
     /// uses (compiled on first use, so apps that never enable post pay nothing).
+    /// The TAA jitter as a clip-space translation for the frame being prepared (`None` without
+    /// TAA): the draws' matrices are multiplied by it, the culling and shadows are not.
+    fn jitter_matrix(&self) -> Option<engine_render::Mat4> {
+        let p = self.post.as_ref()?;
+        let t = p.taa?;
+        let internal = t.internal_size(self.size);
+        let j = engine_render::jitter_pixels(p.frame_index, t.phases());
+        let c = engine_render::jitter_clip(j, internal);
+        Some(glam_vec3(c[0], c[1]))
+    }
+
     fn prepare_post(&mut self, packet: &FramePacket) -> Result<(), RenderError> {
         if self.post_chain.as_ref().map(PostChain::size) != Some(self.size) {
             self.post_chain = Some(PostChain::new(&self.device, self.size, self.color_format));
@@ -1469,6 +1490,9 @@ impl WgpuBackend {
         color_view: &wgpu::TextureView,
     ) -> Result<(), RenderError> {
         let hdr = self.post.is_some();
+        let jitter = self.jitter_matrix();
+        let motion = std::mem::take(&mut self.motion_in);
+        let taa_cfg = self.post.as_ref().and_then(|p| p.taa);
         let mut timings = BackendTimings::default();
         if hdr {
             let t = std::time::Instant::now();
@@ -1559,7 +1583,7 @@ impl WgpuBackend {
                 .chain(transparent.iter())
                 .enumerate()
             {
-                let u = DrawUniform::from_draw(d);
+                let u = DrawUniform::from_draw_jittered(d, jitter.as_ref());
                 let bytes = bytemuck::bytes_of(&u);
                 self.uniform_staging[i * stride..i * stride + bytes.len()].copy_from_slice(bytes);
             }
@@ -1577,7 +1601,7 @@ impl WgpuBackend {
                 self.queue.write_buffer(
                     &self.uniform_buffer,
                     draw_uniform_offset(draw_index),
-                    bytemuck::bytes_of(&DrawUniform::from_draw(d)),
+                    bytemuck::bytes_of(&DrawUniform::from_draw_jittered(d, jitter.as_ref())),
                 );
                 draw_index += 1;
             }
@@ -1622,6 +1646,7 @@ impl WgpuBackend {
             oit: !transparent.is_empty(),
             finish: frame_graph::FinishPlan {
                 grade: hdr && self.post.as_ref().is_some_and(|p| p.grade.is_active()),
+                taa: hdr && taa_cfg.is_some(),
             },
             cluster: cluster_cells.is_some(),
             local_shadow: local_tiles > 0 && has_casters,
@@ -1646,6 +1671,31 @@ impl WgpuBackend {
             None
         };
         let post_out: &wgpu::TextureView = finish_view.as_ref().unwrap_or(color_view);
+        // TAA: the motion vectors and the history at their sizes, and whether last frame's
+        // output may be read (first frame, resize, scale change and reset all say no).
+        let internal = taa_cfg.map_or(self.size, |t| t.internal_size(self.size));
+        let mut taa_valid = false;
+        let mut taa_target: Option<wgpu::TextureView> = None;
+        if let (true, Some(t)) = (flags.finish.taa, taa_cfg) {
+            let (size, device) = (self.size, &self.device);
+            let reset = self.post.as_ref().is_some_and(|p| p.history_reset);
+            let finish = self.finish.as_mut().expect("finish chain exists");
+            if flags.finish.grade {
+                taa_target = Some(finish.ldr_b_view(device, size));
+            }
+            let state = finish.taa_state(device);
+            state.ensure(device, internal, size);
+            taa_valid = state.tracker.update(
+                engine_render::HistoryKey {
+                    display: size,
+                    internal,
+                },
+                reset,
+            );
+            let _ = t;
+        } else if let Some(state) = self.finish.as_mut().and_then(|f| f.taa.as_mut()) {
+            state.tracker.clear();
+        }
         if !transparent.is_empty() {
             let size = self.size;
             let state = self
@@ -2009,6 +2059,147 @@ impl WgpuBackend {
                         }
                     }
                 }
+                frame_graph::VELOCITY => {
+                    if let (Some(finish), Some(depth), Some(post)) = (
+                        self.finish.as_mut(),
+                        self.depth.as_ref(),
+                        self.post.as_ref(),
+                    ) {
+                        let state = finish.taa_state(&self.device);
+                        let pass_ts = stamps.pass(frame_graph::VELOCITY);
+                        if let Some(t) = &pass_ts {
+                            t.stamp_begin(&mut encoder);
+                        }
+                        state.record_static(
+                            &self.device,
+                            &self.queue,
+                            &mut encoder,
+                            &depth.1,
+                            &crate::taa::VelocityInputs {
+                                inv_view_proj: post.inv_view_proj,
+                                prev_view_proj: post.prev_view_proj,
+                                motion: post.camera_motion_m,
+                                size: internal,
+                                jitter_ndc: jitter.map_or([0.0; 2], |j| [j.w_axis.x, j.w_axis.y]),
+                            },
+                        );
+                        // Draws that moved by themselves get their own vectors on top.
+                        let mut objs = Vec::new();
+                        let mut moving = Vec::new();
+                        for m in motion.iter().take(crate::taa::MAX_MOVING) {
+                            let Some(d) = packet
+                                .passes
+                                .first()
+                                .and_then(|p| p.draws.get(m.draw_index as usize))
+                            else {
+                                continue;
+                            };
+                            let Some(stride) =
+                                crate::pipeline::position_first_stride(d.mesh.layout)
+                            else {
+                                continue;
+                            };
+                            let j = jitter.map_or(d.mvp, |j| j * d.mvp);
+                            objs.push(crate::taa::ObjUniform {
+                                mvp_jittered: j.to_cols_array_2d(),
+                                mvp: d.mvp.to_cols_array_2d(),
+                                prev_mvp: m.prev_mvp.to_cols_array_2d(),
+                            });
+                            moving.push((d, stride));
+                        }
+                        if !objs.is_empty() {
+                            state.write_objects(&self.queue, &objs);
+                            for (_, stride) in &moving {
+                                state.ensure_object_pipeline(&self.device, *stride);
+                            }
+                            if let Some(v) = state.velocity_view() {
+                                let mut rp =
+                                    encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                                        label: Some("velocity-objects"),
+                                        color_attachments: &[Some(
+                                            wgpu::RenderPassColorAttachment {
+                                                view: v,
+                                                depth_slice: None,
+                                                resolve_target: None,
+                                                ops: wgpu::Operations {
+                                                    load: wgpu::LoadOp::Load,
+                                                    store: wgpu::StoreOp::Store,
+                                                },
+                                            },
+                                        )],
+                                        depth_stencil_attachment: Some(
+                                            wgpu::RenderPassDepthStencilAttachment {
+                                                view: &depth.1,
+                                                depth_ops: None,
+                                                stencil_ops: None,
+                                            },
+                                        ),
+                                        timestamp_writes: None,
+                                        occlusion_query_set: None,
+                                        multiview_mask: None,
+                                    });
+                                for (k, (d, stride)) in moving.iter().enumerate() {
+                                    let (Some(pipe), Some(vb)) = (
+                                        state.object_pipeline(*stride),
+                                        self.buffers.get(&d.mesh.vertex_buffer),
+                                    ) else {
+                                        continue;
+                                    };
+                                    rp.set_pipeline(pipe);
+                                    rp.set_bind_group(
+                                        0,
+                                        state.obj_group(),
+                                        &[k as u32 * crate::taa::OBJ_STRIDE as u32],
+                                    );
+                                    rp.set_vertex_buffer(0, vb.slice(..));
+                                    match d.mesh.index {
+                                        Some(ix) => {
+                                            let Some(ib) = self.buffers.get(&ix.buffer) else {
+                                                continue;
+                                            };
+                                            rp.set_index_buffer(
+                                                ib.slice(..),
+                                                wgpu::IndexFormat::Uint32,
+                                            );
+                                            rp.draw_indexed(ix.first..ix.first + ix.count, 0, 0..1);
+                                        }
+                                        None => rp.draw(0..d.mesh.vertex_count, 0..1),
+                                    }
+                                }
+                            }
+                        }
+                        if let Some(t) = &pass_ts {
+                            t.stamp_end(&mut encoder);
+                        }
+                    }
+                }
+                frame_graph::TAA => {
+                    if let (Some(finish), Some(src), Some(t)) =
+                        (self.finish.as_mut(), finish_view.as_ref(), taa_cfg)
+                    {
+                        let pass_ts = stamps.pass(frame_graph::TAA);
+                        let ts = pass_ts.as_ref().and_then(|t| t.writes(true, true)).map(
+                            |(set, b, e)| wgpu::RenderPassTimestampWrites {
+                                query_set: set,
+                                beginning_of_pass_write_index: b,
+                                end_of_pass_write_index: e,
+                            },
+                        );
+                        let out = taa_target.as_ref().unwrap_or(color_view);
+                        let size = self.size;
+                        finish.taa_state(&self.device).record_resolve(
+                            &self.device,
+                            &self.queue,
+                            &mut encoder,
+                            src,
+                            out,
+                            taa_valid,
+                            &t,
+                            (internal, size),
+                            ts,
+                        );
+                    }
+                }
                 frame_graph::OIT_ACCUM => {
                     if let (Some(state), Some(depth)) = (self.oit.as_ref(), self.depth.as_ref())
                         && let Some((accum, reveal)) = state.views()
@@ -2120,6 +2311,7 @@ impl WgpuBackend {
                         finish_view.as_ref(),
                         self.post.as_ref(),
                     ) {
+                        let src = taa_target.as_ref().unwrap_or(src);
                         let pass_ts = stamps.pass(frame_graph::GRADE);
                         let ts = pass_ts.as_ref().and_then(|t| t.writes(true, true)).map(
                             |(set, b, e)| wgpu::RenderPassTimestampWrites {
@@ -2342,6 +2534,7 @@ impl RenderBackend for WgpuBackend {
             batches,
             settings,
             self.size,
+            self.jitter_matrix().as_ref(),
         ) {
             Ok(f) => self.inst_frame = f,
             Err(e) => tracing::warn!(error = %e, "instances dropped"),
@@ -2351,6 +2544,10 @@ impl RenderBackend for WgpuBackend {
     fn set_lights(&mut self, lights: &[ExtractedLight]) {
         self.lights.clear();
         self.lights.extend_from_slice(lights);
+    }
+
+    fn set_motion(&mut self, motion: &[engine_render::DrawMotion]) {
+        self.motion_in = motion.to_vec();
     }
 
     fn set_transparent(&mut self, draws: &[DrawCommand], settings: &engine_render::OitSettings) {

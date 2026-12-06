@@ -135,7 +135,7 @@ impl Stamps {
 }
 
 /// Graph passes and compute dispatches a frame can stamp (two queries each).
-pub(crate) const MAX_TIMED_PASSES: usize = 32;
+pub(crate) const MAX_TIMED_PASSES: usize = 40;
 
 pub(crate) struct TsRing {
     slots: Vec<Slot>,

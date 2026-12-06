@@ -84,6 +84,12 @@ pub struct SceneState {
     /// Weighted blended order-independent transparency of draws with a base-colour alpha below 1
     /// (off by default; needs `post`; Phase 27).
     pub oit: engine_render::OitSettings,
+    /// Set to true for one frame when the view jumps (a camera cut, a teleport): TAA drops its
+    /// history for that frame. The runtime clears it (Phase 27).
+    pub taa_cut: bool,
+    /// Draws of the first pass that moved by themselves since the last frame, so TAA gives them
+    /// their own motion vectors. Cleared by the runtime after each frame.
+    pub taa_motion: Vec<engine_render::DrawMotion>,
     /// Baked irradiance volume (used in place of the constant ambient when `probe_settings`
     /// enables it; Phase 26).
     pub probes: Option<engine_render::ProbeVolume>,
@@ -143,6 +149,8 @@ impl SceneState {
             local_shadows: engine_render::LocalShadowSettings::default(),
             ao: engine_render::AoSettings::default(),
             oit: engine_render::OitSettings::default(),
+            taa_cut: false,
+            taa_motion: Vec::new(),
             probes: None,
             probe_settings: engine_render::ProbeSettings::default(),
             shadows: engine_render::ShadowSettings::default(),

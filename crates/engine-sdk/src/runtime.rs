@@ -26,6 +26,7 @@ pub struct Runtime<B: RenderBackend> {
     frame_index: u64,
     /// Camera position and backend size of the previous frame (post history reprojection).
     prev_camera: Option<(WorldPos, (u32, u32))>,
+    prev_view_proj: Option<engine_render::Mat4>,
 }
 
 /// Movement of the camera since the previous frame (subtracted in f64, then cast) and whether
@@ -99,6 +100,7 @@ impl<B: RenderBackend> Runtime<B> {
             instanced: None,
             frame_index: 0,
             prev_camera: None,
+            prev_view_proj: None,
         })
     }
 
@@ -218,10 +220,22 @@ impl<B: RenderBackend> Runtime<B> {
                     self.scene.camera.position,
                     (w, h),
                 );
+                p.frame_index = self.frame_index;
+                p.prev_view_proj = self.prev_view_proj.unwrap_or(scene.view_proj);
+                let far = p.taa.is_some_and(|t| {
+                    t.cut_distance_m > 0.0
+                        && p.camera_motion_m.iter().map(|v| v * v).sum::<f32>().sqrt()
+                            > t.cut_distance_m
+                });
+                p.history_reset |= self.scene.taa_cut || far || self.prev_view_proj.is_none();
                 Some(p)
             }
             None => None,
         };
+        self.prev_view_proj = Some(scene.view_proj);
+        self.scene.taa_cut = false;
+        self.backend
+            .set_motion(&std::mem::take(&mut self.scene.taa_motion));
         let packet_ms = ms(t);
         self.backend.set_post(post.as_ref());
         self.backend.set_lights(&scene.lights);

@@ -23,6 +23,7 @@ mod post;
 mod present;
 pub mod rt;
 mod shadow;
+mod taa;
 mod target;
 
 pub use backend::WgpuBackend;

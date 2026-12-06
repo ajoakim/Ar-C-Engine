@@ -19,6 +19,7 @@ pub struct NullBackend {
     shadows: Option<crate::shadow::ShadowFrame>,
     lighting: crate::lighting::LightingFrame,
     transparent: Vec<crate::backend::DrawCommand>,
+    motion: Vec<crate::taa::DrawMotion>,
     size: (u32, u32),
 }
 
@@ -42,6 +43,7 @@ impl NullBackend {
             shadows: None,
             lighting: crate::lighting::LightingFrame::default(),
             transparent: Vec::new(),
+            motion: Vec::new(),
             size: (w, h),
         }
     }
@@ -69,6 +71,11 @@ impl NullBackend {
     /// Lights of the last `set_lights` call.
     pub fn lights(&self) -> &[crate::light::ExtractedLight] {
         &self.lights
+    }
+
+    /// Moving draws of the last `set_motion` call.
+    pub fn motion(&self) -> &[crate::taa::DrawMotion] {
+        &self.motion
     }
 
     /// Transparent draws of the last `set_transparent` call.
@@ -147,6 +154,10 @@ impl RenderBackend for NullBackend {
 
     fn set_lights(&mut self, lights: &[crate::light::ExtractedLight]) {
         self.lights = lights.to_vec();
+    }
+
+    fn set_motion(&mut self, motion: &[crate::taa::DrawMotion]) {
+        self.motion = motion.to_vec();
     }
 
     fn set_transparent(

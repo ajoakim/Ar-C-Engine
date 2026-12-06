@@ -372,6 +372,7 @@ impl Instancer {
         batches: &[ExtractedBatch],
         settings: &InstanceSettings,
         size: (u32, u32),
+        jitter: Option<&engine_render::Mat4>,
     ) -> Result<Option<InstFrame>, RenderError> {
         let total: usize = batches.iter().map(|b| b.models.len()).sum();
         if total == 0 || batches.len() > MAX_INSTANCE_BATCHES {
@@ -429,7 +430,9 @@ impl Instancer {
             // Direct draws and indirect draws with a first instance index the visible list by
             // `instance_index`; indirect draws without one add the bucket's first slot.
             let base = if gpu && !first_instance { start } else { 0 };
-            let uniform = DrawUniform::batch(&settings.view_proj, b.base_color, base);
+            // The draws are jittered for TAA; the culling above and below uses the exact matrix.
+            let draw_vp = jitter.map_or(settings.view_proj, |j| *j * settings.view_proj);
+            let uniform = DrawUniform::batch(&draw_vp, b.base_color, base);
             queue.write_buffer(
                 &self.batch_uniform,
                 i as u64 * DRAW_UNIFORM_STRIDE,

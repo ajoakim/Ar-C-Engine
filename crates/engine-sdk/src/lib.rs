@@ -32,7 +32,8 @@ pub use engine_platform::{InputEvent, KeyCode, MouseButton, WindowConfig};
 /// Deterministic procedural generation (re-export of `engine-procedural`).
 pub use engine_procedural as procedural;
 pub use engine_render::{
-    AoSettings, Occluder, OitSettings, ProbeSettings, ProbeVolume, bake_probe_volume,
+    AoSettings, DrawMotion, Occluder, OitSettings, ProbeSettings, ProbeVolume, TaaSettings,
+    bake_probe_volume,
 };
 pub use engine_render::{
     AtmosphereSettings, AutoExposure, Camera, CloudMap, CloudQuality, CloudSettings,

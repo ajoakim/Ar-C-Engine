@@ -13,6 +13,7 @@ use glam::Mat4;
 use crate::atmosphere::AtmosphereSettings;
 use crate::error::RenderError;
 use crate::grade::GradeSettings;
+use crate::taa::TaaSettings;
 
 /// Tone-mapping curve applied after exposure.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -83,8 +84,15 @@ pub struct PostSettings {
     /// True on the first frame and after a resize: temporal history must not be used. Filled by
     /// the runtime; apps leave it default.
     pub history_reset: bool,
+    /// Frame number driving the TAA jitter (filled by the runtime; apps leave it default).
+    pub frame_index: u64,
     /// Colour look-up table and vignette applied after tone mapping (default: none; Phase 27).
     pub grade: GradeSettings,
+    /// Temporal anti-aliasing and the temporal upscaler (`None` = off, the default; Phase 27).
+    pub taa: Option<TaaSettings>,
+    /// Camera-relative view-projection of the previous frame (filled by the runtime; apps leave
+    /// it default). Reprojects the motion vectors of static geometry.
+    pub prev_view_proj: Mat4,
 }
 
 /// Veiling glare of a bright point source (here the sun) as a sum of blur levels of the HDR scene.
@@ -378,7 +386,10 @@ impl Default for PostSettings {
             ray_tracing: None,
             camera_motion_m: [0.0; 3],
             history_reset: false,
+            frame_index: 0,
             grade: GradeSettings::default(),
+            taa: None,
+            prev_view_proj: Mat4::IDENTITY,
         }
     }
 }
@@ -417,6 +428,7 @@ impl PostSettings {
             && self.sun_size.is_finite()
             && (0.1..=16.0).contains(&self.sun_size)
             && self.grade.validate().is_ok()
+            && self.taa.is_none_or(|t| t.validate().is_ok())
             && self.auto_exposure.is_none_or(|a| a.validate())
             && self.ray_tracing.is_none_or(|r| r.validate())
             && self
