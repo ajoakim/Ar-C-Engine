@@ -33,6 +33,7 @@ fn light() -> DirectionalLight {
         color: [1.0; 3],
         intensity: 1.0,
         ambient: [0.1; 3],
+        specular: 0.0,
     }
 }
 

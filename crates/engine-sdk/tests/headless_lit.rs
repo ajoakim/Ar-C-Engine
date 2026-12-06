@@ -44,6 +44,7 @@ impl App for LitApp {
             color: [1.0; 3],
             intensity: 1.5,
             ambient: [0.1; 3],
+            specular: 0.0,
         };
         scene.items.push(
             RenderItem::new(mesh, WorldPos::from_xyz(root, 0.0, 6.4e6, 0.0)?).with_material(mat),

@@ -264,6 +264,7 @@ pub fn relief_light(target_dir: DVec3) -> DirectionalLight {
         color: [1.0, 0.97, 0.9],
         intensity: LIGHT_INTENSITY,
         ambient: [LIGHT_AMBIENT; 3],
+        specular: 0.0,
     }
 }
 
@@ -545,12 +546,12 @@ impl AppSettings {
     }
 
     /// Makes the planet a generated one (`--planet-seed` / `--archetype`): radius, world seed and
-    /// terrain parameters come from `profile` (Phase 18 D-02: no RON file, no picker). Only the
-    /// rocky airless and desert archetypes exist so far. An earlier relief or bathymetry scale is kept. On
+    /// terrain parameters come from `profile` (Phase 18 D-02: no RON file, no picker). All three
+    /// first-phase archetypes exist. An earlier relief or bathymetry scale is kept. On
     /// error the settings are unchanged.
     ///
     /// # Errors
-    /// A dataset planet is set, or the archetype is not implemented yet.
+    /// A dataset planet is set.
     pub fn set_generated(&mut self, profile: &PlanetProfile) -> Result<(), String> {
         if self.dataset_dir.is_some() {
             return Err("a generated planet replaces --dataset: do not combine them".into());
@@ -559,12 +560,7 @@ impl AppSettings {
         let mut p = match profile.archetype {
             Archetype::RockyAirless => TerrainParams::rocky_airless(radius_m),
             Archetype::Desert => TerrainParams::desert(radius_m),
-            a => {
-                return Err(format!(
-                    "archetype {} is not implemented yet (implemented: rocky-airless, desert)",
-                    a.name()
-                ));
-            }
+            Archetype::Ice => TerrainParams::ice(radius_m),
         };
         p.relief_scale = self.terrain.terrain.relief_scale;
         p.bathymetry_scale = self.terrain.terrain.bathymetry_scale;
@@ -863,6 +859,8 @@ pub struct PlanetaryApp {
     atmosphere: bool,
     /// The generated planet has no atmosphere: black sky, no haze, no ambient light.
     generated_airless: bool,
+    /// The generated planet is ice: a specular highlight on the lit surface.
+    generated_ice: bool,
     /// The generated planet is a desert: clouds forced off, thin profile-coloured atmosphere on.
     generated_desert: Option<PlanetProfile>,
     /// Post-processing settings sent to the scene every frame (`None`: render straight).
@@ -1002,6 +1000,9 @@ impl PlanetaryApp {
         let generated_airless = settings
             .generated
             .is_some_and(|g| g.atmosphere == AtmosphereLevel::None);
+        let generated_ice = settings
+            .generated
+            .is_some_and(|g| g.archetype == Archetype::Ice);
         if generated_airless {
             // Airless forcing wins over the flags (ARCH-01).
             settings.atmosphere = false;
@@ -1085,6 +1086,7 @@ impl PlanetaryApp {
             haze: settings.haze,
             atmosphere: settings.atmosphere,
             generated_airless,
+            generated_ice,
             generated_desert,
             post: settings.post.then(|| post_cfg.clone()),
             clouds: settings.clouds.then(|| clouds_cfg.clone()),
@@ -1632,6 +1634,9 @@ impl PlanetaryApp {
             tracing::warn!(error = %e, "camera pose rejected, keeping previous camera");
         }
         scene.light = self.light;
+        if self.generated_ice {
+            scene.light.specular = ICE_SPECULAR;
+        }
         if self.generated_airless {
             // No atmosphere, no sky light: the unlit side stays black (sharp terminator).
             scene.light.ambient = [0.0; 3];
@@ -1667,6 +1672,9 @@ impl PlanetaryApp {
         }
     }
 }
+
+/// Specular strength of an ice surface (Blinn-Phong, see `DirectionalLight::specular`).
+const ICE_SPECULAR: f32 = 0.45;
 
 /// Thin butterscotch atmosphere of a desert world from its profile (starting values, tuned in the
 /// plan 20-04 render pass). Rayleigh follows the profile colour at about a third of Earth's

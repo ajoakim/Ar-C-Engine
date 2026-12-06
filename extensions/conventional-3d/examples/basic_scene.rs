@@ -94,6 +94,7 @@ impl App for BasicScene {
             color: [1.0, 0.97, 0.9],
             intensity: 1.0,
             ambient: [0.15, 0.15, 0.18],
+            specular: 0.0,
         };
         scene.clear_color = [0.45, 0.6, 0.8, 1.0];
         let cam_pos = WorldPos::new(scene.frames.root(), base + DVec3::new(0.0, 2.5, 9.0))?;

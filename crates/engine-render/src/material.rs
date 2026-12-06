@@ -113,6 +113,9 @@ pub struct DirectionalLight {
     pub intensity: f32,
     /// Linear RGB ambient term.
     pub ambient: [f32; 3],
+    /// Specular strength of lit surfaces (>= 0): a Blinn-Phong highlight of the light colour added
+    /// by the lit textured shader. 0 (the default) draws none, so existing renders are unchanged.
+    pub specular: f32,
 }
 
 impl Default for DirectionalLight {
@@ -122,6 +125,7 @@ impl Default for DirectionalLight {
             color: [1.0; 3],
             intensity: 1.0,
             ambient: [0.1; 3],
+            specular: 0.0,
         }
     }
 }
@@ -133,6 +137,8 @@ impl DirectionalLight {
             || !self.color.iter().all(|c| c.is_finite())
             || !self.ambient.iter().all(|c| c.is_finite())
             || !self.intensity.is_finite()
+            || !self.specular.is_finite()
+            || self.specular < 0.0
         {
             return Err(RenderError::InvalidLight("non-finite light value"));
         }

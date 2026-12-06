@@ -43,7 +43,7 @@ impl FrameUniform {
                 l.color[2] * l.intensity,
                 0.0,
             ],
-            ambient: [l.ambient[0], l.ambient[1], l.ambient[2], 0.0],
+            ambient: [l.ambient[0], l.ambient[1], l.ambient[2], l.specular],
             fog: [fog.color[0], fog.color[1], fog.color[2], fog.density],
         }
     }
@@ -499,6 +499,7 @@ mod tests {
             color: [1.0, 0.5, 0.25],
             intensity: 2.0,
             ambient: [0.1, 0.2, 0.3],
+            specular: 0.0,
         };
         let fog = DistanceFog {
             color: [0.3, 0.4, 0.5],

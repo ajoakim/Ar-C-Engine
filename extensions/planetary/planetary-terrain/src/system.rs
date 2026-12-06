@@ -26,7 +26,7 @@ use crate::effective::effective_cut;
 use crate::key::CellKey;
 use crate::palette::{
     DEBUG_PALETTE_H, PALETTE_H, PALETTE_H_V2, PALETTE_W, debug_palette_rgba8, palette_rgba8,
-    palette_rgba8_airless, palette_rgba8_desert, palette_rgba8_earth, palette_rgba8_v2,
+    palette_rgba8_airless, palette_rgba8_desert, palette_rgba8_earth, palette_rgba8_ice, palette_rgba8_v2,
     palette_rgba8_v3,
 };
 use crate::requests::{
@@ -420,6 +420,12 @@ pub(crate) fn palette_for(
             "planet-palette-desert",
             PALETTE_H_V2,
             palette_rgba8_desert(seed),
+        )
+    } else if terrain.surface == Surface::Ice && !dataset {
+        (
+            "planet-palette-ice",
+            PALETTE_H_V2,
+            palette_rgba8_ice(seed),
         )
     } else if dataset {
         ("planet-palette-earth", PALETTE_H_V2, palette_rgba8_earth())
@@ -1865,6 +1871,30 @@ mod palette_tests {
         assert_eq!(dbg.len(), (PALETTE_W * 16 * 4) as usize);
         let (label, _, _) = palette_for(&TerrainParams::demo_v3(), false, false, 5);
         assert_eq!(label, "planet-palette-v3");
+    }
+
+    #[test]
+    fn ice_palette_is_bright_white_blue_with_brown_stains_and_seeded() {
+        let p = TerrainParams::ice(1_560_000.0);
+        let (label, rows, data) = palette_for(&p, false, false, 5);
+        assert_eq!((label, rows), ("planet-palette-ice", 8));
+        assert_eq!(data.len(), (PALETTE_W * 8 * 4) as usize);
+        let w = PALETTE_W as usize;
+        let lum = |c: &[u8]| 0.3 * f64::from(c[0]) + 0.6 * f64::from(c[1]) + 0.1 * f64::from(c[2]);
+        // Plains columns (first third) are bright and blue-white; the last column is brown-red.
+        for c in 0..w / 3 {
+            let px = &data[c * 4..c * 4 + 4];
+            assert!(lum(px) > 190.0 && px[2] >= px[0], "{px:?}");
+        }
+        let last = &data[(w - 1) * 4..w * 4];
+        assert!(last[0] > last[1] && last[1] > last[2], "{last:?}");
+        for row in data.chunks(w * 4) {
+            for pair in row.chunks(4).collect::<Vec<_>>().windows(2) {
+                assert!(pair[0][0].abs_diff(pair[1][0]) <= 14, "{pair:?}");
+            }
+        }
+        assert_eq!(data, palette_for(&p, false, false, 5).2);
+        assert_ne!(data, palette_for(&p, false, false, 6).2);
     }
 
     #[test]

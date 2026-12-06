@@ -212,6 +212,25 @@ fn window_title_is_set_only_on_throttle_frames() {
 }
 
 #[test]
+fn generated_ice_runs_headless_with_post() {
+    let mut s = settings(TopologyKind::Cube, false);
+    s.post = true;
+    s.set_generated(&planetary_core::PlanetProfile::from_seed(
+        1,
+        Some(planetary_core::Archetype::Ice),
+    ))
+    .expect("ice");
+    let mut app = PlanetaryApp::new(s).expect("app");
+    let mut rt = runtime();
+    rt.setup(&mut app).expect("setup");
+    for _ in 0..30 {
+        rt.frame(&mut app, DT).expect("frame");
+    }
+    assert!(app.report().drawn_leaves > 0);
+    app.shutdown();
+}
+
+#[test]
 fn generated_desert_runs_headless_with_post() {
     let mut s = settings(TopologyKind::Cube, false);
     s.post = true;

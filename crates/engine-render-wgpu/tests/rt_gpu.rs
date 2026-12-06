@@ -132,6 +132,7 @@ fn packet(draws: Vec<DrawCommand>, sun_to: glam::Vec3) -> FramePacket {
             color: [1.0; 3],
             intensity: 1.0,
             ambient: [0.0; 3],
+            specular: 0.0,
         },
         fog: DistanceFog::default(),
         passes: vec![PassPacket {

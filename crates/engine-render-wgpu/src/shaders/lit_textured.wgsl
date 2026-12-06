@@ -33,6 +33,13 @@ fn main_lit(i: VsOut) -> vec4<f32> {
   let ndl = max(dot(n, -frame.light_dir.xyz), 0.0);
   let albedo = textureSample(base_tex, base_smp, i.uv) * draw.base_color;
   var color = vec4<f32>(albedo.rgb * (frame.ambient.xyz + frame.light_color.xyz * ndl), albedo.a);
+  if (frame.ambient.w > 0.0 && ndl > 0.0) {
+    // Blinn-Phong highlight (ice worlds): `ambient.w` is the specular strength, `i.rel` the
+    // camera-relative position, so the view vector is its negation.
+    let v = -normalize(i.rel);
+    let h = normalize(v - frame.light_dir.xyz);
+    color = vec4<f32>(color.rgb + frame.light_color.xyz * (frame.ambient.w * pow(max(dot(n, h), 0.0), 40.0)), color.a);
+  }
   if (frame.fog.w > 0.0) {
     let d2 = dot(i.rel, i.rel);
     let k = frame.fog.w * frame.fog.w;

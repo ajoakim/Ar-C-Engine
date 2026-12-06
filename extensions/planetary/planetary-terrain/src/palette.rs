@@ -292,6 +292,48 @@ pub fn palette_rgba8_desert(seed: u64) -> Vec<u8> {
     out
 }
 
+/// Ice (Europa-like) RGBA8 palette, `PALETTE_W * PALETTE_H_V2 * 4` bytes. The first third is
+/// bright white-blue ice (the plains), then it warms through a pink-tan to the brown-red of the
+/// ridge-line stains at the last columns (the stain drives the column, see `ICE_STAIN_K` in
+/// planetary-core). Each row gets a small seeded albedo offset (+-4 per cent, linear knots, no
+/// terraces).
+#[must_use]
+pub fn palette_rgba8_ice(seed: u64) -> Vec<u8> {
+    use engine_sdk::procedural::{splitmix64, unit_f64};
+    const BLUE: [f64; 3] = [196.0, 222.0, 248.0];
+    const WHITE: [f64; 3] = [238.0, 243.0, 247.0];
+    const TAN: [f64; 3] = [206.0, 164.0, 140.0];
+    const BROWN: [f64; 3] = [142.0, 82.0, 58.0];
+    let knot = |i: u64| 0.08 * unit_f64(splitmix64(seed ^ splitmix64(0x0001_CE00 + i))) - 0.04;
+    let offs: Vec<f64> = (0..PALETTE_H_V2)
+        .map(|r| {
+            let x = f64::from(r) / 3.5;
+            let (i, f) = if x < 1.0 { (0, x) } else { (1, x - 1.0) };
+            knot(i) + (knot(i + 1) - knot(i)) * f
+        })
+        .collect();
+    let smooth = |u: f64| u * u * (3.0 - 2.0 * u);
+    let mut out = Vec::with_capacity((PALETTE_W * PALETTE_H_V2 * 4) as usize);
+    for off in &offs {
+        for x in 0..PALETTE_W {
+            let t = f64::from(x) / f64::from(PALETTE_W - 1);
+            let (a, b, u) = if t < 0.3 {
+                (BLUE, WHITE, smooth(t / 0.3))
+            } else if t < 0.65 {
+                (WHITE, TAN, smooth((t - 0.3) / 0.35))
+            } else {
+                (TAN, BROWN, smooth((t - 0.65) / 0.35))
+            };
+            for k in 0..3 {
+                let v = ((a[k] + (b[k] - a[k]) * u) * (1.0 + off)).clamp(8.0, 250.0);
+                out.push((v + 0.5) as u8);
+            }
+            out.push(255);
+        }
+    }
+    out
+}
+
 /// Ocean colour per depth tint row of the earth palette (row `r` is the tint `q = r / 7`, see
 /// `planetary_core::depth_tint`): turquoise shelf water to deep navy.
 const EARTH_OCEAN: [[i32; 3]; 8] = [
