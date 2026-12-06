@@ -53,16 +53,19 @@ Renders from the offscreen review harness on the real-Earth pack (GEBCO heights,
 
 ### Generated planets
 
-Offscreen renders of seeded worlds (seed 1 of each archetype).
+Offscreen renders of seeded worlds from the review routine.
 
 ![A rocky airless world at the terminator: craters, black starry sky, sharp shadows](docs/images/generated-rocky-airless.jpg)
 *Rocky airless: craters under a raking sun, no atmosphere.*
 
-![A desert world from orbit with a thin atmosphere at the limb](docs/images/generated-desert.jpg)
-*Desert: iron-oxide palette, dry basins and a thin atmosphere.*
+![A desert world at the terminator with a thin atmosphere glowing at the limb](docs/images/generated-desert.jpg)
+*Desert (seed 2): iron-oxide palette, dry basins and craters, and a thin butterscotch atmosphere glowing along the limb.*
 
-![An ice world at the terminator with ridge lines and few craters](docs/images/generated-ice.jpg)
-*Ice: bright surface, few craters, no atmosphere.*
+![Low over a desert world: dunes under a pale butterscotch sky](docs/images/generated-desert-surface.jpg)
+*Desert near the surface: the thin atmosphere gives a pale sky at the horizon.*
+
+![An ice world from orbit with ridge lines and a sun specular](docs/images/generated-ice.jpg)
+*Ice (seed 1): bright surface with a sun specular, long ridge lines, few craters, no atmosphere.*
 
 ## How generator v3 builds terrain
 
