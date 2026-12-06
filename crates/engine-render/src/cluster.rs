@@ -15,9 +15,9 @@ use crate::error::RenderError;
 use crate::light::{ExtractedLight, LightKind};
 
 /// Most lights one cluster lists (extra lights are counted in `overflow` and dropped).
-pub const MAX_PER_CLUSTER: usize = 64;
+pub const MAX_PER_CLUSTER: usize = 128;
 /// Most clusters of one grid.
-pub const MAX_CLUSTERS: usize = 16_384;
+pub const MAX_CLUSTERS: usize = 8192;
 /// Far edge of the open-ended last slice.
 const OPEN_FAR: f32 = 1.0e7;
 /// The sphere radius is padded by this relative amount plus `PAD_ABS` so a fragment that lands in
@@ -386,7 +386,7 @@ mod tests {
     fn full_clusters_count_their_overflow_and_directional_lights_are_skipped() {
         let f = frame([4, 4, 4], 50.0);
         let mut lights: Vec<ExtractedLight> =
-            (0..100).map(|_| point(f.forward * 3.0, 1.0)).collect();
+            (0..200).map(|_| point(f.forward * 3.0, 1.0)).collect();
         lights.push(ExtractedLight {
             kind: LightKind::Directional,
             ..point(Vec3::ZERO, 1.0)
@@ -394,8 +394,8 @@ mod tests {
         let lists = assign_lights(&f, &lights);
         let busiest = lists.counts.iter().copied().max().unwrap();
         assert_eq!(busiest as usize, MAX_PER_CLUSTER);
-        assert!(lists.overflow >= 36);
-        assert!(lists.indices.iter().all(|&i| i < 100));
+        assert!(lists.overflow >= 72);
+        assert!(lists.indices.iter().all(|&i| i < 200));
     }
 
     #[test]

@@ -1,0 +1,392 @@
+//! Clustered lights, local light shadows, ambient occlusion and probe ambient on a real GPU
+//! (Phase 26). A ground plane with props, many small lights and the four features switched on and
+//! off. Skips without a hardware adapter. With `ARC_LIGHT_PNG_DIR` set the pictures are written
+//! for inspection.
+#![allow(clippy::result_large_err)]
+
+use conventional_3d::procedural::{cube_mesh, plane_mesh};
+use engine_render_wgpu::WgpuBackend;
+use engine_sdk::prelude::*;
+use engine_sdk::{
+    ClusterFrame, ClusterSettings, Engine, EngineConfig, ExtractedLight, Light, LightKind,
+    RenderBackend, Runtime, assign_lights, light_irradiance,
+};
+
+const SIZE: (u32, u32) = (960, 540);
+const BASE: DVec3 = DVec3::new(1.0e6, 0.0, 0.0);
+
+#[derive(Clone)]
+struct Shot {
+    cam: DVec3,
+    pitch: f32,
+    sun: DirectionalLight,
+    /// (centre relative to BASE, size)
+    boxes: Vec<(DVec3, Vec3)>,
+    lights: Vec<Light>,
+    tweak: fn(&mut SceneState),
+    /// Simulate an adapter without compute (the clustering fallback).
+    no_cluster_compute: bool,
+}
+
+fn no_tweak(_: &mut SceneState) {}
+
+impl Shot {
+    fn new(cam: DVec3, pitch: f32) -> Self {
+        Self {
+            cam,
+            pitch,
+            sun: DirectionalLight {
+                direction: Vec3::new(-0.4, -1.0, -0.3).normalize(),
+                color: [1.0, 0.97, 0.9],
+                intensity: 0.25,
+                ambient: [0.04, 0.04, 0.05],
+                specular: 0.0,
+            },
+            boxes: Vec::new(),
+            lights: Vec::new(),
+            tweak: no_tweak,
+            no_cluster_compute: false,
+        }
+    }
+}
+
+impl App for Shot {
+    fn setup(&mut self, res: &mut Resources<'_>, scene: &mut SceneState) -> Result<(), SdkError> {
+        let root = scene.frames.root();
+        let plane = plane_mesh(300.0);
+        let ground = res.create_lit_mesh("ground", &plane.vertices, &plane.indices)?;
+        let ground_mat = scene.add_material(Material {
+            base_color: [0.6, 0.6, 0.6, 1.0],
+            base_color_texture: None,
+        })?;
+        scene
+            .items
+            .push(RenderItem::new(ground, WorldPos::new(root, BASE)?).with_material(ground_mat));
+        let cube = cube_mesh(1.0);
+        let mesh = res.create_lit_mesh("cube", &cube.vertices, &cube.indices)?;
+        let mat = scene.add_material(Material {
+            base_color: [0.8, 0.5, 0.35, 1.0],
+            base_color_texture: None,
+        })?;
+        for (c, s) in &self.boxes {
+            let mut item =
+                RenderItem::new(mesh, WorldPos::new(root, BASE + *c)?).with_material(mat);
+            item.scale = *s;
+            scene.items.push(item);
+        }
+        scene.light = self.sun;
+        scene.lights.clone_from(&self.lights);
+        scene.clear_color = [0.05, 0.06, 0.09, 1.0];
+        scene.camera = Camera::new(WorldPos::new(root, BASE + self.cam)?);
+        scene.camera.orientation = Quat::from_rotation_x(self.pitch);
+        (self.tweak)(scene);
+        Ok(())
+    }
+
+    fn update(&mut self, _dt: f64, _s: &mut SceneState) -> AppControl {
+        AppControl::Continue
+    }
+}
+
+struct Image {
+    rgba: Vec<u8>,
+    shot: Shot,
+    gpu_ms: Vec<(String, f64)>,
+}
+
+impl Image {
+    /// Pixel of a world point (relative to BASE), `None` behind the camera or off screen.
+    fn project(&self, p: DVec3) -> Option<(i32, i32)> {
+        let root = engine_sdk::FrameRegistry::new().root();
+        let mut cam = Camera::new(WorldPos::new(root, BASE + self.shot.cam).ok()?);
+        cam.orientation = Quat::from_rotation_x(self.shot.pitch);
+        let vp = cam.projection(SIZE.0 as f32 / SIZE.1 as f32).ok()? * cam.view();
+        let rel = (p - self.shot.cam).as_vec3();
+        let c = vp * rel.extend(1.0);
+        if c.w <= 0.0 {
+            return None;
+        }
+        let (x, y) = (c.x / c.w, c.y / c.w);
+        let (px, py) = (
+            ((x * 0.5 + 0.5) * SIZE.0 as f32) as i32,
+            ((0.5 - y * 0.5) * SIZE.1 as f32) as i32,
+        );
+        (px >= 3 && py >= 3 && px < SIZE.0 as i32 - 3 && py < SIZE.1 as i32 - 3).then_some((px, py))
+    }
+
+    fn pixel(&self, px: i32, py: i32) -> [u8; 3] {
+        let i = ((py as u32 * SIZE.0 + px as u32) * 4) as usize;
+        [self.rgba[i], self.rgba[i + 1], self.rgba[i + 2]]
+    }
+
+    fn luma_at(&self, px: i32, py: i32) -> f32 {
+        let [r, g, b] = self.pixel(px, py);
+        0.2126 * f32::from(r) + 0.7152 * f32::from(g) + 0.0722 * f32::from(b)
+    }
+
+    /// Mean luminance (0..255) of the 5x5 patch around a world point.
+    fn luma(&self, p: DVec3) -> f32 {
+        let (px, py) = self
+            .project(p)
+            .unwrap_or_else(|| panic!("{p:?} is not on screen"));
+        let mut sum = 0.0;
+        for dy in -2..=2 {
+            for dx in -2..=2 {
+                sum += self.luma_at(px + dx, py + dy);
+            }
+        }
+        sum / 25.0
+    }
+}
+
+fn hardware(b: &WgpuBackend) -> bool {
+    !(b.capabilities().software || b.adapter_summary().to_lowercase().contains("paravirtual"))
+}
+
+fn write_png(name: &str, rgba: &[u8]) {
+    if let Ok(dir) = std::env::var("ARC_LIGHT_PNG_DIR") {
+        std::fs::create_dir_all(&dir).expect("dir");
+        let file = std::fs::File::create(std::path::Path::new(&dir).join(format!("{name}.png")))
+            .expect("png");
+        let mut enc = png::Encoder::new(std::io::BufWriter::new(file), SIZE.0, SIZE.1);
+        enc.set_color(png::ColorType::Rgba);
+        enc.set_depth(png::BitDepth::Eight);
+        enc.write_header()
+            .expect("header")
+            .write_image_data(rgba)
+            .expect("data");
+    }
+}
+
+fn render(shot: &Shot, name: &str) -> Option<Image> {
+    let mut backend = WgpuBackend::new_offscreen(SIZE.0, SIZE.1).ok()?;
+    if !hardware(&backend) {
+        println!("SKIP: software or paravirtual adapter");
+        return None;
+    }
+    if shot.no_cluster_compute {
+        backend.disable_cluster_compute();
+    }
+    let mut app = shot.clone();
+    let mut rt = Runtime::new(Engine::new(EngineConfig::default()), backend).expect("runtime");
+    rt.setup(&mut app).expect("setup");
+    for _ in 0..16 {
+        rt.frame(&mut app, 1.0 / 60.0).expect("frame");
+    }
+    let t = rt.backend_mut().timings();
+    let rgba = rt.backend().read_offscreen_rgba8().expect("readback");
+    write_png(name, &rgba);
+    let gpu_ms = t
+        .gpu
+        .map(|g| {
+            g.passes
+                .as_slice()
+                .iter()
+                .map(|(n, ms)| ((*n).to_string(), *ms))
+                .collect()
+        })
+        .unwrap_or_default();
+    Some(Image {
+        rgba,
+        shot: shot.clone(),
+        gpu_ms,
+    })
+}
+
+fn max_diff(a: &Image, b: &Image) -> u8 {
+    a.rgba
+        .iter()
+        .zip(&b.rgba)
+        .map(|(x, y)| x.abs_diff(*y))
+        .max()
+        .unwrap_or(0)
+}
+
+struct Lcg(u64);
+impl Lcg {
+    fn next(&mut self) -> f32 {
+        self.0 = self
+            .0
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        ((self.0 >> 40) as f32) / 16_777_216.0
+    }
+}
+
+/// `n` coloured point lights scattered over a 90 x 70 m patch of the ground, 1 to 2.5 m up.
+fn many_lights(n: usize) -> Vec<Light> {
+    let mut g = Lcg(42);
+    let root = engine_sdk::FrameRegistry::new().root();
+    (0..n)
+        .map(|_| {
+            let (x, z) = (
+                -75.0 + g.next() as f64 * 150.0,
+                -80.0 + g.next() as f64 * 110.0,
+            );
+            let hue = g.next();
+            let color = [
+                0.4 + 0.6 * (hue * 6.28).sin().abs(),
+                0.4 + 0.6 * ((hue + 0.33) * 6.28).sin().abs(),
+                0.4 + 0.6 * ((hue + 0.66) * 6.28).sin().abs(),
+            ];
+            Light::Point {
+                position: WorldPos::new(root, BASE + DVec3::new(x, 1.0 + g.next() as f64 * 1.5, z))
+                    .unwrap(),
+                color,
+                intensity: 1.5,
+                range: 5.0 + g.next() * 4.0,
+            }
+        })
+        .collect()
+}
+
+fn lights_scene(n: usize) -> Shot {
+    let mut s = Shot::new(DVec3::new(0.0, 7.0, 24.0), -0.38);
+    s.boxes = vec![
+        (DVec3::new(-6.0, 1.5, -8.0), Vec3::new(3.0, 3.0, 3.0)),
+        (DVec3::new(9.0, 2.0, -20.0), Vec3::new(4.0, 4.0, 4.0)),
+    ];
+    s.lights = many_lights(n);
+    s
+}
+
+fn clustered(s: &mut SceneState) {
+    s.clusters = ClusterSettings {
+        enabled: true,
+        ..ClusterSettings::default()
+    };
+}
+
+fn encode_srgb(c: f32) -> f32 {
+    let c = c.clamp(0.0, 1.0);
+    if c <= 0.003_130_8 {
+        c * 12.92
+    } else {
+        1.055 * c.powf(1.0 / 2.4) - 0.055
+    }
+}
+
+fn extracted(shot: &Shot) -> Vec<ExtractedLight> {
+    shot.lights
+        .iter()
+        .filter_map(|l| match *l {
+            Light::Point {
+                position,
+                color,
+                intensity,
+                range,
+            } => Some(ExtractedLight {
+                kind: LightKind::Point,
+                position: (position.local() - BASE - shot.cam).as_vec3(),
+                direction: Vec3::NEG_Y,
+                color: [
+                    color[0] * intensity,
+                    color[1] * intensity,
+                    color[2] * intensity,
+                ],
+                range,
+                cos_inner: 1.0,
+                cos_outer: 1.0,
+            }),
+            _ => None,
+        })
+        .collect()
+}
+
+/// CPU twin of one ground pixel: albedo times (ambient + sun + every light), sRGB encoded.
+fn expected_ground(shot: &Shot, p: DVec3) -> [f32; 3] {
+    let rel = (p - shot.cam).as_vec3();
+    let mut lin = [0.0f32; 3];
+    let ndl = shot.sun.direction.normalize().dot(Vec3::NEG_Y).max(0.0);
+    for c in 0..3 {
+        lin[c] = shot.sun.ambient[c] + shot.sun.color[c] * shot.sun.intensity * ndl;
+    }
+    for e in &extracted(shot) {
+        let w = light_irradiance(e, rel, Vec3::Y);
+        for c in 0..3 {
+            lin[c] += w[c];
+        }
+    }
+    [0, 1, 2].map(|c| encode_srgb(0.6 * lin[c]) * 255.0)
+}
+
+#[test]
+fn a_thousand_lights_clustered_loop_and_cpu_twin_agree() {
+    let mut s = lights_scene(1000);
+    s.tweak = clustered;
+    let Some(cl) = render(&s, "lights_clustered") else {
+        return;
+    };
+    let mut loop_shot = lights_scene(1000);
+    loop_shot.tweak = no_tweak;
+    let lp = render(&loop_shot, "lights_loop").expect("same adapter");
+    let mut nocompute = s.clone();
+    nocompute.no_cluster_compute = true;
+    let nc = render(&nocompute, "lights_fallback").expect("same adapter");
+    // No cluster of this scene overflows (the cap is 128 lights per cluster).
+    let root = engine_sdk::FrameRegistry::new().root();
+    let mut cam = Camera::new(WorldPos::from_xyz(root, 0.0, 0.0, 0.0).unwrap());
+    cam.orientation = Quat::from_rotation_x(s.pitch);
+    let aspect = SIZE.0 as f32 / SIZE.1 as f32;
+    let frame = ClusterFrame::of(&cam, aspect, &ClusterSettings::default()).unwrap();
+    let lists = assign_lights(&frame, &extracted(&s));
+    let busiest = lists.counts.iter().max().copied().unwrap_or(0);
+    println!(
+        "busiest cluster lists {busiest} lights, overflow {}",
+        lists.overflow
+    );
+    assert_eq!(lists.overflow, 0);
+    let d_loop = max_diff(&cl, &lp);
+    let d_nc = max_diff(&cl, &nc);
+    println!("clustered vs loop: max channel difference {d_loop}; vs no-compute fallback {d_nc}");
+    assert!(
+        d_loop <= 2,
+        "clustered differs from the loop by {d_loop}/255"
+    );
+    assert_eq!(
+        lp.rgba, nc.rgba,
+        "no-compute fallback must be the loop path"
+    );
+    // CPU twin at ground points on screen.
+    let mut g = Lcg(9);
+    let mut worst = 0.0f32;
+    let mut checked = 0;
+    while checked < 40 {
+        let p = DVec3::new(
+            -30.0 + g.next() as f64 * 60.0,
+            0.0,
+            -4.0 + g.next() as f64 * 16.0,
+        );
+        let Some((px, py)) = cl.project(p) else {
+            continue;
+        };
+        // Skip pixels covered by a prop.
+        if cl.shot.boxes.iter().any(|(c, sz)| {
+            (p.x - c.x).abs() < f64::from(sz.x) * 0.7 && (p.z - c.z).abs() < f64::from(sz.z) * 0.7
+        }) {
+            continue;
+        }
+        let want = expected_ground(&cl.shot, p);
+        let got = cl.pixel(px, py);
+        for c in 0..3 {
+            worst = worst.max((want[c] - f32::from(got[c])).abs());
+        }
+        checked += 1;
+    }
+    println!(
+        "clustered vs CPU twin: worst channel difference {worst:.2}/255 over {checked} pixels"
+    );
+    assert!(
+        worst <= 4.0,
+        "clustered render differs from the CPU twin by {worst}"
+    );
+    // The cull pass is its own timed pass.
+    println!("pass times: {:?}", cl.gpu_ms);
+    if !cl.gpu_ms.is_empty() {
+        assert!(
+            cl.gpu_ms.iter().any(|(n, _)| n == "cluster-cull"),
+            "no cluster-cull time"
+        );
+        assert!(!lp.gpu_ms.iter().any(|(n, _)| n == "cluster-cull"));
+    }
+}

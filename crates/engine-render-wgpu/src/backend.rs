@@ -5,9 +5,9 @@ use std::sync::{Arc, Mutex};
 
 use engine_render::{
     BackendTimings, BufferDesc, BufferId, BufferUsage, CullBound, CullFrame, ExtractedBatch,
-    ExtractedLight, FramePacket, GpuCapabilities, GpuPassTimings, InstanceSettings,
-    MAX_DRAWS_PER_FRAME, PipelineDesc, PipelineId, PostSettings, RenderBackend, RenderError,
-    RenderTarget, ResourceTable, ShaderId, ShadowFrame, TextureDesc, TextureId,
+    ExtractedLight, FramePacket, GpuCapabilities, GpuPassTimings, InstanceSettings, LightingFrame,
+    MAX_DRAWS_PER_FRAME, MAX_LIGHTS, PipelineDesc, PipelineId, PostSettings, RenderBackend,
+    RenderError, RenderTarget, ResourceTable, ShaderId, ShadowFrame, TextureDesc, TextureId,
 };
 use wgpu::util::DeviceExt;
 
@@ -18,6 +18,9 @@ use crate::compute::{
 use crate::frame_graph::{self, FrameFlags, FrameGraph, InstPlan};
 use crate::gpu_timing::{MAX_TIMED_PASSES, PassTs, Stamps, TsRing, ticks_ms};
 use crate::instancing::{InstFrame, Instancer};
+use crate::lighting::{
+    ClusterCuller, ExtUniform, LightingBuffers, MODE_POOL, MODE_UNIFORM, light_gpu, pool_order,
+};
 use crate::pipeline::{
     BindGroupLayouts, DEPTH_FORMAT, DRAW_UNIFORM_BYTES, DRAW_UNIFORM_STRIDE, DrawUniform,
     FRAME_UNIFORM_BYTES, FrameUniform, LIGHTS_UNIFORM_BYTES, LightsUniform, SHADOW_UNIFORM_BYTES,
@@ -185,6 +188,15 @@ pub struct WgpuBackend {
     contact: Option<ContactState>,
     /// The frame bind group points at the real shadow map (rebuilt when the map changes).
     frame_group_map: Option<(u32, u32)>,
+    /// Storage buffers behind the Phase 26 lighting bindings of the frame group.
+    lighting_buffers: LightingBuffers,
+    /// Stand-in for the local shadow atlas while none exists.
+    #[allow(dead_code)] // keeps the stand-in texture alive for the frame bind group
+    local_dummy: (wgpu::Texture, wgpu::TextureView),
+    /// The cluster-cull kernel, built when the adapter can run it.
+    cluster_culler: Option<ClusterCuller>,
+    /// Phase 26 features of the next submit (one-shot).
+    lighting_in: LightingFrame,
     /// Lights and shadows set for the next submit (one-shot).
     lights: Vec<ExtractedLight>,
     shadow_in: Option<ShadowFrame>,
@@ -546,12 +558,20 @@ impl WgpuBackend {
         let shadow_buffer = uniform("shadow-uniform", SHADOW_UNIFORM_BYTES);
         let shadow_dummy = crate::shadow::dummy_shadow_view(&device);
         let shadow_sampler = crate::shadow::comparison_sampler(&device);
+        let lighting_buffers = LightingBuffers::new(&device);
+        let local_dummy = crate::shadow::dummy_shadow_view(&device);
         let frame_bind_group = crate::shadow::frame_group(
             &device,
             &layouts,
-            [&frame_buffer, &lights_buffer, &shadow_buffer],
-            &shadow_dummy.1,
-            &shadow_sampler,
+            &crate::shadow::FrameResources {
+                frame: &frame_buffer,
+                lights: &lights_buffer,
+                shadow: &shadow_buffer,
+                shadow_view: &shadow_dummy.1,
+                cmp: &shadow_sampler,
+                lighting: &lighting_buffers,
+                local_view: &local_dummy.1,
+            },
         );
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("base-sampler"),
@@ -589,6 +609,11 @@ impl WgpuBackend {
             )
         });
         let inst = Instancer::new(&device, &mut kernels, &layouts, &caps);
+        let cluster_culler = (caps.compute
+            && caps.max_workgroup_size_x >= 64
+            && caps.max_invocations_per_workgroup >= 64
+            && caps.max_storage_buffers_per_stage >= 3)
+            .then(|| ClusterCuller::new(&device, &mut kernels, &lighting_buffers));
         Ok(Self {
             instance,
             target,
@@ -621,6 +646,10 @@ impl WgpuBackend {
             shadow: None,
             contact: None,
             frame_group_map: None,
+            lighting_buffers,
+            local_dummy,
+            cluster_culler,
+            lighting_in: LightingFrame::default(),
             lights: Vec::new(),
             shadow_in: None,
             draw_bind_group,
@@ -656,12 +685,44 @@ impl WgpuBackend {
     /// Upload the extra lights and the shadow uniform, allocate the shadow map when the
     /// cascades are on and point the frame bind group at it. Returns whether the cascade pass
     /// runs this frame.
-    fn prepare_lighting(&mut self, lights: &[ExtractedLight], frame: Option<&ShadowFrame>) -> bool {
-        self.queue.write_buffer(
-            &self.lights_buffer,
-            0,
-            bytemuck::bytes_of(&LightsUniform::from_lights(lights)),
-        );
+    fn prepare_lighting(
+        &mut self,
+        lights: &[ExtractedLight],
+        frame: Option<&ShadowFrame>,
+        lighting: &LightingFrame,
+    ) -> (bool, Option<u32>) {
+        // More than 16 lights, or clustering, use the storage pool (mode 1 loops over it, mode 2
+        // reads the cluster lists); up to 16 lights without clustering keep the uniform loop.
+        let use_pool = lights.len() > MAX_LIGHTS || lighting.cluster.is_some();
+        let mut ext = ExtUniform::empty();
+        let mut cluster_cells = None;
+        if use_pool {
+            self.queue.write_buffer(
+                &self.lights_buffer,
+                0,
+                bytemuck::bytes_of(&LightsUniform::from_lights(&[])),
+            );
+            let (ordered, n_dir) = pool_order(lights);
+            let gpu: Vec<crate::pipeline::LightGpu> = ordered.iter().map(light_gpu).collect();
+            if !gpu.is_empty() {
+                self.queue
+                    .write_buffer(&self.lighting_buffers.pool, 0, bytemuck::cast_slice(&gpu));
+            }
+            ext.mode = [MODE_POOL, gpu.len() as u32, n_dir as u32, 0];
+            if let (Some(cf), Some(_)) = (lighting.cluster.as_ref(), self.cluster_culler.as_ref()) {
+                ext.set_cluster(cf);
+                cluster_cells = Some(cf.settings.cell_count() as u32);
+            }
+        } else {
+            self.queue.write_buffer(
+                &self.lights_buffer,
+                0,
+                bytemuck::bytes_of(&LightsUniform::from_lights(lights)),
+            );
+        }
+        debug_assert!(use_pool || ext.mode[0] == MODE_UNIFORM);
+        self.queue
+            .write_buffer(&self.lighting_buffers.ext, 0, bytemuck::bytes_of(&ext));
         let mut uniform = <ShadowUniform as bytemuck::Zeroable>::zeroed();
         let mut active = false;
         if let Some(f) = frame.filter(|f| f.settings.enabled && !f.cascades.is_empty()) {
@@ -675,9 +736,15 @@ impl WgpuBackend {
                     self.frame_bind_group = crate::shadow::frame_group(
                         &self.device,
                         &self.layouts,
-                        [&self.frame_buffer, &self.lights_buffer, &self.shadow_buffer],
-                        &map.array_view,
-                        &self.shadow_sampler,
+                        &crate::shadow::FrameResources {
+                            frame: &self.frame_buffer,
+                            lights: &self.lights_buffer,
+                            shadow: &self.shadow_buffer,
+                            shadow_view: &map.array_view,
+                            cmp: &self.shadow_sampler,
+                            lighting: &self.lighting_buffers,
+                            local_view: &self.local_dummy.1,
+                        },
                     );
                     self.frame_group_map = Some(key);
                 }
@@ -694,7 +761,7 @@ impl WgpuBackend {
         }
         self.queue
             .write_buffer(&self.shadow_buffer, 0, bytemuck::bytes_of(&uniform));
-        active
+        (active, cluster_cells)
     }
 
     /// Pass `contact-shadows`: darken the lit scene colour where a short ray toward the sun
@@ -1217,7 +1284,10 @@ impl WgpuBackend {
         let shadow_frame = self.shadow_in.take();
         let lights = std::mem::take(&mut self.lights);
         let has_casters = packet.passes.iter().any(|p| !p.draws.is_empty()) || inst_frame.is_some();
-        let shadow_on = self.prepare_lighting(&lights, shadow_frame.as_ref()) && has_casters;
+        let lighting = std::mem::take(&mut self.lighting_in);
+        let (shadow_active, cluster_cells) =
+            self.prepare_lighting(&lights, shadow_frame.as_ref(), &lighting);
+        let shadow_on = shadow_active && has_casters;
         let contact_on =
             !packet.passes.is_empty() && shadow_frame.as_ref().is_some_and(|f| f.contact.enabled);
         let t_uniforms = std::time::Instant::now();
@@ -1298,6 +1368,7 @@ impl WgpuBackend {
                 }),
             shadow: shadow_on,
             contact: contact_on,
+            cluster: cluster_cells.is_some(),
             rt: rt_possible,
             post: plan,
             #[cfg(feature = "egui-overlay")]
@@ -1345,6 +1416,15 @@ impl WgpuBackend {
             match pass_name {
                 frame_graph::CULL => {
                     cull_active = self.record_cull(packet, &mut encoder, &mut stamps);
+                }
+                frame_graph::CLUSTER_CULL => {
+                    if let (Some(cells), Some(culler)) =
+                        (cluster_cells, self.cluster_culler.as_ref())
+                    {
+                        let pass_ts = stamps.pass(frame_graph::CLUSTER_CULL);
+                        let ts = pass_ts.as_ref().map(|t| (&t.set, t.begin, t.end));
+                        culler.record(&mut encoder, cells, ts);
+                    }
                 }
                 frame_graph::SHADOW => {
                     if let Some(f) = shadow_frame.as_ref() {
@@ -1823,6 +1903,10 @@ impl RenderBackend for WgpuBackend {
         self.lights.extend_from_slice(lights);
     }
 
+    fn set_lighting(&mut self, lighting: &LightingFrame) {
+        self.lighting_in = lighting.clone();
+    }
+
     fn set_shadows(&mut self, shadows: Option<&ShadowFrame>) {
         self.shadow_in = shadows.cloned();
     }
@@ -2155,6 +2239,90 @@ impl WgpuBackend {
         engine_render::run_with_fallback(&engine_render::CullWorkload, &caps, input, |i| {
             self.run_cull_kernel(&i.frame, &i.bounds).map(|r| r.visible)
         })
+    }
+
+    /// Pretend the adapter cannot run compute shaders: clustered lighting then falls back to the
+    /// loop over the light pool (tests of the fallback path).
+    pub fn disable_cluster_compute(&mut self) {
+        self.cluster_culler = None;
+    }
+
+    /// Runs the cluster-cull kernel alone on `lights` (point and spot lights only; indices are
+    /// positions in `lights` when it has no directional light) and reads the lists back, blocking
+    /// until the GPU is done (tests and benchmarks only; the frame path never waits).
+    ///
+    /// # Errors
+    /// Fails when the adapter cannot run the kernel or the readback fails.
+    pub fn run_cluster_kernel(
+        &mut self,
+        frame: &engine_render::ClusterFrame,
+        lights: &[ExtractedLight],
+    ) -> Result<engine_render::ClusterLists, RenderError> {
+        use engine_render::MAX_PER_CLUSTER;
+        let culler = self
+            .cluster_culler
+            .as_ref()
+            .ok_or_else(|| RenderError::Backend("cluster culling is not supported here".into()))?;
+        let (ordered, n_dir) = pool_order(lights);
+        let gpu: Vec<crate::pipeline::LightGpu> = ordered.iter().map(light_gpu).collect();
+        let mut ext = ExtUniform::empty();
+        ext.mode = [MODE_POOL, gpu.len() as u32, n_dir as u32, 0];
+        ext.set_cluster(frame);
+        self.queue
+            .write_buffer(&self.lighting_buffers.ext, 0, bytemuck::bytes_of(&ext));
+        if !gpu.is_empty() {
+            self.queue
+                .write_buffer(&self.lighting_buffers.pool, 0, bytemuck::cast_slice(&gpu));
+        }
+        let cells = frame.settings.cell_count();
+        let bytes = (cells * (MAX_PER_CLUSTER + 1) * 4) as u64;
+        let read = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("cluster-run-read"),
+            size: bytes,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("cluster-run"),
+            });
+        culler.record(&mut encoder, cells as u32, None);
+        encoder.copy_buffer_to_buffer(&self.lighting_buffers.cluster, 0, &read, 0, bytes);
+        self.queue.submit(Some(encoder.finish()));
+        let (tx, rx) = std::sync::mpsc::channel();
+        read.slice(..).map_async(wgpu::MapMode::Read, move |r| {
+            let _ = tx.send(r);
+        });
+        self.device
+            .poll(wgpu::PollType::Wait {
+                submission_index: None,
+                timeout: Some(std::time::Duration::from_secs(10)),
+            })
+            .map_err(backend_err)?;
+        rx.recv().map_err(backend_err)?.map_err(backend_err)?;
+        let words: Vec<u32> = {
+            let view = read.slice(..).get_mapped_range().map_err(backend_err)?;
+            view.as_chunks::<4>()
+                .0
+                .iter()
+                .map(|c| u32::from_le_bytes(*c))
+                .collect()
+        };
+        let mut out = engine_render::ClusterLists {
+            counts: vec![0; cells],
+            indices: vec![0; cells * MAX_PER_CLUSTER],
+            overflow: 0,
+        };
+        for c in 0..cells {
+            let base = c * (MAX_PER_CLUSTER + 1);
+            let n = words[base].min(MAX_PER_CLUSTER as u32);
+            out.overflow += words[base] - n;
+            out.counts[c] = n;
+            out.indices[c * MAX_PER_CLUSTER..c * MAX_PER_CLUSTER + n as usize]
+                .copy_from_slice(&words[base + 1..base + 1 + n as usize]);
+        }
+        Ok(out)
     }
 
     /// Runs the culling kernel alone on `bounds` and reads the result back, blocking until the

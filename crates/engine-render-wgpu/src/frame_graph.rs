@@ -15,6 +15,7 @@ use crate::post::{PostPlan, bloom_levels, glare_levels};
 
 pub(crate) const CULL: &str = "cull";
 pub(crate) const INST_CULL: &str = "instance-cull";
+pub(crate) const CLUSTER_CULL: &str = "cluster-cull";
 pub(crate) const SHADOW: &str = "shadow-cascades";
 pub(crate) const SCENE: &str = "scene";
 pub(crate) const INST_DRAW: &str = "instance-draw";
@@ -35,9 +36,10 @@ pub(crate) const COMPOSITE: &str = "composite";
 pub(crate) const OVERLAY: &str = "overlay";
 
 /// Every pass name the frame can run, in declaration (recording) order.
-const ALL: [&str; 20] = [
+const ALL: [&str; 21] = [
     CULL,
     INST_CULL,
+    CLUSTER_CULL,
     SHADOW,
     SCENE,
     INST_DRAW,
@@ -91,6 +93,8 @@ pub(crate) struct FrameFlags {
     pub shadow: bool,
     /// The contact shadow pass runs after the scene and instance draws.
     pub contact: bool,
+    /// The cluster-cull compute pass runs before the scene (Phase 26).
+    pub cluster: bool,
 }
 
 /// Declare the frame for `flags`.
@@ -157,6 +161,12 @@ pub(crate) fn declare(flags: FrameFlags) -> RenderGraph {
             Lifetime::Persistent,
         ),
         ok_desc(
+            "cluster-lists",
+            SizeClass::Fixed(0, 0),
+            ResourceFormat::R32Float,
+            Lifetime::Persistent,
+        ),
+        ok_desc(
             "shadow-map",
             SizeClass::Fixed(0, 0),
             ResourceFormat::R32Float,
@@ -199,11 +209,16 @@ pub(crate) fn declare(flags: FrameFlags) -> RenderGraph {
         &[BACKBUFFER]
     };
     // Declaration order is the recording order; resources are versioned by it.
-    let passes: [(&str, &[&str], &[&str]); 20] = [
+    let passes: [(&str, &[&str], &[&str]); 21] = [
         (CULL, &[], &["draw-args"]),
         (INST_CULL, &[], &["inst-args"]),
+        (CLUSTER_CULL, &[], &["cluster-lists"]),
         (SHADOW, &[], &["shadow-map"]),
-        (SCENE, &["draw-args", "shadow-map"], hdr_scene_writes),
+        (
+            SCENE,
+            &["draw-args", "shadow-map", "cluster-lists"],
+            hdr_scene_writes,
+        ),
         (INST_DRAW, &inst_reads, hdr_scene_writes),
         (DEPTH_PYRAMID, &[DEPTH], &["depth-pyramid"]),
         (
@@ -251,6 +266,7 @@ pub(crate) fn declare(flags: FrameFlags) -> RenderGraph {
         (OCC_CULL, i.draw && i.gpu_cull && i.occlusion),
         (INST_DRAW_LATE, i.draw && i.gpu_cull && i.occlusion),
         (SHADOW, flags.shadow),
+        (CLUSTER_CULL, flags.cluster),
         (CONTACT, flags.contact),
         (AS_BUILD, on(flags.rt)),
         (LUTS, on(p.atmosphere)),
@@ -304,6 +320,7 @@ pub(crate) fn glare_bloom_sharing(size: (u32, u32)) -> Vec<Option<usize>> {
         inst: InstPlan::default(),
         shadow: false,
         contact: false,
+        cluster: false,
     };
     let Ok(compiled) = declare(flags).compile() else {
         return vec![None; glare_levels(size.0, size.1)];
@@ -370,6 +387,7 @@ mod tests {
             inst: InstPlan::default(),
             shadow: false,
             contact: false,
+            cluster: false,
         }
     }
 
@@ -530,6 +548,16 @@ mod tests {
             order(flags(false, false, false, PostPlan::default())),
             [SCENE]
         );
+    }
+
+    #[test]
+    fn cluster_cull_runs_before_the_scene_and_only_when_asked() {
+        let mut f = flags(true, false, false, PostPlan::default());
+        assert_eq!(order(f), [SCENE, SKY, COMPOSITE]);
+        f.cluster = true;
+        assert_eq!(order(f), [CLUSTER_CULL, SCENE, SKY, COMPOSITE]);
+        f.shadow = true;
+        assert_eq!(order(f), [CLUSTER_CULL, SHADOW, SCENE, SKY, COMPOSITE]);
     }
 
     #[test]

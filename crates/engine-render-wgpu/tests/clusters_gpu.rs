@@ -1,0 +1,268 @@
+//! The cluster-cull compute kernel against its CPU twin (Phase 26, CLUS-01). The GPU lists must
+//! contain every light the CPU lists with a 1 percent smaller radius and nothing the CPU lists
+//! with a 1 percent larger radius (the documented tolerance: the kernel's `pow`/`exp` and the
+//! twin's `powf` differ in the last bits at cluster boundaries). Skips without a hardware
+//! adapter.
+
+use engine_render::{
+    ClusterFrame, ClusterSettings, ExtractedLight, LightKind, MAX_PER_CLUSTER, RenderBackend,
+    assign_lights,
+};
+use engine_render_wgpu::WgpuBackend;
+use glam::{Quat, Vec3};
+
+struct Lcg(u64);
+impl Lcg {
+    fn next(&mut self) -> f32 {
+        self.0 = self
+            .0
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        ((self.0 >> 40) as f32) / 16_777_216.0
+    }
+}
+
+fn frame(grid: [u32; 3]) -> ClusterFrame {
+    let q = Quat::from_rotation_y(0.4) * Quat::from_rotation_x(-0.2);
+    let tan_y = (60f32.to_radians() * 0.5).tan();
+    ClusterFrame {
+        settings: ClusterSettings {
+            enabled: true,
+            grid,
+            max_distance: 200.0,
+        },
+        right: q * Vec3::X,
+        up: q * Vec3::Y,
+        forward: q * Vec3::NEG_Z,
+        tan_x: tan_y * 16.0 / 9.0,
+        tan_y,
+        near: 0.1,
+        far: 200.0,
+    }
+}
+
+fn lights(f: &ClusterFrame, n: usize, scale: f32, seed: u64) -> Vec<ExtractedLight> {
+    let mut g = Lcg(seed);
+    (0..n)
+        .map(|i| {
+            let z = 0.5 + g.next() * 150.0;
+            let p = f.right * ((g.next() * 2.0 - 1.0) * z * f.tan_x)
+                + f.up * ((g.next() * 2.0 - 1.0) * z * f.tan_y)
+                + f.forward * z;
+            ExtractedLight {
+                kind: if i % 3 == 0 {
+                    LightKind::Spot
+                } else {
+                    LightKind::Point
+                },
+                position: p,
+                direction: Vec3::NEG_Y,
+                color: [1.0; 3],
+                range: (0.5 + g.next() * 12.0) * scale,
+                cos_inner: 0.9,
+                cos_outer: 0.5,
+            }
+        })
+        .collect()
+}
+
+fn hardware_backend() -> Option<WgpuBackend> {
+    let b = WgpuBackend::new_offscreen(64, 64).ok()?;
+    if b.capabilities().software || b.adapter_summary().to_lowercase().contains("paravirtual") {
+        println!("SKIP: software or paravirtual adapter");
+        return None;
+    }
+    Some(b)
+}
+
+#[test]
+fn gpu_lists_match_the_cpu_twin_within_the_radius_band() {
+    if let Some(mut b) = hardware_backend() {
+        check_lists(&mut b);
+    }
+}
+
+#[test]
+fn software_adapter_lists_match_the_cpu_twin() {
+    match WgpuBackend::new_offscreen_software(64, 64) {
+        Ok(mut b) => check_lists(&mut b),
+        Err(e) => println!("SKIP: no software adapter: {e}"),
+    }
+}
+
+fn check_lists(b: &mut WgpuBackend) {
+    for (grid, n) in [([16, 9, 24], 1000), ([8, 4, 12], 300), ([24, 14, 24], 1000)] {
+        let f = frame(grid);
+        let l = lights(&f, n, 1.0, 5);
+        let gpu = match b.run_cluster_kernel(&f, &l) {
+            Ok(g) => g,
+            Err(e) => {
+                println!("SKIP: {e}");
+                return;
+            }
+        };
+        println!("adapter {}", b.adapter_summary());
+        let small = assign_lights(&f, &lights(&f, n, 0.99, 5));
+        let big = assign_lights(&f, &lights(&f, n, 1.01, 5));
+        let exact = assign_lights(&f, &l);
+        let (mut equal, mut cells_total) = (0usize, 0usize);
+        for c in 0..f.settings.cell_count() {
+            let g = gpu.cell(c);
+            assert!(g.windows(2).all(|w| w[0] < w[1]), "ascending in cell {c}");
+            if small.counts[c] as usize == MAX_PER_CLUSTER
+                || big.counts[c] as usize == MAX_PER_CLUSTER
+            {
+                continue; // a full cluster drops lights; the band argument needs complete lists
+            }
+            for i in small.cell(c) {
+                assert!(
+                    g.contains(i),
+                    "grid {grid:?}: GPU misses light {i} in cell {c}"
+                );
+            }
+            for i in g {
+                assert!(
+                    big.cell(c).contains(i),
+                    "grid {grid:?}: GPU has extra light {i} in cell {c}"
+                );
+            }
+            cells_total += 1;
+            equal += usize::from(g == exact.cell(c));
+        }
+        println!(
+            "grid {grid:?}, {n} lights: {equal}/{cells_total} cells identical to the CPU twin"
+        );
+        assert!(
+            equal * 100 >= cells_total * 99,
+            "more than 1% of cells differ"
+        );
+    }
+}
+
+/// A quad lit by many small lights through the loop and through the cluster lists draws the same
+/// image (the shaders compile and run on the software adapter too).
+#[test]
+fn software_adapter_clustered_frame_equals_the_loop() {
+    use engine_render::LightingFrame;
+    use engine_render::{
+        BufferDesc, BufferUsage, DirectionalLight, DistanceFog, DrawCommand, FramePacket, Mat3,
+        Mat4, MeshHandle, PassPacket, PipelineDesc, ShaderId, TextureId, VertexLayout,
+        VertexPosNormalUv, encode_indices, encode_lit_vertices,
+    };
+    let Ok(mut b) = WgpuBackend::new_offscreen_software(64, 64) else {
+        println!("SKIP: no software adapter");
+        return;
+    };
+    let v = |x: f32, y: f32| VertexPosNormalUv {
+        position: [x, y, 0.5],
+        normal: [0.0, 0.0, 1.0],
+        uv: [0.0, 0.0],
+    };
+    let verts = [v(-1.0, -1.0), v(1.0, -1.0), v(1.0, 1.0), v(-1.0, 1.0)];
+    let vb = b
+        .create_buffer(
+            &BufferDesc {
+                label: "vb",
+                usage: BufferUsage::Vertex,
+            },
+            &encode_lit_vertices(&verts),
+        )
+        .unwrap();
+    let ib = b
+        .create_buffer(
+            &BufferDesc {
+                label: "ib",
+                usage: BufferUsage::Index,
+            },
+            &encode_indices(&[0, 1, 2, 0, 2, 3]),
+        )
+        .unwrap();
+    let mesh = MeshHandle::new(VertexLayout::PosNormalUv, vb, 4).with_indices(ib, 6);
+    let pipeline = b
+        .create_pipeline(&PipelineDesc {
+            label: "lit",
+            shader: ShaderId::LitTextured,
+            vertex_layout: VertexLayout::PosNormalUv,
+        })
+        .unwrap();
+    let packet = FramePacket {
+        frame_index: 0,
+        light: DirectionalLight {
+            direction: Vec3::new(0.0, 0.0, -1.0),
+            color: [1.0; 3],
+            intensity: 0.1,
+            ambient: [0.03; 3],
+            specular: 0.0,
+        },
+        fog: DistanceFog::default(),
+        passes: vec![PassPacket {
+            name: "main".into(),
+            color_target: TextureId::BACKBUFFER,
+            depth_target: Some(TextureId::DEPTH),
+            clear_color: [0.0, 0.0, 0.0, 1.0],
+            clear_depth: 0.0,
+            draws: vec![DrawCommand {
+                pipeline,
+                mesh,
+                mvp: Mat4::IDENTITY,
+                model: Mat4::IDENTITY,
+                normal: Mat3::IDENTITY,
+                base_color: [0.8, 0.8, 0.8, 1.0],
+                texture: None,
+                morph: 0.0,
+            }],
+        }],
+        ..Default::default()
+    };
+    let mut g = Lcg(3);
+    let lights: Vec<ExtractedLight> = (0..60)
+        .map(|_| ExtractedLight {
+            kind: LightKind::Point,
+            position: Vec3::new(
+                g.next() * 2.0 - 1.0,
+                g.next() * 2.0 - 1.0,
+                0.2 + g.next() * 0.5,
+            ),
+            direction: Vec3::NEG_Y,
+            color: [0.1 + g.next() * 0.1, 0.1, 0.1 + g.next() * 0.1],
+            range: 0.3 + g.next() * 0.6,
+            cos_inner: 1.0,
+            cos_outer: 1.0,
+        })
+        .collect();
+    let frame = ClusterFrame {
+        settings: ClusterSettings {
+            enabled: true,
+            grid: [8, 8, 6],
+            max_distance: 4.0,
+        },
+        right: Vec3::X,
+        up: Vec3::Y,
+        forward: Vec3::Z,
+        tan_x: 4.0,
+        tan_y: 4.0,
+        near: 0.1,
+        far: 4.0,
+    };
+    b.set_lights(&lights);
+    b.submit(&packet).unwrap();
+    let looped = b.read_offscreen_rgba8().unwrap();
+    b.set_lights(&lights);
+    b.set_lighting(&LightingFrame {
+        cluster: Some(frame),
+    });
+    b.submit(&packet).unwrap();
+    let clustered = b.read_offscreen_rgba8().unwrap();
+    let worst = looped
+        .iter()
+        .zip(&clustered)
+        .map(|(a, c)| a.abs_diff(*c))
+        .max()
+        .unwrap();
+    println!("software adapter: loop vs clustered worst difference {worst}/255");
+    assert!(
+        worst <= 1,
+        "clustered frame differs from the loop by {worst}"
+    );
+    assert!(looped.iter().any(|&c| c > 40), "the quad is lit");
+}

@@ -214,6 +214,16 @@ pub(crate) fn create_bind_group_layouts(device: &wgpu::Device) -> BindGroupLayou
         binding,
         ..uniform(wgpu::ShaderStages::FRAGMENT, false, size)
     };
+    let frag_storage = |binding: u32| wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::FRAGMENT,
+        ty: wgpu::BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Storage { read_only: true },
+            has_dynamic_offset: false,
+            min_binding_size: None,
+        },
+        count: None,
+    };
     let frame = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some("frame-uniform-layout"),
         entries: &[
@@ -234,6 +244,23 @@ pub(crate) fn create_bind_group_layouts(device: &wgpu::Device) -> BindGroupLayou
                 binding: 4,
                 visibility: wgpu::ShaderStages::FRAGMENT,
                 ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison),
+                count: None,
+            },
+            // Phase 26: light pool, cluster lists, extension uniform, local shadow matrices,
+            // probe volume and the local shadow atlas.
+            frag_storage(5),
+            frag_storage(6),
+            frag_uniform(7, crate::lighting::EXT_BYTES),
+            frag_storage(8),
+            frag_storage(9),
+            wgpu::BindGroupLayoutEntry {
+                binding: 10,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Depth,
+                    view_dimension: wgpu::TextureViewDimension::D2Array,
+                    multisampled: false,
+                },
                 count: None,
             },
         ],

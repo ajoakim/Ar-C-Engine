@@ -242,14 +242,24 @@ impl ShadowState {
     }
 }
 
-/// The frame bind group (group 0) with the given shadow depth view.
+/// Everything the frame bind group (group 0) points at.
+pub(crate) struct FrameResources<'a> {
+    pub frame: &'a wgpu::Buffer,
+    pub lights: &'a wgpu::Buffer,
+    pub shadow: &'a wgpu::Buffer,
+    pub shadow_view: &'a wgpu::TextureView,
+    pub cmp: &'a wgpu::Sampler,
+    pub lighting: &'a crate::lighting::LightingBuffers,
+    pub local_view: &'a wgpu::TextureView,
+}
+
+/// The frame bind group (group 0).
 pub(crate) fn frame_group(
     device: &wgpu::Device,
     layouts: &BindGroupLayouts,
-    buffers: [&wgpu::Buffer; 3],
-    shadow_view: &wgpu::TextureView,
-    cmp: &wgpu::Sampler,
+    r: &FrameResources<'_>,
 ) -> wgpu::BindGroup {
+    let (buffers, shadow_view, cmp) = ([r.frame, r.lights, r.shadow], r.shadow_view, r.cmp);
     device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("frame-uniform-group"),
         layout: &layouts.frame,
@@ -273,6 +283,30 @@ pub(crate) fn frame_group(
             wgpu::BindGroupEntry {
                 binding: 4,
                 resource: wgpu::BindingResource::Sampler(cmp),
+            },
+            wgpu::BindGroupEntry {
+                binding: 5,
+                resource: r.lighting.pool.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 6,
+                resource: r.lighting.cluster.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 7,
+                resource: r.lighting.ext.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 8,
+                resource: r.lighting.local_vp.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 9,
+                resource: r.lighting.probes.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 10,
+                resource: wgpu::BindingResource::TextureView(r.local_view),
             },
         ],
     })

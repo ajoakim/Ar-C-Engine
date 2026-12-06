@@ -11,6 +11,7 @@ mod denoise;
 mod frame_graph;
 mod gpu_timing;
 mod instancing;
+mod lighting;
 #[cfg(feature = "egui-overlay")]
 mod overlay;
 mod pipeline;

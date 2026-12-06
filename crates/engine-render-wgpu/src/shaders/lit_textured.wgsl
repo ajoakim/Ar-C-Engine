@@ -18,6 +18,29 @@ struct Shadow {
 @group(0) @binding(2) var<uniform> shadow: Shadow;
 @group(0) @binding(3) var shadow_map: texture_depth_2d_array;
 @group(0) @binding(4) var shadow_cmp: sampler_comparison;
+// Phase 26 (ADR-0038): the light pool, per-cluster light lists, the extension uniform, shadowed
+// local light matrices, the probe volume and the local shadow atlas. `ext.mode.x` is 0 (the
+// uniform loop above), 1 (loop over the pool) or 2 (read the cluster lists).
+struct Ext {
+  mode: vec4<u32>,
+  grid: vec4<u32>,
+  view: vec4<f32>,
+  right: vec4<f32>,
+  up: vec4<f32>,
+  fwd: vec4<f32>,
+  local: vec4<f32>,
+  slot_light: vec4<u32>,
+  slot_tile: vec4<u32>,
+  probe_origin: vec4<f32>,
+  probe_dims: vec4<u32>,
+  probe_params: vec4<f32>,
+};
+@group(0) @binding(5) var<storage, read> light_pool: array<Light>;
+@group(0) @binding(6) var<storage, read> cluster_data: array<u32>;
+@group(0) @binding(7) var<uniform> ext: Ext;
+@group(0) @binding(8) var<storage, read> local_vp: array<mat4x4<f32>>;
+@group(0) @binding(9) var<storage, read> probes: array<vec4<f32>>;
+@group(0) @binding(10) var local_map: texture_depth_2d_array;
 @group(1) @binding(0) var<uniform> draw: Draw;
 @group(2) @binding(0) var base_tex: texture_2d<f32>;
 @group(2) @binding(1) var base_smp: sampler;
@@ -98,6 +121,81 @@ fn extra_lights(rel: vec3<f32>, n: vec3<f32>, v: vec3<f32>) -> vec3<f32> {
     if (frame.ambient.w > 0.0 && ndl > 0.0) {
       let h = normalize(v + to_l);
       sum = sum + l.color.xyz * (frame.ambient.w * pow(max(dot(n, h), 0.0), 40.0) * s);
+    }
+  }
+  return sum;
+}
+
+// One pool light's term (the same maths as `extra_lights`, returned instead of accumulated).
+fn pool_light(l: Light, rel: vec3<f32>, n: vec3<f32>, v: vec3<f32>) -> vec3<f32> {
+  let kind = u32(l.pos_kind.w);
+  var to_l = -l.dir_range.xyz;
+  var s = 1.0;
+  if (kind != 0u) {
+    let d = l.pos_kind.xyz - rel;
+    let dist = length(d);
+    if (dist <= 1.0e-6) {
+      return vec3<f32>(0.0);
+    }
+    to_l = d / dist;
+    let q = dist / l.dir_range.w;
+    let w = clamp(1.0 - q * q * q * q, 0.0, 1.0);
+    s = w * w / max(dist * dist, 0.01);
+    if (kind == 2u) {
+      let span = max(l.cone.x - l.cone.y, 1.0e-6);
+      let t = clamp((dot(-to_l, l.dir_range.xyz) - l.cone.y) / span, 0.0, 1.0);
+      s = s * (t * t * (3.0 - 2.0 * t));
+    }
+  }
+  let ndl = max(dot(n, to_l), 0.0);
+  var sum = l.color.xyz * (ndl * s);
+  if (frame.ambient.w > 0.0 && ndl > 0.0) {
+    let h = normalize(v + to_l);
+    sum = sum + l.color.xyz * (frame.ambient.w * pow(max(dot(n, h), 0.0), 40.0) * s);
+  }
+  return sum;
+}
+
+// Cluster of a camera-relative point: the CPU twin is `cluster_cell_of` in engine-render.
+fn cluster_cell(rel: vec3<f32>) -> u32 {
+  let gx = ext.grid.x;
+  let gy = ext.grid.y;
+  let gz = ext.grid.z;
+  let z = dot(rel, ext.fwd.xyz);
+  let zc = max(z, 1.0e-4);
+  let u = dot(rel, ext.right.xyz) / (zc * ext.view.x) * 0.5 + 0.5;
+  let v = 0.5 - dot(rel, ext.up.xyz) / (zc * ext.view.y) * 0.5;
+  let tx = u32(clamp(floor(u * f32(gx)), 0.0, f32(gx - 1u)));
+  let ty = u32(clamp(floor(v * f32(gy)), 0.0, f32(gy - 1u)));
+  var tz = 0u;
+  if (z > ext.view.z) {
+    tz = u32(clamp(floor(log(z / ext.view.z) / ext.view.w * f32(gz)), 0.0, f32(gz - 1u)));
+  }
+  return (tz * gy + ty) * gx + tx;
+}
+
+// Every light of the pool: the directional ones always, the local ones either by looping over
+// the pool (mode 1) or through the cluster list of the point (mode 2). Shadowed local lights
+// (`cone.z` = 1) are skipped here and evaluated by `slot_lights`.
+fn pool_lights(rel: vec3<f32>, n: vec3<f32>, v: vec3<f32>) -> vec3<f32> {
+  var sum = vec3<f32>(0.0);
+  let nd = ext.mode.z;
+  for (var k = 0u; k < nd; k = k + 1u) {
+    sum = sum + pool_light(light_pool[k], rel, n, v);
+  }
+  if (ext.mode.x == 1u) {
+    for (var k = nd; k < ext.mode.y; k = k + 1u) {
+      let l = light_pool[k];
+      if (l.cone.z > 0.5) {
+        continue;
+      }
+      sum = sum + pool_light(l, rel, n, v);
+    }
+  } else {
+    let base = cluster_cell(rel) * (ext.grid.w + 1u);
+    let count = min(cluster_data[base], ext.grid.w);
+    for (var j = 0u; j < count; j = j + 1u) {
+      sum = sum + pool_light(light_pool[cluster_data[base + 1u + j]], rel, n, v);
     }
   }
   return sum;
@@ -209,6 +307,8 @@ fn main_lit(i: VsOut) -> vec4<f32> {
   var extra = vec3<f32>(0.0);
   if (lights.count.x > 0u) {
     extra = extra_lights(i.rel, n, -normalize(i.rel));
+  } else if (ext.mode.x != 0u) {
+    extra = pool_lights(i.rel, n, -normalize(i.rel));
   }
   var color = vec4<f32>(albedo.rgb * (frame.ambient.xyz + direct + extra), albedo.a);
   if (shadow.params.x > 0.5 && shadow.bias.z > 0.5) {
@@ -592,6 +692,8 @@ fn color_core(i: VsColorOut) -> ColorCore {
   var extra = vec3<f32>(0.0);
   if (lights.count.x > 0u) {
     extra = extra_lights(i.rel, n, -normalize(i.rel));
+  } else if (ext.mode.x != 0u) {
+    extra = pool_lights(i.rel, n, -normalize(i.rel));
   }
   var lit = alb * (frame.ambient.xyz + direct + extra);
   if (shadow.params.x > 0.5 && shadow.bias.z > 0.5 && frame.light_dir.w < 0.5) {
