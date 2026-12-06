@@ -53,6 +53,34 @@ pub(crate) struct PassTs {
 }
 
 impl PassTs {
+    /// Write the begin stamp from an empty compute pass (for graph passes whose GPU work has no
+    /// single first render pass to carry it).
+    pub(crate) fn stamp_begin(&self, encoder: &mut wgpu::CommandEncoder) {
+        self.stamp(encoder, "stamp-begin", Some(self.begin), None);
+    }
+
+    /// Write the end stamp from an empty compute pass.
+    pub(crate) fn stamp_end(&self, encoder: &mut wgpu::CommandEncoder) {
+        self.stamp(encoder, "stamp-end", None, Some(self.end));
+    }
+
+    fn stamp(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        label: &str,
+        begin: Option<u32>,
+        end: Option<u32>,
+    ) {
+        drop(encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+            label: Some(label),
+            timestamp_writes: Some(wgpu::ComputePassTimestampWrites {
+                query_set: &self.set,
+                beginning_of_pass_write_index: begin,
+                end_of_pass_write_index: end,
+            }),
+        }));
+    }
+
     /// Timestamps for one GPU pass inside the graph pass: the first sub-pass writes the begin
     /// stamp and the last the end stamp, so the span covers the whole graph pass.
     pub(crate) fn writes(

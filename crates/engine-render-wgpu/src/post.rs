@@ -359,7 +359,43 @@ pub struct PostTimings {
     pub denoise_ms: f64,
 }
 
+const BLACK: wgpu::LoadOp<wgpu::Color> = wgpu::LoadOp::Clear(wgpu::Color::BLACK);
+
+/// Which post passes the settings ask for this frame (input to the frame graph flags).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) struct PostPlan {
+    pub atmosphere: bool,
+    pub clouds: bool,
+    pub rt: bool,
+    pub denoise: bool,
+    pub exposure: bool,
+    pub glare: bool,
+    pub bloom: bool,
+}
+
+/// Everything a post pass reads from the frame: device, settings and targets.
+#[derive(Clone, Copy)]
+pub(crate) struct PostCtx<'a> {
+    pub device: &'a wgpu::Device,
+    pub queue: &'a wgpu::Queue,
+    pub post: &'a PostSettings,
+    pub depth: &'a wgpu::TextureView,
+    pub out: &'a wgpu::TextureView,
+    pub rt: Option<(&'a crate::rt::RtTrace, &'a wgpu::Tlas)>,
+}
+
+/// State fixed at the first post pass of a frame and shared by the passes after it.
+#[derive(Clone, Copy)]
+struct PostFrame {
+    pu: PostUniform,
+    glare_n: usize,
+    cur: usize,
+    prev: usize,
+    denoise: bool,
+}
+
 pub(crate) struct PostChain {
+    frame: Option<PostFrame>,
     /// Whether the last recorded frame ran the bloom chain.
     bloom_on: bool,
     size: (u32, u32),
@@ -421,11 +457,19 @@ impl PostChain {
         let hdr_b = make_target(device, "hdr-composite", w, h);
         let gbuf = make_target(device, "hdr-gbuffer", w, h);
         let n = bloom_levels(w, h);
-        let bloom = (1..=n)
+        let bloom: Vec<TexView> = (1..=n)
             .map(|k| make_target(device, "bloom", w >> k, h >> k))
             .collect();
-        let glare = (0..glare_levels(w, h))
-            .map(|k| make_target(device, "glare", w >> (k + 2), h >> (k + 2)))
+        // Glare levels that the frame graph plan lets share a bloom chain texture reuse it (the
+        // glare pass is done before the bloom chain starts).
+        let sharing = crate::frame_graph::glare_bloom_sharing(size);
+        let glare: Vec<TexView> = (0..glare_levels(w, h))
+            .map(
+                |k| match sharing.get(k).copied().flatten().and_then(|j| bloom.get(j)) {
+                    Some((t, v)) => (t.clone(), v.clone()),
+                    None => make_target(device, "glare", w >> (k + 2), h >> (k + 2)),
+                },
+            )
             .collect();
         let uniform = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("post-uniform"),
@@ -812,6 +856,7 @@ impl PostChain {
             cloud_key: None,
         };
         Self {
+            frame: None,
             bloom_on: false,
             size,
             hdr_a,
@@ -1110,58 +1155,47 @@ impl PostChain {
         self.tables.cloud_key = Some(key);
     }
 
-    /// Record the table, composite, bloom and tone-map passes after the scene has been drawn
-    /// into [`PostChain::scene_view`].
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn record(
-        &mut self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        encoder: &mut wgpu::CommandEncoder,
-        post: &PostSettings,
-        depth: &wgpu::TextureView,
-        out: &wgpu::TextureView,
-        rt: Option<(&crate::rt::RtTrace, &wgpu::Tlas)>,
-        stamps: &mut Stamps,
-    ) {
-        let pu = PostUniform::from_settings(post, self.size, rt.is_some());
+    /// Which post passes the settings ask for; `rt` says ray tracing can run this frame (the
+    /// build exists). Decided before the frame graph is compiled and clears last frame's state.
+    pub(crate) fn plan(&mut self, post: &PostSettings, rt: bool) -> PostPlan {
+        self.frame = None;
+        let any_rt = rt && post.ray_tracing.is_some_and(|r| r.any());
+        let glare_n = PostUniform::from_settings(post, self.size, false)
+            .glare_levels()
+            .min(self.glare.len());
+        PostPlan {
+            atmosphere: post.atmosphere.is_some(),
+            clouds: post.atmosphere.as_ref().is_some_and(|a| a.clouds.is_some()),
+            rt: any_rt,
+            denoise: any_rt && post.ray_tracing.is_some_and(|r| r.denoise),
+            exposure: post.auto_exposure.is_some(),
+            glare: glare_n > 0,
+            bloom: post.bloom_strength > 0.0,
+        }
+    }
+
+    /// Per-frame state shared by the passes: the uniform, the exposure state indices and the
+    /// resets that must happen whether or not a pass runs. Runs once, at the first post pass,
+    /// because the uniform depends on whether the acceleration structure was built (the
+    /// `as-build` pass runs before this).
+    fn begin_frame(&mut self, ctx: &PostCtx<'_>) {
+        if self.frame.is_some() {
+            return;
+        }
+        let post = ctx.post;
+        let pu = PostUniform::from_settings(post, self.size, ctx.rt.is_some());
         let glare_n = pu.glare_levels().min(self.glare.len());
-        queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&pu));
-        if let Some(a) = &post.atmosphere {
-            self.ensure_tables(device, encoder, a);
-            if let Some(c) = &a.clouds {
-                self.ensure_clouds(device, queue, encoder, c);
-            }
-        }
+        ctx.queue
+            .write_buffer(&self.uniform, 0, bytemuck::bytes_of(&pu));
         self.bloom_on = post.bloom_strength > 0.0;
-        let clear = wgpu::LoadOp::Clear(wgpu::Color::BLACK);
-        // 0. clouds at half resolution into bloom level 0 (premultiplied: rgb added over the
-        // attenuated scene, a = transmittance); the sky pass upsamples it bilinearly.
         self.clouds_on = post.atmosphere.as_ref().is_some_and(|a| a.clouds.is_some());
-        if self.clouds_on {
-            let t = stamps.pass("clouds");
-            let gc = self.group(device, &self.hdr_a.1, &self.hdr_b.1, depth);
-            Self::pass_timed(
-                encoder,
-                "post-clouds",
-                &self.bloom[0].1,
-                clear,
-                &self.clouds,
-                &[&gc, &self.tables.group_sky, &self.rt_dummy],
-                t.as_ref().and_then(|t| t.writes(true, true)),
-            );
-        }
-        // 0b. ray-traced visibility (ADR-0029): shadows, sky visibility and mirror-ray hits from
-        // the depth and g-buffer, read by the sky pass below.
-        let denoise = rt.is_some() && post.ray_tracing.is_some_and(|r| r.any() && r.denoise);
+        let denoise = ctx.rt.is_some() && post.ray_tracing.is_some_and(|r| r.any() && r.denoise);
         if !denoise && let Some(d) = self.denoiser.as_mut() {
             d.invalidate();
         }
         self.denoise_on = denoise;
-        let rt_ts = rt.and_then(|_| stamps.pass("rt-trace"));
-        let denoise_ts = denoise.then(|| stamps.pass("denoise")).flatten();
         if denoise && !self.blue_ready {
-            queue.write_texture(
+            ctx.queue.write_texture(
                 self.blue.0.as_image_copy(),
                 &blue_noise_64(BLUE_SEED),
                 wgpu::TexelCopyBufferLayout {
@@ -1177,43 +1211,159 @@ impl PostChain {
             );
             self.blue_ready = true;
         }
-        let rt_group = match (rt, post.ray_tracing.is_some_and(|r| r.any())) {
-            (Some((trace, tlas)), true) => {
-                trace.record(
-                    device,
-                    encoder,
-                    &self.uniform,
-                    depth,
-                    &self.gbuf.1,
-                    &self.blue.1,
-                    tlas,
-                    rt_ts.as_ref().map(|t| (&t.set, t.begin, t.end)),
-                    post.ray_tracing.is_some_and(|r| r.shadows && r.shadow_half),
-                );
-                let (vis, refl) = if denoise {
-                    if self
-                        .denoiser
-                        .as_ref()
-                        .is_none_or(|d| d.size() != trace.size())
-                    {
-                        self.denoiser = Some(Denoiser::new(device, trace.size()));
-                    }
-                    let d = self.denoiser.as_mut().expect("denoiser was just created");
-                    d.record(
-                        device,
-                        queue,
-                        encoder,
-                        &self.uniform,
-                        &pu,
-                        post,
-                        depth,
-                        &self.gbuf.1,
-                        trace,
-                        denoise_ts.as_ref().map(|t| (&t.set, t.begin, t.end)),
-                    );
-                    d.views()
-                } else {
-                    trace.views()
+        // Read and written by several passes: fixed here, before the exposure pass flips it.
+        let (cur, prev) = if self.exposure_flip { (1, 0) } else { (0, 1) };
+        self.rt_on = false;
+        self.frame = Some(PostFrame {
+            pu,
+            glare_n,
+            cur,
+            prev,
+            denoise,
+        });
+    }
+
+    fn frame(&self) -> PostFrame {
+        self.frame.expect("begin_frame ran before every post pass")
+    }
+
+    /// Pass `atmosphere-luts`: rebuild the transmittance, multiple-scattering and irradiance
+    /// tables and the cloud map when their parameters changed (most frames: no GPU work).
+    pub(crate) fn luts(
+        &mut self,
+        ctx: &PostCtx<'_>,
+        encoder: &mut wgpu::CommandEncoder,
+        stamps: &mut Stamps,
+    ) {
+        self.begin_frame(ctx);
+        let Some(a) = &ctx.post.atmosphere else {
+            return;
+        };
+        let cloud_key = |c: &engine_render::CloudSettings| {
+            c.map
+                .as_ref()
+                .map_or(0, |m| std::sync::Arc::as_ptr(m) as usize)
+        };
+        let rebuild = self.tables.key.as_ref() != Some(&a.table_key())
+            || a.clouds
+                .as_ref()
+                .is_some_and(|c| self.tables.cloud_key != Some(cloud_key(c)));
+        // Empty compute passes bracket the rebuild (pass-boundary stamps on render passes would
+        // need a stamp on each sub-pass).
+        let ts = rebuild.then(|| stamps.pass("atmosphere-luts")).flatten();
+        if let Some(t) = &ts {
+            t.stamp_begin(encoder);
+        }
+        self.ensure_tables(ctx.device, encoder, a);
+        if let Some(c) = &a.clouds {
+            self.ensure_clouds(ctx.device, ctx.queue, encoder, c);
+        }
+        if let Some(t) = &ts {
+            t.stamp_end(encoder);
+        }
+    }
+
+    /// Pass `clouds`: half resolution into bloom level 0 (premultiplied: rgb added over the
+    /// attenuated scene, a = transmittance); the sky pass upsamples it bilinearly.
+    pub(crate) fn clouds(
+        &mut self,
+        ctx: &PostCtx<'_>,
+        encoder: &mut wgpu::CommandEncoder,
+        stamps: &mut Stamps,
+    ) {
+        self.begin_frame(ctx);
+        let t = stamps.pass("clouds");
+        let gc = self.group(ctx.device, &self.hdr_a.1, &self.hdr_b.1, ctx.depth);
+        Self::pass_timed(
+            encoder,
+            "post-clouds",
+            &self.bloom[0].1,
+            BLACK,
+            &self.clouds,
+            &[&gc, &self.tables.group_sky, &self.rt_dummy],
+            t.as_ref().and_then(|t| t.writes(true, true)),
+        );
+    }
+
+    /// Pass `rt-trace` (ADR-0029): shadows, sky visibility and mirror-ray hits from the depth and
+    /// g-buffer, read by the sky pass. Does nothing when no acceleration structure was built.
+    pub(crate) fn rt_trace(
+        &mut self,
+        ctx: &PostCtx<'_>,
+        encoder: &mut wgpu::CommandEncoder,
+        stamps: &mut Stamps,
+    ) {
+        self.begin_frame(ctx);
+        let (Some((trace, tlas)), true) = (ctx.rt, ctx.post.ray_tracing.is_some_and(|r| r.any()))
+        else {
+            return;
+        };
+        let ts = stamps.pass("rt-trace");
+        trace.record(
+            ctx.device,
+            encoder,
+            &self.uniform,
+            ctx.depth,
+            &self.gbuf.1,
+            &self.blue.1,
+            tlas,
+            ts.as_ref().map(|t| (&t.set, t.begin, t.end)),
+            ctx.post
+                .ray_tracing
+                .is_some_and(|r| r.shadows && r.shadow_half),
+        );
+    }
+
+    /// Pass `denoise`: temporal and spatial filter of the traced visibility.
+    pub(crate) fn denoise(
+        &mut self,
+        ctx: &PostCtx<'_>,
+        encoder: &mut wgpu::CommandEncoder,
+        stamps: &mut Stamps,
+    ) {
+        self.begin_frame(ctx);
+        let frame = self.frame();
+        let (Some((trace, _)), true) = (ctx.rt, frame.denoise) else {
+            return;
+        };
+        let ts = stamps.pass("denoise");
+        if self
+            .denoiser
+            .as_ref()
+            .is_none_or(|d| d.size() != trace.size())
+        {
+            self.denoiser = Some(Denoiser::new(ctx.device, trace.size()));
+        }
+        let d = self.denoiser.as_mut().expect("denoiser was just created");
+        d.record(
+            ctx.device,
+            ctx.queue,
+            encoder,
+            &self.uniform,
+            &frame.pu,
+            ctx.post,
+            ctx.depth,
+            &self.gbuf.1,
+            trace,
+            ts.as_ref().map(|t| (&t.set, t.begin, t.end)),
+        );
+    }
+
+    /// Pass `sky`: sky, space and atmosphere composite, hdr_a (+ depth) -> hdr_b.
+    pub(crate) fn sky(
+        &mut self,
+        ctx: &PostCtx<'_>,
+        encoder: &mut wgpu::CommandEncoder,
+        stamps: &mut Stamps,
+    ) {
+        self.begin_frame(ctx);
+        let (device, post, depth) = (ctx.device, ctx.post, ctx.depth);
+        let denoise = self.frame().denoise;
+        let rt_group = match (ctx.rt, post.ray_tracing.is_some_and(|r| r.any())) {
+            (Some((trace, _)), true) => {
+                let (vis, refl) = match (denoise, self.denoiser.as_ref()) {
+                    (true, Some(d)) => d.views(),
+                    _ => trace.views(),
                 };
                 Some(device.create_bind_group(&wgpu::BindGroupDescriptor {
                     label: Some("rt-read-group"),
@@ -1233,7 +1383,6 @@ impl PostChain {
             _ => None,
         };
         self.rt_on = rt_group.is_some();
-        // 1. sky, space and atmosphere composite: hdr_a (+ depth) -> hdr_b.
         let g = self.group(device, &self.hdr_a.1, &self.bloom[0].1, depth);
         let atmo = if post.atmosphere.is_some() {
             &self.tables.group_sky
@@ -1245,141 +1394,179 @@ impl PostChain {
             encoder,
             "post-sky",
             &self.hdr_b.1,
-            clear,
+            BLACK,
             &self.sky,
             &[&g, atmo, rt_group.as_ref().unwrap_or(&self.rt_dummy)],
             sky_ts.as_ref().and_then(|t| t.writes(true, true)),
         );
-        // 1b. auto exposure: mean log luminance of hdr_b and the adapted exposure (1x1 states).
-        let auto_ev = post.auto_exposure.is_some();
-        let (cur, prev) = if self.exposure_flip { (1, 0) } else { (0, 1) };
-        if auto_ev {
-            let gl = self.group5(
-                device,
-                &self.hdr_b.1,
-                &self.hdr_a.1,
-                depth,
-                &self.exposure[prev].1,
-            );
-            let t = stamps.pass("exposure");
-            Self::pass_timed(
-                encoder,
-                "post-exposure",
-                &self.exposure[cur].1,
-                clear,
-                &self.lum,
-                &[&gl],
-                t.as_ref().and_then(|t| t.writes(true, true)),
-            );
-            self.exposure_flip = !self.exposure_flip;
+    }
+
+    /// Pass `exposure`: mean log luminance of hdr_b and the adapted exposure (1x1 states).
+    pub(crate) fn exposure(
+        &mut self,
+        ctx: &PostCtx<'_>,
+        encoder: &mut wgpu::CommandEncoder,
+        stamps: &mut Stamps,
+    ) {
+        self.begin_frame(ctx);
+        let PostFrame { cur, prev, .. } = self.frame();
+        let gl = self.group5(
+            ctx.device,
+            &self.hdr_b.1,
+            &self.hdr_a.1,
+            ctx.depth,
+            &self.exposure[prev].1,
+        );
+        let t = stamps.pass("exposure");
+        Self::pass_timed(
+            encoder,
+            "post-exposure",
+            &self.exposure[cur].1,
+            BLACK,
+            &self.lum,
+            &[&gl],
+            t.as_ref().and_then(|t| t.writes(true, true)),
+        );
+        self.exposure_flip = !self.exposure_flip;
+    }
+
+    /// Pass `glare`: the energy above the source threshold of hdr_b is blurred down the glare
+    /// pyramid (each level stores its energy weight times its blur, see `GlarePsf`), summed back
+    /// up with a tent filter and added to hdr_b, before the bloom reads it.
+    pub(crate) fn glare(
+        &mut self,
+        ctx: &PostCtx<'_>,
+        encoder: &mut wgpu::CommandEncoder,
+        stamps: &mut Stamps,
+    ) {
+        self.begin_frame(ctx);
+        let PostFrame {
+            glare_n: n, cur, ..
+        } = self.frame();
+        if n == 0 {
+            return;
         }
-        // 1c. sun glare: the energy above the source threshold of hdr_b is blurred down the glare
-        // pyramid (each level stores its energy weight times its blur, see `GlarePsf`), summed
-        // back up with a tent filter and added to hdr_b, before the bloom reads it.
-        if glare_n > 0 {
-            let n = glare_n;
-            let glare_ts = stamps.pass("glare");
-            let g = self.group5(
-                device,
-                &self.hdr_b.1,
-                &self.hdr_a.1,
-                depth,
-                &self.exposure[cur].1,
-            );
-            Self::pass_timed(
-                encoder,
-                "post-glare-source",
-                &self.glare[0].1,
-                clear,
-                &self.glare_src,
-                &[&g],
-                glare_ts.as_ref().and_then(|t| t.writes(true, false)),
-            );
-            for k in 1..n {
-                let g = self.group(device, &self.glare[k - 1].1, &self.hdr_a.1, depth);
-                Self::pass(
-                    encoder,
-                    "post-glare-down",
-                    &self.glare[k].1,
-                    clear,
-                    &self.glare_down,
-                    &[&g],
-                );
-            }
-            for k in (1..n).rev() {
-                let g = self.group(device, &self.glare[k].1, &self.hdr_a.1, depth);
-                Self::pass(
-                    encoder,
-                    "post-glare-up",
-                    &self.glare[k - 1].1,
-                    wgpu::LoadOp::Load,
-                    &self.glare_up,
-                    &[&g],
-                );
-            }
-            // The streaks read the coarsest level for the visible flux of the sun.
-            let g = self.group(device, &self.glare[0].1, &self.glare[n - 1].1, depth);
-            Self::pass_timed(
-                encoder,
-                "post-glare-final",
-                &self.hdr_b.1,
-                wgpu::LoadOp::Load,
-                &self.glare_final,
-                &[&g],
-                glare_ts.as_ref().and_then(|t| t.writes(false, true)),
-            );
-        }
-        // 2. bloom: hdr_b -> level 0 -> ... -> last, then back up with a tent filter.
-        if post.bloom_strength > 0.0 {
-            let n = self.bloom.len();
-            let bloom_ts = stamps.pass("bloom");
-            for k in 0..n {
-                let src = if k == 0 {
-                    &self.hdr_b.1
-                } else {
-                    &self.bloom[k - 1].1
-                };
-                let g = self.group(device, src, &self.hdr_a.1, depth);
-                let pipe = if k == 0 { &self.down_first } else { &self.down };
-                let (begin, end) = (k == 0, n == 1);
-                Self::pass_timed(
-                    encoder,
-                    "post-down",
-                    &self.bloom[k].1,
-                    clear,
-                    pipe,
-                    &[&g],
-                    bloom_ts.as_ref().and_then(|t| t.writes(begin, end)),
-                );
-            }
-            for k in (1..n).rev() {
-                let g = self.group(device, &self.bloom[k].1, &self.hdr_a.1, depth);
-                let end = k == 1;
-                Self::pass_timed(
-                    encoder,
-                    "post-up",
-                    &self.bloom[k - 1].1,
-                    wgpu::LoadOp::Load,
-                    &self.up,
-                    &[&g],
-                    bloom_ts.as_ref().and_then(|t| t.writes(false, end)),
-                );
-            }
-        }
-        // 3. tone map and grade into the display target.
+        let (device, depth) = (ctx.device, ctx.depth);
+        let glare_ts = stamps.pass("glare");
         let g = self.group5(
             device,
             &self.hdr_b.1,
-            &self.bloom[0].1,
+            &self.hdr_a.1,
             depth,
+            &self.exposure[cur].1,
+        );
+        Self::pass_timed(
+            encoder,
+            "post-glare-source",
+            &self.glare[0].1,
+            BLACK,
+            &self.glare_src,
+            &[&g],
+            glare_ts.as_ref().and_then(|t| t.writes(true, false)),
+        );
+        for k in 1..n {
+            let g = self.group(device, &self.glare[k - 1].1, &self.hdr_a.1, depth);
+            Self::pass(
+                encoder,
+                "post-glare-down",
+                &self.glare[k].1,
+                BLACK,
+                &self.glare_down,
+                &[&g],
+            );
+        }
+        for k in (1..n).rev() {
+            let g = self.group(device, &self.glare[k].1, &self.hdr_a.1, depth);
+            Self::pass(
+                encoder,
+                "post-glare-up",
+                &self.glare[k - 1].1,
+                wgpu::LoadOp::Load,
+                &self.glare_up,
+                &[&g],
+            );
+        }
+        // The streaks read the coarsest level for the visible flux of the sun.
+        let g = self.group(device, &self.glare[0].1, &self.glare[n - 1].1, depth);
+        Self::pass_timed(
+            encoder,
+            "post-glare-final",
+            &self.hdr_b.1,
+            wgpu::LoadOp::Load,
+            &self.glare_final,
+            &[&g],
+            glare_ts.as_ref().and_then(|t| t.writes(false, true)),
+        );
+    }
+
+    /// Pass `bloom`: hdr_b -> level 0 -> ... -> last, then back up with a tent filter.
+    pub(crate) fn bloom(
+        &mut self,
+        ctx: &PostCtx<'_>,
+        encoder: &mut wgpu::CommandEncoder,
+        stamps: &mut Stamps,
+    ) {
+        self.begin_frame(ctx);
+        let (device, depth) = (ctx.device, ctx.depth);
+        let n = self.bloom.len();
+        let bloom_ts = stamps.pass("bloom");
+        for k in 0..n {
+            let src = if k == 0 {
+                &self.hdr_b.1
+            } else {
+                &self.bloom[k - 1].1
+            };
+            let g = self.group(device, src, &self.hdr_a.1, depth);
+            let pipe = if k == 0 { &self.down_first } else { &self.down };
+            // With a single level the down pass is also the last pass of the chain.
+            let (begin, end) = (k == 0, n == 1);
+            Self::pass_timed(
+                encoder,
+                "post-down",
+                &self.bloom[k].1,
+                BLACK,
+                pipe,
+                &[&g],
+                bloom_ts.as_ref().and_then(|t| t.writes(begin, end)),
+            );
+        }
+        for k in (1..n).rev() {
+            let g = self.group(device, &self.bloom[k].1, &self.hdr_a.1, depth);
+            let end = k == 1;
+            Self::pass_timed(
+                encoder,
+                "post-up",
+                &self.bloom[k - 1].1,
+                wgpu::LoadOp::Load,
+                &self.up,
+                &[&g],
+                bloom_ts.as_ref().and_then(|t| t.writes(false, end)),
+            );
+        }
+    }
+
+    /// Pass `composite`: tone map and grade into the display target.
+    pub(crate) fn composite(
+        &mut self,
+        ctx: &PostCtx<'_>,
+        encoder: &mut wgpu::CommandEncoder,
+        stamps: &mut Stamps,
+    ) {
+        self.begin_frame(ctx);
+        let PostFrame { cur, .. } = self.frame();
+        let g = self.group5(
+            ctx.device,
+            &self.hdr_b.1,
+            &self.bloom[0].1,
+            ctx.depth,
             &self.exposure[cur].1,
         );
         let comp_ts = stamps.pass("composite");
         Self::pass_timed(
             encoder,
             "post-composite",
-            out,
-            clear,
+            ctx.out,
+            BLACK,
             &self.composite,
             &[&g],
             comp_ts.as_ref().and_then(|t| t.writes(true, true)),

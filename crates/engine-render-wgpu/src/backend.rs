@@ -18,7 +18,7 @@ use crate::pipeline::{
     FRAME_UNIFORM_BYTES, FrameUniform, create_bind_group_layouts, create_render_pipeline,
     draw_uniform_offset, uniform_buffer_size, uses_texture,
 };
-use crate::post::{HDR_FORMAT, PostChain};
+use crate::post::{HDR_FORMAT, PostChain, PostCtx, PostPlan};
 use crate::present::{PresentConfig, PresentInfo, resolve_present_mode};
 use crate::target::Target;
 
@@ -934,16 +934,56 @@ impl WgpuBackend {
             .post
             .as_ref()
             .is_some_and(|p| p.ray_tracing.is_some_and(|r| r.any()));
+        let rt_possible = hdr && want_rt && self.rt.is_some();
+        let plan = match (self.post_chain.as_mut(), self.post.as_ref()) {
+            (Some(chain), Some(post)) if hdr => chain.plan(post, rt_possible),
+            _ => PostPlan::default(),
+        };
         let flags = FrameFlags {
+            size: self.size,
             hdr,
             cull: self.culler.is_some() && self.cull_frame.is_some(),
-            rt: hdr && want_rt && self.rt.is_some(),
+            rt: rt_possible,
+            post: plan,
+            #[cfg(feature = "egui-overlay")]
+            overlay: self.overlay.has_pending(),
+            #[cfg(not(feature = "egui-overlay"))]
+            overlay: false,
         };
         let order = self
             .frame_graph
             .order(flags)
             .map_err(RenderError::Backend)?;
         let (mut cull_active, mut traced) = (false, false);
+        // Overlay uploads that must be submitted before the frame's own buffer.
+        #[allow(unused_mut)]
+        let mut extra_buffers: Vec<wgpu::CommandBuffer> = Vec::new();
+        // Runs one post pass method with the frame's post context (ray tracing inputs exist only
+        // when the acceleration structure was built this frame).
+        macro_rules! post_pass {
+            ($method:ident) => {{
+                let (Some(chain), Some(post), Some(depth)) = (
+                    self.post_chain.as_mut(),
+                    self.post.as_ref(),
+                    self.depth.as_ref(),
+                ) else {
+                    return Err(RenderError::Backend("post chain missing".into()));
+                };
+                let rt = match (self.rt.as_ref(), traced) {
+                    (Some(RtState { scene, trace }), true) => trace.as_ref().zip(scene.tlas()),
+                    _ => None,
+                };
+                let ctx = PostCtx {
+                    device: &self.device,
+                    queue: &self.queue,
+                    post,
+                    depth: &depth.1,
+                    out: color_view,
+                    rt,
+                };
+                chain.$method(&ctx, &mut encoder, &mut stamps);
+            }};
+        }
         let mut t_post = std::time::Instant::now();
         for pass_name in order {
             match pass_name {
@@ -1126,24 +1166,9 @@ impl WgpuBackend {
                         let as_ts: Option<PassTs> = (!packet.passes.is_empty())
                             .then(|| stamps.pass("as-build"))
                             .flatten();
-                        let stamp = |encoder: &mut wgpu::CommandEncoder, label, begin, end| {
-                            if let Some(t) = &as_ts {
-                                drop(encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                                    label: Some(label),
-                                    timestamp_writes: Some(wgpu::ComputePassTimestampWrites {
-                                        query_set: &t.set,
-                                        beginning_of_pass_write_index: begin,
-                                        end_of_pass_write_index: end,
-                                    }),
-                                }));
-                            }
-                        };
-                        stamp(
-                            &mut encoder,
-                            "as-build-begin",
-                            as_ts.as_ref().map(|t| t.begin),
-                            None,
-                        );
+                        if let Some(t) = &as_ts {
+                            t.stamp_begin(&mut encoder);
+                        }
                         traced = rt.scene.prepare(
                             &self.device,
                             &mut encoder,
@@ -1153,36 +1178,32 @@ impl WgpuBackend {
                                 .as_ref()
                                 .is_some_and(|p| p.ray_tracing.is_some_and(|r| r.morph_blas)),
                         );
-                        stamp(
-                            &mut encoder,
-                            "as-build-end",
-                            None,
-                            as_ts.as_ref().map(|t| t.end),
-                        );
+                        if let Some(t) = &as_ts {
+                            t.stamp_end(&mut encoder);
+                        }
                     }
                 }
-                frame_graph::POST => {
-                    let (Some(chain), Some(post)) = (&mut self.post_chain, &self.post) else {
-                        return Err(RenderError::Backend("post chain missing".into()));
-                    };
-                    let depth = self
-                        .depth
-                        .as_ref()
-                        .ok_or_else(|| RenderError::Backend("depth target missing".into()))?;
-                    let rt_inputs = match (self.rt.as_ref(), traced) {
-                        (Some(RtState { scene, trace }), true) => trace.as_ref().zip(scene.tlas()),
-                        _ => None,
-                    };
-                    chain.record(
-                        &self.device,
-                        &self.queue,
-                        &mut encoder,
-                        post,
-                        &depth.1,
-                        color_view,
-                        rt_inputs,
-                        &mut stamps,
-                    );
+                frame_graph::LUTS => post_pass!(luts),
+                frame_graph::CLOUDS => post_pass!(clouds),
+                frame_graph::RT_TRACE => post_pass!(rt_trace),
+                frame_graph::DENOISE => post_pass!(denoise),
+                frame_graph::SKY => post_pass!(sky),
+                frame_graph::EXPOSURE => post_pass!(exposure),
+                frame_graph::GLARE => post_pass!(glare),
+                frame_graph::BLOOM => post_pass!(bloom),
+                frame_graph::COMPOSITE => post_pass!(composite),
+                frame_graph::OVERLAY => {
+                    #[cfg(feature = "egui-overlay")]
+                    {
+                        extra_buffers = self.overlay.record(
+                            &self.device,
+                            &self.queue,
+                            &mut encoder,
+                            color_view,
+                            self.color_format,
+                            self.size,
+                        );
+                    }
                 }
                 other => {
                     return Err(RenderError::Backend(format!("unknown frame pass {other}")));
@@ -1195,21 +1216,8 @@ impl WgpuBackend {
             _ => false,
         };
         let t_submit = std::time::Instant::now();
-        #[cfg(feature = "egui-overlay")]
-        {
-            let extra = self.overlay.record(
-                &self.device,
-                &self.queue,
-                &mut encoder,
-                color_view,
-                self.color_format,
-                self.size,
-            );
-            self.queue
-                .submit(extra.into_iter().chain(Some(encoder.finish())));
-        }
-        #[cfg(not(feature = "egui-overlay"))]
-        self.queue.submit(Some(encoder.finish()));
+        self.queue
+            .submit(extra_buffers.into_iter().chain(Some(encoder.finish())));
         timings.queue_submit_ms = ms_since(t_submit);
         if let (Some(t), Some(i), true) = (self.frame_ts.as_mut(), frame_slot, stamped) {
             t.after_submit(i);

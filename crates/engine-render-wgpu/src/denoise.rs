@@ -226,6 +226,32 @@ fn entry(binding: u32, view: &wgpu::TextureView) -> wgpu::BindGroupEntry<'_> {
     }
 }
 
+/// A graph `History` resource: two copies of a texture that swap roles every time the pass that
+/// owns it runs, so the previous result is readable while the new one is written. Which copy is
+/// read and written comes from the graph's `history_parity`.
+struct HistoryPair {
+    tex: [TexView; 2],
+    writes: u64,
+}
+
+impl HistoryPair {
+    fn new(a: TexView, b: TexView) -> Self {
+        Self {
+            tex: [a, b],
+            writes: 0,
+        }
+    }
+
+    /// `(read, write)` copy indices for the next write.
+    fn parity(&self) -> (usize, usize) {
+        engine_render::CompiledGraph::history_parity(self.writes)
+    }
+
+    fn advance(&mut self) {
+        self.writes += 1;
+    }
+}
+
 /// History textures, the two filter passes and the previous frame's camera state.
 pub(crate) struct Denoiser {
     size: (u32, u32),
@@ -236,11 +262,10 @@ pub(crate) struct Denoiser {
     layout_s: wgpu::BindGroupLayout,
     uniform: wgpu::Buffer,
     /// Accumulated visibility and the view distance of each pixel, ping-pong.
-    hist: [TexView; 2],
-    dist: [TexView; 2],
+    hist: HistoryPair,
+    dist: HistoryPair,
     vis_out: TexView,
     refl_out: TexView,
-    parity: usize,
     prev_view_proj: Option<[[f32; 4]; 4]>,
     prev_lights: Option<([f32; 3], [f32; 3])>,
 }
@@ -358,20 +383,19 @@ impl Denoiser {
                 usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             }),
-            hist: [
+            hist: HistoryPair::new(
                 target(device, "rt-history-a", size, HIST_FORMAT),
                 target(device, "rt-history-b", size, HIST_FORMAT),
-            ],
-            dist: [
+            ),
+            dist: HistoryPair::new(
                 target(device, "rt-distance-a", size, DIST_FORMAT),
                 target(device, "rt-distance-b", size, DIST_FORMAT),
-            ],
+            ),
             vis_out: target(device, "rt-visibility-denoised", size, HIST_FORMAT),
             refl_out: target(device, "rt-reflection-filled", size, REFL_FORMAT),
             layout0,
             layout_t,
             layout_s,
-            parity: 0,
             prev_view_proj: None,
             prev_lights: None,
         }
@@ -433,8 +457,9 @@ impl Denoiser {
         queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&u));
         self.prev_view_proj = Some(pu.view_proj);
         self.prev_lights = Some(lights);
-        let (cur, prev) = (self.parity, 1 - self.parity);
-        self.parity = prev;
+        let (prev, cur) = self.hist.parity();
+        self.hist.advance();
+        self.dist.advance();
         let (vis_raw, refl_raw) = trace.views();
         let g0 = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("rt-denoise-group0"),
@@ -458,10 +483,10 @@ impl Denoiser {
             entries: &[
                 ub.clone(),
                 entry(1, vis_raw),
-                entry(2, &self.hist[prev].1),
-                entry(3, &self.dist[prev].1),
-                entry(4, &self.hist[cur].1),
-                entry(5, &self.dist[cur].1),
+                entry(2, &self.hist.tex[prev].1),
+                entry(3, &self.dist.tex[prev].1),
+                entry(4, &self.hist.tex[cur].1),
+                entry(5, &self.dist.tex[cur].1),
             ],
         });
         let gs = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -469,8 +494,8 @@ impl Denoiser {
             layout: &self.layout_s,
             entries: &[
                 ub,
-                entry(6, &self.hist[cur].1),
-                entry(7, &self.dist[cur].1),
+                entry(6, &self.hist.tex[cur].1),
+                entry(7, &self.dist.tex[cur].1),
                 entry(8, refl_raw),
                 entry(9, &self.vis_out.1),
                 entry(10, &self.refl_out.1),

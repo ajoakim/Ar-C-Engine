@@ -270,10 +270,21 @@ impl RenderGraph {
         })
     }
 
-    /// Passes whose version of `name` pass `i` reads: the nearest earlier live writer, else (a
-    /// forward reference, as with `post` declared before `main`) every other live writer.
-    /// Versioning by declaration order is what lets one physical resource be rewritten in place
-    /// (clear, then read, then load-add) without the writer and reader forming a cycle.
+    /// Whether some pass declared before `i` (enabled or not) writes `name`: then `i` reads a
+    /// version of it and never a later writer's.
+    fn declared_earlier(&self, i: usize, name: &str) -> bool {
+        self.passes
+            .iter()
+            .take(i)
+            .any(|p| p.writes.iter().any(|x| x == name))
+    }
+
+    /// Passes whose version of `name` pass `i` reads: the nearest earlier live writer; with no
+    /// earlier writer declared at all (a forward reference, as with `post` declared before
+    /// `main`), every other live writer. Versioning by declaration order is what lets one
+    /// physical resource be rewritten in place (clear, then read, then load-add) without the
+    /// writer and reader forming a cycle, and a reader whose earlier writer is disabled simply
+    /// sees the stale contents.
     fn producers(&self, alive: &[bool], i: usize, name: &str) -> Vec<usize> {
         let writers = |range: std::ops::Range<usize>| -> Vec<usize> {
             range
@@ -287,10 +298,10 @@ impl RenderGraph {
                 })
                 .collect()
         };
-        let earlier = writers(0..i);
-        match earlier.last() {
-            Some(&w) => vec![w],
-            None => writers(0..self.passes.len()),
+        if self.declared_earlier(i, name) {
+            writers(0..i).last().map_or_else(Vec::new, |&w| vec![w])
+        } else {
+            writers(0..self.passes.len())
         }
     }
 
@@ -328,10 +339,7 @@ impl RenderGraph {
                     for k in 0..i {
                         let reads_prev = alive.get(k).copied().unwrap_or(false)
                             && self.passes.get(k).is_some_and(|q| q.reads.contains(r))
-                            && (0..k).any(|w| {
-                                alive.get(w).copied().unwrap_or(false)
-                                    && self.passes.get(w).is_some_and(|q| q.writes.contains(r))
-                            });
+                            && self.declared_earlier(k, r);
                         if reads_prev {
                             d.push(k);
                         }
@@ -758,6 +766,27 @@ mod tests {
                 ["scene", "glare", "composite"]
             );
         }
+    }
+
+    #[test]
+    fn a_reader_of_a_rewritten_resource_binds_to_the_earlier_version() {
+        // clouds writes x, sky reads x, bloom (reads sky's output) rewrites x, composite reads x.
+        let mut g = RenderGraph::new();
+        g.import(BACKBUFFER).unwrap();
+        g.add_pass("clouds", &[], &["x"]).unwrap();
+        g.add_pass("sky", &["x"], &["y"]).unwrap();
+        g.add_pass("bloom", &["y"], &["x"]).unwrap();
+        g.add_pass("composite", &["y", "x"], &[BACKBUFFER]).unwrap();
+        assert_eq!(
+            g.compile().unwrap().pass_names(),
+            ["clouds", "sky", "bloom", "composite"]
+        );
+        // With the earlier writer disabled sky still reads the stale x and runs before bloom.
+        g.set_enabled("clouds", false).unwrap();
+        assert_eq!(
+            g.compile().unwrap().pass_names(),
+            ["sky", "bloom", "composite"]
+        );
     }
 
     #[test]

@@ -61,6 +61,11 @@ impl OverlayState {
         std::mem::take(&mut self.rebuilt)
     }
 
+    /// Whether overlay data is staged for the next frame.
+    pub(crate) fn has_pending(&self) -> bool {
+        self.pending.is_some()
+    }
+
     /// Record the overlay pass into `encoder` over `view`. Returns extra command buffers that
     /// must be submitted before the encoder's.
     pub(crate) fn record(
