@@ -38,8 +38,10 @@ fn set_generated_takes_radius_seed_and_surface_from_the_profile() {
 
 #[test]
 fn a_dataset_planet_rejects_a_generated_one() {
-    let mut s = AppSettings::default();
-    s.dataset_dir = Some("somewhere".into());
+    let mut s = AppSettings {
+        dataset_dir: Some("somewhere".into()),
+        ..AppSettings::default()
+    };
     assert!(
         s.set_generated(&airless())
             .unwrap_err()
@@ -124,7 +126,10 @@ fn set_generated_builds_an_ice_planet_with_airless_forcing_and_specular() {
     let items = PlanetaryApp::new(s).expect("app").settings_items();
     for id in ["atmosphere", "haze", "clouds"] {
         let i = items.iter().find(|i| i.id == id).expect("row");
-        assert!(matches!(i.value, engine_sdk::SettingValue::Bool(false)), "{id}");
+        assert!(
+            matches!(i.value, engine_sdk::SettingValue::Bool(false)),
+            "{id}"
+        );
         assert_eq!(i.disabled, Some("airless world"), "{id}");
     }
 }

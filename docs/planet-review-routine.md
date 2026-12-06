@@ -15,7 +15,7 @@ ARC_GEN_DIR=<out dir> ARC_GEN_SEED=<n> ARC_GEN_ARCHETYPE=<name> \
 |----------|---------|---------|
 | `ARC_GEN_DIR` | output directory (required) | |
 | `ARC_GEN_SEED` | planet seed | 1 |
-| `ARC_GEN_ARCHETYPE` | `rocky-airless` and `desert` work; `ice` fails until implemented | `rocky-airless` |
+| `ARC_GEN_ARCHETYPE` | `rocky-airless`, `desert` or `ice` | `rocky-airless` |
 | `ARC_GEN_SIZE` | `WxH` | 1280x720 |
 | `ARC_GEN_SOFTWARE` | `1` uses the software adapter | off |
 | `ARC_GEN_ONLY` | comma list of poses | all four |
@@ -54,4 +54,11 @@ three seeds and fix mismatches before closing a phase.
 - Visible terminator with a soft falloff (thin atmosphere, not black like airless).
 - No cracks, hexagon tone patches or palette terraces; seeds visibly differ.
 
-Only the ice checklist remains, added by Phase 21.
+## Checklist: ice
+
+- Bright white-blue ice, not grey or green; seeded blue-white mottling.
+- A few long brown-red lineae (ridge lines with a darker central trough), up to a thousand kilometres, gently bent; no regular net of crossing lines.
+- Few, shallow, flat-floored craters (only the two large size classes); a wide smooth plain between features.
+- A visible specular highlight on the lit disc from orbit. Check it by A/B: set `ICE_SPECULAR` to 0 in `planetary-app/src/lib.rs`, render the orbit pose and compare; white Lambert shading alone is easy to mistake for it.
+- No atmosphere: black sky with stars at every pose, no haze, glow or blue limb; sharp terminator with a black night side.
+- The near-surface pose is a plain unless a line passes under it; use `ARC_GEN_ALT_M=40000` on seed 4 to see a ridge band at the horizon.

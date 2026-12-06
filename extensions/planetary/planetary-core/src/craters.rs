@@ -82,8 +82,14 @@ fn cell_hash(seed: u64, bin: u64, c: [f64; 3]) -> u64 {
 /// of `radius_m`. Pure in its inputs; finite for any seed.
 #[must_use]
 pub fn crater_height(seed: u64, radius_m: f64, d: DVec3) -> f64 {
+    crater_height_bins(seed, radius_m, d, CRATER_BINS.len())
+}
+
+/// Like [`crater_height`] with only the `bins` largest size classes (few-crater worlds).
+#[must_use]
+pub fn crater_height_bins(seed: u64, radius_m: f64, d: DVec3, bins: usize) -> f64 {
     let mut sum = 0.0;
-    for (b, bin) in CRATER_BINS.iter().enumerate() {
+    for (b, bin) in CRATER_BINS.iter().enumerate().take(bins) {
         let k = 1.0 / bin.cell;
         let base = [(d.x * k).floor(), (d.y * k).floor(), (d.z * k).floor()];
         for dx in -1..=1 {

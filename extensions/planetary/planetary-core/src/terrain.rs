@@ -56,6 +56,9 @@ impl Surface {
     }
 }
 
+/// Crater size classes kept on ice worlds.
+const ICE_CRATER_BINS: usize = 2;
+
 /// Terrain configuration (meters). See [`TerrainParams::validate`] for the accepted ranges.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TerrainParams {
@@ -221,7 +224,7 @@ impl TerrainParams {
     /// trough and crater.
     #[must_use]
     pub fn ice(radius_m: f64) -> Self {
-        let k = radius_m / 6_371_000.0 * 0.08;
+        let k = radius_m / 6_371_000.0 * 0.12;
         let v3 = Self::demo_v3();
         let floor = -((v3.base_amplitude + v3.detail_amplitude) * k)
             - V3_CONTINENT_SHIFT
@@ -1204,8 +1207,15 @@ impl PlanetTerrain {
         } else {
             0.0
         };
-        let craters = crate::craters::crater_height(self.seeds.craters, self.params.radius, d)
-            * self.params.crater_scale;
+        // Ice worlds keep only the two largest crater size classes (few craters).
+        let bins = if self.params.surface == Surface::Ice {
+            ICE_CRATER_BINS
+        } else {
+            crate::craters::CRATER_BINS.len()
+        };
+        let craters =
+            crate::craters::crater_height_bins(self.seeds.craters, self.params.radius, d, bins)
+                * self.params.crater_scale;
         if self.params.surface == Surface::Desert {
             // Flat-floored craters: the bowl bottoms out at the cap.
             basins + craters.max(-crate::basins::crater_floor_cap_m(self.params.radius))

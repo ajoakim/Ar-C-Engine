@@ -1056,7 +1056,8 @@ impl PlanetaryApp {
             settings.rt_device,
         );
         let post_cfg = engine_sdk::PostSettings {
-            exposure_ev: settings.exposure_ev,
+            // Ice reflects most of the light: open the exposure so a white surface reads white.
+            exposure_ev: settings.exposure_ev + if generated_ice { ICE_EXPOSURE_EV } else { 0.0 },
             ray_tracing: settings.ray_tracing,
             saturation: 1.2,
             sun_glare: settings.sun_glare,
@@ -1636,6 +1637,7 @@ impl PlanetaryApp {
         scene.light = self.light;
         if self.generated_ice {
             scene.light.specular = ICE_SPECULAR;
+            scene.light.color = [1.0; 3];
         }
         if self.generated_airless {
             // No atmosphere, no sky light: the unlit side stays black (sharp terminator).
@@ -1674,7 +1676,9 @@ impl PlanetaryApp {
 }
 
 /// Specular strength of an ice surface (Blinn-Phong, see `DirectionalLight::specular`).
-const ICE_SPECULAR: f32 = 0.45;
+const ICE_SPECULAR: f32 = 0.9;
+/// Exposure added on ice worlds (EV).
+const ICE_EXPOSURE_EV: f32 = 0.9;
 
 /// Thin butterscotch atmosphere of a desert world from its profile (starting values, tuned in the
 /// plan 20-04 render pass). Rayleigh follows the profile colour at about a third of Earth's

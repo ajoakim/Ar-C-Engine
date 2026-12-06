@@ -32,7 +32,7 @@ Common parameters for every planet:
 | 2 | Ocean / water world | almost no land, islands and shelf | thick, many clouds | global, no or few peaks | needs depth tint without land; wave detail |
 | 3 | Desert / Mars-like | dry basins, craters, one huge volcano, dust | thin, butterscotch sky | none (optional dry seabeds) | iron-oxide palette; red-brown haze, blue sunsets. **Implemented in Phase 20** (see below) |
 | 4 | Rocky airless (Moon, Mercury) | heavy cratering, maria, no weathering | none, black sky, stars | none | sharp terminator, no haze; needs crater layer |
-| 5 | Ice world (Europa-like) | cracked ice plains, ridges, few craters | none or thin | frozen sea, optional subsurface leads | specular ice; crack network layer |
+| 5 | Ice world (Europa-like) | cracked ice plains, ridges, few craters | none or thin | frozen sea, optional subsurface leads | specular ice; crack network layer. **Implemented in Phase 21** (see below) |
 | 6 | Snowball | global ice and snow, thin equatorial open water or bare rock | standard or thin | frozen | albedo high, cold palette, glare |
 | 7 | Hot / lava | dark basalt, glowing cracks, molten seas | thick, orange, ash clouds | lava instead of water | emissive night side; lava as the water class |
 | 8 | Tundra / cold temperate | Earth-like with ice caps to mid latitudes | standard | partly frozen | variation of 1 by the climate band |
@@ -44,6 +44,12 @@ Common parameters for every planet:
 
 - Shipped: `Surface::Desert` (`TerrainParams::desert`): seeded dry-basin layer with flat floors (`planetary-core/src/basins.rs`), craters at `crater_scale` 0.35 with a flat-floor depth cap, palette `planet-palette-desert` (basalt, iron-oxide, tan; column from height around the plains plus a smooth basin-darkening field), thin butterscotch atmosphere derived from the profile colour (Rayleigh from the colour, low dust Mie, blue absorbed), clouds forced off, no water.
 - Not implemented: the huge volcano, dust storms and optional dry seabeds.
+
+### Implemented: ice (Phase 21)
+
+- Shipped: `Surface::Ice` (`TerrainParams::ice`): very low relief, a seeded ridge-line layer (`planetary-core/src/lineae.rs`: ten gently bent great-circle double ridges with a central trough and smooth fade at both ends, crests up to 3500 m x radius/Earth), only the two largest crater size classes at `crater_scale` 0.12 with a 1500 m flat-floor cap, palette `planet-palette-ice` (white-blue to brown-red; the column comes from a smooth stain field around the ridge lines, seeded mottling and a gentle height term), no atmosphere (airless forcing from the profile), +0.9 EV exposure and a generic Blinn-Phong specular (`DirectionalLight::specular`, strength 0.9, default 0 elsewhere).
+- Deviation: the specular touches `crates/` (a light parameter and one shader branch, off by default) because the only existing glint code sits behind the atmosphere composite, which airless worlds do not use.
+- Not implemented: frozen-sea polygons, subsurface leads, cryovolcanic plumes, a crack network beyond the ridge lines, a thin-atmosphere ice variant.
 
 ### Gas and ice giants (no solid terrain)
 

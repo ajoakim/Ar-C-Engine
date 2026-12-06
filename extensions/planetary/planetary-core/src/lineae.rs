@@ -9,15 +9,15 @@
 use engine_sdk::DVec3;
 use engine_sdk::procedural::{splitmix64, unit_f64};
 
-const LINES: u64 = 14;
+const LINES: u64 = 10;
 /// Crest height on an Earth-sized planet (metres); scales with the radius.
-const CREST_EARTH_M: f64 = 2500.0;
+const CREST_EARTH_M: f64 = 3500.0;
 /// Trough depth as a fraction of the crest height.
 const TROUGH_FRAC: f64 = 0.35;
 /// Half-width range of a line (unit-sphere chord, about radians).
-const WIDTH: (f64, f64) = (0.012, 0.030);
-/// Cosine of the angular half-length of a line (0.88 is about 0.5 rad, 0.36 about 1.2 rad).
-const COS_LEN: (f64, f64) = (0.36, 0.88);
+const WIDTH: (f64, f64) = (0.010, 0.024);
+/// Cosine of the angular half-length of a line (0.92 is about 0.4 rad, 0.5 about 1.05 rad).
+const COS_LEN: (f64, f64) = (0.5, 0.92);
 /// Width (in cosine units) of the fade at each end.
 const FADE: f64 = 0.25;
 /// Largest bend coefficient (offset per squared along-line coordinate).
@@ -118,7 +118,7 @@ pub fn lineae_stain(seed: u64, d: DVec3) -> f64 {
 }
 
 /// Bound (metres) of the height change the layer can cause across a sample spacing of `angle`
-/// radians (LOD residual): the profile slope is at most 6.3 crest heights per half-width, the
+/// radians (LOD residual): the profile slope is at most 6.3 crest heights per width, the
 /// narrowest line is `WIDTH.0`, up to two lines overlap and the bend stretches the offset by at
 /// most 1.5; never more than the full crest-to-trough range.
 #[must_use]

@@ -26,8 +26,8 @@ use crate::effective::effective_cut;
 use crate::key::CellKey;
 use crate::palette::{
     DEBUG_PALETTE_H, PALETTE_H, PALETTE_H_V2, PALETTE_W, debug_palette_rgba8, palette_rgba8,
-    palette_rgba8_airless, palette_rgba8_desert, palette_rgba8_earth, palette_rgba8_ice, palette_rgba8_v2,
-    palette_rgba8_v3,
+    palette_rgba8_airless, palette_rgba8_desert, palette_rgba8_earth, palette_rgba8_ice,
+    palette_rgba8_v2, palette_rgba8_v3,
 };
 use crate::requests::{
     plan_requests_scored, priority_for_level, request_score, stale_requests, wanted_closure,
@@ -422,11 +422,7 @@ pub(crate) fn palette_for(
             palette_rgba8_desert(seed),
         )
     } else if terrain.surface == Surface::Ice && !dataset {
-        (
-            "planet-palette-ice",
-            PALETTE_H_V2,
-            palette_rgba8_ice(seed),
-        )
+        ("planet-palette-ice", PALETTE_H_V2, palette_rgba8_ice(seed))
     } else if dataset {
         ("planet-palette-earth", PALETTE_H_V2, palette_rgba8_earth())
     } else if terrain.generator_version >= 3 {
@@ -1884,7 +1880,7 @@ mod palette_tests {
         // Plains columns (first third) are bright and blue-white; the last column is brown-red.
         for c in 0..w / 3 {
             let px = &data[c * 4..c * 4 + 4];
-            assert!(lum(px) > 190.0 && px[2] >= px[0], "{px:?}");
+            assert!(lum(px) > 205.0 && px[2] >= px[0], "{px:?}");
         }
         let last = &data[(w - 1) * 4..w * 4];
         assert!(last[0] > last[1] && last[1] > last[2], "{last:?}");

@@ -162,8 +162,7 @@ fn render(pose: &view::Pose, backend: WgpuBackend) -> Vec<u8> {
     s.post = true;
     s.sun = view::pose_sun(pose.sun);
     let (seed, params) = (s.terrain.world_seed, s.terrain.terrain);
-    let radius =
-        PlanetProfile::from_seed(1, Some(Archetype::Desert)).radius_earth * 6_371_000.0;
+    let radius = PlanetProfile::from_seed(1, Some(Archetype::Desert)).radius_earth * 6_371_000.0;
     let mut rt = Runtime::new(Engine::new(EngineConfig::default()), backend).expect("runtime");
     let mut app = PlanetaryApp::new(s).expect("app");
     rt.setup(&mut app).expect("setup");
