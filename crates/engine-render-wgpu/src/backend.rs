@@ -6,8 +6,8 @@ use std::sync::{Arc, Mutex};
 use engine_render::{
     BackendTimings, BufferDesc, BufferId, BufferUsage, CullBound, CullFrame, ExtractedBatch,
     ExtractedLight, FramePacket, GpuCapabilities, GpuPassTimings, InstanceSettings,
-    MAX_DRAWS_PER_FRAME, PipelineDesc, PipelineId, PostSettings, RenderBackend, RenderError, RenderTarget,
-    ResourceTable, ShaderId, ShadowFrame, TextureDesc, TextureId,
+    MAX_DRAWS_PER_FRAME, PipelineDesc, PipelineId, PostSettings, RenderBackend, RenderError,
+    RenderTarget, ResourceTable, ShaderId, ShadowFrame, TextureDesc, TextureId,
 };
 use wgpu::util::DeviceExt;
 
@@ -24,9 +24,9 @@ use crate::pipeline::{
     ShadowUniform, create_bind_group_layouts, create_render_pipeline, draw_uniform_offset,
     uniform_buffer_size, uses_texture,
 };
-use crate::shadow::{CASCADE_STRIDE, CasterKind, ContactState, ContactUniform, ShadowState};
 use crate::post::{HDR_FORMAT, PostChain, PostCtx, PostPlan};
 use crate::present::{PresentConfig, PresentInfo, resolve_present_mode};
+use crate::shadow::{CASCADE_STRIDE, CasterKind, ContactState, ContactUniform, ShadowState};
 use crate::target::Target;
 
 /// Decode an IEEE half-precision float.
@@ -1214,11 +1214,10 @@ impl WgpuBackend {
         }
         let shadow_frame = self.shadow_in.take();
         let lights = std::mem::take(&mut self.lights);
-        let has_casters =
-            packet.passes.iter().any(|p| !p.draws.is_empty()) || inst_frame.is_some();
+        let has_casters = packet.passes.iter().any(|p| !p.draws.is_empty()) || inst_frame.is_some();
         let shadow_on = self.prepare_lighting(&lights, shadow_frame.as_ref()) && has_casters;
-        let contact_on = !packet.passes.is_empty()
-            && shadow_frame.as_ref().is_some_and(|f| f.contact.enabled);
+        let contact_on =
+            !packet.passes.is_empty() && shadow_frame.as_ref().is_some_and(|f| f.contact.enabled);
         let t_uniforms = std::time::Instant::now();
         let mut draw_index = 0usize;
         self.queue.write_buffer(

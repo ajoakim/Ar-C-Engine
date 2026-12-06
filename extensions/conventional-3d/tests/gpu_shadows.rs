@@ -64,7 +64,8 @@ impl App for Shot {
             base_color_texture: None,
         })?;
         for (c, s) in &self.boxes {
-            let mut item = RenderItem::new(mesh, WorldPos::new(root, BASE + *c)?).with_material(mat);
+            let mut item =
+                RenderItem::new(mesh, WorldPos::new(root, BASE + *c)?).with_material(mat);
             item.scale = *s;
             scene.items.push(item);
         }
@@ -146,7 +147,9 @@ impl Image {
 
     /// Mean luminance (0..255) of the 5x5 patch around a world point.
     fn luma(&self, p: DVec3) -> f32 {
-        let (px, py) = self.project(p).unwrap_or_else(|| panic!("{p:?} is not on screen"));
+        let (px, py) = self
+            .project(p)
+            .unwrap_or_else(|| panic!("{p:?} is not on screen"));
         patch_luma(&self.rgba, px, py)
     }
 }
@@ -257,7 +260,10 @@ fn shadows_fall_behind_casters_from_prop_to_wall_and_nothing_else_changes() {
         .map(|(_, ms)| *ms);
     println!("pass times: {:?}", on.gpu_ms);
     if !on.gpu_ms.is_empty() {
-        assert!(shadow_ms.is_some_and(|ms| ms >= 0.0), "no shadow-cascades time");
+        assert!(
+            shadow_ms.is_some_and(|ms| ms >= 0.0),
+            "no shadow-cascades time"
+        );
     }
 }
 

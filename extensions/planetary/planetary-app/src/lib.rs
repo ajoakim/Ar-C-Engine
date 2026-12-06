@@ -460,6 +460,13 @@ pub struct AppSettings {
     /// value between 500 and 3000 km altitude, so coasts and colour at orbital distance are
     /// not whole hexagons. Has no effect on the procedural planet or below 500 km.
     pub orbit_detail: bool,
+    /// Cascaded surface shadows of the sun near the ground (`--shadows`; default off). The app
+    /// only feeds the generic `SceneState::shadows` settings: on below `shadow_altitude_m`, fading
+    /// out toward it, off above (see [`shadow_settings_for_altitude`]).
+    pub shadows: bool,
+    /// Altitude in metres above the surface at which the shadows have faded out completely
+    /// (`--shadow-altitude`; default 5000).
+    pub shadow_altitude_m: f64,
     /// Where the sun stands (default: [`SunSetting::Auto`]).
     pub sun: SunSetting,
     /// Start instant of the real-time sky as Unix seconds in UTC (`--utc`; the example fills it
@@ -658,6 +665,8 @@ impl Default for AppSettings {
             sun_size: 1.0,
             sun_streaks: false,
             orbit_detail: true,
+            shadows: false,
+            shadow_altitude_m: DEFAULT_SHADOW_ALTITUDE_M,
             sun: SunSetting::Auto,
             utc_start: None,
             time_scale: 1.0,
@@ -855,6 +864,8 @@ pub struct PlanetaryApp {
     /// Configured screen-space error threshold and whether it is refined from orbit.
     base_tau_px: f64,
     orbit_detail: bool,
+    shadows: bool,
+    shadow_altitude_m: f64,
     haze: bool,
     atmosphere: bool,
     /// The generated planet has no atmosphere: black sky, no haze, no ambient light.
@@ -1087,6 +1098,8 @@ impl PlanetaryApp {
             adaptive_streaming: settings.adaptive_streaming,
             base_tau_px: settings.terrain.lod.tau_px,
             orbit_detail: settings.orbit_detail && settings.terrain.dataset.is_some(),
+            shadows: settings.shadows,
+            shadow_altitude_m: settings.shadow_altitude_m,
             haze: settings.haze,
             atmosphere: settings.atmosphere,
             generated_airless,
@@ -1650,6 +1663,10 @@ impl PlanetaryApp {
             scene.light.ambient = [0.0; 3];
             scene.clear_color = [0.0, 0.0, 0.0, 1.0];
         }
+        if self.shadows {
+            scene.shadows =
+                shadow_settings_for_altitude(alt, self.shadow_altitude_m).unwrap_or_default();
+        }
         scene.post = self.post.clone();
         let physical_sky = self.post.is_some() && self.atmosphere;
         if let Some(post) = &mut scene.post
@@ -1679,6 +1696,37 @@ impl PlanetaryApp {
             scene.clear_color = haze.clear_color;
         }
     }
+}
+
+/// Default altitude (metres above the surface) at which the surface shadows have faded out.
+pub const DEFAULT_SHADOW_ALTITUDE_M: f64 = 5_000.0;
+
+/// Generic cascaded shadow settings for a camera `altitude_m` above the ground, or `None` when the
+/// shadows are off (at or above `limit_m`). The sun is the scene's primary light, so only ranges
+/// are decided here: the reach grows with altitude (the view sees farther) from 300 m to 6 km,
+/// the casters (mountains) may stand 2 km toward the sun, and the shadow strength fades to zero
+/// over the upper 40 percent of the altitude range so the shadows never pop.
+#[must_use]
+pub fn shadow_settings_for_altitude(
+    altitude_m: f64,
+    limit_m: f64,
+) -> Option<engine_sdk::ShadowSettings> {
+    if !(limit_m > 0.0) || !altitude_m.is_finite() || altitude_m >= limit_m {
+        return None;
+    }
+    let alt = altitude_m.max(0.0);
+    let t = ((alt / limit_m - 0.6) / 0.4).clamp(0.0, 1.0);
+    let strength = 1.0 - t * t * (3.0 - 2.0 * t);
+    Some(engine_sdk::ShadowSettings {
+        enabled: true,
+        cascades: 3,
+        resolution: 2048,
+        max_distance: (300.0 + alt * 6.0).min(6_000.0) as f32,
+        split_lambda: 0.8,
+        caster_distance: 2_000.0,
+        strength: strength as f32,
+        ..engine_sdk::ShadowSettings::default()
+    })
 }
 
 /// Specular strength of an ice surface (Blinn-Phong, see `DirectionalLight::specular`).
@@ -2471,5 +2519,33 @@ mod caster_reach_tests {
         }
         assert!(caster_reach_m(4e3, 0.1) >= caster_reach_m(4e3, 0.3));
         assert!(caster_reach_m(4e3, 0.03) >= caster_reach_m(4e3, 0.1));
+    }
+}
+
+#[cfg(test)]
+mod shadow_range_tests {
+    use super::shadow_settings_for_altitude as f;
+
+    #[test]
+    fn off_above_the_limit_and_fading_below_it() {
+        assert!(f(5_000.0, 5_000.0).is_none());
+        assert!(f(9e9, 5_000.0).is_none());
+        assert!(f(f64::NAN, 5_000.0).is_none());
+        assert!(f(10.0, 0.0).is_none());
+        assert_eq!(f(100.0, 5_000.0).unwrap().strength, 1.0);
+        let mut prev = 1.0;
+        for a in [3_000.0, 3_500.0, 4_000.0, 4_500.0, 4_999.0] {
+            let s = f(a, 5_000.0).unwrap().strength;
+            assert!(s <= prev && s >= 0.0);
+            prev = s;
+        }
+        assert!(prev < 0.01);
+    }
+
+    #[test]
+    fn reach_grows_with_altitude_and_is_capped() {
+        let r = |a| f(a, 1e9).unwrap().max_distance;
+        assert!(r(10.0) < r(500.0) && r(500.0) < r(5_000.0));
+        assert_eq!(r(1e8), 6_000.0);
     }
 }

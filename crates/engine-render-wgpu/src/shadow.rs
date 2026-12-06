@@ -111,7 +111,12 @@ impl ShadowState {
     }
 
     /// (Re)allocate the depth array when the size or cascade count changed.
-    pub(crate) fn ensure_map(&mut self, device: &wgpu::Device, resolution: u32, cascades: u32) -> bool {
+    pub(crate) fn ensure_map(
+        &mut self,
+        device: &wgpu::Device,
+        resolution: u32,
+        cascades: u32,
+    ) -> bool {
         let layers = cascades.clamp(1, MAX_CASCADES as u32);
         if self
             .map
@@ -343,9 +348,9 @@ impl ContactState {
                     ty: wgpu::BindingType::Buffer {
                         ty: wgpu::BufferBindingType::Uniform,
                         has_dynamic_offset: false,
-                        min_binding_size: wgpu::BufferSize::new(std::mem::size_of::<
-                            ContactUniform,
-                        >() as u64),
+                        min_binding_size: wgpu::BufferSize::new(
+                            std::mem::size_of::<ContactUniform>() as u64,
+                        ),
                     },
                     count: None,
                 },

@@ -526,7 +526,10 @@ mod tests {
         ldr.inst.draw = true;
         assert_eq!(order(ldr), [SHADOW, SCENE, INST_DRAW, CONTACT]);
         // Off by default: the orders of the other tests are unchanged.
-        assert_eq!(order(flags(false, false, false, PostPlan::default())), [SCENE]);
+        assert_eq!(
+            order(flags(false, false, false, PostPlan::default())),
+            [SCENE]
+        );
     }
 
     #[test]

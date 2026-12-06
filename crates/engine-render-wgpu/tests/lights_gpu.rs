@@ -5,9 +5,9 @@
 
 use engine_render::{
     BufferDesc, BufferUsage, DirectionalLight, DistanceFog, DrawCommand, ExtractedLight,
-    FramePacket, Mat3, Mat4, MeshHandle, PassPacket, PipelineDesc, RenderBackend, ShaderId,
-    TextureId, VertexLayout, VertexPosNormalUv, encode_indices, encode_lit_vertices,
-    light_irradiance, LightKind,
+    FramePacket, LightKind, Mat3, Mat4, MeshHandle, PassPacket, PipelineDesc, RenderBackend,
+    ShaderId, TextureId, VertexLayout, VertexPosNormalUv, encode_indices, encode_lit_vertices,
+    light_irradiance,
 };
 use engine_render_wgpu::WgpuBackend;
 use glam::Vec3;
@@ -124,7 +124,15 @@ fn point_and_spot_lights_match_the_cpu_twin() {
     b.submit(&packet).unwrap();
     let rgba = b.read_offscreen_rgba8().unwrap();
     let mut worst = 0.0f32;
-    for (px, py) in [(8, 8), (20, 18), (32, 32), (44, 44), (52, 36), (10, 54), (40, 30)] {
+    for (px, py) in [
+        (8, 8),
+        (20, 18),
+        (32, 32),
+        (44, 44),
+        (52, 36),
+        (10, 54),
+        (40, 30),
+    ] {
         let x = (px as f32 + 0.5) / N as f32 * 2.0 - 1.0;
         let y = 1.0 - (py as f32 + 0.5) / N as f32 * 2.0;
         let p = Vec3::new(x, y, 0.5);

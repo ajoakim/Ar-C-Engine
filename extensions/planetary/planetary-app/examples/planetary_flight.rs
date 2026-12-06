@@ -63,6 +63,10 @@
 //! supported modes, latency and monitor refresh rate; the window title shows altitude, speed
 //! and level.
 //!
+//! `--shadows` turns on cascaded sun shadows near the ground (default off; the app only feeds the
+//! generic shadow settings, see ADR-0037) and `--shadow-altitude <m>` sets the altitude above the
+//! surface at which they have faded out (default 5000, must be positive).
+//!
 //! `--diagnostics` turns on the per-frame churn counters (drawn cells appearing, disappearing,
 //! flip-flopping, cull toggles, overlaps) in the perf log, the console line and `--out`.
 //! `--retain-frames <n>` sets how many frames a split cell that is culled stays split (default 8,
@@ -127,7 +131,7 @@ use planetary_app::{
 /// Default `--upload-kb` of a flight: about six cells of the default hex planet.
 const DEFAULT_UPLOAD_KB: u64 = 384;
 
-const USAGE: &str = "usage: planetary_flight [--topology <hex|cube>] [--debug-cells] [--headless <frames>] [--descent] [--ascent] [--frames <n>] [--perf-log <file.csv>] [--record-path <file>] [--replay-path <file>] [--replay-step <s>] [--dump-frames <dir>] [--dump-every <n>] [--no-console] [--bench-descent] [--budget-ms <ms>] [--strict] [--bench-stream] [--fast] [--settle] [--no-adaptive] [--frame-ms <ms>] [--out <file.csv>] [--diagnostics] [--retain-frames <n>] [--present-mode <fifo|mailbox|immediate|auto>] [--frame-latency <1|2|3>] [--no-haze] [--no-atmosphere] [--always-reselect] [--generator <1|2|3>] [--relief <scale>] [--bathymetry-scale <scale>] [--lookahead <seconds>] [--upload-kb <kib>] [--workers <n>] [--dataset <dir>] [--dataset-detail <metres>] [--planet-seed <n>] [--archetype <rocky-airless|desert|ice>] [--target <lat,lon>] [--no-post] [--no-clouds] [--cloud-quality <low|medium|high>] [--cloud-map <file.pgm>] [--exposure <ev>] [--no-auto-exposure] [--sun-glare <scale>] [--sun-size <scale>] [--sun-streaks] [--gpu-cull] [--rt <shadows|ao|reflections|all>] [--rt-casters] [--no-orbit-detail] [--sun <auto|utc|follow|fixed:x,y,z|subsolar:lat,lon|cycle[:minutes]>] [--utc <YYYY-MM-DDThh:mm:ssZ>] [--time-scale <x>]";
+const USAGE: &str = "usage: planetary_flight [--topology <hex|cube>] [--debug-cells] [--headless <frames>] [--descent] [--ascent] [--frames <n>] [--perf-log <file.csv>] [--record-path <file>] [--replay-path <file>] [--replay-step <s>] [--dump-frames <dir>] [--dump-every <n>] [--no-console] [--bench-descent] [--budget-ms <ms>] [--strict] [--bench-stream] [--fast] [--settle] [--no-adaptive] [--frame-ms <ms>] [--out <file.csv>] [--diagnostics] [--retain-frames <n>] [--present-mode <fifo|mailbox|immediate|auto>] [--frame-latency <1|2|3>] [--no-haze] [--no-atmosphere] [--always-reselect] [--generator <1|2|3>] [--relief <scale>] [--bathymetry-scale <scale>] [--lookahead <seconds>] [--upload-kb <kib>] [--workers <n>] [--dataset <dir>] [--dataset-detail <metres>] [--planet-seed <n>] [--archetype <rocky-airless|desert|ice>] [--target <lat,lon>] [--no-post] [--no-clouds] [--cloud-quality <low|medium|high>] [--cloud-map <file.pgm>] [--exposure <ev>] [--no-auto-exposure] [--sun-glare <scale>] [--sun-size <scale>] [--sun-streaks] [--gpu-cull] [--rt <shadows|ao|reflections|all>] [--rt-casters] [--no-orbit-detail] [--shadows] [--shadow-altitude <m>] [--sun <auto|utc|follow|fixed:x,y,z|subsolar:lat,lon|cycle[:minutes]>] [--utc <YYYY-MM-DDThh:mm:ssZ>] [--time-scale <x>]";
 
 #[derive(Default, Clone, Copy)]
 struct BandMax {
@@ -356,6 +360,8 @@ fn main() -> Result<(), SdkError> {
     let mut sun_size = 1.0_f32;
     let mut sun_streaks = false;
     let mut orbit_detail = true;
+    let mut shadows = false;
+    let mut shadow_altitude = planetary_app::DEFAULT_SHADOW_ALTITUDE_M;
     let mut gpu_cull = false;
     let mut sun = planetary_app::SunSetting::Auto;
     let mut utc_arg: Option<f64> = None;
@@ -492,6 +498,14 @@ fn main() -> Result<(), SdkError> {
                     .ok_or_else(usage)?;
             }
             "--no-orbit-detail" => orbit_detail = false,
+            "--shadows" => shadows = true,
+            "--shadow-altitude" => {
+                shadow_altitude = args
+                    .next()
+                    .and_then(|v| v.parse::<f64>().ok())
+                    .filter(|v| v.is_finite() && *v > 0.0)
+                    .ok_or_else(usage)?;
+            }
             "--gpu-cull" => gpu_cull = true,
             "--cloud-quality" => {
                 cloud_quality = args
@@ -785,6 +799,8 @@ fn main() -> Result<(), SdkError> {
     settings.sun_size = sun_size;
     settings.sun_streaks = sun_streaks;
     settings.orbit_detail = orbit_detail;
+    settings.shadows = shadows;
+    settings.shadow_altitude_m = shadow_altitude;
     settings.clouds = clouds;
     settings.cloud_quality = cloud_quality;
     if let Some(path) = &cloud_map {
@@ -981,6 +997,8 @@ mod tests {
             "--sun-size",
             "--sun-streaks",
             "--no-orbit-detail",
+            "--shadows",
+            "--shadow-altitude",
             "--gpu-cull",
             "--sun",
             "--utc",
