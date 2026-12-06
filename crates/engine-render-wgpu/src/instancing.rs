@@ -42,6 +42,7 @@ pub(crate) struct BatchDraw {
     pub(crate) mesh: MeshHandle,
     pub(crate) pipeline: PipelineId,
     pub(crate) texture: Option<TextureId>,
+    pub(crate) base_color: [f32; 4],
     /// First instance of the bucket in the shared buffers.
     pub(crate) start: u32,
     /// Instances the CPU twin kept (CPU path only).
@@ -436,6 +437,7 @@ impl Instancer {
                 mesh: b.mesh,
                 pipeline: b.pipeline,
                 texture: b.texture,
+                base_color: b.base_color,
                 start,
                 visible,
             });

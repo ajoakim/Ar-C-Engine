@@ -10,6 +10,7 @@
 mod error;
 pub mod fly_camera;
 pub mod import;
+pub mod instances;
 pub mod loader;
 pub mod procedural;
 pub mod scene_builder;

@@ -308,6 +308,35 @@ fn instanced_paths_match_the_plain_per_draw_path() {
     );
 }
 
+/// The all-off device (no first instance, no multi-draw, no timestamps) draws the same picture:
+/// the slot base travels in the bucket uniform instead of the indirect first instance.
+#[test]
+fn the_gpu_path_needs_no_optional_feature() {
+    let (Ok(b0), Ok(b1), Ok(b2)) = (
+        WgpuBackend::new_offscreen_no_optional(W, H),
+        WgpuBackend::new_offscreen_no_optional(W, H),
+        WgpuBackend::new_offscreen_no_optional(W, H),
+    ) else {
+        return;
+    };
+    let layout = Layout::Field(900);
+    let plain = render(b0, Mode::Plain, layout, false, 6);
+    let gpu = render(b1, Mode::Gpu, layout, false, 8);
+    assert!(
+        !gpu.passes.iter().any(|_| true),
+        "no GPU timestamps on this device"
+    );
+    let (m, f) = diff(&plain.rgba, &gpu.rgba);
+    println!("all-off gpu vs plain: max {m} bad {f}");
+    assert!(f < 0.002);
+    let off = render(b2, Mode::Occlusion, Layout::Hidden, false, 10);
+    assert!(
+        off.drawn < 588,
+        "occlusion works on the all-off device too: {}",
+        off.drawn
+    );
+}
+
 #[test]
 fn a_hundred_thousand_instances_take_one_draw() {
     let Ok(b) = WgpuBackend::new_offscreen(BIG.0, BIG.1) else {
@@ -364,4 +393,67 @@ fn occlusion_hides_what_the_wall_hides_without_changing_the_picture() {
         off.drawn
     );
     assert_eq!(on.draws, 2, "phase 1 and phase 2 draw the one bucket each");
+}
+
+/// DRAW-05: the overlay snapshot lists the GPU time of the cull, the depth pyramid and the draw
+/// next to the instance counters; with `ARC_INSTANCE_PNG_DIR` the overlay is drawn over the
+/// 100k-instance scene and saved.
+#[cfg(feature = "egui-overlay")]
+#[test]
+fn the_overlay_shows_cull_pyramid_and_draw_times() {
+    use engine_sdk::{OverlayHost, gpu_report};
+
+    struct Shown {
+        cubes: Cubes,
+        report: Option<engine_sdk::DiagnosticsSnapshot>,
+    }
+    impl App for Shown {
+        fn setup(&mut self, r: &mut Resources<'_>, s: &mut SceneState) -> Result<(), SdkError> {
+            self.cubes.setup(r, s)
+        }
+        fn update(&mut self, _dt: f64, s: &mut SceneState) -> AppControl {
+            self.report = Some(gpu_report(&s.caps, &s.timings.backend));
+            AppControl::Continue
+        }
+        fn overlay_frame(&mut self) -> Option<engine_sdk::DiagnosticsSnapshot> {
+            self.report.clone()
+        }
+    }
+    let Ok(backend) = WgpuBackend::new_offscreen(BIG.0, BIG.1) else {
+        return;
+    };
+    if backend.adapter_summary().to_lowercase().contains("cpu") {
+        return;
+    }
+    let mut app = Shown {
+        cubes: Cubes {
+            mode: Mode::Occlusion,
+            layout: Layout::Field(100_000),
+            hdr: false,
+        },
+        report: None,
+    };
+    let mut rt = Runtime::new(Engine::new(EngineConfig::default()), backend).expect("runtime");
+    rt.setup(&mut app).expect("setup");
+    let mut host = OverlayHost::default();
+    for _ in 0..40 {
+        rt.frame_with(&mut app, 1.0 / 60.0, |b, a| {
+            host.stage(b, a, 1.0, 1.0 / 60.0)
+        })
+        .expect("frame");
+    }
+    let snap = app.report.clone().expect("snapshot");
+    let names: Vec<&str> = snap.pass_ms.iter().map(|(n, _)| n.as_str()).collect();
+    println!("overlay rows: {:?} gauges {:?}", snap.pass_ms, snap.gauges);
+    if snap.pass_clock == engine_sdk::PassClock::Gpu {
+        for want in ["instance-cull", "depth-pyramid", "instance-draw"] {
+            assert!(names.contains(&want), "overlay lacks {want}: {names:?}");
+        }
+        assert!(snap.pass_ms.iter().all(|(_, ms)| *ms >= 0.0));
+    }
+    if let Ok(dir) = std::env::var("ARC_INSTANCE_PNG_DIR") {
+        let rgba = rt.backend().read_offscreen_rgba8().expect("readback");
+        save("instances_overlay", &rgba, BIG);
+        let _ = dir;
+    }
 }

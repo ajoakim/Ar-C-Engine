@@ -12,6 +12,7 @@ mod app;
 mod error;
 #[cfg(feature = "egui-overlay")]
 mod overlay;
+mod report;
 mod run;
 mod runtime;
 
@@ -51,6 +52,7 @@ pub use engine_world::{EntityId, Transform, World, WorldError, WorldTransform};
 pub use error::SdkError;
 #[cfg(feature = "egui-overlay")]
 pub use overlay::OverlayHost;
+pub use report::gpu_report;
 pub use run::{
     AppConfig, FrameLatency, PresentConfig, PresentInfo, PresentModeSetting,
     ray_tracing_device_expected, run_app,

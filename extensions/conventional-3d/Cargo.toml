@@ -13,5 +13,10 @@ gltf.workspace = true
 image.workspace = true
 thiserror.workspace = true
 
+[features]
+# F3 overlay in the example (adapter, capabilities, instance counters and per-pass GPU time). Off by
+# default so default builds carry no egui.
+egui-overlay = ["engine-sdk/egui-overlay"]
+
 [lints]
 workspace = true

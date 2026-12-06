@@ -4,12 +4,16 @@
 //! Controls: WASD/arrows move, E/Space up, Q/Ctrl down, Shift boost,
 //! hold right mouse button to look, Esc quits.
 //!
-//! Usage: `basic_scene [--model <path.glb>] [--headless <frames>]`
+//! Usage: `basic_scene [--model <path.glb>] [--headless <frames>] [--instances <n>]
+//! [--gpu-instancing] [--hzb]`. `--instances` adds `n` copies of a cube as one instance bucket
+//! (one draw call); `--gpu-instancing` culls them on the GPU into indirect draws; `--hzb` adds
+//! depth-pyramid occlusion culling (needs `--gpu-instancing`).
 #![allow(clippy::result_large_err)]
 
 use std::path::PathBuf;
 
-use conventional_3d::procedural::{plane_mesh, procedural_cube_model};
+use conventional_3d::instances::grid_batch;
+use conventional_3d::procedural::{cube_mesh, plane_mesh, procedural_cube_model};
 use conventional_3d::{
     FlyCamera, ImportLimits, ModelAssets, ModelLoader, SceneBuilder, upload_registered,
 };
@@ -17,7 +21,7 @@ use engine_sdk::prelude::*;
 use engine_sdk::tracing;
 use engine_sdk::{Engine, EngineConfig, EntityId, NullBackend, Runtime, WindowConfig};
 
-const USAGE: &str = "usage: basic_scene [--model <path>] [--headless <frames>]";
+const USAGE: &str = "usage: basic_scene [--model <path>] [--headless <frames>] [--instances <n>] [--gpu-instancing] [--hzb]";
 
 struct BasicScene {
     loader: Option<ModelLoader>,
@@ -28,6 +32,13 @@ struct BasicScene {
     angle: f32,
     base: DVec3,
     quit: bool,
+    instances: usize,
+    gpu_instancing: bool,
+    hzb: bool,
+    /// F3 toggles the overlay (feature `egui-overlay`).
+    overlay_on: bool,
+    #[cfg(feature = "egui-overlay")]
+    report: Option<engine_sdk::DiagnosticsSnapshot>,
 }
 
 impl BasicScene {
@@ -41,11 +52,22 @@ impl BasicScene {
             angle: 0.0,
             base: DVec3::new(1.0e6, 0.0, 0.0),
             quit: false,
+            instances: 0,
+            gpu_instancing: false,
+            hzb: false,
+            overlay_on: false,
+            #[cfg(feature = "egui-overlay")]
+            report: None,
         }
     }
 }
 
 impl App for BasicScene {
+    #[cfg(feature = "egui-overlay")]
+    fn overlay_frame(&mut self) -> Option<engine_sdk::DiagnosticsSnapshot> {
+        self.report.clone()
+    }
+
     fn setup(&mut self, res: &mut Resources<'_>, scene: &mut SceneState) -> Result<(), SdkError> {
         let mut loader = ModelLoader::new(1).map_err(|e| SdkError::App(e.to_string()))?;
         let ticket = loader.load(&self.model_path, ImportLimits::default());
@@ -89,6 +111,29 @@ impl App for BasicScene {
         }
         self.builder = Some(builder);
 
+        if self.instances > 0 {
+            let cube = cube_mesh(0.8);
+            let mesh = res.create_lit_mesh("instance-cube", &cube.vertices, &cube.indices)?;
+            let mat = scene.add_material(Material {
+                base_color: [0.85, 0.5, 0.3, 1.0],
+                base_color_texture: None,
+            })?;
+            let center = base + DVec3::new(0.0, 0.5, -20.0);
+            let batch = grid_batch(
+                mesh,
+                mat,
+                &cube,
+                scene.frames.root(),
+                center,
+                self.instances,
+                2.5,
+            )
+            .map_err(|e| SdkError::App(e.to_string()))?;
+            scene.instances.push(batch);
+            scene.instancing.gpu_cull = self.gpu_instancing;
+            scene.instancing.occlusion = self.hzb && self.gpu_instancing;
+        }
+
         scene.light = DirectionalLight {
             direction: Vec3::new(-0.5, -1.0, -0.3).normalize(),
             color: [1.0, 0.97, 0.9],
@@ -108,6 +153,10 @@ impl App for BasicScene {
         self.fly.handle_input(event);
         match event {
             InputEvent::KeyPressed {
+                key: KeyCode::F3,
+                repeat: false,
+            } => self.overlay_on = !self.overlay_on,
+            InputEvent::KeyPressed {
                 key: KeyCode::Escape,
                 ..
             }
@@ -119,6 +168,12 @@ impl App for BasicScene {
     fn update(&mut self, dt: f64, scene: &mut SceneState) -> AppControl {
         if self.quit {
             return AppControl::Exit;
+        }
+        #[cfg(feature = "egui-overlay")]
+        {
+            self.report = self
+                .overlay_on
+                .then(|| engine_sdk::gpu_report(&scene.caps, &scene.timings.backend));
         }
         if let Err(e) = self.fly.update(dt, &mut scene.camera) {
             tracing::warn!(error = %e, "fly camera update failed");
@@ -149,6 +204,7 @@ fn main() -> Result<(), SdkError> {
         "/assets/textured_cube.glb"
     ));
     let mut headless: Option<u32> = None;
+    let (mut instances, mut gpu_instancing, mut hzb) = (0usize, false, false);
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -159,6 +215,14 @@ fn main() -> Result<(), SdkError> {
                     .ok_or_else(|| SdkError::App(USAGE.into()))?;
                 headless = Some(n);
             }
+            "--instances" => {
+                instances = args
+                    .next()
+                    .and_then(|v| v.parse::<usize>().ok())
+                    .ok_or_else(|| SdkError::App(USAGE.into()))?;
+            }
+            "--gpu-instancing" => gpu_instancing = true,
+            "--hzb" => hzb = true,
             "--model" => {
                 let p = args.next().ok_or_else(|| SdkError::App(USAGE.into()))?;
                 model_path = PathBuf::from(p);
@@ -168,6 +232,9 @@ fn main() -> Result<(), SdkError> {
     }
 
     let mut app = BasicScene::new(model_path);
+    app.instances = instances;
+    app.gpu_instancing = gpu_instancing;
+    app.hzb = hzb;
     if let Some(n) = headless {
         let mut rt = Runtime::new(Engine::new(EngineConfig::default()), NullBackend::new())?;
         rt.setup(&mut app)?;
@@ -182,6 +249,10 @@ fn main() -> Result<(), SdkError> {
         println!(
             "basic_scene headless: {n} frames, {draws} draws in last frame, {submitted} submits"
         );
+        if instances > 0 {
+            let (buckets, total) = rt.backend().instance_counts();
+            println!("basic_scene headless: {total} instances in {buckets} bucket(s)");
+        }
         rt.shutdown()?;
         if draws == 0 {
             return Err(SdkError::App("headless run produced zero draws".into()));

@@ -205,6 +205,8 @@ pub struct WgpuBackend {
     inst: Instancer,
     /// Instance buckets prepared by `set_instances` for the next submit.
     inst_frame: Option<InstFrame>,
+    /// Issue runs of identical buckets with one multi-draw call (default off, see ADR-0036).
+    multi_draw: bool,
     /// The last frame culled its instances on the GPU (the visible count is read back).
     inst_gpu: bool,
     /// Staging of all per-draw uniforms (one upload per frame).
@@ -606,6 +608,7 @@ impl WgpuBackend {
             inst,
             inst_frame: None,
             inst_gpu: false,
+            multi_draw: false,
             uniform_staging: Vec::new(),
             batch_uniforms: std::env::var_os("ARC_PER_DRAW_UNIFORMS").is_none(),
             #[cfg(feature = "egui-overlay")]
@@ -1586,6 +1589,13 @@ impl RenderBackend for WgpuBackend {
 }
 
 impl WgpuBackend {
+    /// Issue runs of identical instance buckets with one multi-draw call when the device has
+    /// indirect first instance and multi-draw indirect (default off: the measured gain did not
+    /// justify it, ADR-0036). Without the capabilities the setting has no effect.
+    pub fn set_multi_draw(&mut self, on: bool) {
+        self.multi_draw = on;
+    }
+
     /// Whether the per-draw uniforms are uploaded with one write (the default).
     pub fn set_batched_uniforms(&mut self, on: bool) {
         self.batch_uniforms = on;
@@ -1717,7 +1727,32 @@ impl WgpuBackend {
         rp.set_bind_group(3, &self.inst.draw_group, &[]);
         let buckets = f.draws.len() as u64;
         let mut last_pipeline = None;
-        for (k, d) in f.draws.iter().enumerate() {
+        // Multi-draw needs every bucket of a run to share state and to carry its own first
+        // instance (the device feature), so the shader's slot base is 0 for all of them.
+        let multi = self.multi_draw
+            && f.gpu
+            && self.caps.multi_draw_indirect
+            && self.caps.indirect_first_instance;
+        let mut k = 0usize;
+        while k < f.draws.len() {
+            let d = &f.draws[k];
+            let run = if multi {
+                f.draws[k..]
+                    .iter()
+                    .take_while(|o| {
+                        o.pipeline == d.pipeline
+                            && o.texture == d.texture
+                            && o.base_color == d.base_color
+                            && o.mesh.vertex_buffer == d.mesh.vertex_buffer
+                            && o.mesh.index == d.mesh.index
+                    })
+                    .count()
+            } else {
+                1
+            };
+            let at = k;
+            k += run;
+            let k = at;
             let Some(ix) = d.mesh.index else { continue };
             if !f.gpu && d.visible == 0 {
                 continue;
@@ -1766,7 +1801,15 @@ impl WgpuBackend {
             rp.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
             if f.gpu {
                 let slot = phase as u64 * buckets + k as u64;
-                rp.draw_indexed_indirect(&self.inst.args, slot * INDIRECT_ARGS_BYTES);
+                if run > 1 {
+                    rp.multi_draw_indexed_indirect(
+                        &self.inst.args,
+                        slot * INDIRECT_ARGS_BYTES,
+                        run as u32,
+                    );
+                } else {
+                    rp.draw_indexed_indirect(&self.inst.args, slot * INDIRECT_ARGS_BYTES);
+                }
             } else {
                 rp.draw_indexed(
                     ix.first..ix.first + ix.count,
