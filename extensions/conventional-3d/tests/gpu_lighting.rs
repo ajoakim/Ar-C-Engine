@@ -492,10 +492,14 @@ fn a_thousand_lights_with_clusters_still_shadow_the_most_important_one() {
         clustered(s);
         s.local_shadows.enabled = true;
     };
-    let on = render(&s, "lights_clustered_local_shadow").expect("adapter");
+    let Some(on) = render(&s, "lights_clustered_local_shadow") else {
+        return;
+    };
     let mut off = s.clone();
     off.tweak = clustered;
-    let off = render(&off, "lights_clustered_no_local_shadow").expect("adapter");
+    let Some(off) = render(&off, "lights_clustered_no_local_shadow") else {
+        return;
+    };
     let changed = on
         .rgba
         .chunks(4)
