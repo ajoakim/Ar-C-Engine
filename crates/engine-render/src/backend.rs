@@ -38,6 +38,9 @@ pub enum ShaderId {
     UnlitVertexColor,
     /// Lit, textured shader (directional light, base color texture).
     LitTextured,
+    /// The lit textured shader reading each instance's model matrix from a storage buffer
+    /// (Phase 24); pipelines with it use the `PosNormalUv` layout and draw instance buckets.
+    LitInstanced,
 }
 
 /// Vertex layouts.
@@ -465,6 +468,13 @@ pub struct BackendTimings {
     /// Newest GPU timings that finished reading back (a few frames old); `None` without
     /// timestamp query support or before the first readback.
     pub gpu: Option<GpuPassTimings>,
+    /// Instances submitted this frame, how many the cull kept and how many draw calls the
+    /// buckets took (the visible count is read back a few frames late); 0 without instancing.
+    pub instances_total: u32,
+    /// See `instances_total`.
+    pub instances_visible: u32,
+    /// See `instances_total`.
+    pub instance_draws: u32,
     /// CPU time spent recording each render-graph pass of the last frame, in execution order. The
     /// profiler falls back to these when the device has no timestamp queries.
     pub cpu_passes: PassTimeList,
@@ -503,6 +513,15 @@ pub trait RenderBackend {
     /// What the adapter and device can do. The default reports nothing (no compute).
     fn capabilities(&self) -> crate::compute::GpuCapabilities {
         crate::compute::GpuCapabilities::default()
+    }
+    /// Instance buckets to draw with the next [`RenderBackend::submit`] and how (see
+    /// [`crate::InstanceSettings`]); an empty slice clears them. Backends without instancing
+    /// ignore them.
+    fn set_instances(
+        &mut self,
+        _batches: &[crate::instancing::ExtractedBatch],
+        _settings: &crate::instancing::InstanceSettings,
+    ) {
     }
     /// Culling inputs for the next [`RenderBackend::submit`]: `bounds[i]` belongs to draw `i` of
     /// every pass. A backend that can run the culling kernel (see

@@ -95,6 +95,12 @@ pub struct SceneState {
     pub cull_frame: Option<engine_render::CullFrame>,
     /// See `cull_frame`.
     pub cull_bounds: Vec<engine_render::CullBound>,
+    /// Instance buckets to draw this frame (many copies of one mesh per batch, one draw per
+    /// bucket). Kept between frames: the app edits or clears them. Empty by default.
+    pub instances: Vec<engine_render::InstanceBatch>,
+    /// How the buckets are drawn (CPU or GPU cull, distance limit, occlusion; all off by
+    /// default). `view_proj` is filled by the runtime each frame.
+    pub instancing: engine_render::InstanceSettings,
 }
 
 impl SceneState {
@@ -119,6 +125,8 @@ impl SceneState {
             caps: engine_render::GpuCapabilities::default(),
             cull_frame: None,
             cull_bounds: Vec::new(),
+            instances: Vec::new(),
+            instancing: engine_render::InstanceSettings::default(),
         }
     }
 

@@ -4,8 +4,8 @@ use engine_core::{Engine, EnginePhase};
 use engine_math::{FrameRegistry, WorldPos};
 use engine_platform::InputEvent;
 use engine_render::{
-    CompiledGraph, PipelineDesc, PipelineSet, RenderBackend, RenderError, RenderGraph, ShaderId,
-    VertexLayout, extract,
+    CompiledGraph, PipelineDesc, PipelineId, PipelineSet, RenderBackend, RenderError, RenderGraph,
+    ShaderId, VertexLayout, extract, extract_instances,
 };
 
 use crate::app::{App, AppControl, FrameTimings, Resources, SceneState, StartupInfo};
@@ -20,6 +20,8 @@ pub struct Runtime<B: RenderBackend> {
     scene: SceneState,
     compiled: CompiledGraph,
     pipelines: PipelineSet,
+    /// Pipeline of the instance buckets (lit layout, per-instance model matrices).
+    instanced: Option<PipelineId>,
     frame_index: u64,
     /// Camera position and backend size of the previous frame (post history reprojection).
     prev_camera: Option<(WorldPos, (u32, u32))>,
@@ -82,6 +84,16 @@ impl<B: RenderBackend> Runtime<B> {
             vertex_layout: VertexLayout::PosNormalUvMorphColor,
         })?;
         pipelines.insert(VertexLayout::PosNormalUvMorphColor, lit_morph_color);
+        // Optional: an adapter that cannot bind storage buffers in the vertex stage draws no
+        // buckets (the rest of the frame is unaffected).
+        let instanced = backend
+            .create_pipeline(&PipelineDesc {
+                label: "lit_instanced",
+                shader: ShaderId::LitInstanced,
+                vertex_layout: VertexLayout::PosNormalUv,
+            })
+            .inspect_err(|e| engine_diagnostics::tracing::warn!(error = %e, "instanced pipeline unavailable"))
+            .ok();
         let compiled = RenderGraph::main_p0()
             .compile()
             .map_err(RenderError::from)?;
@@ -93,6 +105,7 @@ impl<B: RenderBackend> Runtime<B> {
             scene,
             compiled,
             pipelines,
+            instanced,
             frame_index: 0,
             prev_camera: None,
         })
@@ -211,6 +224,23 @@ impl<B: RenderBackend> Runtime<B> {
                 .set_cull(self.scene.cull_frame.as_ref(), &self.scene.cull_bounds);
         } else {
             self.backend.set_cull(None, &[]);
+        }
+        match self.instanced.filter(|_| !self.scene.instances.is_empty()) {
+            Some(pipeline) => {
+                let batches = extract_instances(
+                    &self.scene.frames,
+                    &self.scene.camera,
+                    &self.scene.instances,
+                    &self.scene.materials,
+                    pipeline,
+                )?;
+                let settings = engine_render::InstanceSettings {
+                    view_proj: scene.view_proj,
+                    ..self.scene.instancing
+                };
+                self.backend.set_instances(&batches, &settings);
+            }
+            None => self.backend.set_instances(&[], &self.scene.instancing),
         }
         before_submit(&mut self.backend, app);
         let t = std::time::Instant::now();

@@ -10,6 +10,7 @@ mod compute;
 mod error;
 mod graph;
 mod handles;
+mod instancing;
 mod material;
 mod null;
 mod post;
@@ -42,6 +43,11 @@ pub use graph::{
     RenderGraph, ResourceDesc, ResourceFormat, SizeClass, TransientSlot,
 };
 pub use handles::{BufferId, IndexBufferHandle, MeshHandle, MeshIndices, PipelineId, TextureId};
+pub use instancing::{
+    ExtractedBatch, INSTANCE_CULL_WORKGROUP, InstanceBatch, InstanceCullFrame, InstanceCullInput,
+    InstanceCullWorkload, InstanceSettings, InstanceTransform, MAX_INSTANCE_BATCHES,
+    bounding_sphere, cull_instances, extract_instances, instance_visible,
+};
 pub use material::{
     DirectionalLight, DistanceFog, MAX_MATERIALS, MAX_TEXTURE_DIMENSION, Material, MaterialId,
     MaterialTable, TextureDesc, fog_factor,

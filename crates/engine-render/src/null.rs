@@ -14,6 +14,7 @@ pub struct NullBackend {
     table: ResourceTable,
     frames: VecDeque<FramePacket>,
     submitted: u64,
+    instances: (usize, usize),
     size: (u32, u32),
 }
 
@@ -32,6 +33,7 @@ impl NullBackend {
             table: ResourceTable::new(),
             frames: VecDeque::new(),
             submitted: 0,
+            instances: (0, 0),
             size: (w, h),
         }
     }
@@ -49,6 +51,11 @@ impl NullBackend {
     /// Total accepted submits.
     pub fn submitted_count(&self) -> u64 {
         self.submitted
+    }
+
+    /// Buckets and instances of the last `set_instances` call.
+    pub fn instance_counts(&self) -> (usize, usize) {
+        self.instances
     }
 
     /// Live buffers.
@@ -96,6 +103,14 @@ impl RenderBackend for NullBackend {
 
     fn create_pipeline(&mut self, desc: &PipelineDesc) -> Result<PipelineId, RenderError> {
         self.table.alloc_pipeline(desc)
+    }
+
+    fn set_instances(
+        &mut self,
+        batches: &[crate::ExtractedBatch],
+        _settings: &crate::InstanceSettings,
+    ) {
+        self.instances = (batches.len(), batches.iter().map(|b| b.models.len()).sum());
     }
 
     fn resize(&mut self, width: u32, height: u32) {

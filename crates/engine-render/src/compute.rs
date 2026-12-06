@@ -113,6 +113,17 @@ impl GpuCapabilities {
         lines
     }
 
+    /// Whether the instance cull kernel can run (compute, indirect draws, four storage buffers
+    /// and a 64-wide workgroup).
+    #[must_use]
+    pub fn instance_cull(&self) -> bool {
+        self.compute
+            && self.indirect
+            && self.max_storage_buffers_per_stage >= 6
+            && self.max_invocations_per_workgroup >= crate::instancing::INSTANCE_CULL_WORKGROUP
+            && self.max_workgroup_size_x >= crate::instancing::INSTANCE_CULL_WORKGROUP
+    }
+
     /// Whether the GPU culling kernel can run (compute, indirect draws, three storage buffers and
     /// a 64-wide workgroup).
     #[must_use]

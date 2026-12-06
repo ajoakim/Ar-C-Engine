@@ -42,6 +42,9 @@ pub use engine_render::{
     BOUND_PAD_M, BackendTimings, CullBound, CullFrame, GpuCapabilities, GpuPassTimings,
     PassTimeList, cull_visible,
 };
+pub use engine_render::{
+    InstanceBatch, InstanceSettings, InstanceTransform, MAX_INSTANCE_BATCHES, bounding_sphere,
+};
 /// Generic asynchronous streaming (re-export of `engine-streaming`).
 pub use engine_streaming as streaming;
 pub use engine_world::{EntityId, Transform, World, WorldError, WorldTransform};
