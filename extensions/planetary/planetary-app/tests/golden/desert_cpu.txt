@@ -1,0 +1,8 @@
+palette 021b6551b2b0107c
+sample_height 19679e2ba9bc7f1c
+sample_mask c5dbebb308bc8cb8
+patch_0 29504c24c60503b1
+patch_4400000000000093 892a5f121aa32944
+patch_a800000000001c32 8ea879dc6744bfa0
+mesh_uv b9b94375d149979c
+params 7902cf31eb11de09
