@@ -235,6 +235,12 @@ fn backend() -> Option<WgpuBackend> {
     match WgpuBackend::new_offscreen(W, H) {
         Ok(b) => {
             println!("adapter: {}", b.adapter_summary());
+            if b.capabilities().software
+                || b.adapter_summary().to_lowercase().contains("paravirtual")
+            {
+                println!("SKIP: software or paravirtual adapter");
+                return None;
+            }
             Some(b)
         }
         Err(e) => {
