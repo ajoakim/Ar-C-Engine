@@ -185,9 +185,22 @@ impl<B: RenderBackend> Runtime<B> {
         scene.lights = extract_lights(&self.scene.frames, &self.scene.camera, &self.scene.lights)?;
         let extract_ms = ms(t);
         let t = std::time::Instant::now();
-        let packet =
+        let mut packet =
             self.compiled
                 .build_frame_packet(&scene, &self.pipelines, self.scene.clear_color)?;
+        // Transparent draws leave the packet for the OIT pass; without the HDR chain they stay
+        // where they are and draw like opaque ones.
+        let mut transparent = Vec::new();
+        if self.scene.oit.enabled && self.scene.post.is_some() {
+            self.scene.oit.validate()?;
+            for pass in &mut packet.passes {
+                let (t, o): (Vec<_>, Vec<_>) = std::mem::take(&mut pass.draws)
+                    .into_iter()
+                    .partition(|d| d.base_color[3] < 1.0);
+                pass.draws = o;
+                transparent.extend(t);
+            }
+        }
         let post = match &self.scene.post {
             Some(p) => {
                 p.validate()?;
@@ -264,7 +277,9 @@ impl<B: RenderBackend> Runtime<B> {
             },
         };
         self.backend.set_lighting(&lighting);
-        if self.scene.cull_bounds.len() == self.scene.items.len() {
+        self.backend.set_transparent(&transparent, &self.scene.oit);
+        // The bounds index every draw of the full list: partitioning transparents out breaks it.
+        if self.scene.cull_bounds.len() == self.scene.items.len() && transparent.is_empty() {
             self.backend
                 .set_cull(self.scene.cull_frame.as_ref(), &self.scene.cull_bounds);
         } else {

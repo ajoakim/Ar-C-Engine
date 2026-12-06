@@ -4,10 +4,11 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use engine_render::{
-    BackendTimings, BufferDesc, BufferId, BufferUsage, CullBound, CullFrame, ExtractedBatch,
-    ExtractedLight, FramePacket, GpuCapabilities, GpuPassTimings, InstanceSettings, LightingFrame,
-    MAX_DRAWS_PER_FRAME, MAX_LIGHTS, PipelineDesc, PipelineId, PostSettings, RenderBackend,
-    RenderError, RenderTarget, ResourceTable, ShaderId, ShadowFrame, TextureDesc, TextureId,
+    BackendTimings, BufferDesc, BufferId, BufferUsage, CullBound, CullFrame, DrawCommand,
+    ExtractedBatch, ExtractedLight, FramePacket, GpuCapabilities, GpuPassTimings, InstanceSettings,
+    LightingFrame, MAX_DRAWS_PER_FRAME, MAX_LIGHTS, PipelineDesc, PipelineId, PostSettings,
+    RenderBackend, RenderError, RenderTarget, ResourceTable, ShaderId, ShadowFrame, TextureDesc,
+    TextureId,
 };
 use wgpu::util::DeviceExt;
 
@@ -199,6 +200,10 @@ pub struct WgpuBackend {
     post_chain: Option<PostChain>,
     /// Grade, TAA and upscale passes after the composite (Phase 27), built on first use.
     finish: Option<crate::finish::FinishChain>,
+    /// Weighted blended OIT targets and pipelines (Phase 27), built on first use.
+    oit: Option<crate::oit::OitState>,
+    /// Transparent draws for the next submit (one-shot).
+    transparent_in: Option<(Vec<DrawCommand>, engine_render::OitSettings)>,
     /// Test switch: pretend compute is absent for the histogram exposure (the fallback path).
     hist_off: bool,
     /// Ray tracing state (ADR-0029); `Some` only when the device was opened with ray query.
@@ -666,6 +671,8 @@ impl WgpuBackend {
             post: None,
             post_chain: None,
             finish: None,
+            oit: None,
+            transparent_in: None,
             hist_off: false,
             rt: rt_token.map(|_| RtState {
                 scene: crate::rt::RtScene::default(),
@@ -1512,6 +1519,21 @@ impl WgpuBackend {
             state.ensure(device, size);
             state.write(&self.queue, a);
         }
+        // Transparent draws take the uniform slots after the packet's own draws; only pipelines
+        // with an `fs_oit` variant qualify and the table size bounds the count.
+        let scene_total: usize = packet.passes.iter().map(|p| p.draws.len()).sum();
+        let transparent: Vec<DrawCommand> = match self.transparent_in.take() {
+            Some((draws, _)) if hdr && !packet.passes.is_empty() => draws
+                .into_iter()
+                .filter(|d| {
+                    self.pipelines
+                        .get(&d.pipeline)
+                        .is_some_and(|e| crate::pipeline::oit_supported(&e.desc))
+                })
+                .take(MAX_DRAWS_PER_FRAME.saturating_sub(scene_total))
+                .collect(),
+            _ => Vec::new(),
+        };
         let t_uniforms = std::time::Instant::now();
         let mut draw_index = 0usize;
         self.queue.write_buffer(
@@ -1527,33 +1549,37 @@ impl WgpuBackend {
         // table by default: the per-draw `write_buffer` calls cost about 4 us each (plan 16-01).
         if self.batch_uniforms {
             let stride = DRAW_UNIFORM_STRIDE as usize;
-            let total: usize = packet.passes.iter().map(|p| p.draws.len()).sum();
+            let total = scene_total + transparent.len();
             self.uniform_staging.clear();
             self.uniform_staging.resize(total * stride, 0);
-            let mut i = 0usize;
-            for pass in &packet.passes {
-                for d in &pass.draws {
-                    let u = DrawUniform::from_draw(d);
-                    let bytes = bytemuck::bytes_of(&u);
-                    self.uniform_staging[i * stride..i * stride + bytes.len()]
-                        .copy_from_slice(bytes);
-                    i += 1;
-                }
+            for (i, d) in packet
+                .passes
+                .iter()
+                .flat_map(|p| p.draws.iter())
+                .chain(transparent.iter())
+                .enumerate()
+            {
+                let u = DrawUniform::from_draw(d);
+                let bytes = bytemuck::bytes_of(&u);
+                self.uniform_staging[i * stride..i * stride + bytes.len()].copy_from_slice(bytes);
             }
             if total > 0 {
                 self.queue
                     .write_buffer(&self.uniform_buffer, 0, &self.uniform_staging);
             }
         } else {
-            for pass in &packet.passes {
-                for d in &pass.draws {
-                    self.queue.write_buffer(
-                        &self.uniform_buffer,
-                        draw_uniform_offset(draw_index),
-                        bytemuck::bytes_of(&DrawUniform::from_draw(d)),
-                    );
-                    draw_index += 1;
-                }
+            for d in packet
+                .passes
+                .iter()
+                .flat_map(|p| p.draws.iter())
+                .chain(transparent.iter())
+            {
+                self.queue.write_buffer(
+                    &self.uniform_buffer,
+                    draw_uniform_offset(draw_index),
+                    bytemuck::bytes_of(&DrawUniform::from_draw(d)),
+                );
+                draw_index += 1;
             }
         }
         timings.uniforms_ms = ms_since(t_uniforms);
@@ -1593,6 +1619,7 @@ impl WgpuBackend {
             shadow: shadow_on,
             contact: contact_on,
             ao: ao_frame.is_some(),
+            oit: !transparent.is_empty(),
             finish: frame_graph::FinishPlan {
                 grade: hdr && self.post.as_ref().is_some_and(|p| p.grade.is_active()),
             },
@@ -1619,6 +1646,18 @@ impl WgpuBackend {
             None
         };
         let post_out: &wgpu::TextureView = finish_view.as_ref().unwrap_or(color_view);
+        if !transparent.is_empty() {
+            let size = self.size;
+            let state = self
+                .oit
+                .get_or_insert_with(|| crate::oit::OitState::new(&self.device, HDR_FORMAT));
+            state.ensure(&self.device, size);
+            for d in &transparent {
+                if let Some(e) = self.pipelines.get(&d.pipeline) {
+                    state.pipeline(&self.device, d.pipeline, &e.desc, &self.layouts)?;
+                }
+            }
+        }
         let order = self
             .frame_graph
             .order(flags)
@@ -1970,6 +2009,101 @@ impl WgpuBackend {
                         }
                     }
                 }
+                frame_graph::OIT_ACCUM => {
+                    if let (Some(state), Some(depth)) = (self.oit.as_ref(), self.depth.as_ref())
+                        && let Some((accum, reveal)) = state.views()
+                    {
+                        let pass_ts = stamps.pass(frame_graph::OIT_ACCUM);
+                        let ts = pass_ts.as_ref().and_then(|t| t.writes(true, true)).map(
+                            |(set, b, e)| wgpu::RenderPassTimestampWrites {
+                                query_set: set,
+                                beginning_of_pass_write_index: b,
+                                end_of_pass_write_index: e,
+                            },
+                        );
+                        let target = |view, v: f64| {
+                            Some(wgpu::RenderPassColorAttachment {
+                                view,
+                                depth_slice: None,
+                                resolve_target: None,
+                                ops: wgpu::Operations {
+                                    load: wgpu::LoadOp::Clear(wgpu::Color {
+                                        r: v,
+                                        g: v,
+                                        b: v,
+                                        a: v,
+                                    }),
+                                    store: wgpu::StoreOp::Store,
+                                },
+                            })
+                        };
+                        let mut rp = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                            label: Some("oit-accum"),
+                            color_attachments: &[target(accum, 0.0), target(reveal, 1.0)],
+                            depth_stencil_attachment: Some(
+                                wgpu::RenderPassDepthStencilAttachment {
+                                    view: &depth.1,
+                                    depth_ops: None,
+                                    stencil_ops: None,
+                                },
+                            ),
+                            timestamp_writes: ts,
+                            occlusion_query_set: None,
+                            multiview_mask: None,
+                        });
+                        rp.set_bind_group(0, &self.frame_bind_group, &[]);
+                        for (k, d) in transparent.iter().enumerate() {
+                            let (Some(pipeline), Some(vb)) = (
+                                state.pipeline_of(d.pipeline),
+                                self.buffers.get(&d.mesh.vertex_buffer),
+                            ) else {
+                                continue;
+                            };
+                            let Ok(offset) = u32::try_from(draw_uniform_offset(scene_total + k))
+                            else {
+                                continue;
+                            };
+                            rp.set_pipeline(pipeline);
+                            rp.set_bind_group(1, &self.draw_bind_group, &[offset]);
+                            let tex = match d.texture {
+                                Some(t) => self.textures.get(&t).unwrap_or(&self.default_texture),
+                                None => &self.default_texture,
+                            };
+                            rp.set_bind_group(2, &tex.bind_group, &[]);
+                            rp.set_vertex_buffer(0, vb.slice(..));
+                            match d.mesh.index {
+                                Some(ix) => {
+                                    let Some(ib) = self.buffers.get(&ix.buffer) else {
+                                        continue;
+                                    };
+                                    rp.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
+                                    rp.draw_indexed(ix.first..ix.first + ix.count, 0, 0..1);
+                                }
+                                None => rp.draw(0..d.mesh.vertex_count, 0..1),
+                            }
+                        }
+                    }
+                }
+                frame_graph::OIT_RESOLVE => {
+                    if let (Some(state), Some(chain)) =
+                        (self.oit.as_ref(), self.post_chain.as_ref())
+                    {
+                        let pass_ts = stamps.pass(frame_graph::OIT_RESOLVE);
+                        let ts = pass_ts.as_ref().and_then(|t| t.writes(true, true)).map(
+                            |(set, b, e)| wgpu::RenderPassTimestampWrites {
+                                query_set: set,
+                                beginning_of_pass_write_index: b,
+                                end_of_pass_write_index: e,
+                            },
+                        );
+                        state.record_resolve(
+                            &self.device,
+                            &mut encoder,
+                            chain.composite_view(),
+                            ts,
+                        );
+                    }
+                }
                 frame_graph::LUTS => post_pass!(luts),
                 frame_graph::CLOUDS => post_pass!(clouds),
                 frame_graph::RT_TRACE => post_pass!(rt_trace),
@@ -2217,6 +2351,11 @@ impl RenderBackend for WgpuBackend {
     fn set_lights(&mut self, lights: &[ExtractedLight]) {
         self.lights.clear();
         self.lights.extend_from_slice(lights);
+    }
+
+    fn set_transparent(&mut self, draws: &[DrawCommand], settings: &engine_render::OitSettings) {
+        self.transparent_in =
+            (settings.enabled && !draws.is_empty()).then(|| (draws.to_vec(), *settings));
     }
 
     fn set_lighting(&mut self, lighting: &LightingFrame) {

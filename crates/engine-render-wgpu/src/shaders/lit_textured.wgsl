@@ -455,6 +455,22 @@ struct HdrOut { @location(0) color: vec4<f32>, @location(1) gbuf: vec4<f32> };
   return o;
 }
 
+// Weighted blended OIT (Phase 27): the lit colour of a transparent fragment goes to the
+// accumulation target as (rgb * a, a) * w and its coverage to the revealage target (multiplied
+// into 1 by the blend). `engine_render::oit_weight` is the CPU twin of `w`; the view depth is the
+// reciprocal of the fragment position's w.
+struct OitOut { @location(0) accum: vec4<f32>, @location(1) reveal: f32 };
+@fragment fn fs_oit(i: VsOut) -> OitOut {
+  let c = main_lit(i);
+  let zn = (1.0 / i.clip.w) * 0.005;
+  let z2 = zn * zn;
+  let w = c.a * clamp(0.03 / (1.0e-5 + z2 * z2), 1.0e-2, 3.0e3);
+  var o: OitOut;
+  o.accum = vec4<f32>(c.rgb * c.a, c.a) * w;
+  o.reveal = c.a;
+  return o;
+}
+
 // Colour layout (plans 14-03 and 14-05): colour A (alpha = selector) and colour B per vertex
 // instead of a texture lookup, each with a geomorph target that the draw's morph factor blends
 // toward exactly like the positions (so a level change moves neither the surface nor its colour

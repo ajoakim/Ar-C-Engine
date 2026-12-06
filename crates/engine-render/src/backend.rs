@@ -535,6 +535,11 @@ pub trait RenderBackend {
     /// shadowed local lights, ambient occlusion and the probe ambient. A frame with every part
     /// `None`, the default, is the frame without them; backends without support ignore it.
     fn set_lighting(&mut self, _lighting: &crate::lighting::LightingFrame) {}
+    /// Transparent draws for the next [`RenderBackend::submit`], drawn with weighted blended
+    /// order-independent transparency over the opaque scene (Phase 27). An empty slice, the
+    /// default, is the frame without them. They need the HDR post chain; a backend without OIT
+    /// support, or a frame without post settings, ignores them.
+    fn set_transparent(&mut self, _draws: &[DrawCommand], _settings: &crate::oit::OitSettings) {}
     /// Culling inputs for the next [`RenderBackend::submit`]: `bounds[i]` belongs to draw `i` of
     /// every pass. A backend that can run the culling kernel (see
     /// [`GpuCapabilities::gpu_cull`](crate::compute::GpuCapabilities::gpu_cull)) uses them to

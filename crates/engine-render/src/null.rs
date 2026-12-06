@@ -18,6 +18,7 @@ pub struct NullBackend {
     lights: Vec<crate::light::ExtractedLight>,
     shadows: Option<crate::shadow::ShadowFrame>,
     lighting: crate::lighting::LightingFrame,
+    transparent: Vec<crate::backend::DrawCommand>,
     size: (u32, u32),
 }
 
@@ -40,6 +41,7 @@ impl NullBackend {
             lights: Vec::new(),
             shadows: None,
             lighting: crate::lighting::LightingFrame::default(),
+            transparent: Vec::new(),
             size: (w, h),
         }
     }
@@ -67,6 +69,11 @@ impl NullBackend {
     /// Lights of the last `set_lights` call.
     pub fn lights(&self) -> &[crate::light::ExtractedLight] {
         &self.lights
+    }
+
+    /// Transparent draws of the last `set_transparent` call.
+    pub fn transparent(&self) -> &[crate::backend::DrawCommand] {
+        &self.transparent
     }
 
     /// Lighting frame of the last `set_lighting` call.
@@ -140,6 +147,14 @@ impl RenderBackend for NullBackend {
 
     fn set_lights(&mut self, lights: &[crate::light::ExtractedLight]) {
         self.lights = lights.to_vec();
+    }
+
+    fn set_transparent(
+        &mut self,
+        draws: &[crate::backend::DrawCommand],
+        _settings: &crate::oit::OitSettings,
+    ) {
+        self.transparent = draws.to_vec();
     }
 
     fn set_lighting(&mut self, lighting: &crate::lighting::LightingFrame) {

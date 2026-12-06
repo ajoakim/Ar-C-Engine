@@ -34,6 +34,8 @@ pub(crate) const CLOUDS: &str = "clouds";
 pub(crate) const RT_TRACE: &str = "rt-trace";
 pub(crate) const DENOISE: &str = "denoise";
 pub(crate) const SKY: &str = "sky";
+pub(crate) const OIT_ACCUM: &str = "oit-accum";
+pub(crate) const OIT_RESOLVE: &str = "oit-resolve";
 pub(crate) const EXPOSURE_HIST: &str = "exposure-histogram";
 pub(crate) const EXPOSURE: &str = "exposure";
 pub(crate) const GLARE: &str = "glare";
@@ -43,7 +45,7 @@ pub(crate) const GRADE: &str = "grade";
 pub(crate) const OVERLAY: &str = "overlay";
 
 /// Every pass name the frame can run, in declaration (recording) order.
-const ALL: [&str; 28] = [
+const ALL: [&str; 30] = [
     CULL,
     INST_CULL,
     CLUSTER_CULL,
@@ -65,6 +67,8 @@ const ALL: [&str; 28] = [
     RT_TRACE,
     DENOISE,
     SKY,
+    OIT_ACCUM,
+    OIT_RESOLVE,
     EXPOSURE_HIST,
     EXPOSURE,
     GLARE,
@@ -129,6 +133,8 @@ pub(crate) struct FrameFlags {
     pub ao: bool,
     /// The finishing passes after the composite (Phase 27).
     pub finish: FinishPlan,
+    /// Transparent draws are accumulated and resolved onto the composited image (Phase 27).
+    pub oit: bool,
 }
 
 /// Declare the frame for `flags`.
@@ -196,6 +202,18 @@ pub(crate) fn declare(flags: FrameFlags) -> RenderGraph {
         ),
         ok_desc(
             "depth-pyramid",
+            SizeClass::Fixed(0, 0),
+            ResourceFormat::R32Float,
+            Lifetime::Persistent,
+        ),
+        ok_desc(
+            "oit-accum",
+            SizeClass::Fixed(0, 0),
+            ResourceFormat::R32Float,
+            Lifetime::Persistent,
+        ),
+        ok_desc(
+            "oit-reveal",
             SizeClass::Fixed(0, 0),
             ResourceFormat::R32Float,
             Lifetime::Persistent,
@@ -287,7 +305,7 @@ pub(crate) fn declare(flags: FrameFlags) -> RenderGraph {
     } else {
         &[BACKBUFFER]
     };
-    let passes: [(&str, &[&str], &[&str]); 28] = [
+    let passes: [(&str, &[&str], &[&str]); 30] = [
         (CULL, &[], &["draw-args"]),
         (INST_CULL, &[], &["inst-args"]),
         (CLUSTER_CULL, &[], &["cluster-lists"]),
@@ -330,6 +348,16 @@ pub(crate) fn declare(flags: FrameFlags) -> RenderGraph {
             &["scene-hdr", "bloom-0", DEPTH, "atmo-luts", "rt-vis"],
             &["hdr-b"],
         ),
+        (
+            OIT_ACCUM,
+            &[DEPTH, "shadow-map", "cluster-lists", "local-shadow-map"],
+            &["oit-accum", "oit-reveal"],
+        ),
+        (
+            OIT_RESOLVE,
+            &["oit-accum", "oit-reveal", "hdr-b"],
+            &["hdr-b"],
+        ),
         (EXPOSURE_HIST, &["hdr-b"], &["exposure-hist"]),
         (
             EXPOSURE,
@@ -369,6 +397,8 @@ pub(crate) fn declare(flags: FrameFlags) -> RenderGraph {
         (RT_TRACE, on(p.rt)),
         (DENOISE, on(p.denoise)),
         (SKY, flags.hdr),
+        (OIT_ACCUM, on(flags.oit)),
+        (OIT_RESOLVE, on(flags.oit)),
         (EXPOSURE_HIST, on(p.exposure_hist)),
         (EXPOSURE, on(p.exposure)),
         (GLARE, on(p.glare)),
@@ -422,6 +452,7 @@ pub(crate) fn glare_bloom_sharing(size: (u32, u32)) -> Vec<Option<usize>> {
         local_shadow: false,
         ao: false,
         finish: FinishPlan::default(),
+        oit: false,
     };
     let Ok(compiled) = declare(flags).compile() else {
         return vec![None; glare_levels(size.0, size.1)];
@@ -492,6 +523,7 @@ mod tests {
             local_shadow: false,
             ao: false,
             finish: FinishPlan::default(),
+            oit: false,
         }
     }
 

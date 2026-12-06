@@ -81,6 +81,9 @@ pub struct SceneState {
     pub local_shadows: engine_render::LocalShadowSettings,
     /// Ambient occlusion of the lit colour (off by default; Phase 26).
     pub ao: engine_render::AoSettings,
+    /// Weighted blended order-independent transparency of draws with a base-colour alpha below 1
+    /// (off by default; needs `post`; Phase 27).
+    pub oit: engine_render::OitSettings,
     /// Baked irradiance volume (used in place of the constant ambient when `probe_settings`
     /// enables it; Phase 26).
     pub probes: Option<engine_render::ProbeVolume>,
@@ -139,6 +142,7 @@ impl SceneState {
             clusters: engine_render::ClusterSettings::default(),
             local_shadows: engine_render::LocalShadowSettings::default(),
             ao: engine_render::AoSettings::default(),
+            oit: engine_render::OitSettings::default(),
             probes: None,
             probe_settings: engine_render::ProbeSettings::default(),
             shadows: engine_render::ShadowSettings::default(),

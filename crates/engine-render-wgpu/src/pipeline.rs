@@ -438,6 +438,106 @@ pub(crate) fn fragment_entry_point(layout: VertexLayout, hdr: bool) -> &'static 
     }
 }
 
+/// Whether a pipeline can draw into the OIT targets: the plain and morph lit layouts (the
+/// instanced and colour-morph variants have their own vertex outputs and are not supported).
+pub(crate) fn oit_supported(desc: &PipelineDesc) -> bool {
+    desc.shader == ShaderId::LitTextured
+        && desc.vertex_layout != VertexLayout::PosNormalUvMorphColor
+}
+
+/// The same vertex stage as `create_render_pipeline` with the `fs_oit` fragment: accumulation
+/// (additive) and revealage (multiplied) targets, depth tested against the opaque scene and not
+/// written.
+pub(crate) fn create_oit_pipeline(
+    device: &wgpu::Device,
+    desc: &PipelineDesc,
+    layouts: &BindGroupLayouts,
+) -> Result<wgpu::RenderPipeline, RenderError> {
+    if !oit_supported(desc) {
+        return Err(RenderError::Backend(
+            "pipeline cannot draw transparents".into(),
+        ));
+    }
+    let (stride, attributes) = vertex_attributes(desc.vertex_layout)?;
+    let vertex_entry = vertex_entry_point(desc.shader, desc.vertex_layout)?;
+    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some(desc.label),
+        source: wgpu::ShaderSource::Wgsl(SHADER_LIT_TEXTURED.into()),
+    });
+    let group_layouts = [
+        Some(&layouts.frame),
+        Some(&layouts.draw),
+        Some(&layouts.texture),
+    ];
+    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("oit"),
+        bind_group_layouts: &group_layouts,
+        immediate_size: 0,
+    });
+    let additive = wgpu::BlendComponent {
+        src_factor: wgpu::BlendFactor::One,
+        dst_factor: wgpu::BlendFactor::One,
+        operation: wgpu::BlendOperation::Add,
+    };
+    let multiply = wgpu::BlendComponent {
+        src_factor: wgpu::BlendFactor::Zero,
+        dst_factor: wgpu::BlendFactor::OneMinusSrc,
+        operation: wgpu::BlendOperation::Add,
+    };
+    Ok(
+        device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("oit"),
+            layout: Some(&layout),
+            vertex: wgpu::VertexState {
+                module: &module,
+                entry_point: Some(vertex_entry),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                buffers: &[Some(wgpu::VertexBufferLayout {
+                    array_stride: stride,
+                    step_mode: wgpu::VertexStepMode::Vertex,
+                    attributes: &attributes,
+                })],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &module,
+                entry_point: Some("fs_oit"),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                targets: &[
+                    Some(wgpu::ColorTargetState {
+                        format: wgpu::TextureFormat::Rgba16Float,
+                        blend: Some(wgpu::BlendState {
+                            color: additive,
+                            alpha: additive,
+                        }),
+                        write_mask: wgpu::ColorWrites::ALL,
+                    }),
+                    Some(wgpu::ColorTargetState {
+                        format: wgpu::TextureFormat::R16Float,
+                        blend: Some(wgpu::BlendState {
+                            color: multiply,
+                            alpha: multiply,
+                        }),
+                        write_mask: wgpu::ColorWrites::ALL,
+                    }),
+                ],
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                front_face: wgpu::FrontFace::Ccw,
+                cull_mode: cull_mode_for(desc.shader),
+                ..Default::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                depth_write_enabled: Some(false),
+                ..depth_stencil_state()
+            }),
+            multisample: wgpu::MultisampleState::default(),
+            multiview_mask: None,
+            cache: None,
+        }),
+    )
+}
+
 pub(crate) fn create_render_pipeline(
     device: &wgpu::Device,
     desc: &PipelineDesc,

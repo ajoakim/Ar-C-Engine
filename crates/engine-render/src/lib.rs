@@ -20,6 +20,7 @@ mod lighting;
 mod local_shadow;
 mod material;
 mod null;
+mod oit;
 mod post;
 mod probe;
 mod resources;
@@ -89,6 +90,10 @@ pub use material::{
     MaterialTable, TextureDesc, fog_factor,
 };
 pub use null::NullBackend;
+pub use oit::{
+    OIT_DEPTH_SCALE, OitFragment, OitSettings, oit_accumulate, oit_composite, oit_resolve,
+    oit_weight, over_sorted,
+};
 pub use post::{
     AutoExposure, GlarePsf, PostSettings, RayTracingSettings, Tonemap, aces_channel, grade_rgb,
     metered_luminance, reinhard_channel, tonemap_rgb,
