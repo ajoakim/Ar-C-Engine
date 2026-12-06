@@ -17,6 +17,7 @@ pub(crate) const CULL: &str = "cull";
 pub(crate) const INST_CULL: &str = "instance-cull";
 pub(crate) const CLUSTER_CULL: &str = "cluster-cull";
 pub(crate) const SHADOW: &str = "shadow-cascades";
+pub(crate) const LOCAL_SHADOW: &str = "local-shadows";
 pub(crate) const SCENE: &str = "scene";
 pub(crate) const INST_DRAW: &str = "instance-draw";
 pub(crate) const DEPTH_PYRAMID: &str = "depth-pyramid";
@@ -36,11 +37,12 @@ pub(crate) const COMPOSITE: &str = "composite";
 pub(crate) const OVERLAY: &str = "overlay";
 
 /// Every pass name the frame can run, in declaration (recording) order.
-const ALL: [&str; 21] = [
+const ALL: [&str; 22] = [
     CULL,
     INST_CULL,
     CLUSTER_CULL,
     SHADOW,
+    LOCAL_SHADOW,
     SCENE,
     INST_DRAW,
     DEPTH_PYRAMID,
@@ -95,6 +97,8 @@ pub(crate) struct FrameFlags {
     pub contact: bool,
     /// The cluster-cull compute pass runs before the scene (Phase 26).
     pub cluster: bool,
+    /// The local light shadow atlas pass runs before the scene (Phase 26).
+    pub local_shadow: bool,
 }
 
 /// Declare the frame for `flags`.
@@ -167,6 +171,12 @@ pub(crate) fn declare(flags: FrameFlags) -> RenderGraph {
             Lifetime::Persistent,
         ),
         ok_desc(
+            "local-shadow-map",
+            SizeClass::Fixed(0, 0),
+            ResourceFormat::R32Float,
+            Lifetime::Persistent,
+        ),
+        ok_desc(
             "shadow-map",
             SizeClass::Fixed(0, 0),
             ResourceFormat::R32Float,
@@ -209,14 +219,20 @@ pub(crate) fn declare(flags: FrameFlags) -> RenderGraph {
         &[BACKBUFFER]
     };
     // Declaration order is the recording order; resources are versioned by it.
-    let passes: [(&str, &[&str], &[&str]); 21] = [
+    let passes: [(&str, &[&str], &[&str]); 22] = [
         (CULL, &[], &["draw-args"]),
         (INST_CULL, &[], &["inst-args"]),
         (CLUSTER_CULL, &[], &["cluster-lists"]),
         (SHADOW, &[], &["shadow-map"]),
+        (LOCAL_SHADOW, &[], &["local-shadow-map"]),
         (
             SCENE,
-            &["draw-args", "shadow-map", "cluster-lists"],
+            &[
+                "draw-args",
+                "shadow-map",
+                "cluster-lists",
+                "local-shadow-map",
+            ],
             hdr_scene_writes,
         ),
         (INST_DRAW, &inst_reads, hdr_scene_writes),
@@ -266,6 +282,7 @@ pub(crate) fn declare(flags: FrameFlags) -> RenderGraph {
         (OCC_CULL, i.draw && i.gpu_cull && i.occlusion),
         (INST_DRAW_LATE, i.draw && i.gpu_cull && i.occlusion),
         (SHADOW, flags.shadow),
+        (LOCAL_SHADOW, flags.local_shadow),
         (CLUSTER_CULL, flags.cluster),
         (CONTACT, flags.contact),
         (AS_BUILD, on(flags.rt)),
@@ -321,6 +338,7 @@ pub(crate) fn glare_bloom_sharing(size: (u32, u32)) -> Vec<Option<usize>> {
         shadow: false,
         contact: false,
         cluster: false,
+        local_shadow: false,
     };
     let Ok(compiled) = declare(flags).compile() else {
         return vec![None; glare_levels(size.0, size.1)];
@@ -388,6 +406,7 @@ mod tests {
             shadow: false,
             contact: false,
             cluster: false,
+            local_shadow: false,
         }
     }
 
@@ -558,6 +577,11 @@ mod tests {
         assert_eq!(order(f), [CLUSTER_CULL, SCENE, SKY, COMPOSITE]);
         f.shadow = true;
         assert_eq!(order(f), [CLUSTER_CULL, SHADOW, SCENE, SKY, COMPOSITE]);
+        f.local_shadow = true;
+        assert_eq!(
+            order(f),
+            [CLUSTER_CULL, SHADOW, LOCAL_SHADOW, SCENE, SKY, COMPOSITE]
+        );
     }
 
     #[test]

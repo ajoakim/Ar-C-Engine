@@ -250,6 +250,7 @@ fn software_adapter_clustered_frame_equals_the_loop() {
     b.set_lights(&lights);
     b.set_lighting(&LightingFrame {
         cluster: Some(frame),
+        local_shadows: None,
     });
     b.submit(&packet).unwrap();
     let clustered = b.read_offscreen_rgba8().unwrap();
@@ -265,4 +266,152 @@ fn software_adapter_clustered_frame_equals_the_loop() {
         "clustered frame differs from the loop by {worst}"
     );
     assert!(looped.iter().any(|&c| c > 40), "the quad is lit");
+}
+
+/// A point light above a small occluder quad shadows the floor quad below it, through the local
+/// shadow atlas, on the software adapter (the lit shader with the shadow slots compiles and runs
+/// there). Both quads face +z; the space is "clip space as world" (identity matrices).
+#[test]
+fn software_adapter_local_shadow_darkens_the_floor_behind_an_occluder() {
+    match WgpuBackend::new_offscreen_software(64, 64) {
+        Ok(b) => local_shadow_check(b),
+        Err(e) => println!("SKIP: no software adapter: {e}"),
+    }
+}
+
+#[test]
+fn hardware_adapter_local_shadow_darkens_the_floor_behind_an_occluder() {
+    if let Some(b) = hardware_backend() {
+        local_shadow_check(b);
+    }
+}
+
+fn local_shadow_check(mut b: WgpuBackend) {
+    use engine_render::{
+        BufferDesc, BufferUsage, DirectionalLight, DistanceFog, DrawCommand, FramePacket,
+        LightingFrame, LocalShadowSettings, Mat3, Mat4, MeshHandle, PassPacket, PipelineDesc,
+        ShaderId, TextureId, VertexLayout, VertexPosNormalUv, build_local_shadow_frame,
+        encode_indices, encode_lit_vertices,
+    };
+    let mut quad = |z: f32, half: f32| {
+        let v = |x: f32, y: f32| VertexPosNormalUv {
+            position: [x, y, z],
+            normal: [0.0, 0.0, 1.0],
+            uv: [0.0, 0.0],
+        };
+        let verts = [
+            v(-half, -half),
+            v(half, -half),
+            v(half, half),
+            v(-half, half),
+        ];
+        let vb = b
+            .create_buffer(
+                &BufferDesc {
+                    label: "vb",
+                    usage: BufferUsage::Vertex,
+                },
+                &encode_lit_vertices(&verts),
+            )
+            .unwrap();
+        let ib = b
+            .create_buffer(
+                &BufferDesc {
+                    label: "ib",
+                    usage: BufferUsage::Index,
+                },
+                &encode_indices(&[0, 1, 2, 0, 2, 3]),
+            )
+            .unwrap();
+        MeshHandle::new(VertexLayout::PosNormalUv, vb, 4).with_indices(ib, 6)
+    };
+    let (floor, blocker) = (quad(0.4, 1.0), quad(0.6, 0.3));
+    let pipeline = b
+        .create_pipeline(&PipelineDesc {
+            label: "lit",
+            shader: ShaderId::LitTextured,
+            vertex_layout: VertexLayout::PosNormalUv,
+        })
+        .unwrap();
+    let draw = |mesh| DrawCommand {
+        pipeline,
+        mesh,
+        mvp: Mat4::IDENTITY,
+        model: Mat4::IDENTITY,
+        normal: Mat3::IDENTITY,
+        base_color: [0.8, 0.8, 0.8, 1.0],
+        texture: None,
+        morph: 0.0,
+    };
+    let packet = FramePacket {
+        frame_index: 0,
+        light: DirectionalLight {
+            direction: Vec3::new(0.0, 0.0, -1.0),
+            color: [1.0; 3],
+            intensity: 0.0,
+            ambient: [0.02; 3],
+            specular: 0.0,
+        },
+        fog: DistanceFog::default(),
+        passes: vec![PassPacket {
+            name: "main".into(),
+            color_target: TextureId::BACKBUFFER,
+            depth_target: Some(TextureId::DEPTH),
+            clear_color: [0.0, 0.0, 0.0, 1.0],
+            clear_depth: 0.0,
+            draws: vec![draw(floor), draw(blocker)],
+        }],
+        ..Default::default()
+    };
+    let light = ExtractedLight {
+        kind: LightKind::Point,
+        position: Vec3::new(0.0, 0.0, 1.2),
+        direction: Vec3::NEG_Z,
+        color: [0.3; 3],
+        range: 6.0,
+        cos_inner: 1.0,
+        cos_outer: 1.0,
+    };
+    let local = build_local_shadow_frame(
+        &LocalShadowSettings {
+            enabled: true,
+            ..LocalShadowSettings::default()
+        },
+        &[light],
+    )
+    .unwrap();
+    let pixel = |img: &[u8], x: f32| {
+        let px = ((x * 0.5 + 0.5) * 64.0) as usize;
+        img[(32 * 64 + px) * 4]
+    };
+    b.set_lights(&[light]);
+    b.set_lighting(&LightingFrame {
+        cluster: None,
+        local_shadows: None,
+    });
+    b.submit(&packet).unwrap();
+    let off = b.read_offscreen_rgba8().unwrap();
+    b.set_lights(&[light]);
+    b.set_lighting(&LightingFrame {
+        cluster: None,
+        local_shadows: Some(local),
+    });
+    b.submit(&packet).unwrap();
+    let on = b.read_offscreen_rgba8().unwrap();
+    let (shadowed, lit) = (0.35, 0.8);
+    println!(
+        "software adapter: floor at {shadowed}: {} -> {}, at {lit}: {} -> {}",
+        pixel(&off, shadowed),
+        pixel(&on, shadowed),
+        pixel(&off, lit),
+        pixel(&on, lit)
+    );
+    assert!(
+        pixel(&on, shadowed) < pixel(&off, shadowed) / 2,
+        "no shadow"
+    );
+    assert!(
+        pixel(&on, lit).abs_diff(pixel(&off, lit)) <= 1,
+        "lit floor changed"
+    );
 }

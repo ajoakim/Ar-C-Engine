@@ -159,11 +159,15 @@ fn write_png(name: &str, rgba: &[u8]) {
 }
 
 fn render(shot: &Shot, name: &str) -> Option<Image> {
-    let mut backend = WgpuBackend::new_offscreen(SIZE.0, SIZE.1).ok()?;
+    let backend = WgpuBackend::new_offscreen(SIZE.0, SIZE.1).ok()?;
     if !hardware(&backend) {
         println!("SKIP: software or paravirtual adapter");
         return None;
     }
+    render_on(backend, shot, name)
+}
+
+fn render_on(mut backend: WgpuBackend, shot: &Shot, name: &str) -> Option<Image> {
     if shot.no_cluster_compute {
         backend.disable_cluster_compute();
     }
@@ -225,9 +229,9 @@ fn many_lights(n: usize) -> Vec<Light> {
             );
             let hue = g.next();
             let color = [
-                0.4 + 0.6 * (hue * 6.28).sin().abs(),
-                0.4 + 0.6 * ((hue + 0.33) * 6.28).sin().abs(),
-                0.4 + 0.6 * ((hue + 0.66) * 6.28).sin().abs(),
+                0.4 + 0.6 * (hue * std::f32::consts::TAU).sin().abs(),
+                0.4 + 0.6 * ((hue + 0.33) * std::f32::consts::TAU).sin().abs(),
+                0.4 + 0.6 * ((hue + 0.66) * std::f32::consts::TAU).sin().abs(),
             ];
             Light::Point {
                 position: WorldPos::new(root, BASE + DVec3::new(x, 1.0 + g.next() as f64 * 1.5, z))
@@ -296,18 +300,14 @@ fn extracted(shot: &Shot) -> Vec<ExtractedLight> {
 /// CPU twin of one ground pixel: albedo times (ambient + sun + every light), sRGB encoded.
 fn expected_ground(shot: &Shot, p: DVec3) -> [f32; 3] {
     let rel = (p - shot.cam).as_vec3();
-    let mut lin = [0.0f32; 3];
     let ndl = shot.sun.direction.normalize().dot(Vec3::NEG_Y).max(0.0);
-    for c in 0..3 {
-        lin[c] = shot.sun.ambient[c] + shot.sun.color[c] * shot.sun.intensity * ndl;
-    }
+    let mut lin: [f32; 3] =
+        std::array::from_fn(|c| shot.sun.ambient[c] + shot.sun.color[c] * shot.sun.intensity * ndl);
     for e in &extracted(shot) {
         let w = light_irradiance(e, rel, Vec3::Y);
-        for c in 0..3 {
-            lin[c] += w[c];
-        }
+        lin.iter_mut().zip(w).for_each(|(l, w)| *l += w);
     }
-    [0, 1, 2].map(|c| encode_srgb(0.6 * lin[c]) * 255.0)
+    lin.map(|l| encode_srgb(0.6 * l) * 255.0)
 }
 
 #[test]
@@ -368,8 +368,8 @@ fn a_thousand_lights_clustered_loop_and_cpu_twin_agree() {
         }
         let want = expected_ground(&cl.shot, p);
         let got = cl.pixel(px, py);
-        for c in 0..3 {
-            worst = worst.max((want[c] - f32::from(got[c])).abs());
+        for (w, g) in want.iter().zip(got) {
+            worst = worst.max((w - f32::from(g)).abs());
         }
         checked += 1;
     }
@@ -389,4 +389,118 @@ fn a_thousand_lights_clustered_loop_and_cpu_twin_agree() {
         );
         assert!(!lp.gpu_ms.iter().any(|(n, _)| n == "cluster-cull"));
     }
+}
+
+fn point_at(x: f64, y: f64, z: f64, intensity: f32, range: f32) -> Light {
+    let root = engine_sdk::FrameRegistry::new().root();
+    Light::Point {
+        position: WorldPos::new(root, BASE + DVec3::new(x, y, z)).unwrap(),
+        color: [1.0; 3],
+        intensity,
+        range,
+    }
+}
+
+fn local_scene(lights: Vec<Light>) -> Shot {
+    let mut s = Shot::new(DVec3::new(0.0, 5.0, 9.0), -0.5);
+    s.sun.intensity = 0.0;
+    s.sun.ambient = [0.03; 3];
+    s.boxes = vec![(DVec3::new(0.0, 0.5, 0.0), Vec3::ONE)];
+    s.lights = lights;
+    s
+}
+
+fn local_on(s: &mut SceneState) {
+    s.local_shadows.enabled = true;
+}
+
+fn local_one(s: &mut SceneState) {
+    s.local_shadows.enabled = true;
+    s.local_shadows.max_lights = 1;
+}
+
+#[test]
+fn point_and_spot_lights_cast_shadows_from_the_atlas_within_the_budget() {
+    // Two cubes, each lit by its own light (the ranges do not overlap): the light at -3 is the
+    // more important one.
+    let two = vec![
+        point_at(-3.0, 2.0, 0.0, 6.0, 7.0),
+        point_at(9.0, 2.0, 0.0, 3.0, 7.0),
+    ];
+    let mut s = local_scene(two);
+    s.cam = DVec3::new(5.0, 7.0, 12.0);
+    s.boxes.push((DVec3::new(12.0, 0.5, 0.0), Vec3::ONE));
+    let Some(off) = render(&s, "local_off") else {
+        return;
+    };
+    s.tweak = local_on;
+    let on = render(&s, "local_point_on").expect("same adapter");
+    s.tweak = local_one;
+    let one = render(&s, "local_budget_one").expect("same adapter");
+    let (first, second) = (DVec3::new(1.7, 0.0, 0.0), DVec3::new(13.7, 0.0, 0.0));
+    let lit = DVec3::new(-2.0, 0.0, -3.0);
+    for (name, p) in [("first", first), ("second", second)] {
+        let (a, b) = (on.luma(p), off.luma(p));
+        println!("{name} light shadow {a:.1} vs unshadowed {b:.1}");
+        assert!(a < 0.75 * b, "no shadow behind the {name} cube");
+    }
+    let (a, b) = (on.luma(lit), off.luma(lit));
+    println!("lit ground {a:.1} vs {b:.1}");
+    assert!((a - b).abs() <= 1.5, "shadowed frame changed a lit point");
+    // With a budget of one only the more important light casts.
+    let (a, b) = (one.luma(first), off.luma(first));
+    println!("budget one: first {a:.1} vs {b:.1}");
+    assert!(a < 0.75 * b);
+    let (a, b) = (one.luma(second), off.luma(second));
+    println!("budget one: second {a:.1} vs {b:.1}");
+    assert!(
+        a > 0.97 * b,
+        "the second light cast a shadow beyond the budget"
+    );
+    // Spot light from the upper left onto the cube.
+    let root = engine_sdk::FrameRegistry::new().root();
+    let spot = Light::Spot {
+        position: WorldPos::new(root, BASE + DVec3::new(-4.0, 5.0, 0.0)).unwrap(),
+        direction: Vec3::new(4.0, -4.5, 0.0),
+        color: [1.0; 3],
+        intensity: 40.0,
+        range: 20.0,
+        inner_angle: 0.3,
+        outer_angle: 0.6,
+    };
+    let mut sp = local_scene(vec![spot]);
+    let spot_off = render(&sp, "local_spot_off").expect("same adapter");
+    sp.tweak = local_on;
+    let spot_on = render(&sp, "local_spot_on").expect("same adapter");
+    let p = DVec3::new(1.1, 0.0, 0.0);
+    let (a, b) = (spot_on.luma(p), spot_off.luma(p));
+    println!("spot shadow {a:.1} vs unshadowed {b:.1}");
+    assert!(a < 0.75 * b, "no spot shadow behind the cube");
+    println!("pass times: {:?}", on.gpu_ms);
+    if !on.gpu_ms.is_empty() {
+        assert!(on.gpu_ms.iter().any(|(n, _)| n == "local-shadows"));
+    }
+}
+
+#[test]
+fn a_thousand_lights_with_clusters_still_shadow_the_most_important_one() {
+    let mut s = lights_scene(1000);
+    s.lights.push(point_at(0.0, 1.8, 15.0, 6.0, 9.0));
+    s.boxes.push((DVec3::new(0.0, 0.5, 12.0), Vec3::ONE));
+    s.tweak = |s| {
+        clustered(s);
+        s.local_shadows.enabled = true;
+    };
+    let on = render(&s, "lights_clustered_local_shadow").expect("adapter");
+    let mut off = s.clone();
+    off.tweak = clustered;
+    let off = render(&off, "lights_clustered_no_local_shadow").expect("adapter");
+    let changed = on
+        .rgba
+        .chunks(4)
+        .zip(off.rgba.chunks(4))
+        .filter(|(a, b)| a[0].abs_diff(b[0]) > 8 || a[1].abs_diff(b[1]) > 8)
+        .count();
+    println!("{changed} pixels differ with the shadowed local light");
+    assert!(changed > 300, "no visible local shadow among 1001 lights");
 }

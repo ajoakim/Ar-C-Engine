@@ -16,6 +16,11 @@ struct Ext {
   probe_origin: vec4<f32>,
   probe_dims: vec4<u32>,
   probe_params: vec4<f32>,
+  local2: vec4<f32>,
+  slot0: vec4<f32>,
+  slot1: vec4<f32>,
+  slot2: vec4<f32>,
+  slot3: vec4<f32>,
 };
 struct Light { pos_kind: vec4<f32>, dir_range: vec4<f32>, color: vec4<f32>, cone: vec4<f32> };
 @group(0) @binding(0) var<uniform> ext: Ext;

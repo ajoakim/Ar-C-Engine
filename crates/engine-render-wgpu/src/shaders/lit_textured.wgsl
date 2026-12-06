@@ -34,6 +34,11 @@ struct Ext {
   probe_origin: vec4<f32>,
   probe_dims: vec4<u32>,
   probe_params: vec4<f32>,
+  local2: vec4<f32>,
+  slot0: vec4<f32>,
+  slot1: vec4<f32>,
+  slot2: vec4<f32>,
+  slot3: vec4<f32>,
 };
 @group(0) @binding(5) var<storage, read> light_pool: array<Light>;
 @group(0) @binding(6) var<storage, read> cluster_data: array<u32>;
@@ -174,6 +179,65 @@ fn cluster_cell(rel: vec3<f32>) -> u32 {
   return (tz * gy + ty) * gx + tx;
 }
 
+fn at4u(v: vec4<u32>, i: i32) -> u32 {
+  return select(select(select(v.x, v.y, i == 1), v.z, i == 2), v.w, i == 3);
+}
+fn slot_params(s: i32) -> vec4<f32> {
+  return select(select(select(ext.slot0, ext.slot1, s == 1), ext.slot2, s == 2), ext.slot3, s == 3);
+}
+
+// Fraction of shadowed local light `l` (slot `s`) that reaches `rel` in [0, 1]. A spot light has
+// one perspective tile, a point light six cube faces (`point_face` in engine-render picks the
+// face the same way). The compare taps are unconditional (no loop or branch around them): four
+// hardware 2x2 compare taps on a half-texel grid, a 3x3 footprint.
+fn local_visibility(s: i32, l: Light, rel: vec3<f32>, n: vec3<f32>) -> f32 {
+  let kind = u32(l.pos_kind.w);
+  let sp = slot_params(s);
+  let to_p = rel - l.pos_kind.xyz;
+  let a = abs(to_p);
+  var face = 4u + select(0u, 1u, to_p.z < 0.0);
+  if (a.x >= a.y && a.x >= a.z) {
+    face = select(0u, 1u, to_p.x < 0.0);
+  } else if (a.y >= a.z) {
+    face = 2u + select(0u, 1u, to_p.y < 0.0);
+  }
+  face = select(0u, face, kind == 1u);
+  let tile = at4u(ext.slot_tile, s) + face;
+  let m = local_vp[tile];
+  let w0 = max((m * vec4<f32>(rel, 1.0)).w, 1.0e-3);
+  let texel_w = 2.0 * sp.z * w0 / ext.local2.y;
+  let to_l = normalize(l.pos_kind.xyz - rel);
+  let ndl = max(dot(n, to_l), 0.0);
+  let sin_t = sqrt(max(1.0 - ndl * ndl, 0.0));
+  let tan_t = min(sin_t / max(ndl, 0.05), 8.0);
+  let p = rel + n * (ext.local2.x * texel_w * sin_t);
+  let q = m * vec4<f32>(p, 1.0);
+  let w = max(q.w, 1.0e-3);
+  let ndc = q.xyz / w;
+  let uv = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+  // Depth bias in texels converted to NDC depth: d(ndc.z)/d(distance) = f n / (d^2 (f - n)).
+  let dzdd = sp.y * sp.x / (w * w * (sp.y - sp.x));
+  let z = ndc.z - ext.local.z * texel_w * (1.0 + tan_t) * dzdd;
+  let t = ext.local.y;
+  let ti = i32(tile);
+  var sum = 0.0;
+  sum = sum + textureSampleCompareLevel(local_map, shadow_cmp, uv + vec2<f32>(-0.5, -0.5) * t, ti, z);
+  sum = sum + textureSampleCompareLevel(local_map, shadow_cmp, uv + vec2<f32>(0.5, -0.5) * t, ti, z);
+  sum = sum + textureSampleCompareLevel(local_map, shadow_cmp, uv + vec2<f32>(-0.5, 0.5) * t, ti, z);
+  sum = sum + textureSampleCompareLevel(local_map, shadow_cmp, uv + vec2<f32>(0.5, 0.5) * t, ti, z);
+  let inside = q.w > 1.0e-3 && uv.x >= 0.0 && uv.x <= 1.0 && uv.y >= 0.0 && uv.y <= 1.0 && ndc.z <= 1.0;
+  return select(1.0, sum * 0.25, inside);
+}
+
+fn slot_term(s: i32, rel: vec3<f32>, n: vec3<f32>, v: vec3<f32>) -> vec3<f32> {
+  let li = at4u(ext.slot_light, s);
+  let live = li != 0xffffffffu;
+  let l = light_pool[select(0u, li, live)];
+  let base = pool_light(l, rel, n, v);
+  let vis = local_visibility(s, l, rel, n);
+  return select(vec3<f32>(0.0), base * mix(1.0 - ext.local.w, 1.0, vis), live);
+}
+
 // Every light of the pool: the directional ones always, the local ones either by looping over
 // the pool (mode 1) or through the cluster list of the point (mode 2). Shadowed local lights
 // (`cone.z` = 1) are skipped here and evaluated by `slot_lights`.
@@ -197,6 +261,9 @@ fn pool_lights(rel: vec3<f32>, n: vec3<f32>, v: vec3<f32>) -> vec3<f32> {
     for (var j = 0u; j < count; j = j + 1u) {
       sum = sum + pool_light(light_pool[cluster_data[base + 1u + j]], rel, n, v);
     }
+  }
+  if (ext.local.x > 0.5) {
+    sum = sum + slot_term(0, rel, n, v) + slot_term(1, rel, n, v) + slot_term(2, rel, n, v) + slot_term(3, rel, n, v);
   }
   return sum;
 }

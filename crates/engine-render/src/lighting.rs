@@ -4,18 +4,21 @@
 //! default, which is exactly the frame without the feature.
 
 use crate::cluster::ClusterFrame;
+use crate::local_shadow::LocalShadowFrame;
 
 /// What the backend needs for the Phase 26 lighting features of one frame.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct LightingFrame {
     /// Clustered culling of point and spot lights.
     pub cluster: Option<ClusterFrame>,
+    /// Shadowed point and spot lights (atlas tiles).
+    pub local_shadows: Option<LocalShadowFrame>,
 }
 
 impl LightingFrame {
     /// No feature is requested.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.cluster.is_none()
+        self.cluster.is_none() && self.local_shadows.is_none()
     }
 }

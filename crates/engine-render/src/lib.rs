@@ -14,6 +14,7 @@ mod handles;
 mod instancing;
 mod light;
 mod lighting;
+mod local_shadow;
 mod material;
 mod null;
 mod post;
@@ -61,6 +62,11 @@ pub use light::{
     light_irradiance, spot_factor,
 };
 pub use lighting::LightingFrame;
+pub use local_shadow::{
+    LOCAL_SHADOW_NEAR, LocalShadowFrame, LocalShadowSettings, LocalShadowSlot, MAX_LOCAL_SHADOWED,
+    MAX_LOCAL_TILES, build_local_shadow_frame, importance, point_face, select_shadowed_lights,
+    tile_matrix,
+};
 pub use material::{
     DirectionalLight, DistanceFog, MAX_MATERIALS, MAX_TEXTURE_DIMENSION, Material, MaterialId,
     MaterialTable, TextureDesc, fog_factor,

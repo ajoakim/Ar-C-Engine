@@ -45,9 +45,9 @@ pub use engine_render::{
 };
 pub use engine_render::{
     ClusterFrame, ClusterSettings, ContactShadowSettings, ExtractedLight, InstanceBatch,
-    InstanceSettings, InstanceTransform, Light, LightKind, MAX_CASCADES, MAX_INSTANCE_BATCHES,
-    MAX_LIGHTS, MAX_POOL_LIGHTS, ShadowFrame, ShadowSettings, assign_lights, bounding_sphere,
-    light_irradiance,
+    InstanceSettings, InstanceTransform, Light, LightKind, LocalShadowSettings, MAX_CASCADES,
+    MAX_INSTANCE_BATCHES, MAX_LIGHTS, MAX_POOL_LIGHTS, ShadowFrame, ShadowSettings, assign_lights,
+    bounding_sphere, light_irradiance,
 };
 /// Generic asynchronous streaming (re-export of `engine-streaming`).
 pub use engine_streaming as streaming;

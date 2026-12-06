@@ -14,7 +14,7 @@ pub(crate) const CLUSTER_STRIDE: u64 = MAX_PER_CLUSTER as u64 + 1;
 /// Largest list buffer (the largest grid).
 pub(crate) const CLUSTER_BYTES: u64 = engine_render::MAX_CLUSTERS as u64 * CLUSTER_STRIDE * 4;
 pub(crate) const POOL_BYTES: u64 = MAX_POOL_LIGHTS as u64 * 64;
-pub(crate) const EXT_BYTES: u64 = 192;
+pub(crate) const EXT_BYTES: u64 = 272;
 /// Most shadow atlas tiles (four point lights of six faces).
 pub(crate) const MAX_LOCAL_TILES: u64 = 24;
 /// Most probes of a volume.
@@ -51,6 +51,13 @@ pub(crate) struct ExtUniform {
     pub probe_dims: [u32; 4],
     /// x strength.
     pub probe_params: [f32; 4],
+    /// x normal bias in texels, y tile resolution.
+    pub local2: [f32; 4],
+    /// Per shadow slot: near, far, tan half angle, first tile.
+    pub slot0: [f32; 4],
+    pub slot1: [f32; 4],
+    pub slot2: [f32; 4],
+    pub slot3: [f32; 4],
 }
 
 impl ExtUniform {
@@ -72,16 +79,24 @@ impl ExtUniform {
     }
 }
 
-/// Pool order: directional lights first (always looped), then the local lights.
-pub(crate) fn pool_order(lights: &[ExtractedLight]) -> (Vec<ExtractedLight>, usize) {
-    let mut out: Vec<ExtractedLight> = lights
+/// Pool order: directional lights first (always looped), then the local lights. Also returns the
+/// pool index of every input light.
+pub(crate) fn pool_order(lights: &[ExtractedLight]) -> (Vec<ExtractedLight>, usize, Vec<u32>) {
+    let mut out: Vec<ExtractedLight> = Vec::with_capacity(lights.len());
+    let mut to_pool = vec![0u32; lights.len()];
+    for want_dir in [true, false] {
+        for (i, l) in lights.iter().enumerate() {
+            if (l.kind == LightKind::Directional) == want_dir {
+                to_pool[i] = out.len() as u32;
+                out.push(*l);
+            }
+        }
+    }
+    let n_dir = lights
         .iter()
         .filter(|l| l.kind == LightKind::Directional)
-        .copied()
-        .collect();
-    let n_dir = out.len();
-    out.extend(lights.iter().filter(|l| l.kind != LightKind::Directional));
-    (out, n_dir)
+        .count();
+    (out, n_dir, to_pool)
 }
 
 pub(crate) fn light_gpu(l: &ExtractedLight) -> LightGpu {

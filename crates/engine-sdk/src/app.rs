@@ -77,6 +77,8 @@ pub struct SceneState {
     /// Clustered culling of the point and spot lights (off by default: with more than 16 lights the
     /// shader loops over all of them).
     pub clusters: engine_render::ClusterSettings,
+    /// Shadows of the most important point and spot lights (off by default).
+    pub local_shadows: engine_render::LocalShadowSettings,
     /// Cascaded shadows of the primary sun `light` (off by default).
     pub shadows: engine_render::ShadowSettings,
     /// Screen-space contact shadows toward the primary sun (off by default).
@@ -128,6 +130,7 @@ impl SceneState {
             light: DirectionalLight::default(),
             lights: Vec::new(),
             clusters: engine_render::ClusterSettings::default(),
+            local_shadows: engine_render::LocalShadowSettings::default(),
             shadows: engine_render::ShadowSettings::default(),
             contact_shadows: engine_render::ContactShadowSettings::default(),
             fog: DistanceFog::default(),

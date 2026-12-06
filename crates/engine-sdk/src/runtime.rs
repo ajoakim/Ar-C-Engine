@@ -237,6 +237,14 @@ impl<B: RenderBackend> Runtime<B> {
             } else {
                 None
             },
+            local_shadows: if self.scene.local_shadows.enabled {
+                Some(engine_render::build_local_shadow_frame(
+                    &self.scene.local_shadows,
+                    &scene.lights,
+                )?)
+            } else {
+                None
+            },
         };
         self.backend.set_lighting(&lighting);
         if self.scene.cull_bounds.len() == self.scene.items.len() {

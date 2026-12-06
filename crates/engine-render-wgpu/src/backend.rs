@@ -142,6 +142,9 @@ fn upload_texture(
     }
 }
 
+/// (resolution, layers) of the cascade map and of the local atlas the frame group points at.
+type MapKeys = (Option<(u32, u32)>, Option<(u32, u32)>);
+
 /// Acceleration structures and the visibility pass of an active ray-tracing device.
 struct RtState {
     scene: crate::rt::RtScene,
@@ -187,7 +190,7 @@ pub struct WgpuBackend {
     shadow: Option<ShadowState>,
     contact: Option<ContactState>,
     /// The frame bind group points at the real shadow map (rebuilt when the map changes).
-    frame_group_map: Option<(u32, u32)>,
+    frame_group_map: Option<MapKeys>,
     /// Storage buffers behind the Phase 26 lighting bindings of the frame group.
     lighting_buffers: LightingBuffers,
     /// Stand-in for the local shadow atlas while none exists.
@@ -682,33 +685,124 @@ impl WgpuBackend {
         })
     }
 
-    /// Upload the extra lights and the shadow uniform, allocate the shadow map when the
-    /// cascades are on and point the frame bind group at it. Returns whether the cascade pass
-    /// runs this frame.
+    /// Point the frame bind group at the current cascade map and local atlas (or their stand-ins).
+    fn rebuild_frame_group(&mut self) {
+        let state = self.shadow.as_ref();
+        let map = state.and_then(|s| s.map.as_ref());
+        let local = state.and_then(|s| s.local.as_ref());
+        let key = (
+            map.map(|m| (m.resolution, m.layers)),
+            local.map(|m| (m.resolution, m.layers)),
+        );
+        if self.frame_group_map == Some(key) {
+            return;
+        }
+        self.frame_bind_group = crate::shadow::frame_group(
+            &self.device,
+            &self.layouts,
+            &crate::shadow::FrameResources {
+                frame: &self.frame_buffer,
+                lights: &self.lights_buffer,
+                shadow: &self.shadow_buffer,
+                shadow_view: map.map_or(&self.shadow_dummy.1, |m| &m.array_view),
+                cmp: &self.shadow_sampler,
+                lighting: &self.lighting_buffers,
+                local_view: local.map_or(&self.local_dummy.1, |m| &m.array_view),
+            },
+        );
+        self.frame_group_map = Some(key);
+    }
+
+    /// Upload the extra lights, the Phase 26 lighting extension and the shadow uniform, allocate
+    /// the shadow map and local atlas when they are on and point the frame bind group at them.
+    /// Returns whether the cascade pass runs this frame, the number of clusters the cull pass
+    /// covers (`None` without clustering) and the local atlas tiles to render.
     fn prepare_lighting(
         &mut self,
         lights: &[ExtractedLight],
         frame: Option<&ShadowFrame>,
         lighting: &LightingFrame,
-    ) -> (bool, Option<u32>) {
-        // More than 16 lights, or clustering, use the storage pool (mode 1 loops over it, mode 2
-        // reads the cluster lists); up to 16 lights without clustering keep the uniform loop.
-        let use_pool = lights.len() > MAX_LIGHTS || lighting.cluster.is_some();
+    ) -> (bool, Option<u32>, usize) {
+        // More than 16 lights, clustering or shadowed local lights use the storage pool (mode 1
+        // loops over it, mode 2 reads the cluster lists); up to 16 lights without those keep the
+        // uniform loop.
+        let local = lighting
+            .local_shadows
+            .as_ref()
+            .filter(|l| l.settings.enabled && !l.slots.is_empty());
+        let use_pool = lights.len() > MAX_LIGHTS || lighting.cluster.is_some() || local.is_some();
         let mut ext = ExtUniform::empty();
         let mut cluster_cells = None;
+        let mut local_tiles = 0usize;
         if use_pool {
             self.queue.write_buffer(
                 &self.lights_buffer,
                 0,
                 bytemuck::bytes_of(&LightsUniform::from_lights(&[])),
             );
-            let (ordered, n_dir) = pool_order(lights);
-            let gpu: Vec<crate::pipeline::LightGpu> = ordered.iter().map(light_gpu).collect();
+            let (ordered, n_dir, to_pool) = pool_order(lights);
+            let mut gpu: Vec<crate::pipeline::LightGpu> = ordered.iter().map(light_gpu).collect();
+            ext.mode = [MODE_POOL, gpu.len() as u32, n_dir as u32, 0];
+            if let Some(l) = local {
+                let state = self
+                    .shadow
+                    .get_or_insert_with(|| ShadowState::new(&self.device, &self.layouts));
+                state.ensure_local(&self.device, l.settings.resolution, l.tiles.len() as u32);
+                if let Some(map) = state.local.as_ref() {
+                    for (i, m) in l.tiles.iter().take(map.layers as usize).enumerate() {
+                        self.queue.write_buffer(
+                            &map.cascade_buffer,
+                            i as u64 * CASCADE_STRIDE,
+                            bytemuck::bytes_of(&m.to_cols_array_2d()),
+                        );
+                    }
+                    self.queue.write_buffer(
+                        &self.lighting_buffers.local_vp,
+                        0,
+                        bytemuck::cast_slice(
+                            &l.tiles
+                                .iter()
+                                .map(|m| m.to_cols_array_2d())
+                                .collect::<Vec<_>>(),
+                        ),
+                    );
+                    local_tiles = l.tiles.len().min(map.layers as usize);
+                    ext.local = [
+                        l.slots.len() as f32,
+                        1.0 / l.settings.resolution as f32,
+                        l.settings.depth_bias,
+                        l.settings.strength,
+                    ];
+                    ext.local2 = [
+                        l.settings.normal_bias,
+                        l.settings.resolution as f32,
+                        0.0,
+                        0.0,
+                    ];
+                    for (s, slot) in l.slots.iter().take(4).enumerate() {
+                        let pool_index = to_pool[slot.light];
+                        gpu[pool_index as usize].cone[2] = 1.0;
+                        ext.slot_light[s] = pool_index;
+                        ext.slot_tile[s] = slot.first_tile;
+                        let params = [
+                            engine_render::LOCAL_SHADOW_NEAR,
+                            slot.far,
+                            slot.tan_half,
+                            slot.first_tile as f32,
+                        ];
+                        match s {
+                            0 => ext.slot0 = params,
+                            1 => ext.slot1 = params,
+                            2 => ext.slot2 = params,
+                            _ => ext.slot3 = params,
+                        }
+                    }
+                }
+            }
             if !gpu.is_empty() {
                 self.queue
                     .write_buffer(&self.lighting_buffers.pool, 0, bytemuck::cast_slice(&gpu));
             }
-            ext.mode = [MODE_POOL, gpu.len() as u32, n_dir as u32, 0];
             if let (Some(cf), Some(_)) = (lighting.cluster.as_ref(), self.cluster_culler.as_ref()) {
                 ext.set_cluster(cf);
                 cluster_cells = Some(cf.settings.cell_count() as u32);
@@ -731,23 +825,6 @@ impl WgpuBackend {
                 .get_or_insert_with(|| ShadowState::new(&self.device, &self.layouts));
             state.ensure_map(&self.device, f.settings.resolution, f.cascades.len() as u32);
             if let Some(map) = state.map.as_ref() {
-                let key = (map.resolution, map.layers);
-                if self.frame_group_map != Some(key) {
-                    self.frame_bind_group = crate::shadow::frame_group(
-                        &self.device,
-                        &self.layouts,
-                        &crate::shadow::FrameResources {
-                            frame: &self.frame_buffer,
-                            lights: &self.lights_buffer,
-                            shadow: &self.shadow_buffer,
-                            shadow_view: &map.array_view,
-                            cmp: &self.shadow_sampler,
-                            lighting: &self.lighting_buffers,
-                            local_view: &self.local_dummy.1,
-                        },
-                    );
-                    self.frame_group_map = Some(key);
-                }
                 for (i, c) in f.cascades.iter().take(map.layers as usize).enumerate() {
                     self.queue.write_buffer(
                         &map.cascade_buffer,
@@ -759,9 +836,10 @@ impl WgpuBackend {
                 active = true;
             }
         }
+        self.rebuild_frame_group();
         self.queue
             .write_buffer(&self.shadow_buffer, 0, bytemuck::bytes_of(&uniform));
-        (active, cluster_cells)
+        (active, cluster_cells, local_tiles)
     }
 
     /// Pass `contact-shadows`: darken the lit scene colour where a short ray toward the sun
@@ -826,15 +904,11 @@ impl WgpuBackend {
         Ok(())
     }
 
-    /// Pass `shadow-cascades`: one depth-only render pass per cascade over every lit draw of the
-    /// packet and every instance of every bucket (not only the camera-visible ones).
-    fn record_shadows(
+    /// Build the depth-only caster pipelines the packet's draws and instance buckets need.
+    fn ensure_caster_pipelines(
         &mut self,
-        f: &ShadowFrame,
         packet: &FramePacket,
         inst: Option<&InstFrame>,
-        encoder: &mut wgpu::CommandEncoder,
-        stamps: &mut Stamps,
     ) -> Result<(), RenderError> {
         let Some(state) = self.shadow.as_mut() else {
             return Ok(());
@@ -856,18 +930,114 @@ impl WgpuBackend {
         if inst.is_some_and(|i| !i.draws.is_empty()) {
             state.ensure_pipeline(&self.device, CasterKind::Instanced)?;
         }
-        let state = &*state;
-        let Some(map) = state.map.as_ref() else {
-            return Ok(());
+        Ok(())
+    }
+
+    /// Draw every caster (every lit draw of the packet and every instance of every bucket, not
+    /// only the camera-visible ones) into the depth-only pass `rp`, whose group 0 is set.
+    fn draw_casters(
+        &self,
+        rp: &mut wgpu::RenderPass<'_>,
+        state: &ShadowState,
+        packet: &FramePacket,
+        inst: Option<&InstFrame>,
+    ) {
+        let caster = |entry: &PipelineEntry, layout| {
+            (entry.desc.shader == ShaderId::LitTextured)
+                .then(|| CasterKind::of(layout, false))
+                .flatten()
         };
-        let n = f.cascades.len().min(map.layers as usize);
-        if n == 0 {
-            return Ok(());
+        let mut last: Option<CasterKind> = None;
+        let mut last_index_buffer: Option<BufferId> = None;
+        for (this, d) in packet
+            .passes
+            .iter()
+            .flat_map(|p| p.draws.iter())
+            .enumerate()
+        {
+            let Some(entry) = self.pipelines.get(&d.pipeline) else {
+                continue;
+            };
+            let Some(kind) = caster(entry, d.mesh.layout) else {
+                continue;
+            };
+            let (Some(pipeline), Some(vb)) = (
+                state.pipeline(kind),
+                self.buffers.get(&d.mesh.vertex_buffer),
+            ) else {
+                continue;
+            };
+            if last != Some(kind) {
+                rp.set_pipeline(pipeline);
+                last = Some(kind);
+            }
+            rp.set_bind_group(
+                1,
+                &self.draw_bind_group,
+                &[draw_uniform_offset(this) as u32],
+            );
+            rp.set_vertex_buffer(0, vb.slice(..));
+            match d.mesh.index {
+                Some(ix) => {
+                    let Some(ib) = self.buffers.get(&ix.buffer) else {
+                        continue;
+                    };
+                    if last_index_buffer != Some(ix.buffer) {
+                        rp.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
+                        last_index_buffer = Some(ix.buffer);
+                    }
+                    rp.draw_indexed(ix.first..ix.first + ix.count, 0, 0..1);
+                }
+                None => rp.draw(0..d.mesh.vertex_count, 0..1),
+            }
         }
-        let pass_ts = stamps.pass(frame_graph::SHADOW);
+        if let (Some(inst), Some(pipeline)) = (inst, state.pipeline(CasterKind::Instanced)) {
+            rp.set_pipeline(pipeline);
+            rp.set_bind_group(2, &self.inst.draw_group, &[]);
+            for b in &inst.draws {
+                let Some(ix) = b.mesh.index else { continue };
+                let (Some(vb), Some(ib)) = (
+                    self.buffers.get(&b.mesh.vertex_buffer),
+                    self.buffers.get(&ix.buffer),
+                ) else {
+                    continue;
+                };
+                rp.set_vertex_buffer(0, vb.slice(..));
+                rp.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
+                rp.draw_indexed(ix.first..ix.first + ix.count, 0, b.start..b.start + b.count);
+            }
+        }
+    }
+
+    /// One depth-only pass per layer of `map` (`n` layers from `first`), each over every caster.
+    /// The stamps bracket the whole group as one graph pass named by `pass_ts`.
+    fn record_layers(
+        &self,
+        local: bool,
+        n: usize,
+        packet: &FramePacket,
+        inst: Option<&InstFrame>,
+        encoder: &mut wgpu::CommandEncoder,
+        pass_ts: Option<&PassTs>,
+    ) {
+        let Some(state) = self.shadow.as_ref() else {
+            return;
+        };
+        let Some(map) = (if local {
+            state.local.as_ref()
+        } else {
+            state.map.as_ref()
+        }) else {
+            return;
+        };
+        let n = n.min(map.layers as usize);
         for c in 0..n {
             let mut rp = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("shadow-cascade"),
+                label: Some(if local {
+                    "local-shadow-tile"
+                } else {
+                    "shadow-cascade"
+                }),
                 color_attachments: &[],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                     view: &map.layer_views[c],
@@ -877,80 +1047,64 @@ impl WgpuBackend {
                     }),
                     stencil_ops: None,
                 }),
-                timestamp_writes: pass_ts
-                    .as_ref()
-                    .and_then(|t| t.writes(c == 0, c == n - 1))
-                    .map(|(set, b, e)| wgpu::RenderPassTimestampWrites {
+                timestamp_writes: pass_ts.and_then(|t| t.writes(c == 0, c == n - 1)).map(
+                    |(set, b, e)| wgpu::RenderPassTimestampWrites {
                         query_set: set,
                         beginning_of_pass_write_index: b,
                         end_of_pass_write_index: e,
-                    }),
+                    },
+                ),
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
-            let cascade_offset = (c as u64 * CASCADE_STRIDE) as u32;
-            rp.set_bind_group(0, &map.cascade_group, &[cascade_offset]);
-            let mut last: Option<CasterKind> = None;
-            let mut last_index_buffer: Option<BufferId> = None;
-            for (this, d) in packet
-                .passes
-                .iter()
-                .flat_map(|p| p.draws.iter())
-                .enumerate()
-            {
-                let Some(entry) = self.pipelines.get(&d.pipeline) else {
-                    continue;
-                };
-                let Some(kind) = caster(entry, d.mesh.layout) else {
-                    continue;
-                };
-                let (Some(pipeline), Some(vb)) = (
-                    state.pipeline(kind),
-                    self.buffers.get(&d.mesh.vertex_buffer),
-                ) else {
-                    continue;
-                };
-                if last != Some(kind) {
-                    rp.set_pipeline(pipeline);
-                    last = Some(kind);
-                }
-                rp.set_bind_group(
-                    1,
-                    &self.draw_bind_group,
-                    &[draw_uniform_offset(this) as u32],
-                );
-                rp.set_vertex_buffer(0, vb.slice(..));
-                match d.mesh.index {
-                    Some(ix) => {
-                        let Some(ib) = self.buffers.get(&ix.buffer) else {
-                            continue;
-                        };
-                        if last_index_buffer != Some(ix.buffer) {
-                            rp.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
-                            last_index_buffer = Some(ix.buffer);
-                        }
-                        rp.draw_indexed(ix.first..ix.first + ix.count, 0, 0..1);
-                    }
-                    None => rp.draw(0..d.mesh.vertex_count, 0..1),
-                }
-            }
-            if let (Some(inst), Some(pipeline)) = (inst, state.pipeline(CasterKind::Instanced)) {
-                rp.set_pipeline(pipeline);
-                rp.set_bind_group(2, &self.inst.draw_group, &[]);
-                for b in &inst.draws {
-                    let Some(ix) = b.mesh.index else { continue };
-                    let (Some(vb), Some(ib)) = (
-                        self.buffers.get(&b.mesh.vertex_buffer),
-                        self.buffers.get(&ix.buffer),
-                    ) else {
-                        continue;
-                    };
-                    rp.set_vertex_buffer(0, vb.slice(..));
-                    rp.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
-                    rp.draw_indexed(ix.first..ix.first + ix.count, 0, b.start..b.start + b.count);
-                }
-            }
+            let offset = (c as u64 * CASCADE_STRIDE) as u32;
+            rp.set_bind_group(0, &map.cascade_group, &[offset]);
+            self.draw_casters(&mut rp, state, packet, inst);
         }
+    }
+
+    /// Pass `shadow-cascades`: one depth-only render pass per cascade over every lit draw of the
+    /// packet and every instance of every bucket (not only the camera-visible ones).
+    fn record_shadows(
+        &mut self,
+        f: &ShadowFrame,
+        packet: &FramePacket,
+        inst: Option<&InstFrame>,
+        encoder: &mut wgpu::CommandEncoder,
+        stamps: &mut Stamps,
+    ) -> Result<(), RenderError> {
+        self.ensure_caster_pipelines(packet, inst)?;
+        if f.cascades.is_empty() || self.shadow.as_ref().is_none_or(|s| s.map.is_none()) {
+            return Ok(());
+        }
+        let pass_ts = stamps.pass(frame_graph::SHADOW);
+        self.record_layers(
+            false,
+            f.cascades.len(),
+            packet,
+            inst,
+            encoder,
+            pass_ts.as_ref(),
+        );
+        Ok(())
+    }
+
+    /// Pass `local-shadows`: one depth-only pass per atlas tile of the shadowed point and spot
+    /// lights.
+    fn record_local_shadows(
+        &mut self,
+        tiles: usize,
+        packet: &FramePacket,
+        inst: Option<&InstFrame>,
+        encoder: &mut wgpu::CommandEncoder,
+        stamps: &mut Stamps,
+    ) -> Result<(), RenderError> {
+        self.ensure_caster_pipelines(packet, inst)?;
+        if tiles == 0 || self.shadow.as_ref().is_none_or(|s| s.local.is_none()) {
+            return Ok(());
+        }
+        let pass_ts = stamps.pass(frame_graph::LOCAL_SHADOW);
+        self.record_layers(true, tiles, packet, inst, encoder, pass_ts.as_ref());
         Ok(())
     }
 
@@ -1285,7 +1439,7 @@ impl WgpuBackend {
         let lights = std::mem::take(&mut self.lights);
         let has_casters = packet.passes.iter().any(|p| !p.draws.is_empty()) || inst_frame.is_some();
         let lighting = std::mem::take(&mut self.lighting_in);
-        let (shadow_active, cluster_cells) =
+        let (shadow_active, cluster_cells, local_tiles) =
             self.prepare_lighting(&lights, shadow_frame.as_ref(), &lighting);
         let shadow_on = shadow_active && has_casters;
         let contact_on =
@@ -1369,6 +1523,7 @@ impl WgpuBackend {
             shadow: shadow_on,
             contact: contact_on,
             cluster: cluster_cells.is_some(),
+            local_shadow: local_tiles > 0 && has_casters,
             rt: rt_possible,
             post: plan,
             #[cfg(feature = "egui-overlay")]
@@ -1416,6 +1571,15 @@ impl WgpuBackend {
             match pass_name {
                 frame_graph::CULL => {
                     cull_active = self.record_cull(packet, &mut encoder, &mut stamps);
+                }
+                frame_graph::LOCAL_SHADOW => {
+                    self.record_local_shadows(
+                        local_tiles,
+                        packet,
+                        inst_frame.as_ref(),
+                        &mut encoder,
+                        &mut stamps,
+                    )?;
                 }
                 frame_graph::CLUSTER_CULL => {
                     if let (Some(cells), Some(culler)) =
@@ -2263,7 +2427,7 @@ impl WgpuBackend {
             .cluster_culler
             .as_ref()
             .ok_or_else(|| RenderError::Backend("cluster culling is not supported here".into()))?;
-        let (ordered, n_dir) = pool_order(lights);
+        let (ordered, n_dir, _) = pool_order(lights);
         let gpu: Vec<crate::pipeline::LightGpu> = ordered.iter().map(light_gpu).collect();
         let mut ext = ExtUniform::empty();
         ext.mode = [MODE_POOL, gpu.len() as u32, n_dir as u32, 0];

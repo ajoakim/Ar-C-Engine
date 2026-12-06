@@ -69,6 +69,8 @@ pub(crate) struct ShadowState {
     instanced_layout: wgpu::PipelineLayout,
     pipelines: HashMap<CasterKind, wgpu::RenderPipeline>,
     pub(crate) map: Option<ShadowMap>,
+    /// The local light atlas: one layer per tile (Phase 26).
+    pub(crate) local: Option<ShadowMap>,
 }
 
 impl ShadowState {
@@ -107,6 +109,7 @@ impl ShadowState {
             instanced_layout,
             pipelines: HashMap::new(),
             map: None,
+            local: None,
         }
     }
 
@@ -125,8 +128,38 @@ impl ShadowState {
         {
             return false;
         }
+        self.map = Some(self.build_map(device, "shadow-map", resolution, layers));
+        true
+    }
+
+    /// (Re)allocate the local light atlas (`tiles` layers) when the size or tile count changed.
+    pub(crate) fn ensure_local(
+        &mut self,
+        device: &wgpu::Device,
+        resolution: u32,
+        tiles: u32,
+    ) -> bool {
+        let layers = tiles.clamp(1, engine_render::MAX_LOCAL_TILES as u32);
+        if self
+            .local
+            .as_ref()
+            .is_some_and(|m| m.resolution == resolution && m.layers == layers)
+        {
+            return false;
+        }
+        self.local = Some(self.build_map(device, "local-shadow-atlas", resolution, layers));
+        true
+    }
+
+    fn build_map(
+        &self,
+        device: &wgpu::Device,
+        label: &'static str,
+        resolution: u32,
+        layers: u32,
+    ) -> ShadowMap {
         let texture = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("shadow-map"),
+            label: Some(label),
             size: wgpu::Extent3d {
                 width: resolution,
                 height: resolution,
@@ -154,13 +187,13 @@ impl ShadowState {
             })
             .collect();
         let cascade_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("shadow-cascades"),
-            size: CASCADE_STRIDE * MAX_CASCADES as u64,
+            label: Some(label),
+            size: CASCADE_STRIDE * u64::from(layers.max(MAX_CASCADES as u32)),
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
         let cascade_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("shadow-cascade-group"),
+            label: Some(label),
             layout: &self.cascade_layout,
             entries: &[wgpu::BindGroupEntry {
                 binding: 0,
@@ -171,7 +204,7 @@ impl ShadowState {
                 }),
             }],
         });
-        self.map = Some(ShadowMap {
+        ShadowMap {
             resolution,
             layers,
             _texture: texture,
@@ -179,8 +212,7 @@ impl ShadowState {
             layer_views,
             cascade_buffer,
             cascade_group,
-        });
-        true
+        }
     }
 
     /// Build the pipeline of `kind` if missing.
