@@ -17,6 +17,7 @@ pub struct NullBackend {
     instances: (usize, usize),
     lights: Vec<crate::light::ExtractedLight>,
     shadows: Option<crate::shadow::ShadowFrame>,
+    lighting: crate::lighting::LightingFrame,
     size: (u32, u32),
 }
 
@@ -38,6 +39,7 @@ impl NullBackend {
             instances: (0, 0),
             lights: Vec::new(),
             shadows: None,
+            lighting: crate::lighting::LightingFrame::default(),
             size: (w, h),
         }
     }
@@ -65,6 +67,11 @@ impl NullBackend {
     /// Lights of the last `set_lights` call.
     pub fn lights(&self) -> &[crate::light::ExtractedLight] {
         &self.lights
+    }
+
+    /// Lighting frame of the last `set_lighting` call.
+    pub fn lighting(&self) -> &crate::lighting::LightingFrame {
+        &self.lighting
     }
 
     /// Shadow frame of the last `set_shadows` call.
@@ -133,6 +140,10 @@ impl RenderBackend for NullBackend {
 
     fn set_lights(&mut self, lights: &[crate::light::ExtractedLight]) {
         self.lights = lights.to_vec();
+    }
+
+    fn set_lighting(&mut self, lighting: &crate::lighting::LightingFrame) {
+        self.lighting = lighting.clone();
     }
 
     fn resize(&mut self, width: u32, height: u32) {

@@ -531,6 +531,10 @@ pub trait RenderBackend {
     /// cascades are cast from the packet's primary light. `None`, the default, renders no
     /// shadows. Backends without shadow support ignore them.
     fn set_shadows(&mut self, _shadows: Option<&crate::shadow::ShadowFrame>) {}
+    /// Phase 26 lighting features for the next [`RenderBackend::submit`]: clustered light culling,
+    /// shadowed local lights, ambient occlusion and the probe ambient. A frame with every part
+    /// `None`, the default, is the frame without them; backends without support ignore it.
+    fn set_lighting(&mut self, _lighting: &crate::lighting::LightingFrame) {}
     /// Culling inputs for the next [`RenderBackend::submit`]: `bounds[i]` belongs to draw `i` of
     /// every pass. A backend that can run the culling kernel (see
     /// [`GpuCapabilities::gpu_cull`](crate::compute::GpuCapabilities::gpu_cull)) uses them to

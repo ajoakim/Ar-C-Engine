@@ -18,6 +18,9 @@ use crate::error::RenderError;
 
 /// Most lights one frame can carry (the shader's fixed array).
 pub const MAX_LIGHTS: usize = 16;
+/// Most lights a scene may declare (Phase 26): up to [`MAX_LIGHTS`] use the uniform loop, more use
+/// the storage pool with the loop fallback or clustered culling (ADR-0038).
+pub const MAX_POOL_LIGHTS: usize = 1024;
 
 /// A light declared in the scene (world space, f64 positions).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -164,14 +167,16 @@ pub struct ExtractedLight {
 /// Extract the declared lights camera-relative (positions subtracted in f64 before the cast).
 ///
 /// # Errors
-/// More than [`MAX_LIGHTS`] lights, an invalid light, or a position outside the frame registry.
+/// More than [`MAX_POOL_LIGHTS`] lights, an invalid light, or a position outside the frame registry.
 pub fn extract_lights(
     frames: &FrameRegistry,
     camera: &Camera,
     lights: &[Light],
 ) -> Result<Vec<ExtractedLight>, RenderError> {
-    if lights.len() > MAX_LIGHTS {
-        return Err(RenderError::InvalidLight("more than MAX_LIGHTS lights"));
+    if lights.len() > MAX_POOL_LIGHTS {
+        return Err(RenderError::InvalidLight(
+            "more than MAX_POOL_LIGHTS lights",
+        ));
     }
     let mut out = Vec::with_capacity(lights.len());
     for l in lights {
@@ -334,8 +339,8 @@ mod tests {
             color: [1.0; 3],
             intensity: 1.0,
         };
-        assert!(extract_lights(&f, &cam, &[l; MAX_LIGHTS]).is_ok());
-        assert!(extract_lights(&f, &cam, &[l; MAX_LIGHTS + 1]).is_err());
+        assert!(extract_lights(&f, &cam, &[l; MAX_POOL_LIGHTS]).is_ok());
+        assert!(extract_lights(&f, &cam, &[l; MAX_POOL_LIGHTS + 1]).is_err());
         let bad = [
             Light::Point {
                 position: pos(&f, 0.0, 0.0, 0.0),

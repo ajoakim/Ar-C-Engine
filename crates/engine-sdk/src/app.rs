@@ -71,9 +71,12 @@ pub struct SceneState {
     pub materials: MaterialTable,
     /// The directional light.
     pub light: DirectionalLight,
-    /// Extra lights (directional, point, spot; at most `MAX_LIGHTS`) in addition to `light`, the
+    /// Extra lights (directional, point, spot; at most `MAX_POOL_LIGHTS`) in addition to `light`, the
     /// primary sun that casts shadows. Empty by default.
     pub lights: Vec<engine_render::Light>,
+    /// Clustered culling of the point and spot lights (off by default: with more than 16 lights the
+    /// shader loops over all of them).
+    pub clusters: engine_render::ClusterSettings,
     /// Cascaded shadows of the primary sun `light` (off by default).
     pub shadows: engine_render::ShadowSettings,
     /// Screen-space contact shadows toward the primary sun (off by default).
@@ -124,6 +127,7 @@ impl SceneState {
             materials: MaterialTable::new(),
             light: DirectionalLight::default(),
             lights: Vec::new(),
+            clusters: engine_render::ClusterSettings::default(),
             shadows: engine_render::ShadowSettings::default(),
             contact_shadows: engine_render::ContactShadowSettings::default(),
             fog: DistanceFog::default(),

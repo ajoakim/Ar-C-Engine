@@ -226,6 +226,19 @@ impl<B: RenderBackend> Runtime<B> {
             None
         };
         self.backend.set_shadows(shadows.as_ref());
+        let aspect = w as f32 / h as f32;
+        let lighting = engine_render::LightingFrame {
+            cluster: if self.scene.clusters.enabled {
+                Some(engine_render::ClusterFrame::of(
+                    &self.scene.camera,
+                    aspect,
+                    &self.scene.clusters,
+                )?)
+            } else {
+                None
+            },
+        };
+        self.backend.set_lighting(&lighting);
         if self.scene.cull_bounds.len() == self.scene.items.len() {
             self.backend
                 .set_cull(self.scene.cull_frame.as_ref(), &self.scene.cull_bounds);

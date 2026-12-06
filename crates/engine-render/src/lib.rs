@@ -6,12 +6,14 @@
 mod atmosphere;
 mod backend;
 mod camera;
+mod cluster;
 mod compute;
 mod error;
 mod graph;
 mod handles;
 mod instancing;
 mod light;
+mod lighting;
 mod material;
 mod null;
 mod post;
@@ -33,6 +35,10 @@ pub use backend::{
     encode_vertices, pack_snorm16_normal, validate_indices,
 };
 pub use camera::Camera;
+pub use cluster::{
+    ClusterFrame, ClusterLists, ClusterSettings, MAX_CLUSTERS, MAX_PER_CLUSTER, assign_lights,
+    cluster_bounds, cluster_cell_of, cluster_slice, sphere_touches,
+};
 pub use compute::{
     BOUND_PAD_M, CULL_PARITY, CULL_WORKGROUP, ComputePath, ComputeWorkload, CullBound, CullFrame,
     CullInput, CullWorkload, GpuCapabilities, HORIZON_SLACK, ParityReport, Tolerance,
@@ -51,9 +57,10 @@ pub use instancing::{
     bounding_sphere, cull_instances, extract_instances, instance_visible,
 };
 pub use light::{
-    ExtractedLight, Light, LightKind, MAX_LIGHTS, attenuation, extract_lights, light_irradiance,
-    spot_factor,
+    ExtractedLight, Light, LightKind, MAX_LIGHTS, MAX_POOL_LIGHTS, attenuation, extract_lights,
+    light_irradiance, spot_factor,
 };
+pub use lighting::LightingFrame;
 pub use material::{
     DirectionalLight, DistanceFog, MAX_MATERIALS, MAX_TEXTURE_DIMENSION, Material, MaterialId,
     MaterialTable, TextureDesc, fog_factor,

@@ -118,6 +118,7 @@ mod lights {
             let root = s.frames.root();
             s.camera = Camera::new(WorldPos::from_xyz(root, 1.0e6, 0.0, 0.0)?);
             if self.0 {
+                s.clusters.enabled = true;
                 s.lights.push(Light::Point {
                     position: WorldPos::from_xyz(root, 1.0e6 + 3.0, 2.0, -1.0)?,
                     color: [1.0, 0.5, 0.25],
@@ -160,5 +161,12 @@ mod lights {
     #[test]
     fn an_app_without_lights_sends_none() {
         assert!(run(false).lights().is_empty());
+        assert!(run(false).lighting().is_empty());
+    }
+
+    #[test]
+    fn the_cluster_flag_sends_a_cluster_frame() {
+        let frame = run(true).lighting().cluster.expect("cluster frame");
+        assert_eq!(frame.settings.grid, [16, 9, 24]);
     }
 }
