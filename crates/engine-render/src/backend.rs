@@ -523,6 +523,10 @@ pub trait RenderBackend {
         _settings: &crate::instancing::InstanceSettings,
     ) {
     }
+    /// Extra lights (camera-relative) for the next [`RenderBackend::submit`], in addition to the
+    /// packet's primary light. An empty slice, the default, is the exact single-light path.
+    /// Backends without light support ignore them.
+    fn set_lights(&mut self, _lights: &[crate::light::ExtractedLight]) {}
     /// Culling inputs for the next [`RenderBackend::submit`]: `bounds[i]` belongs to draw `i` of
     /// every pass. A backend that can run the culling kernel (see
     /// [`GpuCapabilities::gpu_cull`](crate::compute::GpuCapabilities::gpu_cull)) uses them to

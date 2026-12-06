@@ -71,6 +71,9 @@ pub struct SceneState {
     pub materials: MaterialTable,
     /// The directional light.
     pub light: DirectionalLight,
+    /// Extra lights (directional, point, spot; at most `MAX_LIGHTS`) in addition to `light`, the
+    /// primary sun that casts shadows. Empty by default.
+    pub lights: Vec<engine_render::Light>,
     /// Distance fog (density 0, the default, disables it).
     pub fog: DistanceFog,
     /// Post-processing (HDR scene, sky and space composite, bloom, tone mapping); `None`, the
@@ -116,6 +119,7 @@ impl SceneState {
             clear_color: [0.02, 0.02, 0.05, 1.0],
             materials: MaterialTable::new(),
             light: DirectionalLight::default(),
+            lights: Vec::new(),
             fog: DistanceFog::default(),
             post: None,
             startup: StartupInfo::default(),

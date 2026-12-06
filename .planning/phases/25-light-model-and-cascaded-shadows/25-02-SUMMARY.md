@@ -1,0 +1,4 @@
+# 25-02 Summary: cascade splits and matrices
+
+- `engine-render/src/shadow.rs`: `ShadowSettings`, `ContactShadowSettings` (validated, default off), `cascade_splits`, `light_basis`, `CameraFrustum`, `fit_cascade` (bounding-sphere fit, texel snapping in f64, camera-relative f32 matrix), `ShadowFrame`, `build_shadow_frame`.
+- 7 unit/sweep tests: monotonic splits and bounds for 1-4 cascades and four lambdas, uniform/log limits, all slice corners inside their cascade for four camera yaws at 6.4e6 m, casters toward the light inside the depth range, 200 pseudo-random camera translations leave the fractional texel coordinate of a world point unchanged (< 0.02 texel), radius independent of rotation, validation. proptest is not a workspace dependency, so the property sweeps are deterministic LCG loops.

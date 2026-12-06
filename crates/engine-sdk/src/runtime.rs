@@ -5,7 +5,7 @@ use engine_math::{FrameRegistry, WorldPos};
 use engine_platform::InputEvent;
 use engine_render::{
     CompiledGraph, PipelineDesc, PipelineId, PipelineSet, RenderBackend, RenderError, RenderGraph,
-    ShaderId, VertexLayout, extract, extract_instances,
+    ShaderId, VertexLayout, extract, extract_instances, extract_lights,
 };
 
 use crate::app::{App, AppControl, FrameTimings, Resources, SceneState, StartupInfo};
@@ -182,6 +182,7 @@ impl<B: RenderBackend> Runtime<B> {
             &self.scene.light,
         )?;
         scene.fog = self.scene.fog;
+        scene.lights = extract_lights(&self.scene.frames, &self.scene.camera, &self.scene.lights)?;
         let extract_ms = ms(t);
         let t = std::time::Instant::now();
         let packet =
@@ -210,6 +211,7 @@ impl<B: RenderBackend> Runtime<B> {
         };
         let packet_ms = ms(t);
         self.backend.set_post(post.as_ref());
+        self.backend.set_lights(&scene.lights);
         if self.scene.cull_bounds.len() == self.scene.items.len() {
             self.backend
                 .set_cull(self.scene.cull_frame.as_ref(), &self.scene.cull_bounds);

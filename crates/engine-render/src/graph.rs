@@ -900,6 +900,7 @@ mod tests {
                 material: Material::default(),
                 morph: 0.0,
             }],
+            lights: Vec::new(),
         };
         let pipe = PipelineId::from_raw(3);
         let mut set = PipelineSet::new();

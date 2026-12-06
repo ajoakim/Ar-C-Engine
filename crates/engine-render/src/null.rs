@@ -15,6 +15,7 @@ pub struct NullBackend {
     frames: VecDeque<FramePacket>,
     submitted: u64,
     instances: (usize, usize),
+    lights: Vec<crate::light::ExtractedLight>,
     size: (u32, u32),
 }
 
@@ -34,6 +35,7 @@ impl NullBackend {
             frames: VecDeque::new(),
             submitted: 0,
             instances: (0, 0),
+            lights: Vec::new(),
             size: (w, h),
         }
     }
@@ -56,6 +58,11 @@ impl NullBackend {
     /// Buckets and instances of the last `set_instances` call.
     pub fn instance_counts(&self) -> (usize, usize) {
         self.instances
+    }
+
+    /// Lights of the last `set_lights` call.
+    pub fn lights(&self) -> &[crate::light::ExtractedLight] {
+        &self.lights
     }
 
     /// Live buffers.
@@ -111,6 +118,10 @@ impl RenderBackend for NullBackend {
         _settings: &crate::InstanceSettings,
     ) {
         self.instances = (batches.len(), batches.iter().map(|b| b.models.len()).sum());
+    }
+
+    fn set_lights(&mut self, lights: &[crate::light::ExtractedLight]) {
+        self.lights = lights.to_vec();
     }
 
     fn resize(&mut self, width: u32, height: u32) {

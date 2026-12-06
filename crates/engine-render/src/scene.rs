@@ -93,6 +93,8 @@ pub struct RenderScene {
     pub draws: Vec<DrawItem>,
     /// Items flagged RT-only, in input order (acceleration structure only).
     pub rt_only: Vec<DrawItem>,
+    /// Extra lights (camera-relative); extraction leaves it empty, the caller sets it.
+    pub lights: Vec<crate::light::ExtractedLight>,
 }
 
 /// Extract a camera-relative scene; positions are subtracted in f64 before the f32 cast.
@@ -145,6 +147,7 @@ pub fn extract(
         fog: DistanceFog::default(),
         draws,
         rt_only,
+        lights: Vec::new(),
     })
 }
 

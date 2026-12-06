@@ -106,3 +106,59 @@ fn headless_mixed_scene_uses_two_pipelines() {
     // pipeline are registered up front (the instanced pipeline only once buckets are submitted).
     assert_eq!(rt.backend().pipeline_count(), 4);
 }
+
+mod lights {
+    use engine_sdk::prelude::*;
+    use engine_sdk::{Engine, EngineConfig, Light, NullBackend, Runtime};
+
+    struct Lit(bool);
+
+    impl App for Lit {
+        fn setup(&mut self, _r: &mut Resources<'_>, s: &mut SceneState) -> Result<(), SdkError> {
+            let root = s.frames.root();
+            s.camera = Camera::new(WorldPos::from_xyz(root, 1.0e6, 0.0, 0.0)?);
+            if self.0 {
+                s.lights.push(Light::Point {
+                    position: WorldPos::from_xyz(root, 1.0e6 + 3.0, 2.0, -1.0)?,
+                    color: [1.0, 0.5, 0.25],
+                    intensity: 2.0,
+                    range: 10.0,
+                });
+                s.lights.push(Light::Directional {
+                    direction: Vec3::new(0.0, -1.0, 0.0),
+                    color: [1.0; 3],
+                    intensity: 0.5,
+                });
+            }
+            Ok(())
+        }
+
+        fn update(&mut self, _dt: f64, _s: &mut SceneState) -> AppControl {
+            AppControl::Continue
+        }
+    }
+
+    fn run(with_lights: bool) -> NullBackend {
+        let mut app = Lit(with_lights);
+        let mut rt = Runtime::new(Engine::new(EngineConfig::default()), NullBackend::new())
+            .expect("runtime");
+        rt.setup(&mut app).expect("setup");
+        rt.frame(&mut app, 1.0 / 60.0).expect("frame");
+        std::mem::replace(rt.backend_mut(), NullBackend::new())
+    }
+
+    #[test]
+    fn lights_reach_the_backend_camera_relative() {
+        let b = run(true);
+        let l = b.lights();
+        assert_eq!(l.len(), 2);
+        assert_eq!(l[0].position, Vec3::new(3.0, 2.0, -1.0));
+        assert_eq!(l[0].color, [2.0, 1.0, 0.5]);
+        assert_eq!(l[1].direction, Vec3::NEG_Y);
+    }
+
+    #[test]
+    fn an_app_without_lights_sends_none() {
+        assert!(run(false).lights().is_empty());
+    }
+}

@@ -11,11 +11,13 @@ mod error;
 mod graph;
 mod handles;
 mod instancing;
+mod light;
 mod material;
 mod null;
 mod post;
 mod resources;
 mod scene;
+mod shadow;
 
 pub use atmosphere::{
     AtmosphereSettings, CloudMap, CloudQuality, CloudSettings, MULTISCATTER_SIZE, MoonSettings,
@@ -48,6 +50,10 @@ pub use instancing::{
     InstanceCullWorkload, InstanceSettings, InstanceTransform, MAX_INSTANCE_BATCHES,
     bounding_sphere, cull_instances, extract_instances, instance_visible,
 };
+pub use light::{
+    ExtractedLight, Light, LightKind, MAX_LIGHTS, attenuation, extract_lights, light_irradiance,
+    spot_factor,
+};
 pub use material::{
     DirectionalLight, DistanceFog, MAX_MATERIALS, MAX_TEXTURE_DIMENSION, Material, MaterialId,
     MaterialTable, TextureDesc, fog_factor,
@@ -59,3 +65,7 @@ pub use post::{
 };
 pub use resources::{BufferInfo, ResourceTable, TextureInfo, validate_texture_data};
 pub use scene::{DrawItem, RenderItem, RenderScene, extract};
+pub use shadow::{
+    Cascade, CameraFrustum, ContactShadowSettings, MAX_CASCADES, ShadowFrame, ShadowSettings,
+    build_shadow_frame, cascade_splits, fit_cascade, light_basis,
+};

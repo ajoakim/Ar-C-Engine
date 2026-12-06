@@ -44,7 +44,8 @@ pub use engine_render::{
     PassTimeList, cull_visible,
 };
 pub use engine_render::{
-    InstanceBatch, InstanceSettings, InstanceTransform, MAX_INSTANCE_BATCHES, bounding_sphere,
+    ExtractedLight, InstanceBatch, InstanceSettings, InstanceTransform, Light, LightKind,
+    MAX_INSTANCE_BATCHES, MAX_LIGHTS, bounding_sphere, light_irradiance,
 };
 /// Generic asynchronous streaming (re-export of `engine-streaming`).
 pub use engine_streaming as streaming;
