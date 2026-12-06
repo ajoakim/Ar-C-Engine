@@ -216,6 +216,9 @@ fn render(backend: WgpuBackend, mode: Mode, layout: Layout, hdr: bool, frames: u
     for _ in 0..frames {
         rt.frame(&mut app, 1.0 / 60.0).expect("frame");
         // Timestamp and count readbacks lag a few frames.
+        // Back-to-back submits outrun the driver: the count readbacks only complete when the GPU
+        // gets a moment (Intel Arc, Apple paravirtual), so pace the frames like a real display.
+        std::thread::sleep(std::time::Duration::from_millis(30));
     }
     let t = rt.backend_mut().timings();
     let rgba = rt.backend().read_offscreen_rgba8().expect("readback");
