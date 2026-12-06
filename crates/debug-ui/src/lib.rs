@@ -54,6 +54,11 @@ fn header_text(snapshot: &DiagnosticsSnapshot) -> String {
     )
 }
 
+/// Text of one GPU pass time row (times always keep decimals).
+fn pass_text(pass: &str, ms: f64) -> String {
+    format!("gpu {pass}: {} ms", fmt_ms(ms))
+}
+
 /// Text of one gauge row.
 fn gauge_text(label: &str, value: f64) -> String {
     format!("{label}: {}", fmt_count(value))
@@ -65,6 +70,9 @@ pub fn panel(ui: &mut Ui, snapshot: &DiagnosticsSnapshot) {
     ui.label(header_text(snapshot));
     for (label, value) in &snapshot.gauges {
         ui.label(gauge_text(label, *value));
+    }
+    for (pass, ms) in &snapshot.pass_ms {
+        ui.label(pass_text(pass, *ms));
     }
     for budget in &snapshot.budgets {
         let text = format!(
@@ -395,6 +403,7 @@ mod tests {
     #[test]
     fn row_text_uses_integer_counts() {
         assert_eq!(gauge_text("selected", 593.0), "selected: 593");
+        assert_eq!(pass_text("sky", 1.0), "gpu sky: 1.00 ms");
         assert_eq!(header_text(&snapshot()), "frame 8.30 ms  prepare 1.20 ms");
     }
 

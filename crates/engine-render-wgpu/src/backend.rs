@@ -11,7 +11,8 @@ use engine_render::{
 use wgpu::util::DeviceExt;
 
 use crate::compute::{AsyncReadback, CullRun, GpuCuller, INDIRECT_ARGS_BYTES, negotiate};
-use crate::gpu_timing::{TsRing, ticks_ms};
+use crate::frame_graph::{self, FrameFlags, FrameGraph};
+use crate::gpu_timing::{MAX_TIMED_PASSES, PassTs, Stamps, TsRing, ticks_ms};
 use crate::pipeline::{
     BindGroupLayouts, DEPTH_FORMAT, DRAW_UNIFORM_BYTES, DRAW_UNIFORM_STRIDE, DrawUniform,
     FRAME_UNIFORM_BYTES, FrameUniform, create_bind_group_layouts, create_render_pipeline,
@@ -172,7 +173,10 @@ pub struct WgpuBackend {
     gpu_error: ErrorSlot,
     present_info: PresentInfo,
     /// GPU timestamps around the scene pass (begin, end); `None` without timestamp queries.
-    scene_ts: Option<TsRing>,
+    /// One timestamp ring for every graph pass of the frame (names stored per slot).
+    frame_ts: Option<TsRing>,
+    /// Compiled pass order of the frame (cached by flags).
+    frame_graph: FrameGraph,
     /// CPU time per stage of the last submit.
     cpu_timings: BackendTimings,
     /// Negotiated adapter capabilities.
@@ -507,7 +511,7 @@ impl WgpuBackend {
             1,
             &[255, 255, 255, 255],
         );
-        let scene_ts = TsRing::new(&device, &queue, "scene", 6);
+        let frame_ts = TsRing::new(&device, &queue, "frame", 2 * MAX_TIMED_PASSES as u32);
         let caps = negotiate(&adapter, &device);
         let culler = caps.gpu_cull().then(|| GpuCuller::new(&device));
         let cull_rb = culler.is_some().then(|| {
@@ -549,7 +553,8 @@ impl WgpuBackend {
             default_texture,
             gpu_error,
             present_info: PresentInfo::offscreen(&PresentConfig::default()),
-            scene_ts,
+            frame_ts,
+            frame_graph: FrameGraph::default(),
             cpu_timings: BackendTimings::default(),
             caps,
             culler,
@@ -574,7 +579,29 @@ impl WgpuBackend {
     /// GPU time of the post passes of the last frame rendered with post; `None` when the device
     /// has no timestamp queries or no such frame exists yet.
     pub fn post_timings(&mut self) -> Option<crate::post::PostTimings> {
-        self.post_chain.as_mut()?.read_timings(&self.device)
+        let ring = self.frame_ts.as_mut()?;
+        for _ in 0..200 {
+            let _ = self.device.poll(wgpu::PollType::Wait {
+                submission_index: None,
+                timeout: Some(std::time::Duration::from_millis(50)),
+            });
+            let _ = ring.collect();
+            if !ring.any_pending() {
+                break;
+            }
+        }
+        let (r, period) = ring.collect()?;
+        let list = r.pass_ms(period);
+        let ms = |n: &str| list.iter().find(|(k, _)| *k == n).map_or(0.0, |(_, v)| *v);
+        Some(crate::post::PostTimings {
+            sky_ms: ms("sky"),
+            bloom_ms: ms("bloom"),
+            composite_ms: ms("composite"),
+            clouds_ms: ms("clouds"),
+            glare_ms: ms("glare"),
+            rt_ms: ms("rt-trace"),
+            denoise_ms: ms("denoise"),
+        })
     }
 
     /// Read the atmosphere tables back (transmittance then multiple scattering, rgba f32 per
@@ -816,12 +843,7 @@ impl WgpuBackend {
     /// uses (compiled on first use, so apps that never enable post pay nothing).
     fn prepare_post(&mut self, packet: &FramePacket) -> Result<(), RenderError> {
         if self.post_chain.as_ref().map(PostChain::size) != Some(self.size) {
-            self.post_chain = Some(PostChain::new(
-                &self.device,
-                &self.queue,
-                self.size,
-                self.color_format,
-            ));
+            self.post_chain = Some(PostChain::new(&self.device, self.size, self.color_format));
         }
         for pass in &packet.passes {
             for d in &pass.draws {
@@ -903,226 +925,275 @@ impl WgpuBackend {
                 label: Some("frame"),
             });
         let t_scene = std::time::Instant::now();
-        let scene_slot = self.scene_ts.as_mut().and_then(TsRing::begin_frame);
-        let last_pass = packet.passes.len().saturating_sub(1);
-        let cull_active = self.record_cull(packet, &mut encoder, scene_slot);
-        let mut index = 0usize;
-        for (pass_no, pass) in packet.passes.iter().enumerate() {
-            let depth_view = if pass.depth_target.is_some() {
-                Some(
-                    &self
+        let frame_slot = self.frame_ts.as_mut().and_then(TsRing::begin_frame);
+        let mut stamps = match (self.frame_ts.as_ref(), frame_slot) {
+            (Some(t), Some(i)) => t.stamps(i),
+            _ => Stamps::none(),
+        };
+        let want_rt = self
+            .post
+            .as_ref()
+            .is_some_and(|p| p.ray_tracing.is_some_and(|r| r.any()));
+        let flags = FrameFlags {
+            hdr,
+            cull: self.culler.is_some() && self.cull_frame.is_some(),
+            rt: hdr && want_rt && self.rt.is_some(),
+        };
+        let order = self
+            .frame_graph
+            .order(flags)
+            .map_err(RenderError::Backend)?;
+        let (mut cull_active, mut traced) = (false, false);
+        let mut t_post = std::time::Instant::now();
+        for pass_name in order {
+            match pass_name {
+                frame_graph::CULL => {
+                    cull_active = self.record_cull(packet, &mut encoder, &mut stamps);
+                }
+                frame_graph::SCENE => {
+                    let last_pass = packet.passes.len().saturating_sub(1);
+                    let scene_ts = (!packet.passes.is_empty())
+                        .then(|| stamps.pass("scene"))
+                        .flatten();
+                    let mut index = 0usize;
+                    for (pass_no, pass) in packet.passes.iter().enumerate() {
+                        let depth_view = if pass.depth_target.is_some() {
+                            Some(
+                                &self
+                                    .depth
+                                    .as_ref()
+                                    .ok_or_else(|| {
+                                        RenderError::Backend("depth target missing".into())
+                                    })?
+                                    .1,
+                            )
+                        } else {
+                            None
+                        };
+                        // With post the sky and space are composited later: the scene clears to black.
+                        let [r, g, b, a] = if hdr { [0.0; 4] } else { pass.clear_color };
+                        let scene_view = match (&self.post_chain, hdr) {
+                            (Some(chain), true) => chain.scene_view(),
+                            _ => color_view,
+                        };
+                        let color_op = wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color {
+                                r: f64::from(r),
+                                g: f64::from(g),
+                                b: f64::from(b),
+                                a: f64::from(a),
+                            }),
+                            store: wgpu::StoreOp::Store,
+                        };
+                        let attach = |view| wgpu::RenderPassColorAttachment {
+                            view,
+                            depth_slice: None,
+                            resolve_target: None,
+                            ops: color_op,
+                        };
+                        let first = Some(attach(scene_view));
+                        // The HDR scene pass has a second target: shading normal and material id.
+                        let second = match (&self.post_chain, hdr) {
+                            (Some(chain), true) => Some(attach(chain.gbuf_view())),
+                            _ => None,
+                        };
+                        let attachments = [first, second];
+                        let mut rp = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                            label: Some(&pass.name),
+                            color_attachments: if hdr {
+                                &attachments[..]
+                            } else {
+                                &attachments[..1]
+                            },
+                            depth_stencil_attachment: depth_view.map(|view| {
+                                wgpu::RenderPassDepthStencilAttachment {
+                                    view,
+                                    depth_ops: Some(wgpu::Operations {
+                                        load: wgpu::LoadOp::Clear(pass.clear_depth),
+                                        store: wgpu::StoreOp::Store,
+                                    }),
+                                    stencil_ops: None,
+                                }
+                            }),
+                            timestamp_writes: scene_ts
+                                .as_ref()
+                                .and_then(|t| t.writes(pass_no == 0, pass_no == last_pass))
+                                .map(|(set, b, e)| wgpu::RenderPassTimestampWrites {
+                                    query_set: set,
+                                    beginning_of_pass_write_index: b,
+                                    end_of_pass_write_index: e,
+                                }),
+                            occlusion_query_set: None,
+                            multiview_mask: None,
+                        });
+                        rp.set_bind_group(0, &self.frame_bind_group, &[]);
+                        let args = if cull_active {
+                            self.culler.as_ref().map(GpuCuller::args)
+                        } else {
+                            None
+                        };
+                        // Per-pass state the draws of the pass share: skip the redundant calls.
+                        let mut last_pipeline: Option<PipelineId> = None;
+                        let mut last_texture: Option<Option<TextureId>> = None;
+                        let mut last_index_buffer: Option<BufferId> = None;
+                        for d in &pass.draws {
+                            let entry = self
+                                .pipelines
+                                .get(&d.pipeline)
+                                .ok_or_else(|| RenderError::Backend("pipeline missing".into()))?;
+                            let textured = &entry.textured;
+                            let pipeline = if hdr {
+                                entry.hdr.as_ref().ok_or_else(|| {
+                                    RenderError::Backend("hdr pipeline missing".into())
+                                })?
+                            } else {
+                                &entry.ldr
+                            };
+                            let buffer = self
+                                .buffers
+                                .get(&d.mesh.vertex_buffer)
+                                .ok_or_else(|| RenderError::Backend("buffer missing".into()))?;
+                            let offset =
+                                u32::try_from(draw_uniform_offset(index)).map_err(|_| {
+                                    RenderError::Backend("uniform offset overflow".into())
+                                })?;
+                            if last_pipeline != Some(d.pipeline) {
+                                rp.set_pipeline(pipeline);
+                                last_pipeline = Some(d.pipeline);
+                            }
+                            rp.set_bind_group(1, &self.draw_bind_group, &[offset]);
+                            if *textured && last_texture != Some(d.texture) {
+                                last_texture = Some(d.texture);
+                                let bg = match d.texture {
+                                    Some(t) => {
+                                        &self
+                                            .textures
+                                            .get(&t)
+                                            .ok_or_else(|| {
+                                                RenderError::Backend("texture missing".into())
+                                            })?
+                                            .bind_group
+                                    }
+                                    None => &self.default_texture.bind_group,
+                                };
+                                rp.set_bind_group(2, bg, &[]);
+                            }
+                            rp.set_vertex_buffer(0, buffer.slice(..));
+                            match d.mesh.index {
+                                Some(ix) => {
+                                    let ib = self.buffers.get(&ix.buffer).ok_or_else(|| {
+                                        RenderError::Backend("index buffer missing".into())
+                                    })?;
+                                    if last_index_buffer != Some(ix.buffer) {
+                                        rp.set_index_buffer(
+                                            ib.slice(..),
+                                            wgpu::IndexFormat::Uint32,
+                                        );
+                                        last_index_buffer = Some(ix.buffer);
+                                    }
+                                    match args {
+                                        Some(a) => rp.draw_indexed_indirect(
+                                            a,
+                                            index as u64 * INDIRECT_ARGS_BYTES,
+                                        ),
+                                        None => {
+                                            rp.draw_indexed(ix.first..ix.first + ix.count, 0, 0..1)
+                                        }
+                                    }
+                                }
+                                None => rp.draw(0..d.mesh.vertex_count, 0..1),
+                            }
+                            index += 1;
+                        }
+                    }
+                    timings.scene_encode_ms = ms_since(t_scene);
+                    t_post = std::time::Instant::now();
+                }
+                frame_graph::AS_BUILD => {
+                    if let Some(rt) = self.rt.as_mut() {
+                        if rt.trace.as_ref().map(crate::rt::RtTrace::size) != Some(self.size) {
+                            rt.trace = Some(crate::rt::RtTrace::new(&self.device, self.size));
+                        }
+                        let draws: Vec<&engine_render::DrawCommand> = packet
+                            .passes
+                            .iter()
+                            .flat_map(|p| p.draws.iter())
+                            .chain(packet.rt_only_draws.iter())
+                            .filter(|d| crate::rt::casts(d.mesh.layout) && d.mesh.vertex_count >= 3)
+                            .collect();
+                        // The `as-build` stamps bracket the BLAS and TLAS builds (empty compute passes:
+                        // pass-boundary stamps need no encoder-level timestamp feature).
+                        let as_ts: Option<PassTs> = (!packet.passes.is_empty())
+                            .then(|| stamps.pass("as-build"))
+                            .flatten();
+                        let stamp = |encoder: &mut wgpu::CommandEncoder, label, begin, end| {
+                            if let Some(t) = &as_ts {
+                                drop(encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                                    label: Some(label),
+                                    timestamp_writes: Some(wgpu::ComputePassTimestampWrites {
+                                        query_set: &t.set,
+                                        beginning_of_pass_write_index: begin,
+                                        end_of_pass_write_index: end,
+                                    }),
+                                }));
+                            }
+                        };
+                        stamp(
+                            &mut encoder,
+                            "as-build-begin",
+                            as_ts.as_ref().map(|t| t.begin),
+                            None,
+                        );
+                        traced = rt.scene.prepare(
+                            &self.device,
+                            &mut encoder,
+                            &draws,
+                            &self.buffers,
+                            self.post
+                                .as_ref()
+                                .is_some_and(|p| p.ray_tracing.is_some_and(|r| r.morph_blas)),
+                        );
+                        stamp(
+                            &mut encoder,
+                            "as-build-end",
+                            None,
+                            as_ts.as_ref().map(|t| t.end),
+                        );
+                    }
+                }
+                frame_graph::POST => {
+                    let (Some(chain), Some(post)) = (&mut self.post_chain, &self.post) else {
+                        return Err(RenderError::Backend("post chain missing".into()));
+                    };
+                    let depth = self
                         .depth
                         .as_ref()
-                        .ok_or_else(|| RenderError::Backend("depth target missing".into()))?
-                        .1,
-                )
-            } else {
-                None
-            };
-            // With post the sky and space are composited later: the scene clears to black.
-            let [r, g, b, a] = if hdr { [0.0; 4] } else { pass.clear_color };
-            let scene_view = match (&self.post_chain, hdr) {
-                (Some(chain), true) => chain.scene_view(),
-                _ => color_view,
-            };
-            let color_op = wgpu::Operations {
-                load: wgpu::LoadOp::Clear(wgpu::Color {
-                    r: f64::from(r),
-                    g: f64::from(g),
-                    b: f64::from(b),
-                    a: f64::from(a),
-                }),
-                store: wgpu::StoreOp::Store,
-            };
-            let attach = |view| wgpu::RenderPassColorAttachment {
-                view,
-                depth_slice: None,
-                resolve_target: None,
-                ops: color_op,
-            };
-            let first = Some(attach(scene_view));
-            // The HDR scene pass has a second target: shading normal and material id.
-            let second = match (&self.post_chain, hdr) {
-                (Some(chain), true) => Some(attach(chain.gbuf_view())),
-                _ => None,
-            };
-            let attachments = [first, second];
-            let mut rp = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some(&pass.name),
-                color_attachments: if hdr {
-                    &attachments[..]
-                } else {
-                    &attachments[..1]
-                },
-                depth_stencil_attachment: depth_view.map(|view| {
-                    wgpu::RenderPassDepthStencilAttachment {
-                        view,
-                        depth_ops: Some(wgpu::Operations {
-                            load: wgpu::LoadOp::Clear(pass.clear_depth),
-                            store: wgpu::StoreOp::Store,
-                        }),
-                        stencil_ops: None,
-                    }
-                }),
-                timestamp_writes: self.scene_ts.as_ref().zip(scene_slot).map(|(t, i)| {
-                    wgpu::RenderPassTimestampWrites {
-                        query_set: t.set(i),
-                        beginning_of_pass_write_index: (pass_no == 0).then_some(0),
-                        end_of_pass_write_index: (pass_no == last_pass).then_some(1),
-                    }
-                }),
-                occlusion_query_set: None,
-                multiview_mask: None,
-            });
-            rp.set_bind_group(0, &self.frame_bind_group, &[]);
-            let args = if cull_active {
-                self.culler.as_ref().map(GpuCuller::args)
-            } else {
-                None
-            };
-            // Per-pass state the draws of the pass share: skip the redundant calls.
-            let mut last_pipeline: Option<PipelineId> = None;
-            let mut last_texture: Option<Option<TextureId>> = None;
-            let mut last_index_buffer: Option<BufferId> = None;
-            for d in &pass.draws {
-                let entry = self
-                    .pipelines
-                    .get(&d.pipeline)
-                    .ok_or_else(|| RenderError::Backend("pipeline missing".into()))?;
-                let textured = &entry.textured;
-                let pipeline = if hdr {
-                    entry
-                        .hdr
-                        .as_ref()
-                        .ok_or_else(|| RenderError::Backend("hdr pipeline missing".into()))?
-                } else {
-                    &entry.ldr
-                };
-                let buffer = self
-                    .buffers
-                    .get(&d.mesh.vertex_buffer)
-                    .ok_or_else(|| RenderError::Backend("buffer missing".into()))?;
-                let offset = u32::try_from(draw_uniform_offset(index))
-                    .map_err(|_| RenderError::Backend("uniform offset overflow".into()))?;
-                if last_pipeline != Some(d.pipeline) {
-                    rp.set_pipeline(pipeline);
-                    last_pipeline = Some(d.pipeline);
-                }
-                rp.set_bind_group(1, &self.draw_bind_group, &[offset]);
-                if *textured && last_texture != Some(d.texture) {
-                    last_texture = Some(d.texture);
-                    let bg = match d.texture {
-                        Some(t) => {
-                            &self
-                                .textures
-                                .get(&t)
-                                .ok_or_else(|| RenderError::Backend("texture missing".into()))?
-                                .bind_group
-                        }
-                        None => &self.default_texture.bind_group,
+                        .ok_or_else(|| RenderError::Backend("depth target missing".into()))?;
+                    let rt_inputs = match (self.rt.as_ref(), traced) {
+                        (Some(RtState { scene, trace }), true) => trace.as_ref().zip(scene.tlas()),
+                        _ => None,
                     };
-                    rp.set_bind_group(2, bg, &[]);
+                    chain.record(
+                        &self.device,
+                        &self.queue,
+                        &mut encoder,
+                        post,
+                        &depth.1,
+                        color_view,
+                        rt_inputs,
+                        &mut stamps,
+                    );
                 }
-                rp.set_vertex_buffer(0, buffer.slice(..));
-                match d.mesh.index {
-                    Some(ix) => {
-                        let ib = self
-                            .buffers
-                            .get(&ix.buffer)
-                            .ok_or_else(|| RenderError::Backend("index buffer missing".into()))?;
-                        if last_index_buffer != Some(ix.buffer) {
-                            rp.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
-                            last_index_buffer = Some(ix.buffer);
-                        }
-                        match args {
-                            Some(a) => {
-                                rp.draw_indexed_indirect(a, index as u64 * INDIRECT_ARGS_BYTES)
-                            }
-                            None => rp.draw_indexed(ix.first..ix.first + ix.count, 0, 0..1),
-                        }
-                    }
-                    None => rp.draw(0..d.mesh.vertex_count, 0..1),
+                other => {
+                    return Err(RenderError::Backend(format!("unknown frame pass {other}")));
                 }
-                index += 1;
             }
-        }
-        timings.scene_encode_ms = ms_since(t_scene);
-        let mut as_timed = false;
-        let t_post = std::time::Instant::now();
-        if let (Some(chain), Some(post)) = (&mut self.post_chain, &self.post)
-            && hdr
-        {
-            let depth = self
-                .depth
-                .as_ref()
-                .ok_or_else(|| RenderError::Backend("depth target missing".into()))?;
-            let want_rt = post.ray_tracing.is_some_and(|r| r.any());
-            let mut traced = false;
-            if let Some(rt) = self.rt.as_mut().filter(|_| want_rt) {
-                if rt.trace.as_ref().map(crate::rt::RtTrace::size) != Some(self.size) {
-                    rt.trace = Some(crate::rt::RtTrace::new(&self.device, self.size));
-                }
-                let draws: Vec<&engine_render::DrawCommand> = packet
-                    .passes
-                    .iter()
-                    .flat_map(|p| p.draws.iter())
-                    .chain(packet.rt_only_draws.iter())
-                    .filter(|d| crate::rt::casts(d.mesh.layout) && d.mesh.vertex_count >= 3)
-                    .collect();
-                // Scene ring stamps 4/5 bracket the BLAS and TLAS builds (empty compute passes:
-                // pass-boundary stamps need no encoder-level timestamp feature).
-                let as_ts = self
-                    .scene_ts
-                    .as_ref()
-                    .zip(scene_slot)
-                    .filter(|_| !packet.passes.is_empty());
-                let stamp = |encoder: &mut wgpu::CommandEncoder, label, begin, end| {
-                    if let Some((t, i)) = as_ts {
-                        drop(encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                            label: Some(label),
-                            timestamp_writes: Some(wgpu::ComputePassTimestampWrites {
-                                query_set: t.set(i),
-                                beginning_of_pass_write_index: begin,
-                                end_of_pass_write_index: end,
-                            }),
-                        }));
-                    }
-                };
-                stamp(&mut encoder, "as-build-begin", Some(4), None);
-                traced = rt.scene.prepare(
-                    &self.device,
-                    &mut encoder,
-                    &draws,
-                    &self.buffers,
-                    post.ray_tracing.is_some_and(|r| r.morph_blas),
-                );
-                stamp(&mut encoder, "as-build-end", None, Some(5));
-                as_timed = as_ts.is_some();
-            }
-            let rt_inputs = match (self.rt.as_ref(), traced) {
-                (Some(RtState { scene, trace }), true) => trace.as_ref().zip(scene.tlas()),
-                _ => None,
-            };
-            chain.record(
-                &self.device,
-                &self.queue,
-                &mut encoder,
-                post,
-                &depth.1,
-                color_view,
-                rt_inputs,
-            );
         }
         timings.post_encode_ms = ms_since(t_post);
-        if let (Some(t), Some(i)) = (self.scene_ts.as_mut(), scene_slot)
-            && !packet.passes.is_empty()
-        {
-            t.finish(
-                i,
-                u32::from(cull_active) | (u32::from(as_timed) << 1),
-                &mut encoder,
-            );
-        }
+        let stamped = match (self.frame_ts.as_mut(), frame_slot) {
+            (Some(t), Some(i)) => t.finish(i, stamps.into_names(), &mut encoder),
+            _ => false,
+        };
         let t_submit = std::time::Instant::now();
         #[cfg(feature = "egui-overlay")]
         {
@@ -1140,13 +1211,8 @@ impl WgpuBackend {
         #[cfg(not(feature = "egui-overlay"))]
         self.queue.submit(Some(encoder.finish()));
         timings.queue_submit_ms = ms_since(t_submit);
-        if let (Some(t), Some(i)) = (self.scene_ts.as_mut(), scene_slot)
-            && !packet.passes.is_empty()
-        {
+        if let (Some(t), Some(i), true) = (self.frame_ts.as_mut(), frame_slot, stamped) {
             t.after_submit(i);
-        }
-        if let Some(chain) = &mut self.post_chain {
-            chain.after_submit();
         }
         if let (Some(rb), Some(slot)) = (self.cull_rb.as_ref(), self.cull_rb_slot.take()) {
             rb.start(slot);
@@ -1330,37 +1396,26 @@ impl RenderBackend for WgpuBackend {
         }
         out.cull_total = self.cull_stats.0;
         out.cull_visible = self.cull_stats.1;
-        let mut cull_ms = 0.0;
-        let mut as_build_ms = 0.0;
-        let scene = self.scene_ts.as_mut().and_then(|t| {
+        out.gpu = self.frame_ts.as_mut().and_then(|t| {
             let (r, period) = t.collect()?;
-            if r.tag & 1 != 0 {
-                cull_ms = ticks_ms(&r.ticks, 2, 3, period);
+            let mut passes = engine_render::PassTimeList::default();
+            for (name, ms) in r.pass_ms(period) {
+                passes.push(name, ms);
             }
-            if r.tag & 2 != 0 {
-                as_build_ms = ticks_ms(&r.ticks, 4, 5, period);
-            }
-            Some(ticks_ms(&r.ticks, 0, 1, period))
+            Some(GpuPassTimings {
+                scene_ms: passes.ms("scene"),
+                sky_ms: passes.ms("sky"),
+                bloom_ms: passes.ms("bloom"),
+                composite_ms: passes.ms("composite"),
+                clouds_ms: passes.ms("clouds"),
+                cull_ms: passes.ms("cull"),
+                glare_ms: passes.ms("glare"),
+                rt_ms: passes.ms("rt-trace"),
+                as_build_ms: passes.ms("as-build"),
+                denoise_ms: passes.ms("denoise"),
+                passes,
+            })
         });
-        let post = self.post_chain.as_mut().and_then(PostChain::poll_timings);
-        out.gpu = match (scene, post) {
-            (None, None) => None,
-            (s, p) => {
-                let p = p.unwrap_or_default();
-                Some(GpuPassTimings {
-                    scene_ms: s.unwrap_or(0.0),
-                    sky_ms: p.sky_ms,
-                    bloom_ms: p.bloom_ms,
-                    composite_ms: p.composite_ms,
-                    clouds_ms: p.clouds_ms,
-                    cull_ms,
-                    glare_ms: p.glare_ms,
-                    rt_ms: p.rt_ms,
-                    as_build_ms,
-                    denoise_ms: p.denoise_ms,
-                })
-            }
-        };
         out
     }
 }
@@ -1378,7 +1433,7 @@ impl WgpuBackend {
         &mut self,
         packet: &FramePacket,
         encoder: &mut wgpu::CommandEncoder,
-        scene_slot: Option<usize>,
+        stamps: &mut Stamps,
     ) -> bool {
         let (Some(culler), Some(frame)) = (self.culler.as_mut(), self.cull_frame.as_ref()) else {
             return false;
@@ -1398,11 +1453,8 @@ impl WgpuBackend {
                 .iter()
                 .filter_map(|d| d.mesh.index.map(|ix| (ix.first, ix.count))),
         );
-        let ts = self
-            .scene_ts
-            .as_ref()
-            .zip(scene_slot)
-            .map(|(t, i)| (t.set(i), 2, 3));
+        let cull_ts = stamps.pass("cull");
+        let ts = cull_ts.as_ref().map(|t| (&t.set, t.begin, t.end));
         culler.record(
             &self.device,
             &self.queue,

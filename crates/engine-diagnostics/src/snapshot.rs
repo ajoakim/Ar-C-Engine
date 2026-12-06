@@ -42,6 +42,9 @@ pub struct DiagnosticsSnapshot {
     pub frame_ms: f64,
     pub prepare_ms: f64,
     pub gauges: Vec<(String, f64)>,
+    /// GPU milliseconds per render-graph pass name, in execution order (empty without timestamp
+    /// support or before the first readback).
+    pub pass_ms: Vec<(String, f64)>,
     pub budgets: Vec<Budget>,
     pub histograms: Vec<Histogram>,
 }
@@ -51,6 +54,13 @@ impl DiagnosticsSnapshot {
     #[must_use]
     pub fn gauge(mut self, label: impl Into<String>, value: f64) -> Self {
         self.gauges.push((label.into(), value));
+        self
+    }
+
+    /// Append the GPU time of one render-graph pass.
+    #[must_use]
+    pub fn pass_time(mut self, pass: impl Into<String>, ms: f64) -> Self {
+        self.pass_ms.push((pass.into(), ms));
         self
     }
 

@@ -30,7 +30,7 @@ fn fnv(bytes: &[u8]) -> u64 {
     })
 }
 
-fn render(arch: Archetype, pose: &view::Pose) -> Option<Vec<u8>> {
+fn render(arch: Archetype, pose: &view::Pose, gpu_cull: bool) -> Option<Vec<u8>> {
     let backend = match WgpuBackend::new_offscreen(W, H) {
         Ok(b) => b,
         Err(e) => {
@@ -42,6 +42,7 @@ fn render(arch: Archetype, pose: &view::Pose) -> Option<Vec<u8>> {
     let profile = PlanetProfile::from_seed(1, Some(arch));
     let mut s = AppSettings::default();
     s.set_generated(&profile).expect("generated planet");
+    s.terrain.gpu_cull = gpu_cull;
     s.terrain.morph_enabled = true;
     s.terrain.settle_each_frame = true;
     s.viewport_width = W;
@@ -88,9 +89,15 @@ fn hash_file() -> PathBuf {
 fn planet_frame_baseline_hashes_are_unchanged() {
     let dir = std::env::var("ARC_BASELINE_DIR").ok().map(PathBuf::from);
     let mut lines = Vec::new();
-    for arch in [Archetype::Desert, Archetype::Ice, Archetype::RockyAirless] {
+    let runs = [
+        (Archetype::Desert, false),
+        (Archetype::Ice, false),
+        (Archetype::RockyAirless, false),
+        (Archetype::Desert, true),
+    ];
+    for (arch, gpu_cull) in runs {
         for pose in view::POSES.iter().take(3) {
-            let Some(img) = render(arch, pose) else {
+            let Some(img) = render(arch, pose, gpu_cull) else {
                 return;
             };
             assert!(
@@ -98,7 +105,8 @@ fn planet_frame_baseline_hashes_are_unchanged() {
                 "{arch:?} {} rendered black",
                 pose.name
             );
-            let name = format!("{}_{}", arch.name(), pose.name);
+            let cull = if gpu_cull { "_gpucull" } else { "" };
+            let name = format!("{}{cull}_{}", arch.name(), pose.name);
             if let Some(d) = &dir {
                 std::fs::create_dir_all(d).expect("dir");
                 view::write_png(&d.join(format!("{name}.png")), &img, W, H);

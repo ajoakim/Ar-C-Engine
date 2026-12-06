@@ -7,7 +7,7 @@
 //! adapters included).
 
 use crate::denoise::{BLUE_SIZE, Denoiser, blue_noise_64};
-use crate::gpu_timing::{TsRing, ticks_ms};
+use crate::gpu_timing::Stamps;
 use engine_render::{
     AtmosphereSettings, GlarePsf, MULTISCATTER_SIZE, PostSettings, TRANSMITTANCE_SIZE,
 };
@@ -340,10 +340,6 @@ struct AtmoTables {
     cloud_key: Option<usize>,
 }
 
-/// Indices into the timestamp set: sky, bloom, composite, clouds, glare, rt, denoise (begin/end
-/// pairs in that order).
-const TS_COUNT: u32 = 14;
-
 /// GPU time of the post passes in milliseconds.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct PostTimings {
@@ -364,11 +360,8 @@ pub struct PostTimings {
 }
 
 pub(crate) struct PostChain {
-    timing: Option<TsRing>,
     /// Whether the last recorded frame ran the bloom chain.
     bloom_on: bool,
-    /// Timestamp slot recorded this frame, waiting for its submit.
-    pending_slot: Option<usize>,
     size: (u32, u32),
     hdr_a: TexView,
     hdr_b: TexView,
@@ -420,11 +413,9 @@ pub(crate) struct PostChain {
 impl PostChain {
     pub(crate) fn new(
         device: &wgpu::Device,
-        queue: &wgpu::Queue,
         size: (u32, u32),
         out_format: wgpu::TextureFormat,
     ) -> Self {
-        let timing = TsRing::new(device, queue, "post", TS_COUNT);
         let (w, h) = size;
         let hdr_a = make_target(device, "hdr-scene", w, h);
         let hdr_b = make_target(device, "hdr-composite", w, h);
@@ -821,8 +812,6 @@ impl PostChain {
             cloud_key: None,
         };
         Self {
-            timing,
-            pending_slot: None,
             bloom_on: false,
             size,
             hdr_a,
@@ -1133,6 +1122,7 @@ impl PostChain {
         depth: &wgpu::TextureView,
         out: &wgpu::TextureView,
         rt: Option<(&crate::rt::RtTrace, &wgpu::Tlas)>,
+        stamps: &mut Stamps,
     ) {
         let pu = PostUniform::from_settings(post, self.size, rt.is_some());
         let glare_n = pu.glare_levels().min(self.glare.len());
@@ -1144,13 +1134,12 @@ impl PostChain {
             }
         }
         self.bloom_on = post.bloom_strength > 0.0;
-        let slot = self.timing.as_mut().and_then(TsRing::begin_frame);
         let clear = wgpu::LoadOp::Clear(wgpu::Color::BLACK);
         // 0. clouds at half resolution into bloom level 0 (premultiplied: rgb added over the
         // attenuated scene, a = transmittance); the sky pass upsamples it bilinearly.
         self.clouds_on = post.atmosphere.as_ref().is_some_and(|a| a.clouds.is_some());
-        let ts = self.timing.as_ref().zip(slot).map(|(t, i)| t.set(i));
         if self.clouds_on {
+            let t = stamps.pass("clouds");
             let gc = self.group(device, &self.hdr_a.1, &self.hdr_b.1, depth);
             Self::pass_timed(
                 encoder,
@@ -1159,7 +1148,7 @@ impl PostChain {
                 clear,
                 &self.clouds,
                 &[&gc, &self.tables.group_sky, &self.rt_dummy],
-                ts.map(|set| (set, Some(6), Some(7))),
+                t.as_ref().and_then(|t| t.writes(true, true)),
             );
         }
         // 0b. ray-traced visibility (ADR-0029): shadows, sky visibility and mirror-ray hits from
@@ -1169,6 +1158,8 @@ impl PostChain {
             d.invalidate();
         }
         self.denoise_on = denoise;
+        let rt_ts = rt.and_then(|_| stamps.pass("rt-trace"));
+        let denoise_ts = denoise.then(|| stamps.pass("denoise")).flatten();
         if denoise && !self.blue_ready {
             queue.write_texture(
                 self.blue.0.as_image_copy(),
@@ -1196,7 +1187,7 @@ impl PostChain {
                     &self.gbuf.1,
                     &self.blue.1,
                     tlas,
-                    ts.map(|set| (set, 10, 11)),
+                    rt_ts.as_ref().map(|t| (&t.set, t.begin, t.end)),
                     post.ray_tracing.is_some_and(|r| r.shadows && r.shadow_half),
                 );
                 let (vis, refl) = if denoise {
@@ -1218,7 +1209,7 @@ impl PostChain {
                         depth,
                         &self.gbuf.1,
                         trace,
-                        ts.map(|set| (set, 12, 13)),
+                        denoise_ts.as_ref().map(|t| (&t.set, t.begin, t.end)),
                     );
                     d.views()
                 } else {
@@ -1249,6 +1240,7 @@ impl PostChain {
         } else {
             &self.tables.group_dummy
         };
+        let sky_ts = stamps.pass("sky");
         Self::pass_timed(
             encoder,
             "post-sky",
@@ -1256,7 +1248,7 @@ impl PostChain {
             clear,
             &self.sky,
             &[&g, atmo, rt_group.as_ref().unwrap_or(&self.rt_dummy)],
-            ts.map(|set| (set, Some(0), Some(1))),
+            sky_ts.as_ref().and_then(|t| t.writes(true, true)),
         );
         // 1b. auto exposure: mean log luminance of hdr_b and the adapted exposure (1x1 states).
         let auto_ev = post.auto_exposure.is_some();
@@ -1269,13 +1261,15 @@ impl PostChain {
                 depth,
                 &self.exposure[prev].1,
             );
-            Self::pass(
+            let t = stamps.pass("exposure");
+            Self::pass_timed(
                 encoder,
                 "post-exposure",
                 &self.exposure[cur].1,
                 clear,
                 &self.lum,
                 &[&gl],
+                t.as_ref().and_then(|t| t.writes(true, true)),
             );
             self.exposure_flip = !self.exposure_flip;
         }
@@ -1284,6 +1278,7 @@ impl PostChain {
         // back up with a tent filter and added to hdr_b, before the bloom reads it.
         if glare_n > 0 {
             let n = glare_n;
+            let glare_ts = stamps.pass("glare");
             let g = self.group5(
                 device,
                 &self.hdr_b.1,
@@ -1298,7 +1293,7 @@ impl PostChain {
                 clear,
                 &self.glare_src,
                 &[&g],
-                ts.map(|set| (set, Some(8), None)),
+                glare_ts.as_ref().and_then(|t| t.writes(true, false)),
             );
             for k in 1..n {
                 let g = self.group(device, &self.glare[k - 1].1, &self.hdr_a.1, depth);
@@ -1331,12 +1326,13 @@ impl PostChain {
                 wgpu::LoadOp::Load,
                 &self.glare_final,
                 &[&g],
-                ts.map(|set| (set, None, Some(9))),
+                glare_ts.as_ref().and_then(|t| t.writes(false, true)),
             );
         }
         // 2. bloom: hdr_b -> level 0 -> ... -> last, then back up with a tent filter.
         if post.bloom_strength > 0.0 {
             let n = self.bloom.len();
+            let bloom_ts = stamps.pass("bloom");
             for k in 0..n {
                 let src = if k == 0 {
                     &self.hdr_b.1
@@ -1345,9 +1341,7 @@ impl PostChain {
                 };
                 let g = self.group(device, src, &self.hdr_a.1, depth);
                 let pipe = if k == 0 { &self.down_first } else { &self.down };
-                let begin = (k == 0).then_some(2);
-                // With a single level the down pass is also the last pass of the chain.
-                let end = (n == 1).then_some(3);
+                let (begin, end) = (k == 0, n == 1);
                 Self::pass_timed(
                     encoder,
                     "post-down",
@@ -1355,13 +1349,12 @@ impl PostChain {
                     clear,
                     pipe,
                     &[&g],
-                    ts.filter(|_| begin.is_some() || end.is_some())
-                        .map(|set| (set, begin, end)),
+                    bloom_ts.as_ref().and_then(|t| t.writes(begin, end)),
                 );
             }
             for k in (1..n).rev() {
                 let g = self.group(device, &self.bloom[k].1, &self.hdr_a.1, depth);
-                let end = (k == 1).then_some(3);
+                let end = k == 1;
                 Self::pass_timed(
                     encoder,
                     "post-up",
@@ -1369,7 +1362,7 @@ impl PostChain {
                     wgpu::LoadOp::Load,
                     &self.up,
                     &[&g],
-                    ts.filter(|_| end.is_some()).map(|set| (set, None, end)),
+                    bloom_ts.as_ref().and_then(|t| t.writes(false, end)),
                 );
             }
         }
@@ -1381,6 +1374,7 @@ impl PostChain {
             depth,
             &self.exposure[cur].1,
         );
+        let comp_ts = stamps.pass("composite");
         Self::pass_timed(
             encoder,
             "post-composite",
@@ -1388,57 +1382,8 @@ impl PostChain {
             clear,
             &self.composite,
             &[&g],
-            ts.map(|set| (set, Some(4), Some(5))),
+            comp_ts.as_ref().and_then(|t| t.writes(true, true)),
         );
-        if let (Some(t), Some(i)) = (self.timing.as_mut(), slot) {
-            let tag = u32::from(self.bloom_on)
-                | (u32::from(self.clouds_on) << 1)
-                | (u32::from(glare_n > 0) << 2)
-                | (u32::from(self.rt_on) << 3)
-                | (u32::from(self.denoise_on) << 4);
-            t.finish(i, tag, encoder);
-            self.pending_slot = Some(i);
-        }
-    }
-
-    /// Start the readback of this frame's timestamps; call after the encoder was submitted.
-    pub(crate) fn after_submit(&mut self) {
-        if let (Some(t), Some(i)) = (self.timing.as_mut(), self.pending_slot.take()) {
-            t.after_submit(i);
-        }
-    }
-
-    /// Newest GPU time of the post passes that finished reading back (a few frames old); `None`
-    /// without timestamp support or before the first result. Never blocks: the caller polls the
-    /// device.
-    pub(crate) fn poll_timings(&mut self) -> Option<PostTimings> {
-        let t = self.timing.as_mut()?;
-        let (r, period) = t.collect()?;
-        let ms = |a: usize, b: usize| ticks_ms(&r.ticks, a, b, period);
-        Some(PostTimings {
-            sky_ms: ms(0, 1),
-            bloom_ms: if r.tag & 1 != 0 { ms(2, 3) } else { 0.0 },
-            composite_ms: ms(4, 5),
-            clouds_ms: if r.tag & 2 != 0 { ms(6, 7) } else { 0.0 },
-            glare_ms: if r.tag & 4 != 0 { ms(8, 9) } else { 0.0 },
-            rt_ms: if r.tag & 8 != 0 { ms(10, 11) } else { 0.0 },
-            denoise_ms: if r.tag & 16 != 0 { ms(12, 13) } else { 0.0 },
-        })
-    }
-
-    /// Like [`PostChain::poll_timings`] but waits for the frames in flight (tests only).
-    pub(crate) fn read_timings(&mut self, device: &wgpu::Device) -> Option<PostTimings> {
-        for _ in 0..200 {
-            let _ = device.poll(wgpu::PollType::Wait {
-                submission_index: None,
-                timeout: Some(std::time::Duration::from_millis(50)),
-            });
-            if !self.timing.as_ref()?.any_pending() {
-                break;
-            }
-            let _ = self.poll_timings();
-        }
-        self.poll_timings()
     }
 }
 

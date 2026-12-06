@@ -20,20 +20,97 @@ struct Slot {
     resolve: wgpu::Buffer,
     read: wgpu::Buffer,
     state: Arc<AtomicU8>,
-    /// Frame sequence number the slot holds results of, plus a caller tag (pass flags).
+    /// Frame sequence number the slot holds results of, plus the graph passes stamped into it:
+    /// pass `k` owns queries `2k` (begin) and `2k+1` (end). Per slot, because the readback lags
+    /// and the enabled passes change between frames.
     seq: u64,
-    tag: u32,
+    names: Vec<&'static str>,
 }
 
-/// One decoded readback: timestamps in ticks, the frame sequence number and the caller tag.
+/// One decoded readback: timestamps in ticks and the names of the passes they belong to.
 pub(crate) struct Readback {
     pub(crate) ticks: Vec<u64>,
-    pub(crate) tag: u32,
+    pub(crate) names: Vec<&'static str>,
 }
+
+impl Readback {
+    /// `(pass name, GPU milliseconds)` per stamped pass, in stamping order.
+    pub(crate) fn pass_ms(&self, period_ns: f32) -> Vec<(&'static str, f64)> {
+        self.names
+            .iter()
+            .enumerate()
+            .map(|(k, n)| (*n, ticks_ms(&self.ticks, 2 * k, 2 * k + 1, period_ns)))
+            .collect()
+    }
+}
+
+/// Timestamp queries of a graph pass: the set and its begin and end query indices.
+#[derive(Clone)]
+pub(crate) struct PassTs {
+    pub(crate) set: wgpu::QuerySet,
+    pub(crate) begin: u32,
+    pub(crate) end: u32,
+}
+
+impl PassTs {
+    /// Timestamps for one GPU pass inside the graph pass: the first sub-pass writes the begin
+    /// stamp and the last the end stamp, so the span covers the whole graph pass.
+    pub(crate) fn writes(
+        &self,
+        first: bool,
+        last: bool,
+    ) -> Option<(&wgpu::QuerySet, Option<u32>, Option<u32>)> {
+        (first || last).then(|| {
+            (
+                &self.set,
+                first.then_some(self.begin),
+                last.then_some(self.end),
+            )
+        })
+    }
+}
+
+/// The stamps of one frame being recorded: hands out query pairs by graph pass name.
+pub(crate) struct Stamps {
+    set: Option<wgpu::QuerySet>,
+    names: Vec<&'static str>,
+}
+
+impl Stamps {
+    /// No timing (device without timestamp queries, or the ring is a frame behind).
+    pub(crate) fn none() -> Self {
+        Self {
+            set: None,
+            names: Vec::new(),
+        }
+    }
+
+    /// A query pair for graph pass `name`, or `None` without timing or when the frame is full.
+    /// Call only for passes that will record GPU work and write both stamps.
+    pub(crate) fn pass(&mut self, name: &'static str) -> Option<PassTs> {
+        let set = self.set.as_ref()?;
+        if self.names.len() >= MAX_TIMED_PASSES {
+            return None;
+        }
+        let begin = 2 * self.names.len() as u32;
+        self.names.push(name);
+        Some(PassTs {
+            set: set.clone(),
+            begin,
+            end: begin + 1,
+        })
+    }
+
+    pub(crate) fn into_names(self) -> Vec<&'static str> {
+        self.names
+    }
+}
+
+/// Graph passes a frame can stamp (two queries each).
+pub(crate) const MAX_TIMED_PASSES: usize = 16;
 
 pub(crate) struct TsRing {
     slots: Vec<Slot>,
-    count: u32,
     period_ns: f32,
     next_seq: u64,
     /// Newest decoded result, kept so a poll that finds nothing new still has an answer.
@@ -73,12 +150,11 @@ impl TsRing {
                 }),
                 state: Arc::new(AtomicU8::new(IDLE)),
                 seq: 0,
-                tag: 0,
+                names: Vec::new(),
             })
             .collect();
         Some(Self {
             slots,
-            count,
             period_ns: queue.get_timestamp_period(),
             next_seq: 1,
             newest: None,
@@ -97,27 +173,44 @@ impl TsRing {
         Some(i)
     }
 
-    pub(crate) fn set(&self, slot: usize) -> &wgpu::QuerySet {
-        &self.slots[slot].set
+    /// Stamp handle for the frame recorded into `slot`.
+    pub(crate) fn stamps(&self, slot: usize) -> Stamps {
+        Stamps {
+            set: Some(self.slots[slot].set.clone()),
+            names: Vec::new(),
+        }
     }
 
-    /// Resolve the slot's queries and copy them to its readback buffer (end of the encoder).
-    pub(crate) fn finish(&mut self, slot: usize, tag: u32, encoder: &mut wgpu::CommandEncoder) {
+    /// Resolve the stamped queries and copy them to the slot's readback buffer (end of the
+    /// encoder). A frame that stamped nothing leaves the slot free.
+    pub(crate) fn finish(
+        &mut self,
+        slot: usize,
+        names: Vec<&'static str>,
+        encoder: &mut wgpu::CommandEncoder,
+    ) -> bool {
+        if names.is_empty() {
+            return false;
+        }
+        let n = (names.len() * 2) as u32;
         let s = &mut self.slots[slot];
-        s.tag = tag;
-        let bytes = u64::from(self.count) * 8;
-        encoder.resolve_query_set(&s.set, 0..self.count, &s.resolve, 0);
+        s.names = names;
+        let bytes = u64::from(n) * 8;
+        encoder.resolve_query_set(&s.set, 0..n, &s.resolve, 0);
         encoder.copy_buffer_to_buffer(&s.resolve, 0, &s.read, 0, bytes);
         s.state.store(PENDING, Ordering::Release);
+        true
     }
 
     /// Start mapping the slot after its encoder was submitted.
     pub(crate) fn after_submit(&mut self, slot: usize) {
         let s = &self.slots[slot];
         let state = s.state.clone();
-        s.read.slice(..).map_async(wgpu::MapMode::Read, move |r| {
-            state.store(if r.is_ok() { READY } else { IDLE }, Ordering::Release);
-        });
+        s.read
+            .slice(..(s.names.len() * 16) as u64)
+            .map_async(wgpu::MapMode::Read, move |r| {
+                state.store(if r.is_ok() { READY } else { IDLE }, Ordering::Release);
+            });
     }
 
     /// Collect finished slots (the caller has polled the device) and return the newest result.
@@ -126,7 +219,11 @@ impl TsRing {
             if s.state.load(Ordering::Acquire) != READY {
                 continue;
             }
-            let ticks: Vec<u64> = match s.read.slice(..).get_mapped_range() {
+            let ticks: Vec<u64> = match s
+                .read
+                .slice(..(s.names.len() * 16) as u64)
+                .get_mapped_range()
+            {
                 Ok(view) => view
                     .as_chunks::<8>()
                     .0
@@ -138,7 +235,13 @@ impl TsRing {
             s.read.unmap();
             s.state.store(IDLE, Ordering::Release);
             if !ticks.is_empty() && self.newest.as_ref().is_none_or(|(q, _)| s.seq > *q) {
-                self.newest = Some((s.seq, Readback { ticks, tag: s.tag }));
+                self.newest = Some((
+                    s.seq,
+                    Readback {
+                        ticks,
+                        names: s.names.clone(),
+                    },
+                ));
             }
         }
         let p = self.period_ns;

@@ -13,10 +13,12 @@
 
 use std::path::{Path, PathBuf};
 
+#[cfg(feature = "raytracing")]
+use engine_render::RayTracingSettings;
 use engine_render::{
-    AtmosphereSettings, AutoExposure, BufferDesc, BufferUsage, CloudSettings, DirectionalLight,
-    DistanceFog, DrawCommand, FramePacket, Mat3, Mat4, MeshHandle, PassPacket, PipelineDesc,
-    PostSettings, RayTracingSettings, RenderBackend, ShaderId, TextureId, VertexLayout,
+    AtmosphereSettings, AutoExposure, BufferDesc, BufferUsage, CloudSettings, CullBound, CullFrame,
+    DirectionalLight, DistanceFog, DrawCommand, FramePacket, Mat3, Mat4, MeshHandle, PassPacket,
+    PipelineDesc, PostSettings, RenderBackend, ShaderId, TextureId, VertexLayout,
     VertexPosNormalUvMorphColor, encode_indices, encode_lit_morph_color_vertices,
 };
 use engine_render_wgpu::WgpuBackend;
@@ -257,6 +259,62 @@ fn view_glare(b: &mut WgpuBackend) -> Vec<u8> {
     shot(b, &pk, Some(&p))
 }
 
+/// A longitude sector of the planet sphere as its own indexed mesh (a cullable cell).
+fn sector(b: &mut WgpuBackend, centre: glam::Vec3, k: u32, n: u32) -> DrawCommand {
+    let (nu, nv) = (12u32, 24u32);
+    let mut verts = Vec::new();
+    for j in 0..=nv {
+        let th = std::f32::consts::PI * j as f32 / nv as f32;
+        for i in 0..=nu {
+            let ph = std::f32::consts::TAU * (k as f32 + i as f32 / nu as f32) / n as f32;
+            let nrm = glam::Vec3::new(th.sin() * ph.cos(), th.cos(), th.sin() * ph.sin());
+            verts.push(vertex((nrm * R_M).into(), nrm.into()));
+        }
+    }
+    let mut idx = Vec::new();
+    for j in 0..nv {
+        for i in 0..nu {
+            let a = j * (nu + 1) + i;
+            let c = a + nu + 1;
+            idx.extend_from_slice(&[a, a + 1, c, a + 1, c + 1, c]);
+        }
+    }
+    lit_draw(b, &verts, &idx, Mat4::from_translation(centre))
+}
+
+/// In-frame GPU culling: 8 cells with conservative cone bounds, horizon test on, no frustum.
+/// Skips (returns the plain view hash input) when the adapter cannot cull.
+fn view_gpu_cull(b: &mut WgpuBackend) -> Vec<u8> {
+    let (c, s) = orbit();
+    let n = 8u32;
+    let draws: Vec<DrawCommand> = (0..n).map(|k| sector(b, c, k, n)).collect();
+    let bounds: Vec<CullBound> = (0..n)
+        .map(|k| {
+            let ph = std::f32::consts::TAU * (k as f32 + 0.5) / n as f32;
+            let half = 1.7f32;
+            CullBound {
+                dir: [ph.cos(), 0.0, ph.sin()],
+                cos_delta: half.cos(),
+                sin_delta: half.sin(),
+                mid_radius: R_M,
+                max_radius: R_M,
+                bound_radius: 1.2 * R_M,
+            }
+        })
+        .collect();
+    let frame = CullFrame {
+        planes: None,
+        eye: [0.0, 0.0, 2.0 * R_M],
+        eye_radius: 2.0 * R_M,
+        occluder_radius: R_M,
+    };
+    let pk = packet(draws, s);
+    b.set_cull(Some(&frame), &bounds);
+    let out = shot(b, &pk, Some(&post(c, s)));
+    b.set_cull(None, &[]);
+    out
+}
+
 fn views() -> Vec<View> {
     vec![
         ("ldr_sphere", view_ldr),
@@ -266,6 +324,7 @@ fn views() -> Vec<View> {
         ("atmo_clouds", view_atmo_clouds),
         ("atmo_auto_exposure", view_atmo_auto_exposure),
         ("atmo_glare", view_glare),
+        ("atmo_gpu_cull", view_gpu_cull),
     ]
 }
 
@@ -300,6 +359,30 @@ fn rt_views(out: &mut Vec<(String, Vec<u8>, Vec<u8>)>) {
             .collect();
         out.push((name.to_owned(), a[0].clone(), a[1].clone()));
     }
+    // Denoise on x3, off x1, on x1: guards the history invalidate path.
+    let toggle = |b: &mut WgpuBackend| {
+        let mut p = post(centre, sun_to);
+        p.bloom_strength = 0.0;
+        let mut rt = RayTracingSettings {
+            shadows: true,
+            ambient_occlusion: true,
+            reflections: false,
+            denoise: true,
+            ..RayTracingSettings::all()
+        };
+        let mut last = Vec::new();
+        for on in [true, true, true, false, true] {
+            rt.denoise = on;
+            p.ray_tracing = Some(rt);
+            last = shot(b, &pk, Some(&p));
+        }
+        last
+    };
+    out.push((
+        "rt_denoise_toggle".to_owned(),
+        toggle(&mut b),
+        toggle(&mut b),
+    ));
 }
 
 fn write_png(path: &Path, rgba: &[u8]) {

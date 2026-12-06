@@ -53,6 +53,12 @@ pub fn build(
             f64::from(sample.started),
             f64::from(budget.starts),
         );
+    // GPU time by graph pass name, from the newest readback (a few frames old).
+    if let Some(g) = sample.prev.backend.gpu {
+        for (pass, ms) in g.passes.as_slice() {
+            s = s.pass_time(*pass, *ms);
+        }
+    }
     s.frame_ms = sample.frame_ms;
     s.prepare_ms = sample.prepare_ms;
     s

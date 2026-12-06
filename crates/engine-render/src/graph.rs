@@ -232,49 +232,32 @@ impl RenderGraph {
             }
         }
         let (kept, dead, disabled) = self.live_passes();
-        let passes: Vec<&PassDesc> = self
-            .passes
-            .iter()
-            .zip(&kept)
-            .filter_map(|(p, k)| k.then_some(p))
+        let deps = self.dependencies(&kept);
+        let idx: Vec<usize> = (0..self.passes.len())
+            .filter(|&i| kept.get(i).copied().unwrap_or(false))
             .collect();
-        let n = passes.len();
-        // deps[i] = passes that must run before i.
-        let deps: Vec<Vec<usize>> = passes
-            .iter()
-            .enumerate()
-            .map(|(i, p)| {
-                (0..n)
-                    .filter(|&w| {
-                        w != i
-                            && passes
-                                .get(w)
-                                .is_some_and(|wp| p.reads.iter().any(|r| wp.writes.contains(r)))
-                    })
-                    .collect()
-            })
-            .collect();
-        let mut done = vec![false; n];
-        let mut ordered = Vec::with_capacity(n);
-        while ordered.len() < n {
-            let next = (0..n).find(|&i| {
+        let mut done = vec![false; self.passes.len()];
+        let mut ordered = Vec::with_capacity(idx.len());
+        while ordered.len() < idx.len() {
+            // Lowest insertion index first among the passes whose dependencies are done.
+            let next = idx.iter().copied().find(|&i| {
                 !done.get(i).copied().unwrap_or(true)
                     && deps
                         .get(i)
                         .is_some_and(|d| d.iter().all(|&w| done.get(w).copied().unwrap_or(false)))
             });
             let Some(i) = next else {
-                let passes = passes
+                let passes = idx
                     .iter()
-                    .zip(&done)
-                    .filter(|(_, d)| !**d)
-                    .map(|(p, _)| p.name.clone())
+                    .filter(|&&i| !done.get(i).copied().unwrap_or(true))
+                    .filter_map(|&i| self.passes.get(i))
+                    .map(|p| p.name.clone())
                     .collect();
                 return Err(GraphError::Cycle { passes });
             };
-            if let (Some(d), Some(p)) = (done.get_mut(i), passes.get(i)) {
+            if let (Some(d), Some(p)) = (done.get_mut(i), self.passes.get(i)) {
                 *d = true;
-                ordered.push((*p).clone());
+                ordered.push(p.clone());
             }
         }
         let (transient_slots, history) = self.plan_resources(&ordered);
@@ -285,6 +268,81 @@ impl RenderGraph {
             transient_slots,
             history,
         })
+    }
+
+    /// Passes whose version of `name` pass `i` reads: the nearest earlier live writer, else (a
+    /// forward reference, as with `post` declared before `main`) every other live writer.
+    /// Versioning by declaration order is what lets one physical resource be rewritten in place
+    /// (clear, then read, then load-add) without the writer and reader forming a cycle.
+    fn producers(&self, alive: &[bool], i: usize, name: &str) -> Vec<usize> {
+        let writers = |range: std::ops::Range<usize>| -> Vec<usize> {
+            range
+                .filter(|&w| {
+                    w != i
+                        && alive.get(w).copied().unwrap_or(false)
+                        && self
+                            .passes
+                            .get(w)
+                            .is_some_and(|p| p.writes.iter().any(|x| x == name))
+                })
+                .collect()
+        };
+        let earlier = writers(0..i);
+        match earlier.last() {
+            Some(&w) => vec![w],
+            None => writers(0..self.passes.len()),
+        }
+    }
+
+    /// `deps[i]` = passes that must run before `i` among the `alive` ones: read-after-write on
+    /// the bound producer, write-after-write on the nearest earlier writer, and write-after-read
+    /// on earlier readers of the previous version.
+    fn dependencies(&self, alive: &[bool]) -> Vec<Vec<usize>> {
+        let n = self.passes.len();
+        (0..n)
+            .map(|i| {
+                let Some(p) = self
+                    .passes
+                    .get(i)
+                    .filter(|_| alive.get(i).copied().unwrap_or(false))
+                else {
+                    return Vec::new();
+                };
+                let mut d: Vec<usize> = Vec::new();
+                for r in &p.reads {
+                    d.extend(self.producers(alive, i, r));
+                }
+                for r in &p.writes {
+                    // Nearest earlier writer (chain keeps the older ones ordered).
+                    if let Some(&w) = (0..i)
+                        .filter(|&w| {
+                            alive.get(w).copied().unwrap_or(false)
+                                && self.passes.get(w).is_some_and(|q| q.writes.contains(r))
+                        })
+                        .collect::<Vec<_>>()
+                        .last()
+                    {
+                        d.push(w);
+                    }
+                    // Earlier readers that read the previous version must finish first.
+                    for k in 0..i {
+                        let reads_prev = alive.get(k).copied().unwrap_or(false)
+                            && self.passes.get(k).is_some_and(|q| q.reads.contains(r))
+                            && (0..k).any(|w| {
+                                alive.get(w).copied().unwrap_or(false)
+                                    && self.passes.get(w).is_some_and(|q| q.writes.contains(r))
+                            });
+                        if reads_prev {
+                            d.push(k);
+                        }
+                    }
+                }
+                d.sort_unstable();
+                d.dedup();
+                d.retain(|&w| w != i);
+                d
+            })
+            .collect()
     }
 
     /// Which passes survive: enabled ones reachable backwards from the roots (passes writing an
@@ -299,24 +357,22 @@ impl RenderGraph {
             .iter()
             .map(|p| p.enabled && (!has_roots || is_root(p)))
             .collect();
-        let mut changed = has_roots;
-        while changed {
-            changed = false;
-            for i in 0..self.passes.len() {
-                let Some(p) = self.passes.get(i) else {
-                    continue;
-                };
-                if kept.get(i).copied().unwrap_or(true) || !p.enabled {
-                    continue;
-                }
-                let feeds = self
-                    .passes
-                    .iter()
-                    .zip(&kept)
-                    .any(|(q, k)| *k && q.reads.iter().any(|r| p.writes.contains(r)));
-                if feeds && let Some(k) = kept.get_mut(i) {
-                    *k = true;
-                    changed = true;
+        let alive: Vec<bool> = self.passes.iter().map(|p| p.enabled).collect();
+        let mut work: Vec<usize> = (0..kept.len())
+            .filter(|&i| kept.get(i).copied().unwrap_or(false))
+            .collect();
+        while has_roots && let Some(i) = work.pop() {
+            let Some(p) = self.passes.get(i) else {
+                continue;
+            };
+            for r in &p.reads {
+                for w in self.producers(&alive, i, r) {
+                    if let Some(k) = kept.get_mut(w)
+                        && !*k
+                    {
+                        *k = true;
+                        work.push(w);
+                    }
                 }
             }
         }

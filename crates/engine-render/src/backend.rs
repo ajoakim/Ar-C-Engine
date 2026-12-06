@@ -352,6 +352,51 @@ pub struct FramePacket {
     pub rt_only_draws: Vec<DrawCommand>,
 }
 
+/// GPU time per render-graph pass name, in the order the passes ran. Fixed capacity so the
+/// timings stay `Copy`; names are the graph pass names (static strings).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PassTimeList {
+    len: u8,
+    items: [(&'static str, f64); Self::CAPACITY],
+}
+
+impl Default for PassTimeList {
+    fn default() -> Self {
+        Self {
+            len: 0,
+            items: [("", 0.0); Self::CAPACITY],
+        }
+    }
+}
+
+impl PassTimeList {
+    /// Most passes one frame can report.
+    pub const CAPACITY: usize = 16;
+
+    /// Append a pass time; passes beyond the capacity are dropped.
+    pub fn push(&mut self, name: &'static str, ms: f64) {
+        if let Some(slot) = self.items.get_mut(usize::from(self.len)) {
+            *slot = (name, ms);
+            self.len += 1;
+        }
+    }
+
+    /// The reported passes, in execution order.
+    #[must_use]
+    pub fn as_slice(&self) -> &[(&'static str, f64)] {
+        self.items.get(..usize::from(self.len)).unwrap_or(&[])
+    }
+
+    /// GPU milliseconds of a pass by name; 0 when it did not run.
+    #[must_use]
+    pub fn ms(&self, name: &str) -> f64 {
+        self.as_slice()
+            .iter()
+            .find(|(n, _)| *n == name)
+            .map_or(0.0, |(_, ms)| *ms)
+    }
+}
+
 /// GPU time of the passes of one frame in milliseconds, measured with timestamp queries and read
 /// back a few frames late (never blocking). A pass that did not run reads 0.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -376,6 +421,9 @@ pub struct GpuPassTimings {
     pub as_build_ms: f64,
     /// Denoise pass (0 when it did not run).
     pub denoise_ms: f64,
+    /// Every pass that ran, by render-graph pass name, in execution order. The fields above are
+    /// derived from it.
+    pub passes: PassTimeList,
 }
 
 impl GpuPassTimings {

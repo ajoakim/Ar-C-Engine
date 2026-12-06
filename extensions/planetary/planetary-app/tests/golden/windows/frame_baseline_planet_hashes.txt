@@ -7,3 +7,6 @@ ice_near_surface 6a512c694bc7d819
 rocky-airless_orbit 28722623f9bd0069
 rocky-airless_limb f9db3d4bd5bc9ee9
 rocky-airless_near_surface 231bed5ffc916f12
+desert_gpucull_orbit c478ba5c9a5688f9
+desert_gpucull_limb 1e5ca2765dc10b9c
+desert_gpucull_near_surface 7d35764d13845d7c

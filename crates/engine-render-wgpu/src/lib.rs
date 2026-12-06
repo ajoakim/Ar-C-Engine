@@ -7,6 +7,7 @@
 mod backend;
 mod compute;
 mod denoise;
+mod frame_graph;
 mod gpu_timing;
 #[cfg(feature = "egui-overlay")]
 mod overlay;

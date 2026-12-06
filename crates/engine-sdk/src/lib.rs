@@ -39,7 +39,7 @@ pub use engine_render::{
 };
 pub use engine_render::{
     BOUND_PAD_M, BackendTimings, CullBound, CullFrame, GpuCapabilities, GpuPassTimings,
-    cull_visible,
+    PassTimeList, cull_visible,
 };
 /// Generic asynchronous streaming (re-export of `engine-streaming`).
 pub use engine_streaming as streaming;
