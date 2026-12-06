@@ -24,10 +24,10 @@ See: .planning/PROJECT.md (updated 2026-11-27)
 
 ## Current Position
 
-Phase: 20 complete (desert archetype)
+Phase: 21 complete (ice archetype); all v1.2 phases (18-21) complete
 Plan: 5 of 5
-Status: Ready for Phase 21 (ice archetype)
-Last activity: 2026-12-05 — Phase 20 executed and verified
+Status: Phase 21 verified; milestone v1.2 ready for completion (not run)
+Last activity: 2026-12-05 — Phase 21 executed and verified
 
 ## Performance Metrics
 

@@ -39,7 +39,7 @@ Phases 1-8 plus inserted Phase 7.1, 90 plans, 45/45 requirements. Full details: 
 - [x] **Phase 18: Seeded Planet Profile** - `PlanetProfile::from_seed`, archetype table and golden tests, no rendering, plus the ADR
 - [x] **Phase 19: Generated Planet Selection and Rocky Airless** - `--planet-seed` / `--archetype` flags, airless switches, first archetype and the offscreen review routine
 - [x] **Phase 20: Desert Archetype** - Mars-like palette, thin atmosphere, craters and dry basins
-- [ ] **Phase 21: Ice Archetype** - Europa-like ice palette and specular, ridges, few craters
+- [x] **Phase 21: Ice Archetype** - Europa-like ice palette and specular, ridges, few craters
 
 ## Phase Details
 
@@ -266,7 +266,14 @@ Plans:
   1. An ice seed shows a bright ice palette with a visible specular response under the sun, long ridges and few craters
   2. The atmosphere is absent or thin, as the profile says, and the sky and terminator match
   3. Offscreen images were viewed by the executor and corrected before the phase closes; rocky and desert worlds are unchanged, and a seed with no archetype still picks one of the three
-**Plans**: TBD
+**Plans**: 5 plans
+
+Plans:
+- [x] 21-01-PLAN.md - Desert golden (CPU hash and image diff) captured before any ice change
+- [x] 21-02-PLAN.md - Surface::Ice, ridge-line layer, ice palette column in core
+- [x] 21-03-PLAN.md - Ice palette, generic light specular, ice in the app, seed-only coverage
+- [x] 21-04-PLAN.md - Review checklist and the executor's render-and-look pass
+- [x] 21-05-PLAN.md - Full gate and docs
 **UI hint**: yes
 
 ## Progress
@@ -285,7 +292,7 @@ Plans:
 | 18. Seeded Planet Profile | v1.2 | 4/4 | Complete | 2026-12-05 |
 | 19. Generated Planet Selection and Rocky Airless | v1.2 | 4/4 | Complete | 2026-12-05 |
 | 20. Desert Archetype | v1.2 | 5/5 | Complete | 2026-12-05 |
-| 21. Ice Archetype | v1.2 | 0/0 | Not started | - |
+| 21. Ice Archetype | v1.2 | 5/5 | Complete | 2026-12-05 |
 
 ### Phase 16: GPU offload (USER-PRIORITISED)
 **Goal**: Move CPU work to the GPU where measurement says it pays, behind a capability negotiation with a CPU fallback, with the CPU function remaining the single source of truth for collision and gameplay (roadmap pillar GC).
