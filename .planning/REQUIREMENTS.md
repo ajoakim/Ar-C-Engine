@@ -31,11 +31,11 @@ Scope rule for every requirement below: GPU-facing types stay in `engine-render-
 - [x] **PROF-02**: When timestamp queries are unsupported, the profiler falls back to CPU timers and says so in the overlay
 
 ### DRAW: GPU-driven rendering (Phase 24, backlog 999.4)
-- [ ] **DRAW-01**: A developer submits many instances of one mesh and material through a CPU instancing path that issues one draw per bucket
-- [ ] **DRAW-02**: Frustum and distance culling run in compute and write an indirect draw buffer, with a CPU twin for fallback and parity tests (`draw_indexed_indirect` as the portable baseline)
-- [ ] **DRAW-03**: Multi-draw indirect is used only when the capability is present, and is benchmarked against per-bucket indirect draws before being enabled by default
-- [ ] **DRAW-04**: A depth pyramid (HZB) is built from the reversed-Z depth buffer and a two-phase occlusion cull uses it, off by default
-- [ ] **DRAW-05**: The conventional reference scene renders at least 100k instances through the GPU-driven path, with timings published per pass, and the result matches the CPU path within tolerance
+- [x] **DRAW-01**: A developer submits many instances of one mesh and material through a CPU instancing path that issues one draw per bucket
+- [x] **DRAW-02**: Frustum and distance culling run in compute and write an indirect draw buffer, with a CPU twin for fallback and parity tests (`draw_indexed_indirect` as the portable baseline)
+- [x] **DRAW-03**: Multi-draw indirect is used only when the capability is present, and is benchmarked against per-bucket indirect draws before being enabled by default
+- [x] **DRAW-04**: A depth pyramid (HZB) is built from the reversed-Z depth buffer and a two-phase occlusion cull uses it, off by default
+- [x] **DRAW-05**: The conventional reference scene renders at least 100k instances through the GPU-driven path, with timings published per pass, and the result matches the CPU path within tolerance
 
 ## Future Requirements
 
@@ -63,6 +63,6 @@ Scope rule for every requirement below: GPU-facing types stay in `engine-render-
 | COMP-01 to COMP-03 | Phase 23 | Complete |
 | PROF-01 | Phase 23 | Partial |
 | PROF-02 | Phase 23 | Complete |
-| DRAW-01 to DRAW-05 | Phase 24 | Pending |
+| DRAW-01 to DRAW-05 | Phase 24 | Complete |
 
 **Coverage:** 19 requirements, 19 mapped, 0 unmapped.

@@ -1,0 +1,9 @@
+# 24-02 Summary: instanced draws in the wgpu backend (CPU instancing path)
+
+- `lit_textured.wgsl` gained `vs_instanced` (model from a storage buffer through a visible-index buffer, normal by cofactors); the fragment code is shared, so shading is the same code as the plain path. `LitInstanced` pipelines take a fourth bind group (`layouts.instances`).
+- `instancing.rs`: `Instancer` owns the shared model, visible-index and state buffers, per-bucket draw uniforms and the readback; `upload` runs at `set_instances` (queue writes), the CPU path writes the visible lists from the CPU twin; `record_instance_draw` records one render pass over the scene pass output (colour and depth loaded; HDR gbuffer too) with one `draw_indexed` per bucket.
+- Frame graph: `instance-draw` follows `scene`; `FrameFlags.inst` (`InstPlan`), order tests extended (`instance_passes_follow_the_scene_and_only_with_buckets`).
+- Tests (`crates/engine-sdk/tests/instancing_gpu.rs`, hardware): 900 cubes through the plain per-item path, the CPU instancing path and the GPU path give pixel-identical images (max channel difference 0, also on the all-off device); `draw_count == 1` for the bucket.
+- Executor checkpoint (done): the 100k-instance scene was rendered offscreen and VIEWED with the Read tool: `C:/development/gate-target/phase24/png/instances_100k_gpu.png` (960x540, LDR, lit cubes in a grid to the horizon, total 100000, drawn 77671, 1 draw call) and `instances_100k_gpu_hdr.png` (HDR post chain: viewed; black sky, cubes lit and visible, same layout).
+- Baselines re-run: green.
+- Conventional scene on a real GPU (`extensions/conventional-3d/tests/gpu_instancing.rs`, ground plane + 100k `grid_batch` cubes): 1 draw call, 78723 drawn on GPU and CPU paths, 0 of 2073600 channels differ by more than 2. PNG viewed: `conventional_100k_gpu.png` (cubes to the horizon over a grey ground).

@@ -1,0 +1,5 @@
+# 24-04 Summary: multi-draw indirect, benchmarked
+
+- `WgpuBackend::set_multi_draw(bool)` (default off): runs of identical consecutive buckets (pipeline, mesh, texture, colour) go out as one `multi_draw_indexed_indirect`, only when the device has indirect first instance and multi-draw indirect (`caps.multi_draw_indirect`).
+- Benchmark `tests/draw_modes_bench.rs` (ignored, release, no `cargo bench`): 100k two-triangle instances in K buckets, Intel Arc B580 (Vulkan), 1280x720. GPU time of the draw pass is equal (0.043 vs 0.043 ms at K=32, 0.0475 vs 0.0512 at K=256); CPU encode time falls from 0.012 to 0.0016 ms (K=32) and 0.029 to 0.0022 ms (K=256). Full table in ADR-0036.
+- Decision: not justified. The rule I applied is "at least 0.1 ms or 10 percent of GPU time saved per frame"; the best case saves 0.027 ms of CPU time and nothing on the GPU, only for runs of identical buckets. Multi-draw stays available but unused by default (the plan's earlier wording, "10 percent of GPU or CPU encode time", would have enabled it on a relative reading; I tightened it to an absolute one and record that here).

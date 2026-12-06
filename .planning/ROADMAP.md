@@ -47,7 +47,7 @@ Phases 18-21, 18 plans, 11/11 requirements: seeded planet profile, `--planet-see
 
 - [x] **Phase 22: Render graph carries the real frame** - Declared passes, resource lifetimes, per-pass flags and timing, post/atmosphere/cull/RT migrated behind image-diff goldens (promoted from 999.16)
 - [x] **Phase 23: Compute framework, capability negotiation and GPU profiler** - Capabilities struct, compute-pass abstraction, parity harness, timestamp profiler with CPU-timer fallback (promoted from 999.3)
-- [ ] **Phase 24: GPU-driven rendering** - Instancing, GPU culling to indirect draws, optional multi-draw, HZB occlusion, 100k-instance scene (promoted from 999.4)
+- [x] **Phase 24: GPU-driven rendering** - Instancing, GPU culling to indirect draws, optional multi-draw, HZB occlusion, 100k-instance scene (promoted from 999.4)
 
 
 ## Phase Details
@@ -331,7 +331,15 @@ Plans:
   3. Multi-draw indirect is used only when the capability is present and a benchmark justifies it
   4. HZB occlusion culls hidden instances in a test scene and is off by default
   5. Per-pass GPU timings for cull, depth pyramid and draw are published
-**Plans**: TBD
+**Plans**: 6 plans
+
+Plans:
+- [x] 24-01-PLAN.md - Baselines, instance types, extraction, CPU twin (DRAW-01, DRAW-02)
+- [x] 24-02-PLAN.md - Instanced draws in the wgpu backend, CPU instancing path (DRAW-01, DRAW-05)
+- [x] 24-03-PLAN.md - GPU frustum and distance cull into indirect draws (DRAW-02)
+- [x] 24-04-PLAN.md - Multi-draw indirect, benchmarked, left off (DRAW-03)
+- [x] 24-05-PLAN.md - Depth pyramid and two-phase occlusion cull, off by default (DRAW-04)
+- [x] 24-06-PLAN.md - Timings, example flags, docs, gate (DRAW-05)
 
 ## Progress
 
@@ -352,7 +360,7 @@ Plans:
 | 21. Ice Archetype | v1.2 | 5/5 | Complete | 2026-12-05 |
 | 22. Render graph carries the real frame | v1.3 | 6/6 | Complete (GRAPH-02 partial) | 2026-12-06 |
 | 23. Compute framework, capabilities, GPU profiler | v1.3 | 3/3 | Complete (PROF-01 partial) | 2026-12-06 |
-| 24. GPU-driven rendering | v1.3 | 0/0 | Not started | - |
+| 24. GPU-driven rendering | v1.3 | 6/6 | Complete | 2026-12-06 |
 
 ### Phase 16: GPU offload (USER-PRIORITISED)
 **Goal**: Move CPU work to the GPU where measurement says it pays, behind a capability negotiation with a CPU fallback, with the CPU function remaining the single source of truth for collision and gameplay (roadmap pillar GC).
