@@ -1,5 +1,37 @@
 # Milestones
 
+## v1.3 Renderer foundations (Shipped: 2026-12-06)
+
+**Delivered:** The renderer now schedules the whole frame through a declared render graph, negotiates optional GPU capabilities in one place with CPU fallbacks and timing per pass, and can draw 100k instances of a mesh in one GPU-culled indirect draw, all in the generic render crates with no planetary dependency.
+
+**Phases completed:** 3 phases (22-24), 15 plans, 17/19 requirements satisfied and 2 partial (GRAPH-02, PROF-01)
+
+**Key accomplishments:**
+
+1. Render graph carries the real frame: 13 declared passes (HDR post, atmosphere, bloom, composite, cull, ray tracing, denoise) with resource lifetimes, per-pass flags, pass culling and GPU time per pass name; image goldens bit-identical through every migration (ADR-0034).
+2. Capability negotiation in one place with fallbacks and an overlay readout; a compute-pass framework (kernel cache, buffer pool, indirect dispatch) with the Phase 16 cull ported onto it (ADR-0035).
+3. CPU/GPU parity harness on the software adapter (0 of 3000 outside tolerance) and a timestamp profiler with CPU-timer fallback.
+4. GPU-driven rendering: instancing, GPU frustum/distance cull into indirect draws, optional multi-draw (benchmarked, left off), HZB two-phase occlusion (off by default); 100k instances in one draw call, GPU and CPU images identical (ADR-0036).
+5. Engine core boundary held (`check-deps` OK for 22 packages); every GPU path off by default with a CPU fallback.
+
+**Stats:** 19 commits (2026-12-05 to 2026-12-06), git range 6955212 (`test(22-01)`) to f8e5deb; 55 non-planning files changed, +6807/-768 lines.
+
+**Known gaps / tech debt accepted at close (see milestones/v1.3-MILESTONE-AUDIT.md, status tech_debt, no blockers):**
+
+- GRAPH-02 partial: transient texture pooling realised only for glare and bloom
+- PROF-01 partial: RT, denoise and BLAS-morph dispatches timed only inside their graph pass
+- Phase 22 goldens are exact hashes from one machine (Intel Arc B580) and may differ on other hardware
+- basic_scene instancing flags run only headless (null backend), not in a real window
+- No test for a device without vertex-stage storage buffers; 6.4 MB per-frame instance upload at 100k
+- No *-VALIDATION.md (Nyquist) and no code review for phases 22-24; SUMMARY files lack requirements-completed frontmatter
+- Backlog 999.34 (per-archetype crater layouts) open; v1.2 carry-overs unchanged
+
+Known deferred items at close: 22 (see STATE.md Deferred Items).
+
+**Archives:** [v1.3-ROADMAP.md](milestones/v1.3-ROADMAP.md), [v1.3-REQUIREMENTS.md](milestones/v1.3-REQUIREMENTS.md), [v1.3-MILESTONE-AUDIT.md](milestones/v1.3-MILESTONE-AUDIT.md)
+
+---
+
 ## v1.2 Planet Generator (Shipped: 2026-12-06)
 
 **Delivered:** `planetary_flight --planet-seed <n> [--archetype <name>]` now builds a planet deterministically from a seed as rocky airless, desert or ice, on the Earth terrain, atmosphere and lighting pipeline with new palettes, a crater layer and an ice ridge layer, all in the planetary extension.

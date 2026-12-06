@@ -5,7 +5,7 @@
 - ✅ **v1.0 Engine Prototype** — Phases 1-8 incl. 7.1 (shipped 2026-11-27) — [archive](milestones/v1.0-ROADMAP.md)
 - ✅ **v1.1 Visual Fidelity & Flight** — Phases 9-16 (shipped 2026-12-05, audit gaps accepted) — [archive](milestones/v1.1-ROADMAP.md)
 - ✅ **v1.2 Planet Generator** — Phases 18-21 (shipped 2026-12-06, tech debt accepted) — [archive](milestones/v1.2-ROADMAP.md)
-- 🚧 **v1.3 Renderer foundations** — Phases 22-24 (in progress, started 2026-12-06)
+- ✅ **v1.3 Renderer foundations** — Phases 22-24 (shipped 2026-12-06, tech debt accepted) — [archive](milestones/v1.3-ROADMAP.md)
 - ⭐ **Phase 14 Real Earth: dataset-backed planet** — user-prioritised next (decided 2026-11-28); see below
 - ⭐ **Phase 15 Atmosphere, lighting and post (photographic orbit look)** - user-prioritised (decided 2026-11-28, after the user could not see a credible orbit view); see below
 - ⭐ **Phase 16 GPU offload (profile, compute framework, GPU-driven draw, GPU tile generation spike)** - user-prioritised (decided 2026-11-29: "focus on offloading work to the GPU from the CPU"); see below
@@ -41,13 +41,12 @@ Phases 18-21, 18 plans, 11/11 requirements: seeded planet profile, `--planet-see
 
 </details>
 
-### 🚧 v1.3 Renderer foundations (In progress)
+<details>
+<summary>✅ v1.3 Renderer foundations (Phases 22-24) — SHIPPED 2026-12-06</summary>
 
-**Milestone Goal:** Give the renderer the foundations every later feature needs: a render graph that carries the real frame, a compute framework with capability negotiation and a GPU profiler, and GPU-driven rendering (culling, indirect draws, instancing, HZB occlusion). Engine core stays planet-independent; every GPU path keeps a CPU fallback.
+Phases 22-24, 15 plans, 17/19 requirements satisfied and 2 partial (GRAPH-02, PROF-01): render graph carries the real frame, compute framework with capability negotiation and GPU profiler, GPU-driven rendering. Full details: [milestones/v1.3-ROADMAP.md](milestones/v1.3-ROADMAP.md).
 
-- [x] **Phase 22: Render graph carries the real frame** - Declared passes, resource lifetimes, per-pass flags and timing, post/atmosphere/cull/RT migrated behind image-diff goldens (promoted from 999.16)
-- [x] **Phase 23: Compute framework, capability negotiation and GPU profiler** - Capabilities struct, compute-pass abstraction, parity harness, timestamp profiler with CPU-timer fallback (promoted from 999.3)
-- [x] **Phase 24: GPU-driven rendering** - Instancing, GPU culling to indirect draws, optional multi-draw, HZB occlusion, 100k-instance scene (promoted from 999.4)
+</details>
 
 
 ## Phase Details

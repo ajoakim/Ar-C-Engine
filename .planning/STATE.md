@@ -2,15 +2,16 @@
 gsd_state_version: 1.0
 milestone: v1.3
 milestone_name: Renderer foundations
-status: planning
-last_updated: "2026-12-06T03:34:54.560Z"
+status: complete
+stopped_at: v1.3 milestone completed; next is /gsd-new-milestone
+last_updated: "2026-12-06T17:21:57.442Z"
 last_activity: 2026-12-06
 progress:
-  total_phases: 0
-  completed_phases: 0
-  total_plans: 0
-  completed_plans: 0
-  percent: 0
+  total_phases: 49
+  completed_phases: 15
+  total_plans: 98
+  completed_plans: 98
+  percent: 100
 ---
 
 # Project State
@@ -20,14 +21,14 @@ progress:
 See: .planning/PROJECT.md (updated 2026-12-06)
 
 **Core value:** The engine core stays general-purpose and independent of any specialized capability (planetary, physics, scripting).
-**Current focus:** v1.3 Renderer foundations: Phases 22, 23 and 24 done (milestone completion not run)
+**Current focus:** v1.3 Renderer foundations shipped 2026-12-06; planning the next milestone
 
 ## Current Position
 
 Phase: 24 complete (GPU-driven rendering)
 Plan: 6/6
-Status: Phase 24 executed and verified (see 24-VERIFICATION.md); all v1.3 phases done, milestone completion not run
-Last activity: 2026-12-06 — Phase 24 executed
+Status: v1.3 milestone complete (audit tech_debt, tagged v1.3); next: /gsd-new-milestone
+Last activity: 2026-12-06 — v1.3 milestone completed
 
 ## Performance Metrics
 
@@ -150,3 +151,14 @@ Items acknowledged and deferred at milestone close on 2026-12-06 (v1.2; see mile
 | tech_debt | Visual notes: seed 2 steep-wall tone step; desert basin floors grey-beige and faint limb glow; ice near-surface plain and ridges as colour bands | open |
 | tech_debt | Ice not implemented: frozen-sea polygons, subsurface leads, plumes, thin-atmosphere variant | open |
 | tech_debt | No VALIDATION.md (Nyquist) for phases 18-21; no code review for 19-21 | open |
+
+Items acknowledged and deferred at milestone close on 2026-12-06 (v1.3; see milestones/v1.3-MILESTONE-AUDIT.md). The 22 open quick tasks, todos and verification gaps reported by audit-open are carried over unchanged from the tables above plus the tech debt below:
+
+| Category | Item | Status |
+|----------|------|--------|
+| tech_debt | GRAPH-02 partial: transient pooling only for glare and bloom | open |
+| tech_debt | PROF-01 partial: RT, denoise and BLAS-morph dispatches timed only inside their graph pass | open |
+| tech_debt | Phase 22 goldens are exact hashes from Intel Arc B580 and may differ on other hardware | open |
+| tech_debt | basic_scene instancing flags run only headless; no test for a device without vertex-stage storage buffers; 6.4 MB per-frame instance upload at 100k | open |
+| tech_debt | No VALIDATION.md or code review for phases 22-24; SUMMARY files lack requirements-completed frontmatter | open |
+| backlog | 999.34 per-archetype crater layouts (changes v1.2 goldens) | open |

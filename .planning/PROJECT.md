@@ -10,18 +10,11 @@ The engine core must remain general-purpose and independent of any specialized c
 
 ## Current State
 
-Shipped v1.0 (2026-11-27), v1.1 (2026-12-05) and v1.2 (2026-12-06). v1.0: about 55,300 lines of Rust across a tiered Cargo workspace (core, platform, render, world/spatial/assets, jobs/streaming/procedural, SDK, debug-ui, planetary extension), two SDK-only reference apps (conventional-3d, planetary-app) and ADRs 0001-0019. All 45 v1 requirements are complete; milestone accepted with tech debt (see `.planning/v1.0-MILESTONE-AUDIT.md`). The planetary reference runs on an H3-inspired hex topology with the cube-sphere kept as oracle.
+Shipped v1.0 (2026-11-27), v1.1 (2026-12-05), v1.2 (2026-12-06) and v1.3 (2026-12-06). v1.0: about 55,300 lines of Rust across a tiered Cargo workspace (core, platform, render, world/spatial/assets, jobs/streaming/procedural, SDK, debug-ui, planetary extension), two SDK-only reference apps (conventional-3d, planetary-app) and ADRs 0001-0019. All 45 v1 requirements are complete; milestone accepted with tech debt (see `.planning/v1.0-MILESTONE-AUDIT.md`). The planetary reference runs on an H3-inspired hex topology with the cube-sphere kept as oracle.
 
-## Current Milestone: v1.3 Renderer foundations
+## Latest Milestone: v1.3 Renderer foundations (shipped 2026-12-06)
 
-**Goal:** Give the renderer the foundations later features need, without planetary assumptions in the core and with a CPU fallback for every GPU path.
-
-**Target features:**
-- Render graph carries the real frame: declared passes, resource lifetimes, per-pass flags and GPU timing (Phase 22)
-- Compute framework, capability negotiation and GPU profiler with a CPU/GPU parity harness (Phase 23)
-- GPU-driven rendering: instancing, GPU culling to indirect draws, optional multi-draw, HZB occlusion (Phase 24)
-
-Previous: v1.2 Planet Generator shipped 2026-12-06 (accepted tech debt: `.planning/milestones/v1.2-MILESTONE-AUDIT.md`). Deferred generator work (gas giants, rings, lava and ocean worlds, RON profile file, star systems) and backlog 999.2 remain future candidates. Design source: `.planning/research/advanced-engine-roadmap.md`.
+The frame is scheduled through a declared render graph with per-pass flags and GPU timing, optional GPU capabilities are negotiated in one place with CPU fallbacks, a compute framework and CPU/GPU parity harness exist, and 100k instances render through GPU culling to indirect draws (HZB occlusion and multi-draw available, off by default). Accepted tech debt (GRAPH-02 and PROF-01 partial, one-machine goldens, windowed instancing example not run): `.planning/milestones/v1.3-MILESTONE-AUDIT.md`. Previous: v1.2 Planet Generator (`.planning/milestones/v1.2-MILESTONE-AUDIT.md`). Deferred generator work (gas giants, rings, lava and ocean worlds, RON profile file, star systems) and backlog 999.2 and 999.34 remain future candidates. Design source: `.planning/research/advanced-engine-roadmap.md`.
 
 ## Requirements
 
@@ -41,10 +34,13 @@ Previous: v1.2 Planet Generator shipped 2026-12-06 (accepted tech debt: `.planni
 - ✓ Diagnostics, tests (unit, integration, perf, image-diff) and ADRs for open decisions — v1.0
 
 - ✓ Seeded planet profile, `--planet-seed` / `--archetype` selection, rocky airless, desert and ice archetypes — v1.2
+- ✓ Render graph carries the real frame: declared passes, lifetimes, per-pass flags and timing — v1.3 (GRAPH-02 transient pooling partial: glare and bloom only)
+- ✓ Capability negotiation, compute framework, CPU/GPU parity harness, timestamp profiler with CPU fallback — v1.3 (PROF-01 partial: RT/denoise internals)
+- ✓ GPU-driven rendering: instancing, GPU cull to indirect draws, optional multi-draw, HZB occlusion, 100k instances — v1.3
 
 ### Active
 
-v1.3 Renderer foundations: see `.planning/REQUIREMENTS.md` (GRAPH, CAP, COMP, PROF, DRAW; 19 requirements).
+None defined. Run `/gsd-new-milestone`. Candidates: close GRAPH-02 and PROF-01, GPU culling for planet patches, backlog 999.x.
 
 ### Out of Scope (P0)
 
@@ -88,6 +84,7 @@ This project starts from a single source document: `HLD.md` (v2.0, ~2,257 lines)
 | Hex planet topology: aperture-4 half-cell hierarchy on an icosahedron, gnomonic exact-op projection, `Topology` trait with cube-sphere as oracle (ADR-0011) | Hex cells give the visible LOD unit without H3 gaps or trigonometry in the deterministic path; proven by coverage and seam proofs and the full scripted descent at real defaults | ✓ Good (v1.0) |
 | Atmosphere as limb-ring mesh, not shader pass (ADR-0019) | Cheapest minimal atmosphere meeting PLAN-08; user override accepted | ⚠️ Revisit if a true scattering pass is wanted |
 | Seeded planet profile from independent streams, three archetypes in the planetary extension only (ADR-0033) | Same seed gives the same planet on every platform; changing one parameter never reshuffles others; core untouched | ✓ Good (v1.2; Linux/macOS golden run pending) |
+| Render graph, compute framework and GPU-driven draw live in the generic render crates; every GPU path off by default with a CPU twin (ADR-0034, 0035, 0036) | Features compose without hand-ordered passes; parity harness and image goldens keep CPU the truth; multi-draw benchmarked and left unused | ✓ Good (v1.3; GRAPH-02 and PROF-01 partial) |
 | egui debug overlay confined to debug-ui and an optional SDK feature (ADR-0018) | Diagnostics without egui leaking into core | ✓ Good (v1.0) |
 
 ## Evolution
@@ -108,6 +105,4 @@ This document evolves at phase transitions and milestone boundaries.
 4. Update Context with current state
 
 ---
-*Last updated: 2026-12-06 after v1.2 milestone*
-
-*Last updated: 2026-12-06 after starting milestone v1.3 Renderer foundations*
+*Last updated: 2026-12-06 after v1.3 milestone*
