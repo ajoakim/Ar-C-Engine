@@ -13,6 +13,11 @@
 //! of two from 256 to 8192, and `--shadow-distance <m>` set the cascade resolution and reach),
 //! `--contact-shadows` adds screen-space contact shadows. F3 shows the cost per pass
 //! (`shadow-cascades`, `contact-shadows`) with the `egui-overlay` feature.
+//!
+//! Lights and occlusion (Phase 26, all off by default): `--lights <n>` adds `n` small point lights
+//! around the props, `--cluster` culls them per view cluster on the GPU, `--local-shadows` lets the
+//! most important of them cast shadows, `--ao` adds ambient occlusion and `--probes` replaces the
+//! constant ambient with a baked probe volume.
 #![allow(clippy::result_large_err)]
 
 use std::path::PathBuf;
@@ -26,7 +31,7 @@ use engine_sdk::prelude::*;
 use engine_sdk::tracing;
 use engine_sdk::{Engine, EngineConfig, EntityId, NullBackend, Runtime, WindowConfig};
 
-const USAGE: &str = "usage: basic_scene [--model <path>] [--headless <frames>] [--instances <n>] [--gpu-instancing] [--hzb] [--shadows] [--contact-shadows] [--shadow-res <n>] [--shadow-distance <m>]";
+const USAGE: &str = "usage: basic_scene [--model <path>] [--headless <frames>] [--instances <n>] [--gpu-instancing] [--hzb] [--shadows] [--contact-shadows] [--shadow-res <n>] [--shadow-distance <m>] [--lights <n>] [--cluster] [--local-shadows] [--ao] [--probes]";
 
 struct BasicScene {
     loader: Option<ModelLoader>,
@@ -42,6 +47,11 @@ struct BasicScene {
     hzb: bool,
     shadows: engine_sdk::ShadowSettings,
     contact: bool,
+    lights: usize,
+    cluster: bool,
+    local_shadows: bool,
+    ao: bool,
+    probes: bool,
     /// F3 toggles the overlay (feature `egui-overlay`).
     overlay_on: bool,
     #[cfg(feature = "egui-overlay")]
@@ -68,6 +78,11 @@ impl BasicScene {
                 ..engine_sdk::ShadowSettings::default()
             },
             contact: false,
+            lights: 0,
+            cluster: false,
+            local_shadows: false,
+            ao: false,
+            probes: false,
             overlay_on: false,
             #[cfg(feature = "egui-overlay")]
             report: None,
@@ -156,6 +171,57 @@ impl App for BasicScene {
         };
         scene.shadows = self.shadows;
         scene.contact_shadows.enabled = self.contact;
+        let root = scene.frames.root();
+        for i in 0..self.lights {
+            let a = i as f64 * 2.399;
+            let r = 2.0 + (i % 7) as f64 * 1.5;
+            let h = i as f32 * 0.37;
+            scene.lights.push(engine_sdk::Light::Point {
+                position: WorldPos::new(root, base + DVec3::new(r * a.cos(), 1.2, r * a.sin()))?,
+                color: [
+                    0.5 + 0.5 * h.sin(),
+                    0.5 + 0.5 * (h + 2.1).sin(),
+                    0.5 + 0.5 * (h + 4.2).sin(),
+                ],
+                intensity: 1.5,
+                range: 4.0,
+            });
+        }
+        scene.clusters.enabled = self.cluster;
+        scene.local_shadows.enabled = self.local_shadows;
+        scene.ao.enabled = self.ao;
+        if self.probes {
+            // Every prop is a 1 m box; the sky is a two-tone gradient.
+            let occluders: Vec<engine_sdk::Occluder> = (-1i32..=1)
+                .flat_map(|x| (-1i32..=1).map(move |z| (x, z)))
+                .map(|(x, z)| {
+                    let c = base + DVec3::new(f64::from(x) * 3.0, 0.5, f64::from(z) * 3.0);
+                    engine_sdk::Occluder {
+                        min: c - DVec3::splat(0.5),
+                        max: c + DVec3::splat(0.5),
+                    }
+                })
+                .collect();
+            let sky = |v: Vec3| {
+                if v.y > 0.0 {
+                    [0.35, 0.45, 0.6]
+                } else {
+                    [0.12, 0.11, 0.1]
+                }
+            };
+            scene.probes = Some(
+                engine_sdk::bake_probe_volume(
+                    base + DVec3::new(-8.0, 0.25, -8.0),
+                    1.0,
+                    [17, 4, 17],
+                    128,
+                    &sky,
+                    &occluders,
+                )
+                .map_err(|e| SdkError::App(e.to_string()))?,
+            );
+            scene.probe_settings.enabled = true;
+        }
         scene.clear_color = [0.45, 0.6, 0.8, 1.0];
         let cam_pos = WorldPos::new(scene.frames.root(), base + DVec3::new(0.0, 2.5, 9.0))?;
         scene.camera = Camera::new(cam_pos);
@@ -226,6 +292,8 @@ fn main() -> Result<(), SdkError> {
         ..engine_sdk::ShadowSettings::default()
     };
     let mut contact = false;
+    let (mut lights, mut cluster, mut local_shadows, mut ao, mut probes) =
+        (0usize, false, false, false, false);
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -246,6 +314,16 @@ fn main() -> Result<(), SdkError> {
             "--hzb" => hzb = true,
             "--shadows" => shadows.enabled = true,
             "--contact-shadows" => contact = true,
+            "--lights" => {
+                lights = args
+                    .next()
+                    .and_then(|v| v.parse::<usize>().ok())
+                    .ok_or_else(|| SdkError::App(USAGE.into()))?;
+            }
+            "--cluster" => cluster = true,
+            "--local-shadows" => local_shadows = true,
+            "--ao" => ao = true,
+            "--probes" => probes = true,
             "--shadow-res" => {
                 shadows.resolution = args
                     .next()
@@ -272,6 +350,11 @@ fn main() -> Result<(), SdkError> {
     app.hzb = hzb;
     app.shadows = shadows;
     app.contact = contact;
+    app.lights = lights;
+    app.cluster = cluster;
+    app.local_shadows = local_shadows;
+    app.ao = ao;
+    app.probes = probes;
     if let Some(n) = headless {
         let mut rt = Runtime::new(Engine::new(EngineConfig::default()), NullBackend::new())?;
         rt.setup(&mut app)?;
@@ -295,6 +378,15 @@ fn main() -> Result<(), SdkError> {
                 if s.contact.enabled { "on" } else { "off" },
             );
         }
+        let l = rt.backend().lighting();
+        println!(
+            "basic_scene headless: {} lights, clusters {}, local shadows {}, ao {}, probes {}",
+            rt.backend().lights().len(),
+            if l.cluster.is_some() { "on" } else { "off" },
+            l.local_shadows.as_ref().map_or(0, |s| s.slots.len()),
+            if l.ao.is_some() { "on" } else { "off" },
+            if l.probes.is_some() { "on" } else { "off" },
+        );
         if instances > 0 {
             let (buckets, total) = rt.backend().instance_counts();
             println!("basic_scene headless: {total} instances in {buckets} bucket(s)");

@@ -37,5 +37,7 @@ To add an ADR, copy `0000-template.md` to the next free number (4-digit zero-pad
 | [0035](0035-compute-framework-capabilities-and-profiler.md) | Compute framework, capability negotiation and GPU profiler | accepted |
 | [0036](0036-gpu-driven-instancing.md) | GPU-driven instancing, indirect culling and depth-pyramid occlusion | accepted |
 | [0037](0037-lights-and-cascaded-shadows.md) | Light model, cascaded shadows and contact shadows | accepted |
+| [0038](0038-clustered-lights-local-shadows-and-ambient-occlusion.md) | Clustered lights, local light shadows and ambient occlusion | accepted |
+| [0039](0039-global-illumination-stages.md) | Global illumination stages and the probe volume | accepted |
 
 The LOD transition technique (WS-05) is the combination of [ADR-0010](0010-terrain-lod-skirts-and-shared-border-sampling.md) (skirts, shared-border sampling) and [ADR-0014](0014-vertex-morph-attribute-geomorphing.md) (geomorphing), extended by [ADR-0031](0031-appearance-morph.md) (appearance morph).

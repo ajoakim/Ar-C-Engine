@@ -21,19 +21,19 @@ Scope rule for every requirement below: GPU-facing types stay in `engine-render-
 - [x] **SHAD-06**: The planetary extension supplies sun direction and shadow ranges to the generic shadow settings (no planet types in core); surface shadows render in the planetary app near the ground and are off at orbital altitude
 
 ### CLUS: Clustered lights (Phase 26, backlog 999.9 GC5)
-- [ ] **CLUS-01**: Light-to-cluster assignment runs in a compute pass on the compute framework, with a CPU twin and a parity test within a documented tolerance
-- [ ] **CLUS-02**: The lit shader reads per-cluster light lists, and 1000 point lights render in the test scene at the budget recorded in the phase, with the cull pass timed separately
-- [ ] **CLUS-03**: When compute is unavailable or the flag is off, a documented loop-over-lights fallback gives matching output within tolerance
-- [ ] **CLUS-04**: Point and spot lights may cast shadows from a bounded shadow-atlas budget (at most N shadowed local lights), selected by importance
+- [x] **CLUS-01**: Light-to-cluster assignment runs in a compute pass on the compute framework, with a CPU twin and a parity test within a documented tolerance
+- [x] **CLUS-02**: The lit shader reads per-cluster light lists, and 1000 point lights render in the test scene at the budget recorded in the phase, with the cull pass timed separately
+- [x] **CLUS-03**: When compute is unavailable or the flag is off, a documented loop-over-lights fallback gives matching output within tolerance
+- [x] **CLUS-04**: Point and spot lights may cast shadows from a bounded shadow-atlas budget (at most N shadowed local lights), selected by importance
 
 ### AO: Ambient occlusion (Phase 26, backlog 999.9 B6)
 - [ ] **AO-01**: A depth- and normal-based GTAO pass runs as a graph pass with a flag, producing an occlusion texture consumed by the lit pass
-- [ ] **AO-02**: A spatial denoise keeps the AO stable on the test scene, with radius and intensity settings; a CPU reference of the horizon integral agrees with the shader on the software adapter within tolerance
-- [ ] **AO-03**: Reviewed offscreen images show AO in creases and under props with no halos at depth edges
+- [x] **AO-02**: A spatial denoise keeps the AO stable on the test scene, with radius and intensity settings; a CPU reference of the horizon integral agrees with the shader on the software adapter within tolerance
+- [x] **AO-03**: Reviewed offscreen images show AO in creases and under props with no halos at depth edges
 
 ### GI: Global illumination staging (Phase 26, backlog 999.9 B4)
-- [ ] **GI-01**: An ADR defines the GI stages (baked probes, dynamic irradiance probes, voxel or SDF, screen-space, hardware RT), what each needs from the renderer, and which are out of scope for v1.4
-- [ ] **GI-02**: Stage one is delivered: a low-order irradiance probe volume (baked or CPU-computed from the sky and sun) feeds ambient diffuse in the conventional scene, replacing the constant ambient term, behind a flag with the old term as fallback
+- [x] **GI-01**: An ADR defines the GI stages (baked probes, dynamic irradiance probes, voxel or SDF, screen-space, hardware RT), what each needs from the renderer, and which are out of scope for v1.4
+- [x] **GI-02**: Stage one is delivered: a low-order irradiance probe volume (baked or CPU-computed from the sky and sun) feeds ambient diffuse in the conventional scene, replacing the constant ambient term, behind a flag with the old term as fallback
 
 ### TAA: Temporal anti-aliasing and upscaling (Phase 27, backlog 999.10 C3)
 - [ ] **TAA-01**: Sub-pixel camera jitter (a documented low-discrepancy sequence) and per-pixel motion vectors for static and moving geometry are available through the render graph, and jitter is camera-relative so f64 precision is unaffected
@@ -87,9 +87,10 @@ Scope rule for every requirement below: GPU-facing types stay in `engine-render-
 |-------------|-------|--------|
 | LIGHT-01, LIGHT-02 | Phase 25 | Complete |
 | SHAD-01 to SHAD-06 | Phase 25 | Complete (see 25-VERIFICATION for limits) |
-| CLUS-01 to CLUS-04 | Phase 26 | Pending |
-| AO-01 to AO-03 | Phase 26 | Pending |
-| GI-01, GI-02 | Phase 26 | Pending |
+| CLUS-01 to CLUS-04 | Phase 26 | Complete |
+| AO-01 | Phase 26 | Partial (composite after the lit passes, not read by the lit shader; 26-VERIFICATION.md) |
+| AO-02, AO-03 | Phase 26 | Complete |
+| GI-01, GI-02 | Phase 26 | Complete |
 | TAA-01 to TAA-04 | Phase 27 | Pending |
 | OIT-01, OIT-02 | Phase 27 | Pending |
 | GRADE-01, GRADE-02 | Phase 27 | Pending |

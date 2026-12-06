@@ -346,7 +346,7 @@ Plans:
 **Milestone Goal:** The general renderer gets a lighting and image-quality baseline (light model, cascaded and contact shadows, clustered lights, GTAO, TAA with upscaling, OIT) and an upgraded generic atmosphere with volumetric fog, built on the v1.3 frame graph, capability negotiation, compute framework and GPU timing. Promoted from backlog 999.9 and 999.10. Requirements: `.planning/REQUIREMENTS.md`.
 
 - [x] **Phase 25: Light model and cascaded shadows** - Light declarations in the scene, cascaded shadow maps, contact shadows, planetary sun feed
-- [ ] **Phase 26: Clustered lights, ambient occlusion and GI staging** - Compute light culling, GTAO, GI ADR and irradiance probe stage one
+- [x] **Phase 26: Clustered lights, ambient occlusion and GI staging** - Compute light culling, GTAO, GI ADR and irradiance probe stage one
 - [ ] **Phase 27: Image quality: TAA, upscaling, OIT, grading** - Jitter and motion vectors, TAA, temporal upscale, weighted blended OIT, tone-map set, LUT grade, auto-exposure
 - [ ] **Phase 28: Atmosphere and volumetrics upgrade** - Generic atmosphere description, multi-scattering LUTs, aerial perspective, planetary parameters, froxel fog
 
@@ -372,7 +372,7 @@ Plans:
   3. A bounded number of local lights cast shadows from the atlas
   4. GTAO darkens creases and prop bases without halos, and the shader matches the CPU reference
   5. The GI ADR is accepted and the probe-volume ambient replaces the constant term behind a flag, with the old term as fallback
-**Plans**: TBD
+**Plans**: 6 plans (26-01 to 26-06), executed; AO-01 partial, see 26-VERIFICATION.md
 
 ### Phase 27: Image quality: TAA, upscaling, OIT, grading
 **Goal**: A stable, scalable final image: jittered TAA with motion vectors and a temporal upscaler, weighted blended OIT, and the finishing chain (operators, LUT grade, histogram auto-exposure) (promoted from backlog 999.10: C1 to C3, C6).
