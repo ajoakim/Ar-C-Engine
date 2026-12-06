@@ -1,0 +1,129 @@
+//! Planet frame baseline (Phase 22 plan 22-01): bit-exact hashes of the generated-planet reference
+//! views (desert, ice, airless rocky at orbit, limb and near-surface, HDR post on, GPU cull as the
+//! app configures it) captured BEFORE the render graph migration. Hardware adapter output on this
+//! machine (WARP crashes on the planetary pipeline); a changed hash is a regression to explain.
+//!
+//! - `ARC_UPDATE_GOLDENS=1`: write `tests/golden/<os>/frame_baseline_planet_hashes.txt`.
+//! - `ARC_REQUIRE_GOLDENS=1`: a missing hash file fails instead of skipping.
+//! - `ARC_BASELINE_DIR=<dir>`: also write every view as a PNG there.
+
+#[path = "support/review_view.rs"]
+mod view;
+
+use std::path::{Path, PathBuf};
+
+use engine_render_wgpu::WgpuBackend;
+use engine_sdk::{Engine, EngineConfig, Runtime};
+use planetary_app::{AppSettings, PlanetaryApp};
+use planetary_core::{Archetype, PlanetProfile, PlanetTerrain};
+
+const W: u32 = 320;
+const H: u32 = 180;
+
+fn env_flag(name: &str) -> bool {
+    std::env::var(name).is_ok_and(|v| v == "1")
+}
+
+fn fnv(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |h, b| {
+        (h ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3)
+    })
+}
+
+fn render(arch: Archetype, pose: &view::Pose) -> Option<Vec<u8>> {
+    let backend = match WgpuBackend::new_offscreen(W, H) {
+        Ok(b) => b,
+        Err(e) => {
+            assert!(!env_flag("ARC_REQUIRE_ADAPTER"), "no adapter: {e}");
+            println!("SKIP frame_baseline_planet: no adapter: {e}");
+            return None;
+        }
+    };
+    let profile = PlanetProfile::from_seed(1, Some(arch));
+    let mut s = AppSettings::default();
+    s.set_generated(&profile).expect("generated planet");
+    s.terrain.morph_enabled = true;
+    s.terrain.settle_each_frame = true;
+    s.viewport_width = W;
+    s.viewport_height = H;
+    s.post = true;
+    s.sun = view::pose_sun(pose.sun);
+    let (seed, params) = (s.terrain.world_seed, s.terrain.terrain);
+    let radius = profile.radius_earth * 6_371_000.0;
+    let mut rt = Runtime::new(Engine::new(EngineConfig::default()), backend).expect("runtime");
+    let mut app = PlanetaryApp::new(s).expect("app");
+    rt.setup(&mut app).expect("setup");
+    let (up, _, _) = view::frame();
+    let t = PlanetTerrain::new(seed, params, 16).expect("terrain");
+    let (pos, rot) = view::pose_camera(pose, radius + t.sample(up).height);
+    app.set_pose_override(Some((pos, rot)));
+    let (mut frames, mut stable) = (0u32, 0);
+    while frames < 800 {
+        rt.frame(&mut app, 1.0 / 30.0).expect("frame");
+        frames += 1;
+        let r = app.report();
+        stable = if r.wanted_leaves == r.drawn_leaves && r.stream.pending == 0 {
+            stable + 1
+        } else {
+            0
+        };
+        if frames >= 40 && stable >= 4 {
+            break;
+        }
+    }
+    let rgba = rt.backend().read_offscreen_rgba8().expect("readback");
+    app.shutdown();
+    Some(rgba)
+}
+
+fn hash_file() -> PathBuf {
+    let os = if cfg!(windows) { "windows" } else { "linux" };
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/golden")
+        .join(os)
+        .join("frame_baseline_planet_hashes.txt")
+}
+
+#[test]
+fn planet_frame_baseline_hashes_are_unchanged() {
+    let dir = std::env::var("ARC_BASELINE_DIR").ok().map(PathBuf::from);
+    let mut lines = Vec::new();
+    for arch in [Archetype::Desert, Archetype::Ice, Archetype::RockyAirless] {
+        for pose in view::POSES.iter().take(3) {
+            let Some(img) = render(arch, pose) else {
+                return;
+            };
+            assert!(
+                img.chunks(4).any(|p| p[..3] != [0, 0, 0]),
+                "{arch:?} {} rendered black",
+                pose.name
+            );
+            let name = format!("{}_{}", arch.name(), pose.name);
+            if let Some(d) = &dir {
+                std::fs::create_dir_all(d).expect("dir");
+                view::write_png(&d.join(format!("{name}.png")), &img, W, H);
+            }
+            lines.push(format!("{name} {:016x}", fnv(&img)));
+        }
+    }
+    let text = lines.join("\n") + "\n";
+    let path = hash_file();
+    if env_flag("ARC_UPDATE_GOLDENS") {
+        std::fs::write(&path, &text).expect("write hashes");
+        println!("wrote {}", path.display());
+        return;
+    }
+    let Ok(golden) = std::fs::read_to_string(&path) else {
+        assert!(
+            !env_flag("ARC_REQUIRE_GOLDENS"),
+            "no hashes at {}",
+            path.display()
+        );
+        println!("SKIP no hashes at {}", path.display());
+        return;
+    };
+    assert_eq!(
+        text, golden,
+        "planet reference views changed against the baseline"
+    );
+}
