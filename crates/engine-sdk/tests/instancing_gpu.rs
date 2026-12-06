@@ -345,8 +345,8 @@ fn a_hundred_thousand_instances_take_one_draw() {
     let Ok(b_hdr) = WgpuBackend::new_offscreen(BIG.0, BIG.1) else {
         return;
     };
-    if b.adapter_summary().to_lowercase().contains("cpu") {
-        println!("SKIP: software adapter");
+    if (b.capabilities().software || b.adapter_summary().to_lowercase().contains("paravirtual")) {
+        println!("SKIP: software or paravirtual adapter");
         return;
     }
     let shot = render(b, Mode::Gpu, Layout::Field(100_000), false, 12);
@@ -438,7 +438,12 @@ fn the_overlay_shows_cull_pyramid_and_draw_times() {
     let Ok(backend) = WgpuBackend::new_offscreen(BIG.0, BIG.1) else {
         return;
     };
-    if backend.adapter_summary().to_lowercase().contains("cpu") {
+    if (backend.capabilities().software
+        || backend
+            .adapter_summary()
+            .to_lowercase()
+            .contains("paravirtual"))
+    {
         return;
     }
     let mut app = Shown {
