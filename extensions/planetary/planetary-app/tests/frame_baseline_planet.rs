@@ -39,6 +39,10 @@ fn render(arch: Archetype, pose: &view::Pose, gpu_cull: bool) -> Option<Vec<u8>>
             return None;
         }
     };
+    if backend.capabilities().software {
+        println!("SKIP frame_baseline_planet: software adapter");
+        return None;
+    }
     let profile = PlanetProfile::from_seed(1, Some(arch));
     let mut s = AppSettings::default();
     s.set_generated(&profile).expect("generated planet");
