@@ -8,33 +8,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
 
-use engine_render::{CULL_WORKGROUP, CullBound, CullFrame, GpuCapabilities};
-
-/// Reads what the adapter and device can do. Features that are not requested at device creation
-/// (`INDIRECT_FIRST_INSTANCE`, `MULTI_DRAW_INDIRECT_COUNT`) are reported as available on the
-/// adapter, so a later feature can switch to them without another probe.
-pub(crate) fn negotiate(adapter: &wgpu::Adapter, device: &wgpu::Device) -> GpuCapabilities {
-    let down = adapter.get_downlevel_capabilities();
-    let limits = device.limits();
-    let features = adapter.features();
-    GpuCapabilities {
-        backend: format!("{:?}", adapter.get_info().backend),
-        software: adapter.get_info().device_type == wgpu::DeviceType::Cpu,
-        compute: down.flags.contains(wgpu::DownlevelFlags::COMPUTE_SHADERS)
-            && limits.max_compute_workgroup_size_x > 0
-            && limits.max_storage_buffers_per_shader_stage > 0,
-        indirect: down
-            .flags
-            .contains(wgpu::DownlevelFlags::INDIRECT_EXECUTION),
-        timestamp_query: device.features().contains(wgpu::Features::TIMESTAMP_QUERY),
-        indirect_first_instance: features.contains(wgpu::Features::INDIRECT_FIRST_INSTANCE),
-        multi_draw_indirect: features.contains(wgpu::Features::MULTI_DRAW_INDIRECT_COUNT),
-        max_workgroup_size_x: limits.max_compute_workgroup_size_x,
-        max_invocations_per_workgroup: limits.max_compute_invocations_per_workgroup,
-        max_storage_buffer_binding: limits.max_storage_buffer_binding_size,
-        max_storage_buffers_per_stage: limits.max_storage_buffers_per_shader_stage,
-    }
-}
+use engine_render::{CULL_WORKGROUP, CullBound, CullFrame};
 
 const IDLE: u8 = 0;
 const PENDING: u8 = 1;

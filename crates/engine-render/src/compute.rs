@@ -12,6 +12,8 @@
 pub struct GpuCapabilities {
     /// Graphics API name, for example `Vulkan`, `Dx12`, `Metal`, `Gl`; empty when unknown.
     pub backend: String,
+    /// Adapter name as the driver reports it; empty when unknown.
+    pub adapter: String,
     /// The adapter is a software rasteriser (WARP, lavapipe): correct but not a performance
     /// reference, and the HDR post pipeline is known to crash WARP.
     pub software: bool,
@@ -25,6 +27,10 @@ pub struct GpuCapabilities {
     pub indirect_first_instance: bool,
     /// One call can issue many indirect draws (native only; the CPU loop is the fallback).
     pub multi_draw_indirect: bool,
+    /// Subgroup (wave) operations in compute shaders (native only).
+    pub subgroups: bool,
+    /// Hardware ray queries (experimental, opt-in with `ARC_RT=1`).
+    pub ray_query: bool,
     /// Largest `workgroup_size.x` of a compute shader.
     pub max_workgroup_size_x: u32,
     /// Largest number of invocations of one workgroup.
@@ -36,6 +42,77 @@ pub struct GpuCapabilities {
 }
 
 impl GpuCapabilities {
+    /// Every optional capability with whether it is on and what the engine does when it is off
+    /// (CAP-02). The default render path needs none of them: compute and indirect execution are
+    /// base wgpu features, not listed here.
+    #[must_use]
+    pub fn fallbacks(&self) -> [(&'static str, bool, &'static str); 5] {
+        [
+            (
+                "timestamp queries",
+                self.timestamp_query,
+                "CPU timers (encode time per pass)",
+            ),
+            (
+                "indirect first instance",
+                self.indirect_first_instance,
+                "draw per instance range",
+            ),
+            (
+                "multi-draw indirect",
+                self.multi_draw_indirect,
+                "one indirect draw per call",
+            ),
+            ("subgroups", self.subgroups, "workgroup-shared reductions"),
+            ("ray query", self.ray_query, "raster shadows and AO"),
+        ]
+    }
+
+    /// Plain-text lines for telemetry and the overlay: adapter, backend, then one line listing
+    /// the negotiated optional capabilities and the fallback of every missing one.
+    #[must_use]
+    pub fn summary_lines(&self) -> Vec<String> {
+        let name = if self.adapter.is_empty() {
+            "unknown"
+        } else {
+            &self.adapter
+        };
+        let backend = if self.backend.is_empty() {
+            "unknown"
+        } else {
+            &self.backend
+        };
+        let on: Vec<&str> = self
+            .fallbacks()
+            .iter()
+            .filter(|f| f.1)
+            .map(|f| f.0)
+            .collect();
+        let off: Vec<String> = self
+            .fallbacks()
+            .iter()
+            .filter(|f| !f.1)
+            .map(|f| format!("{} -> {}", f.0, f.2))
+            .collect();
+        let mut lines = vec![
+            format!(
+                "adapter: {name} ({backend}{})",
+                if self.software { ", software" } else { "" }
+            ),
+            format!("compute: {}  gpu cull: {}", self.compute, self.gpu_cull()),
+            format!(
+                "optional on: {}",
+                if on.is_empty() {
+                    "none".into()
+                } else {
+                    on.join(", ")
+                }
+            ),
+        ];
+        lines.extend(off.into_iter().map(|o| format!("fallback: {o}")));
+        lines
+    }
+
     /// Whether the GPU culling kernel can run (compute, indirect draws, three storage buffers and
     /// a 64-wide workgroup).
     #[must_use]
@@ -210,6 +287,31 @@ mod tests {
         let mut b = bound(dir, 0.001);
         b.mid_radius = 6_371_000.0 + 2_000_000.0;
         assert!(!cull_visible(&f, &b));
+    }
+
+    #[test]
+    fn every_optional_capability_has_a_fallback_and_the_default_needs_none() {
+        let c = GpuCapabilities::default();
+        assert!(c.fallbacks().iter().all(|f| !f.1 && !f.2.is_empty()));
+        let lines = c.summary_lines();
+        assert!(lines[0].starts_with("adapter: unknown"));
+        assert_eq!(
+            lines.iter().filter(|l| l.starts_with("fallback:")).count(),
+            5
+        );
+        let all = GpuCapabilities {
+            timestamp_query: true,
+            indirect_first_instance: true,
+            multi_draw_indirect: true,
+            subgroups: true,
+            ray_query: true,
+            ..GpuCapabilities::default()
+        };
+        assert!(
+            all.summary_lines()
+                .iter()
+                .all(|l| !l.starts_with("fallback:"))
+        );
     }
 
     #[test]

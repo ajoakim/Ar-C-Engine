@@ -10,7 +10,8 @@ use engine_render::{
 };
 use wgpu::util::DeviceExt;
 
-use crate::compute::{AsyncReadback, CullRun, GpuCuller, INDIRECT_ARGS_BYTES, negotiate};
+use crate::caps::{CapPolicy, negotiate, requested_features};
+use crate::compute::{AsyncReadback, CullRun, GpuCuller, INDIRECT_ARGS_BYTES};
 use crate::frame_graph::{self, FrameFlags, FrameGraph};
 use crate::gpu_timing::{MAX_TIMED_PASSES, PassTs, Stamps, TsRing, ticks_ms};
 use crate::pipeline::{
@@ -288,6 +289,7 @@ impl WgpuBackend {
             Some(surface),
             Some(config),
             want_rt,
+            CapPolicy::from_env(),
         )?;
         backend.present_info = info;
         backend.reconfigure()?;
@@ -306,14 +308,34 @@ impl WgpuBackend {
         height: u32,
         present: &PresentConfig,
     ) -> Result<Self, RenderError> {
-        Self::new_offscreen_policy(width, height, present, false, false)
+        Self::new_offscreen_policy(width, height, present, false, false, CapPolicy::from_env())
+    }
+
+    /// Offscreen backend that requests no optional device feature (the all-off capability set
+    /// every fallback must work on; same as `ARC_GPU_CAPS=none`).
+    pub fn new_offscreen_no_optional(width: u32, height: u32) -> Result<Self, RenderError> {
+        Self::new_offscreen_policy(
+            width,
+            height,
+            &PresentConfig::default(),
+            false,
+            false,
+            CapPolicy::None,
+        )
     }
 
     /// Offscreen backend on the software (fallback) adapter only: WARP on Windows, lavapipe on
     /// Linux. Used by the image-diff regression tests so goldens never come from a hardware GPU.
     /// `WGPU_BACKEND` is honoured. Returns an error (never panics) when no fallback adapter exists.
     pub fn new_offscreen_software(width: u32, height: u32) -> Result<Self, RenderError> {
-        Self::new_offscreen_policy(width, height, &PresentConfig::default(), true, false)
+        Self::new_offscreen_policy(
+            width,
+            height,
+            &PresentConfig::default(),
+            true,
+            false,
+            CapPolicy::from_env(),
+        )
     }
 
     /// Offscreen backend on a hardware adapter that reports ray query, with the experimental ray
@@ -326,7 +348,14 @@ impl WgpuBackend {
                 "built without the `raytracing` feature".into(),
             ));
         }
-        let b = Self::new_offscreen_policy(width, height, &PresentConfig::default(), false, true)?;
+        let b = Self::new_offscreen_policy(
+            width,
+            height,
+            &PresentConfig::default(),
+            false,
+            true,
+            CapPolicy::from_env(),
+        )?;
         if b.rt.is_none() {
             return Err(RenderError::Backend(
                 "ray tracing device unavailable".into(),
@@ -359,6 +388,7 @@ impl WgpuBackend {
         present: &PresentConfig,
         software: bool,
         rt: bool,
+        policy: CapPolicy,
     ) -> Result<Self, RenderError> {
         if width == 0 || height == 0 {
             return Err(RenderError::Backend(
@@ -398,6 +428,7 @@ impl WgpuBackend {
             None,
             None,
             rt,
+            policy,
         )?;
         backend.present_info = PresentInfo::offscreen(present);
         backend.reconfigure()?;
@@ -415,12 +446,13 @@ impl WgpuBackend {
         surface: Option<wgpu::Surface<'static>>,
         surface_config: Option<wgpu::SurfaceConfiguration>,
         want_rt: bool,
+        policy: CapPolicy,
     ) -> Result<Self, RenderError> {
         // Experimental hardware ray tracing (ADR-0029): only when asked for, built with the
         // `raytracing` feature and reported by the adapter; otherwise this is the raster device.
         let rt_token = crate::rt::experimental_token()
             .filter(|_| want_rt && adapter.features().contains(crate::rt::rt_features()));
-        let mut required_features = adapter.features() & wgpu::Features::TIMESTAMP_QUERY;
+        let mut required_features = requested_features(&adapter, policy);
         let mut required_limits = wgpu::Limits::default();
         let mut experimental_features = wgpu::ExperimentalFeatures::disabled();
         if let Some(token) = rt_token {

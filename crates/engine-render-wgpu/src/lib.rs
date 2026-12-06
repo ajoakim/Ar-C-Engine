@@ -5,6 +5,7 @@
 //! No other crate may depend on wgpu.
 
 mod backend;
+mod caps;
 mod compute;
 mod denoise;
 mod frame_graph;
@@ -18,6 +19,7 @@ pub mod rt;
 mod target;
 
 pub use backend::WgpuBackend;
+pub use caps::CapPolicy;
 pub use compute::CullRun;
 #[cfg(feature = "egui-overlay")]
 pub use overlay::OverlayData;
