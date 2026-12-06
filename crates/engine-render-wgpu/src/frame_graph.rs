@@ -38,10 +38,11 @@ pub(crate) const EXPOSURE: &str = "exposure";
 pub(crate) const GLARE: &str = "glare";
 pub(crate) const BLOOM: &str = "bloom";
 pub(crate) const COMPOSITE: &str = "composite";
+pub(crate) const GRADE: &str = "grade";
 pub(crate) const OVERLAY: &str = "overlay";
 
 /// Every pass name the frame can run, in declaration (recording) order.
-const ALL: [&str; 26] = [
+const ALL: [&str; 27] = [
     CULL,
     INST_CULL,
     CLUSTER_CULL,
@@ -67,8 +68,23 @@ const ALL: [&str; 26] = [
     GLARE,
     BLOOM,
     COMPOSITE,
+    GRADE,
     OVERLAY,
 ];
+
+/// The finishing passes after `composite` (Phase 27): off by default.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) struct FinishPlan {
+    /// The colour grade pass runs.
+    pub grade: bool,
+}
+
+impl FinishPlan {
+    /// `composite` writes the LDR intermediate instead of the display target.
+    pub(crate) fn any(self) -> bool {
+        self.grade
+    }
+}
 
 /// Instance passes of the frame (Phase 24): all off without instance buckets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -109,6 +125,8 @@ pub(crate) struct FrameFlags {
     pub local_shadow: bool,
     /// The ambient occlusion passes run after the contact shadows (Phase 26).
     pub ao: bool,
+    /// The finishing passes after the composite (Phase 27).
+    pub finish: FinishPlan,
 }
 
 /// Declare the frame for `flags`.
@@ -153,6 +171,12 @@ pub(crate) fn declare(flags: FrameFlags) -> RenderGraph {
             Lifetime::Transient,
         ),
         res("rt-vis", SizeClass::Full, Lifetime::Transient),
+        ok_desc(
+            "ldr-a",
+            SizeClass::Full,
+            ResourceFormat::Rgba8,
+            Lifetime::Transient,
+        ),
         res("denoise-history", SizeClass::Full, Lifetime::History),
         res("exposure", SizeClass::Fixed(1, 1), Lifetime::Persistent),
         res("atmo-luts", SizeClass::Fixed(0, 0), Lifetime::Persistent),
@@ -250,7 +274,12 @@ pub(crate) fn declare(flags: FrameFlags) -> RenderGraph {
         .chain(contact_writes.iter().copied())
         .collect();
     // Declaration order is the recording order; resources are versioned by it.
-    let passes: [(&str, &[&str], &[&str]); 26] = [
+    let composite_out: &[&str] = if flags.hdr && flags.finish.any() {
+        &["ldr-a"]
+    } else {
+        &[BACKBUFFER]
+    };
+    let passes: [(&str, &[&str], &[&str]); 27] = [
         (CULL, &[], &["draw-args"]),
         (INST_CULL, &[], &["inst-args"]),
         (CLUSTER_CULL, &[], &["cluster-lists"]),
@@ -300,7 +329,8 @@ pub(crate) fn declare(flags: FrameFlags) -> RenderGraph {
         ),
         (GLARE, &["hdr-b", "exposure", DEPTH], &glare_writes),
         (BLOOM, &["hdr-b"], &bloom_writes),
-        (COMPOSITE, &["hdr-b", "bloom-0", "exposure"], &[BACKBUFFER]),
+        (COMPOSITE, &["hdr-b", "bloom-0", "exposure"], composite_out),
+        (GRADE, &["ldr-a"], &[BACKBUFFER]),
         (OVERLAY, &[BACKBUFFER], &[BACKBUFFER]),
     ];
     for (name, reads, writes) in passes {
@@ -334,6 +364,7 @@ pub(crate) fn declare(flags: FrameFlags) -> RenderGraph {
         (GLARE, on(p.glare)),
         (BLOOM, on(p.bloom)),
         (COMPOSITE, flags.hdr),
+        (GRADE, on(flags.finish.grade)),
         (OVERLAY, flags.overlay),
     ] {
         ok(g.set_enabled(name, enabled));
@@ -379,6 +410,7 @@ pub(crate) fn glare_bloom_sharing(size: (u32, u32)) -> Vec<Option<usize>> {
         cluster: false,
         local_shadow: false,
         ao: false,
+        finish: FinishPlan::default(),
     };
     let Ok(compiled) = declare(flags).compile() else {
         return vec![None; glare_levels(size.0, size.1)];
@@ -448,6 +480,7 @@ mod tests {
             cluster: false,
             local_shadow: false,
             ao: false,
+            finish: FinishPlan::default(),
         }
     }
 

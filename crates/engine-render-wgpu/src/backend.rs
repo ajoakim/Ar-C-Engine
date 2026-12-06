@@ -173,6 +173,8 @@ pub struct WgpuBackend {
     pipelines: HashMap<PipelineId, PipelineEntry>,
     post: Option<PostSettings>,
     post_chain: Option<PostChain>,
+    /// Grade, TAA and upscale passes after the composite (Phase 27), built on first use.
+    finish: Option<crate::finish::FinishChain>,
     /// Ray tracing state (ADR-0029); `Some` only when the device was opened with ray query.
     rt: Option<RtState>,
     layouts: BindGroupLayouts,
@@ -637,6 +639,7 @@ impl WgpuBackend {
             pipelines: HashMap::new(),
             post: None,
             post_chain: None,
+            finish: None,
             rt: rt_token.map(|_| RtState {
                 scene: crate::rt::RtScene::default(),
                 trace: None,
@@ -1561,6 +1564,9 @@ impl WgpuBackend {
             shadow: shadow_on,
             contact: contact_on,
             ao: ao_frame.is_some(),
+            finish: frame_graph::FinishPlan {
+                grade: hdr && self.post.as_ref().is_some_and(|p| p.grade.is_active()),
+            },
             cluster: cluster_cells.is_some(),
             local_shadow: local_tiles > 0 && has_casters,
             rt: rt_possible,
@@ -1570,6 +1576,20 @@ impl WgpuBackend {
             #[cfg(not(feature = "egui-overlay"))]
             overlay: false,
         };
+        // The composite writes the LDR intermediate while a finishing pass follows it.
+        let finish_view: Option<wgpu::TextureView> = if flags.finish.any() {
+            let format = self.color_format;
+            let size = self.size;
+            let device = &self.device;
+            Some(
+                self.finish
+                    .get_or_insert_with(|| crate::finish::FinishChain::new(format))
+                    .ldr_view(device, size),
+            )
+        } else {
+            None
+        };
+        let post_out: &wgpu::TextureView = finish_view.as_ref().unwrap_or(color_view);
         let order = self
             .frame_graph
             .order(flags)
@@ -1598,7 +1618,7 @@ impl WgpuBackend {
                     queue: &self.queue,
                     post,
                     depth: &depth.1,
-                    out: color_view,
+                    out: post_out,
                     rt,
                 };
                 chain.$method(&ctx, &mut encoder, &mut stamps);
@@ -1930,6 +1950,31 @@ impl WgpuBackend {
                 frame_graph::GLARE => post_pass!(glare),
                 frame_graph::BLOOM => post_pass!(bloom),
                 frame_graph::COMPOSITE => post_pass!(composite),
+                frame_graph::GRADE => {
+                    if let (Some(finish), Some(src), Some(post)) = (
+                        self.finish.as_mut(),
+                        finish_view.as_ref(),
+                        self.post.as_ref(),
+                    ) {
+                        let pass_ts = stamps.pass(frame_graph::GRADE);
+                        let ts = pass_ts.as_ref().and_then(|t| t.writes(true, true)).map(
+                            |(set, b, e)| wgpu::RenderPassTimestampWrites {
+                                query_set: set,
+                                beginning_of_pass_write_index: b,
+                                end_of_pass_write_index: e,
+                            },
+                        );
+                        finish.record_grade(
+                            &self.device,
+                            &self.queue,
+                            &mut encoder,
+                            src,
+                            color_view,
+                            &post.grade,
+                            ts,
+                        );
+                    }
+                }
                 frame_graph::OVERLAY => {
                     #[cfg(feature = "egui-overlay")]
                     {

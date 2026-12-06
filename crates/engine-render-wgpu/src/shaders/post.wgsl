@@ -639,12 +639,38 @@ fn aces(x: vec3<f32>) -> vec3<f32> {
   return clamp(y, vec3<f32>(0.0), vec3<f32>(1.0));
 }
 
+// Hable (Uncharted 2) partial curve; mirrors `engine_render::filmic_channel`.
+fn hable(x: vec3<f32>) -> vec3<f32> {
+  return ((x * (0.15 * x + vec3<f32>(0.05)) + vec3<f32>(0.004)) / (x * (0.15 * x + vec3<f32>(0.5)) + vec3<f32>(0.06))) - vec3<f32>(0.02 / 0.3);
+}
+
+// Khronos PBR Neutral; mirrors `engine_render::neutral_rgb`.
+fn neutral(c0: vec3<f32>) -> vec3<f32> {
+  let c1 = max(c0, vec3<f32>(0.0));
+  let x = min(c1.r, min(c1.g, c1.b));
+  let offset = select(0.04, x - 6.25 * x * x, x < 0.08);
+  let c = c1 - vec3<f32>(offset);
+  let peak = max(c.r, max(c.g, c.b));
+  let start = 0.76;
+  let d = 1.0 - start;
+  let new_peak = 1.0 - d * d / (peak + d - start);
+  let g = 1.0 - 1.0 / (0.15 * (peak - new_peak) + 1.0);
+  let squeezed = mix(c * (new_peak / max(peak, 1.0e-6)), vec3<f32>(new_peak), g);
+  return clamp(select(squeezed, c, peak < start), vec3<f32>(0.0), vec3<f32>(1.0));
+}
+
 fn tonemap(x: vec3<f32>, mode: u32) -> vec3<f32> {
   if (mode == 0u) {
     return aces(x);
   }
   if (mode == 1u) {
     return clamp(x * (vec3<f32>(1.0) + x / 64.0) / (vec3<f32>(1.0) + x), vec3<f32>(0.0), vec3<f32>(1.0));
+  }
+  if (mode == 3u) {
+    return clamp(hable(2.0 * x) / hable(vec3<f32>(11.2)), vec3<f32>(0.0), vec3<f32>(1.0));
+  }
+  if (mode == 4u) {
+    return neutral(x);
   }
   return clamp(x, vec3<f32>(0.0), vec3<f32>(1.0));
 }

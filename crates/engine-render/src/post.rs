@@ -12,6 +12,7 @@ use glam::Mat4;
 
 use crate::atmosphere::AtmosphereSettings;
 use crate::error::RenderError;
+use crate::grade::GradeSettings;
 
 /// Tone-mapping curve applied after exposure.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -23,6 +24,10 @@ pub enum Tonemap {
     Reinhard,
     /// Clamp to [0, 1] (no curve).
     Clamp,
+    /// Hable (Uncharted 2) filmic curve (Phase 27).
+    Filmic,
+    /// Khronos PBR Neutral: keeps hue and saturation below a shoulder (Phase 27).
+    Neutral,
 }
 
 impl Tonemap {
@@ -32,6 +37,8 @@ impl Tonemap {
             Tonemap::Aces => 0,
             Tonemap::Reinhard => 1,
             Tonemap::Clamp => 2,
+            Tonemap::Filmic => 3,
+            Tonemap::Neutral => 4,
         }
     }
 }
@@ -76,6 +83,8 @@ pub struct PostSettings {
     /// True on the first frame and after a resize: temporal history must not be used. Filled by
     /// the runtime; apps leave it default.
     pub history_reset: bool,
+    /// Colour look-up table and vignette applied after tone mapping (default: none; Phase 27).
+    pub grade: GradeSettings,
 }
 
 /// Veiling glare of a bright point source (here the sun) as a sum of blur levels of the HDR scene.
@@ -364,6 +373,7 @@ impl Default for PostSettings {
             ray_tracing: None,
             camera_motion_m: [0.0; 3],
             history_reset: false,
+            grade: GradeSettings::default(),
         }
     }
 }
@@ -401,6 +411,7 @@ impl PostSettings {
             && (0.0..=8.0).contains(&self.sun_glare)
             && self.sun_size.is_finite()
             && (0.1..=16.0).contains(&self.sun_size)
+            && self.grade.validate().is_ok()
             && self.auto_exposure.is_none_or(|a| a.validate())
             && self.ray_tracing.is_none_or(|r| r.validate())
             && self
@@ -443,6 +454,15 @@ pub fn tonemap_rgb(c: [f32; 3], mode: Tonemap) -> [f32; 3] {
         Tonemap::Aces => aces_channel,
         Tonemap::Reinhard => reinhard_channel,
         Tonemap::Clamp => |x: f32| x.clamp(0.0, 1.0),
+        Tonemap::Filmic => crate::grade::filmic_channel,
+        Tonemap::Neutral => {
+            let n = crate::grade::neutral_rgb(c);
+            return [
+                n[0].clamp(0.0, 1.0),
+                n[1].clamp(0.0, 1.0),
+                n[2].clamp(0.0, 1.0),
+            ];
+        }
     };
     [f(c[0]), f(c[1]), f(c[2])]
 }

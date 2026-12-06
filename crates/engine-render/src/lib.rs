@@ -10,6 +10,7 @@ mod camera;
 mod cluster;
 mod compute;
 mod error;
+mod grade;
 mod graph;
 mod handles;
 mod instancing;
@@ -53,6 +54,10 @@ pub use compute::{
 };
 pub use error::RenderError;
 pub use glam::{Mat3, Mat4, Quat};
+pub use grade::{
+    ColorLut, GradeSettings, MAX_LUT_SIZE, MIN_LUT_SIZE, filmic_channel, linear_to_srgb,
+    neutral_rgb, srgb_to_linear, vignette_factor,
+};
 pub use graph::{
     BACKBUFFER, CompiledGraph, DEPTH, GraphError, Lifetime, MAIN_PASS, PassDesc, PipelineSet,
     RenderGraph, ResourceDesc, ResourceFormat, SizeClass, TransientSlot,
