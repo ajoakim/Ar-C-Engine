@@ -340,8 +340,8 @@ pub(crate) fn uv_v2(uv: [f32; 2], normal: DVec3, dir: DVec3, terrain: &PlanetTer
         return uv_dataset(uv, normal, dir, p);
     }
     let mask = f64::from(uv[1]);
-    if p.surface == crate::terrain::Surface::Airless {
-        // Rocky airless: palette column is the normalised height (low ground dark, rims and
+    if p.surface.has_craters() {
+        // Rocky airless and desert: palette column is the normalised height (low ground dark, rims and
         // highlands bright) shifted by the seeded mask (maria versus highland albedo); every
         // quantity is continuous, so no terraces at palette row boundaries.
         let t = (f64::from(uv[0]) + AIRLESS_MARIA * (mask.clamp(0.0, 1.0) - 0.5)).clamp(0.0, 1.0);
@@ -573,7 +573,7 @@ fn v1_uv(terrain: &PlanetTerrain, uv: [f32; 2], built: bool, dir: DVec3) -> [f32
         return [x as f32, y as f32];
     }
     let m = mask_at(terrain.seeds().mask, p, dir);
-    let x = if built && p.surface == crate::terrain::Surface::Airless {
+    let x = if built && p.surface.has_craters() {
         // Inverse of the airless column in `uv_v2` (height plus the seeded albedo shift).
         ((f64::from(uv[0]) - AIRLESS_COL0) / AIRLESS_COL_SPAN - AIRLESS_MARIA * (m - 0.5))
             .clamp(0.0, 1.0) as f32

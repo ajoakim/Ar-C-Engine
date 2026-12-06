@@ -248,6 +248,50 @@ pub fn palette_rgba8_airless(seed: u64) -> Vec<u8> {
     out
 }
 
+/// Desert (Mars-like) RGBA8 palette, `PALETTE_W * PALETTE_H_V2 * 4` bytes. Columns run from dark
+/// basalt (dry basin floors, low ground) through iron-oxide red-brown to bright orange-tan (high
+/// ground and crater rims); every texel has red > green > blue. Each row gets a small seeded albedo
+/// offset (+-6 per cent, three knots joined linearly, no terraces). Seeded dark-versus-bright
+/// albedo patches come from the mask shifting the column (`uv_v2` in planetary-core).
+#[must_use]
+pub fn palette_rgba8_desert(seed: u64) -> Vec<u8> {
+    use engine_sdk::procedural::{splitmix64, unit_f64};
+    const BASALT: [f64; 3] = [46.0, 40.0, 38.0];
+    const IRON: [f64; 3] = [150.0, 70.0, 45.0];
+    const TAN: [f64; 3] = [210.0, 135.0, 80.0];
+    const KNEE: f64 = 0.3;
+    let knot = |i: u64| 0.12 * unit_f64(splitmix64(seed ^ splitmix64(0x00DE_5E47 + i))) - 0.06;
+    let offs: Vec<f64> = (0..PALETTE_H_V2)
+        .map(|r| {
+            let x = f64::from(r) / 3.5;
+            let (i, f) = if x < 1.0 { (0, x) } else { (1, x - 1.0) };
+            knot(i) + (knot(i + 1) - knot(i)) * f
+        })
+        .collect();
+    let smooth = |u: f64| u * u * (3.0 - 2.0 * u);
+    let mut out = Vec::with_capacity((PALETTE_W * PALETTE_H_V2 * 4) as usize);
+    for off in &offs {
+        for x in 0..PALETTE_W {
+            let t = f64::from(x) / f64::from(PALETTE_W - 1);
+            let (a, b, u) = if t < KNEE {
+                (BASALT, IRON, smooth(t / KNEE))
+            } else {
+                (IRON, TAN, smooth((t - KNEE) / (1.0 - KNEE)))
+            };
+            let mut c = [0.0; 3];
+            for k in 0..3 {
+                c[k] = ((a[k] + (b[k] - a[k]) * u) * (1.0 + off)).clamp(8.0, 235.0);
+            }
+            // The row offset must not flip the channel order at the dark end.
+            c[1] = c[1].min(c[0] - 1.0);
+            c[2] = c[2].min(c[1] - 1.0);
+            out.extend(c.iter().map(|v| (v + 0.5) as u8));
+            out.push(255);
+        }
+    }
+    out
+}
+
 /// Ocean colour per depth tint row of the earth palette (row `r` is the tint `q = r / 7`, see
 /// `planetary_core::depth_tint`): turquoise shelf water to deep navy.
 const EARTH_OCEAN: [[i32; 3]; 8] = [

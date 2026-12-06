@@ -16,6 +16,7 @@ pub use mapping::{
     equal_angle_t, face_of_dir, is_valid_cells_per_edge, lattice_dir, locate, patch_center_dir,
     patch_corner_dirs, vertex_dir,
 };
+pub mod basins;
 pub mod cell_payload;
 pub mod craters;
 pub mod hex;
@@ -50,6 +51,6 @@ pub use profile::{Archetype, AtmosphereLevel, PlanetProfile};
 pub mod terrain;
 pub use terrain::{
     BASE_LAYER, BaseLayer, DETAIL_LAYER, DetailLayer, LAYER_VERSION, LayerSeeds, MASK_LAYER,
-    MaskLayer, PlanetTerrain, RIDGE_LAYER, RIDGE_LAYER_VERSION, RidgeLayer, TerrainError,
-    Surface, TerrainParams, TerrainSample, base_at, compose, compose_v2, detail_at, mask_at, ridge_at,
+    MaskLayer, PlanetTerrain, RIDGE_LAYER, RIDGE_LAYER_VERSION, RidgeLayer, Surface, TerrainError,
+    TerrainParams, TerrainSample, base_at, compose, compose_v2, detail_at, mask_at, ridge_at,
 };
