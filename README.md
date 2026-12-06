@@ -51,6 +51,12 @@ Renders from the offscreen review harness on the real-Earth pack (GEBCO heights,
 ![Antarctica at the terminator, from 7000 km](docs/images/terminator-antarctica.jpg)
 *Antarctica at the day/night terminator from 7000 km, lit by the real sun.*
 
+![Snow peaks above valley fog with a low sun, from 9 km over the Himalaya](docs/images/earth-himalaya-low-sun.jpg)
+*Peaks above valley fog from about 9 km over the Himalaya (27 N, 86.9 E), sun 6 degrees above the horizon, at 1920x1080.*
+
+![Sunrise at the limb from 400 km: the sun on the horizon behind a red and blue atmosphere line](docs/images/earth-limb-sunrise.jpg)
+*Sunrise at the limb from 400 km over the Mediterranean region, with the atmosphere's red-to-blue line, at 1920x1080.*
+
 ### Generated planets
 
 Offscreen renders of seeded worlds from the review routine.
@@ -66,6 +72,23 @@ Offscreen renders of seeded worlds from the review routine.
 
 ![An ice world from orbit with ridge lines and a sun specular](docs/images/generated-ice.jpg)
 *Ice (seed 1): bright surface with a sun specular, long ridge lines, few craters, no atmosphere.*
+
+All images below were rendered at 1920x1080.
+
+![Rocky airless world, seed 11, from orbit](docs/images/generated-rocky-orbit-seed11.jpg)
+*Rocky airless (seed 11) from orbit: large basins with bright rims and many small craters.*
+
+![Rocky airless world, seed 5, low over a cratered terminator](docs/images/generated-rocky-terminator-seed5.jpg)
+*Rocky airless (seed 5) near the terminator: long shadows in the craters under a grazing sun.*
+
+![Desert world, seed 11, from orbit](docs/images/generated-desert-orbit-seed11.jpg)
+*Desert (seed 11) from orbit: pale-rimmed basins on an iron-oxide surface, with the atmosphere softening the terminator.*
+
+![Desert world, seed 5, a large crater near the terminator with a hazy limb](docs/images/generated-desert-terminator-seed5.jpg)
+*Desert (seed 5) near the terminator: a large crater and the thin atmosphere glowing along the limb.*
+
+![Ice world, seed 8, from orbit](docs/images/generated-ice-orbit-seed8.jpg)
+*Ice (seed 8) from orbit: a long brown ridge line, blue-white mottling and a sun specular.*
 
 ## How generator v3 builds terrain
 
