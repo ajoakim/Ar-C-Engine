@@ -369,6 +369,8 @@ pub(crate) struct PostPlan {
     pub rt: bool,
     pub denoise: bool,
     pub exposure: bool,
+    /// The exposure is metered by the compute histogram instead of the 16x16 grid (Phase 27).
+    pub exposure_hist: bool,
     pub glare: bool,
     pub bloom: bool,
 }
@@ -444,6 +446,10 @@ pub(crate) struct PostChain {
     /// 64x64 blue-noise tile read by the trace pass; filled on the first denoise frame.
     blue: TexView,
     blue_ready: bool,
+    /// Histogram metering (Phase 27), built on first use.
+    hist: Option<crate::exposure_hist::HistState>,
+    /// The histogram compute ran this frame: `exposure` writes the state from it.
+    hist_ran: bool,
 }
 
 impl PostChain {
@@ -903,6 +909,8 @@ impl PostChain {
                 false,
             ),
             blue_ready: false,
+            hist: None,
+            hist_ran: false,
         }
     }
 
@@ -1157,8 +1165,9 @@ impl PostChain {
 
     /// Which post passes the settings ask for; `rt` says ray tracing can run this frame (the
     /// build exists). Decided before the frame graph is compiled and clears last frame's state.
-    pub(crate) fn plan(&mut self, post: &PostSettings, rt: bool) -> PostPlan {
+    pub(crate) fn plan(&mut self, post: &PostSettings, rt: bool, compute: bool) -> PostPlan {
         self.frame = None;
+        self.hist_ran = false;
         let any_rt = rt && post.ray_tracing.is_some_and(|r| r.any());
         let glare_n = PostUniform::from_settings(post, self.size, false)
             .glare_levels()
@@ -1169,6 +1178,7 @@ impl PostChain {
             rt: any_rt,
             denoise: any_rt && post.ray_tracing.is_some_and(|r| r.denoise),
             exposure: post.auto_exposure.is_some(),
+            exposure_hist: compute && post.auto_exposure.is_some_and(|a| a.histogram),
             glare: glare_n > 0,
             bloom: post.bloom_strength > 0.0,
         }
@@ -1401,6 +1411,30 @@ impl PostChain {
         );
     }
 
+    /// Pass `exposure-histogram`: count the luminance of hdr_b into a 64-bin histogram and reduce
+    /// it (compute; the `exposure` pass then turns it into the adapted exposure).
+    pub(crate) fn exposure_histogram(
+        &mut self,
+        ctx: &PostCtx<'_>,
+        encoder: &mut wgpu::CommandEncoder,
+        stamps: &mut Stamps,
+    ) {
+        self.begin_frame(ctx);
+        let hist = self
+            .hist
+            .get_or_insert_with(|| crate::exposure_hist::HistState::new(ctx.device, HDR_FORMAT));
+        let t = stamps.pass("exposure-histogram");
+        hist.record_compute(
+            ctx.device,
+            ctx.queue,
+            encoder,
+            &self.hdr_b.1,
+            self.size,
+            t.as_ref().map(|t| (&t.set, t.begin, t.end)),
+        );
+        self.hist_ran = true;
+    }
+
     /// Pass `exposure`: mean log luminance of hdr_b and the adapted exposure (1x1 states).
     pub(crate) fn exposure(
         &mut self,
@@ -1410,6 +1444,25 @@ impl PostChain {
     ) {
         self.begin_frame(ctx);
         let PostFrame { cur, prev, .. } = self.frame();
+        if let (true, Some(hist), Some(auto)) = (
+            self.hist_ran,
+            self.hist.as_ref(),
+            ctx.post.auto_exposure.as_ref(),
+        ) {
+            let t = stamps.pass("exposure");
+            hist.record_state(
+                ctx.device,
+                ctx.queue,
+                encoder,
+                &self.exposure[prev].1,
+                &self.exposure[cur].1,
+                auto,
+                t.as_ref().and_then(|t| t.writes(true, true)),
+            );
+            self.exposure_flip = !self.exposure_flip;
+            self.hist_ran = false;
+            return;
+        }
         let gl = self.group5(
             ctx.device,
             &self.hdr_b.1,

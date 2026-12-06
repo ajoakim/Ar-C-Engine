@@ -310,6 +310,10 @@ pub struct AutoExposure {
     pub key: f32,
     /// Fraction of the remaining distance covered per frame, in (0, 1].
     pub adapt: f32,
+    /// Meter with a luminance histogram computed on the GPU (a compute pass with a CPU twin)
+    /// instead of the 16x16 grid; falls back to the grid where compute is unavailable (default
+    /// off, Phase 27).
+    pub histogram: bool,
 }
 
 impl AutoExposure {
@@ -320,6 +324,7 @@ impl AutoExposure {
             max_ev: 4.0,
             key: 0.14,
             adapt: 0.15,
+            histogram: false,
         }
     }
 

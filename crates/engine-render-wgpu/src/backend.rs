@@ -32,6 +32,30 @@ use crate::present::{PresentConfig, PresentInfo, resolve_present_mode};
 use crate::shadow::{CASCADE_STRIDE, CasterKind, ContactState, ContactUniform, ShadowState};
 use crate::target::Target;
 
+/// Round to the nearest half float (ties away from zero; overflow to infinity).
+fn f32_to_f16(v: f32) -> u16 {
+    let b = v.to_bits();
+    let sign = ((b >> 16) & 0x8000) as u16;
+    let exp = ((b >> 23) & 0xff) as i32;
+    let man = b & 0x007f_ffff;
+    if exp == 255 {
+        return sign | 0x7c00 | if man != 0 { 0x200 } else { 0 };
+    }
+    let ne = exp - 127 + 15;
+    if ne >= 31 {
+        return sign | 0x7c00;
+    }
+    if ne <= 0 {
+        if ne < -10 {
+            return sign;
+        }
+        let m = (man | 0x0080_0000) >> (1 - ne);
+        return sign | ((m + 0x1000) >> 13) as u16;
+    }
+    // A carry out of the mantissa increments the exponent, which is the correct rounding.
+    sign | (((ne as u32) << 10) + ((man + 0x1000) >> 13)) as u16
+}
+
 /// Decode an IEEE half-precision float.
 fn f16_to_f32(h: u16) -> f32 {
     let sign = if h & 0x8000 != 0 { -1.0 } else { 1.0 };
@@ -175,6 +199,8 @@ pub struct WgpuBackend {
     post_chain: Option<PostChain>,
     /// Grade, TAA and upscale passes after the composite (Phase 27), built on first use.
     finish: Option<crate::finish::FinishChain>,
+    /// Test switch: pretend compute is absent for the histogram exposure (the fallback path).
+    hist_off: bool,
     /// Ray tracing state (ADR-0029); `Some` only when the device was opened with ray query.
     rt: Option<RtState>,
     layouts: BindGroupLayouts,
@@ -640,6 +666,7 @@ impl WgpuBackend {
             post: None,
             post_chain: None,
             finish: None,
+            hist_off: false,
             rt: rt_token.map(|_| RtState {
                 scene: crate::rt::RtScene::default(),
                 trace: None,
@@ -1547,7 +1574,9 @@ impl WgpuBackend {
             .is_some_and(|p| p.ray_tracing.is_some_and(|r| r.any()));
         let rt_possible = hdr && want_rt && self.rt.is_some();
         let plan = match (self.post_chain.as_mut(), self.post.as_ref()) {
-            (Some(chain), Some(post)) if hdr => chain.plan(post, rt_possible),
+            (Some(chain), Some(post)) if hdr => {
+                chain.plan(post, rt_possible, self.caps.compute && !self.hist_off)
+            }
             _ => PostPlan::default(),
         };
         let flags = FrameFlags {
@@ -1946,6 +1975,7 @@ impl WgpuBackend {
                 frame_graph::RT_TRACE => post_pass!(rt_trace),
                 frame_graph::DENOISE => post_pass!(denoise),
                 frame_graph::SKY => post_pass!(sky),
+                frame_graph::EXPOSURE_HIST => post_pass!(exposure_histogram),
                 frame_graph::EXPOSURE => post_pass!(exposure),
                 frame_graph::GLARE => post_pass!(glare),
                 frame_graph::BLOOM => post_pass!(bloom),
@@ -2529,6 +2559,13 @@ impl WgpuBackend {
 
     /// Pretend the adapter cannot run compute shaders: clustered lighting then falls back to the
     /// loop over the light pool (tests of the fallback path).
+    /// Make the histogram exposure behave as on an adapter without compute (tests of the
+    /// fallback to the grid meter).
+    pub fn disable_histogram_compute(&mut self) {
+        self.hist_off = true;
+    }
+
+    /// Make the clustered light culling behave as on an adapter without compute.
     pub fn disable_cluster_compute(&mut self) {
         self.cluster_culler = None;
     }
@@ -2584,6 +2621,101 @@ impl WgpuBackend {
             .read_map(&self.device, &self.queue, 2)
             .map_err(backend_err)?;
         Ok((raw, den))
+    }
+
+    /// Runs the `exposure-histogram` and reduction kernels alone on a synthetic linear image
+    /// (row 0 on top; values are stored as half floats) and reads back the 64 bins and the
+    /// metered luminance (`None` when too little was lit). Tests only; blocks.
+    ///
+    /// # Errors
+    /// Fails when the adapter cannot run compute, the image does not match `size` or the readback
+    /// fails.
+    pub fn run_histogram(
+        &mut self,
+        rgb: &[[f32; 3]],
+        size: (u32, u32),
+    ) -> Result<([u32; engine_render::HIST_BINS], Option<f32>), RenderError> {
+        use engine_render::HIST_BINS;
+        if !self.caps.compute {
+            return Err(RenderError::Backend("compute is not supported here".into()));
+        }
+        if rgb.len() != (size.0 * size.1) as usize || size.0 == 0 || size.1 == 0 {
+            return Err(RenderError::Backend("image length mismatch".into()));
+        }
+        let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("hist-run-src"),
+            size: wgpu::Extent3d {
+                width: size.0,
+                height: size.1,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: HDR_FORMAT,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let halves: Vec<u16> = rgb
+            .iter()
+            .flat_map(|c| [c[0], c[1], c[2], 1.0].map(f32_to_f16))
+            .collect();
+        self.queue.write_texture(
+            texture.as_image_copy(),
+            bytemuck::cast_slice(&halves),
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(size.0 * 8),
+                rows_per_image: Some(size.1),
+            },
+            wgpu::Extent3d {
+                width: size.0,
+                height: size.1,
+                depth_or_array_layers: 1,
+            },
+        );
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let state = crate::exposure_hist::HistState::new(&self.device, HDR_FORMAT);
+        let read = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("hist-run-read"),
+            size: (HIST_BINS * 4 + 16) as u64,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("hist-run"),
+            });
+        state.record_compute(&self.device, &self.queue, &mut encoder, &view, size, None);
+        encoder.copy_buffer_to_buffer(state.bins(), 0, &read, 0, (HIST_BINS * 4) as u64);
+        encoder.copy_buffer_to_buffer(state.result(), 0, &read, (HIST_BINS * 4) as u64, 16);
+        self.queue.submit(Some(encoder.finish()));
+        let (tx, rx) = std::sync::mpsc::channel();
+        read.slice(..).map_async(wgpu::MapMode::Read, move |r| {
+            let _ = tx.send(r);
+        });
+        self.device
+            .poll(wgpu::PollType::Wait {
+                submission_index: None,
+                timeout: Some(std::time::Duration::from_secs(10)),
+            })
+            .map_err(backend_err)?;
+        rx.recv().map_err(backend_err)?.map_err(backend_err)?;
+        let bytes = read
+            .slice(..)
+            .get_mapped_range()
+            .map_err(backend_err)?
+            .to_vec();
+        let mut bins = [0u32; HIST_BINS];
+        for (i, b) in bins.iter_mut().enumerate() {
+            *b = u32::from_le_bytes(bytes[i * 4..i * 4 + 4].try_into().expect("4 bytes"));
+        }
+        let r = HIST_BINS * 4;
+        let f = |k: usize| {
+            f32::from_le_bytes(bytes[r + k * 4..r + k * 4 + 4].try_into().expect("4 bytes"))
+        };
+        Ok((bins, (f(1) > 0.5).then(|| f(0))))
     }
 
     /// Runs the cluster-cull kernel alone on `lights` (point and spot lights only; indices are
@@ -2841,6 +2973,23 @@ impl WgpuBackend {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn half_float_conversion_round_trips_representable_values() {
+        for v in [
+            0.0_f32,
+            1.0,
+            -2.5,
+            0.000_061_035_156,
+            1024.0,
+            65_504.0,
+            0.333_251_95,
+        ] {
+            assert_eq!(f16_to_f32(f32_to_f16(v)), v, "{v}");
+        }
+        assert_eq!(f32_to_f16(1.0e9), 0x7c00, "overflow to infinity");
+        assert!((f16_to_f32(f32_to_f16(0.1)) - 0.1).abs() < 5e-5);
+    }
 
     /// The software constructor must return Ok or a clean Err on any machine, never panic.
     #[test]

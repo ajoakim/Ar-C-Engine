@@ -9,6 +9,7 @@ mod backend;
 mod caps;
 mod compute;
 mod denoise;
+mod exposure_hist;
 mod finish;
 mod frame_graph;
 mod gpu_timing;

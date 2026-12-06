@@ -13,6 +13,7 @@ mod error;
 mod grade;
 mod graph;
 mod handles;
+mod histogram;
 mod instancing;
 mod light;
 mod lighting;
@@ -63,6 +64,11 @@ pub use graph::{
     RenderGraph, ResourceDesc, ResourceFormat, SizeClass, TransientSlot,
 };
 pub use handles::{BufferId, IndexBufferHandle, MeshHandle, MeshIndices, PipelineId, TextureId};
+pub use histogram::{
+    HIST_BINS, HIST_BLACK, HIST_GRID_MAX, HIST_HIGH_PERCENTILE, HIST_LOW_PERCENTILE, HIST_MAX_EV,
+    HIST_MIN_EV, HIST_MIN_LIT, build_histogram, histogram_bin, histogram_mean_luminance, luminance,
+    sample_grid, sample_pixel,
+};
 pub use instancing::{
     ExtractedBatch, INSTANCE_CULL_WORKGROUP, InstanceBatch, InstanceCullFrame, InstanceCullInput,
     InstanceCullWorkload, InstanceSettings, InstanceTransform, MAX_INSTANCE_BATCHES,

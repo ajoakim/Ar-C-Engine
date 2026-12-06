@@ -34,6 +34,7 @@ pub(crate) const CLOUDS: &str = "clouds";
 pub(crate) const RT_TRACE: &str = "rt-trace";
 pub(crate) const DENOISE: &str = "denoise";
 pub(crate) const SKY: &str = "sky";
+pub(crate) const EXPOSURE_HIST: &str = "exposure-histogram";
 pub(crate) const EXPOSURE: &str = "exposure";
 pub(crate) const GLARE: &str = "glare";
 pub(crate) const BLOOM: &str = "bloom";
@@ -42,7 +43,7 @@ pub(crate) const GRADE: &str = "grade";
 pub(crate) const OVERLAY: &str = "overlay";
 
 /// Every pass name the frame can run, in declaration (recording) order.
-const ALL: [&str; 27] = [
+const ALL: [&str; 28] = [
     CULL,
     INST_CULL,
     CLUSTER_CULL,
@@ -64,6 +65,7 @@ const ALL: [&str; 27] = [
     RT_TRACE,
     DENOISE,
     SKY,
+    EXPOSURE_HIST,
     EXPOSURE,
     GLARE,
     BLOOM,
@@ -199,6 +201,12 @@ pub(crate) fn declare(flags: FrameFlags) -> RenderGraph {
             Lifetime::Persistent,
         ),
         ok_desc(
+            "exposure-hist",
+            SizeClass::Fixed(0, 0),
+            ResourceFormat::R32Float,
+            Lifetime::Persistent,
+        ),
+        ok_desc(
             "cluster-lists",
             SizeClass::Fixed(0, 0),
             ResourceFormat::R32Float,
@@ -279,7 +287,7 @@ pub(crate) fn declare(flags: FrameFlags) -> RenderGraph {
     } else {
         &[BACKBUFFER]
     };
-    let passes: [(&str, &[&str], &[&str]); 27] = [
+    let passes: [(&str, &[&str], &[&str]); 28] = [
         (CULL, &[], &["draw-args"]),
         (INST_CULL, &[], &["inst-args"]),
         (CLUSTER_CULL, &[], &["cluster-lists"]),
@@ -322,9 +330,10 @@ pub(crate) fn declare(flags: FrameFlags) -> RenderGraph {
             &["scene-hdr", "bloom-0", DEPTH, "atmo-luts", "rt-vis"],
             &["hdr-b"],
         ),
+        (EXPOSURE_HIST, &["hdr-b"], &["exposure-hist"]),
         (
             EXPOSURE,
-            &["hdr-b", "scene-hdr", DEPTH, "exposure"],
+            &["hdr-b", "scene-hdr", DEPTH, "exposure", "exposure-hist"],
             &["exposure"],
         ),
         (GLARE, &["hdr-b", "exposure", DEPTH], &glare_writes),
@@ -360,6 +369,7 @@ pub(crate) fn declare(flags: FrameFlags) -> RenderGraph {
         (RT_TRACE, on(p.rt)),
         (DENOISE, on(p.denoise)),
         (SKY, flags.hdr),
+        (EXPOSURE_HIST, on(p.exposure_hist)),
         (EXPOSURE, on(p.exposure)),
         (GLARE, on(p.glare)),
         (BLOOM, on(p.bloom)),
@@ -394,6 +404,7 @@ pub(crate) fn glare_bloom_sharing(size: (u32, u32)) -> Vec<Option<usize>> {
         rt: true,
         denoise: true,
         exposure: true,
+        exposure_hist: false,
         glare: true,
         bloom: true,
     };
@@ -495,9 +506,33 @@ mod tests {
             rt: true,
             denoise: true,
             exposure: true,
+            exposure_hist: false,
             glare: true,
             bloom: true,
         }
+    }
+
+    #[test]
+    fn the_histogram_pass_runs_between_the_sky_and_the_exposure_state_and_only_when_asked() {
+        let mut post = all_post();
+        let plain = order(flags(true, false, false, post));
+        assert!(!plain.contains(&EXPOSURE_HIST));
+        post.exposure_hist = true;
+        let o = order(flags(true, false, false, post));
+        let at = |n| o.iter().position(|p| *p == n).expect(n);
+        assert!(at(SKY) < at(EXPOSURE_HIST) && at(EXPOSURE_HIST) < at(EXPOSURE));
+    }
+
+    #[test]
+    fn the_grade_pass_follows_the_composite_and_redirects_it_to_the_intermediate() {
+        let mut f = flags(true, false, false, all_post());
+        assert!(!order(f).contains(&GRADE));
+        f.finish = FinishPlan { grade: true };
+        let o = order(f);
+        let at = |n| o.iter().position(|p| *p == n).expect(n);
+        assert!(at(COMPOSITE) < at(GRADE));
+        f.hdr = false;
+        assert!(!order(f).contains(&GRADE), "no grade without the hdr chain");
     }
 
     #[test]
@@ -529,6 +564,7 @@ mod tests {
                 rt: b(2),
                 denoise: b(3),
                 exposure: b(4),
+                exposure_hist: false,
                 glare: b(5),
                 bloom: b(6),
             };

@@ -200,6 +200,7 @@ fn post_auto_exposure_brightens_dark_scenes_within_its_clamp() {
         max_ev: 3.0,
         key: 0.2,
         adapt: 0.5,
+        histogram: false,
     });
     let mut last = px(&off, 20, 48)[0];
     let first = {
@@ -231,6 +232,7 @@ fn post_auto_exposure_brightens_dark_scenes_within_its_clamp() {
         max_ev: 0.0,
         key: 0.2,
         adapt: 1.0,
+        histogram: false,
     });
     let img = render(&mut b, &p, Some(&capped));
     assert_eq!(
