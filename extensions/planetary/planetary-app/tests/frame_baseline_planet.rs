@@ -12,6 +12,7 @@ mod view;
 
 use std::path::{Path, PathBuf};
 
+use engine_render::RenderBackend;
 use engine_render_wgpu::WgpuBackend;
 use engine_sdk::{Engine, EngineConfig, Runtime};
 use planetary_app::{AppSettings, PlanetaryApp};
