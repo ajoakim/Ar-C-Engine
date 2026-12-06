@@ -222,6 +222,170 @@ pub fn cull_all_cpu(frame: &CullFrame, bounds: &[CullBound], out: &mut Vec<bool>
     out.extend(bounds.iter().map(|b| cull_visible(frame, b)));
 }
 
+/// Which implementation of a workload ran.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ComputePath {
+    /// The GPU kernel.
+    Gpu,
+    /// The CPU twin (capability missing or the GPU run failed).
+    Cpu,
+}
+
+/// A compute workload with a CPU twin (COMP-03). The CPU function is the reference: the GPU
+/// kernel must match it within the workload's tolerance table, and the engine degrades to it
+/// whenever [`ComputeWorkload::supported`] is false, without changing results beyond that
+/// tolerance.
+pub trait ComputeWorkload {
+    /// What the workload reads.
+    type Input;
+    /// What it produces.
+    type Output;
+    /// Name for logs and telemetry.
+    fn name(&self) -> &'static str;
+    /// Whether the GPU kernel can run on this device.
+    fn supported(&self, caps: &GpuCapabilities) -> bool;
+    /// The CPU twin.
+    fn cpu(&self, input: &Self::Input) -> Self::Output;
+}
+
+/// Runs `gpu` when the workload is supported and falls back to the CPU twin when it is not or
+/// when the GPU run reports an error.
+pub fn run_with_fallback<W: ComputeWorkload>(
+    workload: &W,
+    caps: &GpuCapabilities,
+    input: &W::Input,
+    gpu: impl FnOnce(&W::Input) -> Result<W::Output, crate::RenderError>,
+) -> (W::Output, ComputePath) {
+    if workload.supported(caps)
+        && let Ok(out) = gpu(input)
+    {
+        return (out, ComputePath::Gpu);
+    }
+    (workload.cpu(input), ComputePath::Cpu)
+}
+
+/// Input of the culling workload.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CullInput {
+    /// Frame-level culling data.
+    pub frame: CullFrame,
+    /// One bound per draw.
+    pub bounds: Vec<CullBound>,
+}
+
+/// The culling kernel as a workload: output is the visibility of each bound.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct CullWorkload;
+
+impl ComputeWorkload for CullWorkload {
+    type Input = CullInput;
+    type Output = Vec<bool>;
+
+    fn name(&self) -> &'static str {
+        "cull"
+    }
+
+    fn supported(&self, caps: &GpuCapabilities) -> bool {
+        caps.gpu_cull()
+    }
+
+    fn cpu(&self, input: &CullInput) -> Vec<bool> {
+        let mut out = Vec::new();
+        cull_all_cpu(&input.frame, &input.bounds, &mut out);
+        out
+    }
+}
+
+/// Tolerance of one output field between the CPU twin and the GPU kernel: a value is a
+/// violation when it differs by more than `abs + rel * |cpu|`; the field passes when at most
+/// `max_bad_fraction` of its values are violations (0 means exact).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Tolerance {
+    /// Output field name.
+    pub field: &'static str,
+    /// Absolute allowance.
+    pub abs: f64,
+    /// Relative allowance (of the CPU value).
+    pub rel: f64,
+    /// Fraction of values allowed to violate (rounding at a decision threshold).
+    pub max_bad_fraction: f64,
+}
+
+/// Outcome of comparing one field.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ParityReport {
+    /// Field name.
+    pub field: &'static str,
+    /// Values compared.
+    pub total: usize,
+    /// Values outside the tolerance.
+    pub bad: usize,
+    /// Largest absolute difference seen.
+    pub max_abs_diff: f64,
+    /// Whether the field is within its tolerance.
+    pub passed: bool,
+}
+
+/// Compares one field of a CPU and a GPU result under `tol`. Different lengths fail.
+#[must_use]
+pub fn compare_field(tol: &Tolerance, cpu: &[f64], gpu: &[f64]) -> ParityReport {
+    let mut bad = 0usize;
+    let mut max_abs_diff = 0.0f64;
+    for (c, g) in cpu.iter().zip(gpu) {
+        let d = (c - g).abs();
+        max_abs_diff = max_abs_diff.max(d);
+        if d.is_nan() || d > tol.abs + tol.rel * c.abs() {
+            bad += 1;
+        }
+    }
+    let total = cpu.len();
+    ParityReport {
+        field: tol.field,
+        total,
+        bad,
+        max_abs_diff,
+        passed: cpu.len() == gpu.len() && bad as f64 <= tol.max_bad_fraction * total as f64,
+    }
+}
+
+/// Parity table of the culling kernel's indirect draw arguments. Every argument is an exact
+/// integer except `instance_count` (the visibility decision): both sides run the same `f32`
+/// arithmetic, only fused multiply-add and square-root rounding differ, so a value within a few
+/// ulps of a threshold may flip; 0.1 percent is allowed (measured: 0 flips on the reference
+/// scenes).
+pub const CULL_PARITY: [Tolerance; 5] = [
+    Tolerance {
+        field: "index_count",
+        abs: 0.0,
+        rel: 0.0,
+        max_bad_fraction: 0.0,
+    },
+    Tolerance {
+        field: "instance_count",
+        abs: 0.0,
+        rel: 0.0,
+        max_bad_fraction: 0.001,
+    },
+    Tolerance {
+        field: "first_index",
+        abs: 0.0,
+        rel: 0.0,
+        max_bad_fraction: 0.0,
+    },
+    Tolerance {
+        field: "base_vertex",
+        abs: 0.0,
+        rel: 0.0,
+        max_bad_fraction: 0.0,
+    },
+    Tolerance {
+        field: "first_instance",
+        abs: 0.0,
+        rel: 0.0,
+        max_bad_fraction: 0.0,
+    },
+];
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -312,6 +476,49 @@ mod tests {
                 .iter()
                 .all(|l| !l.starts_with("fallback:"))
         );
+    }
+
+    #[test]
+    fn missing_capability_degrades_to_the_cpu_twin_with_identical_results() {
+        let input = CullInput {
+            frame: frame(500_000.0),
+            bounds: vec![bound([1.0, 0.0, 0.0], 0.01), bound([-1.0, 0.0, 0.0], 0.01)],
+        };
+        let w = CullWorkload;
+        let none = GpuCapabilities::default();
+        // The GPU closure must not even be called without the capability.
+        let (cpu, path) = run_with_fallback(&w, &none, &input, |_| panic!("gpu ran"));
+        assert_eq!((path, cpu.clone()), (ComputePath::Cpu, vec![true, false]));
+        let mut caps = none;
+        caps.compute = true;
+        caps.indirect = true;
+        caps.max_storage_buffers_per_stage = 8;
+        caps.max_invocations_per_workgroup = 256;
+        caps.max_workgroup_size_x = 256;
+        let (g, path) = run_with_fallback(&w, &caps, &input, |_| Ok(vec![true, false]));
+        assert_eq!((path, g), (ComputePath::Gpu, cpu.clone()));
+        // A failing GPU run still returns the CPU answer.
+        let (f, path) = run_with_fallback(&w, &caps, &input, |_| {
+            Err(crate::RenderError::Backend("lost".into()))
+        });
+        assert_eq!((path, f), (ComputePath::Cpu, cpu));
+    }
+
+    #[test]
+    fn tolerance_table_counts_violations_per_field() {
+        let tol = Tolerance {
+            field: "x",
+            abs: 0.5,
+            rel: 0.0,
+            max_bad_fraction: 0.25,
+        };
+        let r = compare_field(&tol, &[1.0, 2.0, 3.0, 4.0], &[1.4, 2.0, 3.0, 4.0]);
+        assert!(r.passed && r.bad == 0 && (r.max_abs_diff - 0.4).abs() < 1e-9);
+        let r = compare_field(&tol, &[1.0, 2.0, 3.0, 4.0], &[2.0, 2.0, 3.0, 4.0]);
+        assert!(r.passed && r.bad == 1);
+        let r = compare_field(&tol, &[1.0, 2.0, 3.0, 4.0], &[2.0, 3.0, 3.0, 4.0]);
+        assert!(!r.passed && r.bad == 2);
+        assert!(!compare_field(&tol, &[1.0], &[1.0, 1.0]).passed);
     }
 
     #[test]

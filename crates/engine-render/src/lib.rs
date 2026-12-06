@@ -31,8 +31,9 @@ pub use backend::{
 };
 pub use camera::Camera;
 pub use compute::{
-    BOUND_PAD_M, CULL_WORKGROUP, CullBound, CullFrame, GpuCapabilities, HORIZON_SLACK,
-    cull_all_cpu, cull_visible,
+    BOUND_PAD_M, CULL_PARITY, CULL_WORKGROUP, ComputePath, ComputeWorkload, CullBound, CullFrame,
+    CullInput, CullWorkload, GpuCapabilities, HORIZON_SLACK, ParityReport, Tolerance,
+    compare_field, cull_all_cpu, cull_visible, run_with_fallback,
 };
 pub use error::RenderError;
 pub use glam::{Mat3, Mat4, Quat};

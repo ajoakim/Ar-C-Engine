@@ -5,6 +5,7 @@
 //! cannot run compute the backend reports it through [`engine_render::GpuCapabilities`] and the
 //! callers keep their CPU path (the CPU twin of every kernel lives in `engine-render`).
 
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
 
@@ -123,17 +124,207 @@ struct ItemData {
 pub struct CullRun {
     /// Visibility of each bound.
     pub visible: Vec<bool>,
+    /// The raw indirect draw arguments of each bound: index count, instance count, first index,
+    /// base vertex, first instance (the kernel is run with index range `(0, 3)` per item).
+    pub args: Vec<[u32; 5]>,
     /// GPU time of the compute pass in milliseconds, when timestamps are supported.
     pub gpu_ms: Option<f64>,
     /// Wall time of record, submit and wait in milliseconds.
     pub wall_ms: f64,
 }
 
-/// The GPU culling kernel: view and horizon test per item writing indexed indirect draw
-/// arguments (`instance_count` 0 or 1).
-pub(crate) struct GpuCuller {
+/// How a kernel binding is used (all bindings are compute-stage, group 0, in order).
+#[derive(Clone, Copy)]
+pub(crate) enum Binding {
+    Uniform,
+    StorageRead,
+    StorageReadWrite,
+}
+
+/// One compute pipeline with its bind group layout: build once, bind buffers, dispatch directly
+/// or indirectly. The only place that creates compute pipelines.
+pub(crate) struct Kernel {
     pipeline: wgpu::ComputePipeline,
     layout: wgpu::BindGroupLayout,
+    name: &'static str,
+}
+
+impl Kernel {
+    fn new(device: &wgpu::Device, name: &'static str, wgsl: &str, bindings: &[Binding]) -> Self {
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some(name),
+            source: wgpu::ShaderSource::Wgsl(wgsl.into()),
+        });
+        let entries: Vec<wgpu::BindGroupLayoutEntry> = bindings
+            .iter()
+            .enumerate()
+            .map(|(i, b)| wgpu::BindGroupLayoutEntry {
+                binding: i as u32,
+                visibility: wgpu::ShaderStages::COMPUTE,
+                ty: wgpu::BindingType::Buffer {
+                    ty: match b {
+                        Binding::Uniform => wgpu::BufferBindingType::Uniform,
+                        Binding::StorageRead => {
+                            wgpu::BufferBindingType::Storage { read_only: true }
+                        }
+                        Binding::StorageReadWrite => {
+                            wgpu::BufferBindingType::Storage { read_only: false }
+                        }
+                    },
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            })
+            .collect();
+        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some(name),
+            entries: &entries,
+        });
+        let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some(name),
+            bind_group_layouts: &[Some(&layout)],
+            immediate_size: 0,
+        });
+        let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some(name),
+            layout: Some(&pl),
+            module: &module,
+            entry_point: Some("main"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            cache: None,
+        });
+        Self {
+            pipeline,
+            layout,
+            name,
+        }
+    }
+
+    /// Bind group over whole buffers, binding `i` to `buffers[i]`.
+    pub(crate) fn bind(&self, device: &wgpu::Device, buffers: &[&wgpu::Buffer]) -> wgpu::BindGroup {
+        let entries: Vec<wgpu::BindGroupEntry> = buffers
+            .iter()
+            .enumerate()
+            .map(|(i, b)| wgpu::BindGroupEntry {
+                binding: i as u32,
+                resource: b.as_entire_binding(),
+            })
+            .collect();
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some(self.name),
+            layout: &self.layout,
+            entries: &entries,
+        })
+    }
+
+    fn begin<'e>(
+        &self,
+        encoder: &'e mut wgpu::CommandEncoder,
+        group: &wgpu::BindGroup,
+        ts: Option<(&wgpu::QuerySet, u32, u32)>,
+    ) -> wgpu::ComputePass<'e> {
+        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+            label: Some(self.name),
+            timestamp_writes: ts.map(|(set, b, e)| wgpu::ComputePassTimestampWrites {
+                query_set: set,
+                beginning_of_pass_write_index: Some(b),
+                end_of_pass_write_index: Some(e),
+            }),
+        });
+        pass.set_pipeline(&self.pipeline);
+        pass.set_bind_group(0, group, &[]);
+        pass
+    }
+
+    /// Records one dispatch of `groups` workgroups. `ts` writes pass-boundary timestamps
+    /// `(set, begin, end)`: the per-dispatch GPU time.
+    pub(crate) fn dispatch(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        group: &wgpu::BindGroup,
+        groups: [u32; 3],
+        ts: Option<(&wgpu::QuerySet, u32, u32)>,
+    ) {
+        self.begin(encoder, group, ts)
+            .dispatch_workgroups(groups[0], groups[1], groups[2]);
+    }
+
+    /// Records one dispatch whose workgroup counts the GPU reads from `args` at `offset`.
+    #[allow(dead_code)] // no kernel dispatches indirectly yet; Phase 24 does
+    pub(crate) fn dispatch_indirect(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        group: &wgpu::BindGroup,
+        args: &wgpu::Buffer,
+        offset: u64,
+        ts: Option<(&wgpu::QuerySet, u32, u32)>,
+    ) {
+        self.begin(encoder, group, ts)
+            .dispatch_workgroups_indirect(args, offset);
+    }
+}
+
+/// Pipeline cache: each kernel is compiled once per name.
+#[derive(Default)]
+pub(crate) struct KernelCache {
+    kernels: HashMap<&'static str, Arc<Kernel>>,
+}
+
+impl KernelCache {
+    pub(crate) fn get(
+        &mut self,
+        device: &wgpu::Device,
+        name: &'static str,
+        wgsl: &str,
+        bindings: &[Binding],
+    ) -> Arc<Kernel> {
+        self.kernels
+            .entry(name)
+            .or_insert_with(|| Arc::new(Kernel::new(device, name, wgsl, bindings)))
+            .clone()
+    }
+}
+
+/// Scratch allocator: buffers by power-of-two size class and usage, reused after `release`
+/// instead of being created and dropped every time a kernel grows or a readback is made.
+#[derive(Default)]
+pub(crate) struct BufferPool {
+    free: Vec<(u64, wgpu::BufferUsages, wgpu::Buffer)>,
+}
+
+impl BufferPool {
+    /// A buffer of at least `size` bytes with exactly `usage`. Contents are unspecified.
+    pub(crate) fn acquire(
+        &mut self,
+        device: &wgpu::Device,
+        label: &str,
+        size: u64,
+        usage: wgpu::BufferUsages,
+    ) -> wgpu::Buffer {
+        let class = size.max(256).next_power_of_two();
+        if let Some(i) = self.free.iter().position(|f| f.0 == class && f.1 == usage) {
+            return self.free.swap_remove(i).2;
+        }
+        device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some(label),
+            size: class,
+            usage,
+            mapped_at_creation: false,
+        })
+    }
+
+    /// Returns a buffer from `acquire` for reuse (it must be unmapped).
+    pub(crate) fn release(&mut self, buffer: wgpu::Buffer) {
+        let usage = buffer.usage();
+        self.free.push((buffer.size(), usage, buffer));
+    }
+}
+
+/// The GPU culling kernel: view and horizon test per item writing indexed indirect draw
+/// arguments (`instance_count` 0 or 1). A user of [`Kernel`] and [`BufferPool`].
+pub(crate) struct GpuCuller {
+    kernel: Arc<Kernel>,
     frame: wgpu::Buffer,
     items: wgpu::Buffer,
     args: wgpu::Buffer,
@@ -143,42 +334,21 @@ pub(crate) struct GpuCuller {
 }
 
 impl GpuCuller {
-    pub(crate) fn new(device: &wgpu::Device) -> Self {
-        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("cull"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("shaders/cull.wgsl").into()),
-        });
-        let entry = |binding: u32, ty: wgpu::BufferBindingType| wgpu::BindGroupLayoutEntry {
-            binding,
-            visibility: wgpu::ShaderStages::COMPUTE,
-            ty: wgpu::BindingType::Buffer {
-                ty,
-                has_dynamic_offset: false,
-                min_binding_size: None,
-            },
-            count: None,
-        };
-        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("cull-layout"),
-            entries: &[
-                entry(0, wgpu::BufferBindingType::Uniform),
-                entry(1, wgpu::BufferBindingType::Storage { read_only: true }),
-                entry(2, wgpu::BufferBindingType::Storage { read_only: false }),
+    pub(crate) fn new(
+        device: &wgpu::Device,
+        cache: &mut KernelCache,
+        pool: &mut BufferPool,
+    ) -> Self {
+        let kernel = cache.get(
+            device,
+            "cull",
+            include_str!("shaders/cull.wgsl"),
+            &[
+                Binding::Uniform,
+                Binding::StorageRead,
+                Binding::StorageReadWrite,
             ],
-        });
-        let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("cull-pipeline-layout"),
-            bind_group_layouts: &[Some(&layout)],
-            immediate_size: 0,
-        });
-        let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-            label: Some("cull"),
-            layout: Some(&pl),
-            module: &module,
-            entry_point: Some("main"),
-            compilation_options: wgpu::PipelineCompilationOptions::default(),
-            cache: None,
-        });
+        );
         let frame = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("cull-frame"),
             size: FRAME_BYTES,
@@ -186,10 +356,9 @@ impl GpuCuller {
             mapped_at_creation: false,
         });
         let capacity = 1024;
-        let (items, args, group) = Self::buffers(device, &layout, &frame, capacity);
+        let (items, args, group) = Self::buffers(device, &kernel, pool, &frame, capacity);
         Self {
-            pipeline,
-            layout,
+            kernel,
             frame,
             items,
             args,
@@ -201,42 +370,26 @@ impl GpuCuller {
 
     fn buffers(
         device: &wgpu::Device,
-        layout: &wgpu::BindGroupLayout,
+        kernel: &Kernel,
+        pool: &mut BufferPool,
         frame: &wgpu::Buffer,
         capacity: u32,
     ) -> (wgpu::Buffer, wgpu::Buffer, wgpu::BindGroup) {
-        let items = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("cull-items"),
-            size: u64::from(capacity) * ITEM_BYTES,
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let args = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("cull-args"),
-            size: u64::from(capacity) * INDIRECT_ARGS_BYTES,
-            usage: wgpu::BufferUsages::STORAGE
+        let items = pool.acquire(
+            device,
+            "cull-items",
+            u64::from(capacity) * ITEM_BYTES,
+            wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+        );
+        let args = pool.acquire(
+            device,
+            "cull-args",
+            u64::from(capacity) * INDIRECT_ARGS_BYTES,
+            wgpu::BufferUsages::STORAGE
                 | wgpu::BufferUsages::INDIRECT
                 | wgpu::BufferUsages::COPY_SRC,
-            mapped_at_creation: false,
-        });
-        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("cull-group"),
-            layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: frame.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: items.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: args.as_entire_binding(),
-                },
-            ],
-        });
+        );
+        let group = kernel.bind(device, &[frame, &items, &args]);
         (items, args, group)
     }
 
@@ -246,13 +399,14 @@ impl GpuCuller {
     }
 
     /// Uploads the inputs and records the dispatch. `draws[i]` is the `(first_index,
-    /// index_count)` of item `i`. `ts` writes pass-boundary timestamps `(set, begin, end)`.
+    /// index_count)` of item `i`. `ts` writes the dispatch's timestamps `(set, begin, end)`.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn record(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
+        pool: &mut BufferPool,
         frame: &CullFrame,
         bounds: &[CullBound],
         draws: &[(u32, u32)],
@@ -266,9 +420,9 @@ impl GpuCuller {
         if n32 > self.capacity {
             self.capacity = n32.next_power_of_two();
             let (items, args, group) =
-                Self::buffers(device, &self.layout, &self.frame, self.capacity);
-            self.items = items;
-            self.args = args;
+                Self::buffers(device, &self.kernel, pool, &self.frame, self.capacity);
+            pool.release(std::mem::replace(&mut self.items, items));
+            pool.release(std::mem::replace(&mut self.args, args));
             self.group = group;
         }
         let planes = frame.planes.unwrap_or([[0.0; 4]; 6]);
@@ -296,23 +450,45 @@ impl GpuCuller {
                 }),
         );
         queue.write_buffer(&self.items, 0, bytemuck::cast_slice(&self.staging));
-        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-            label: Some("cull"),
-            timestamp_writes: ts.map(|(set, b, e)| wgpu::ComputePassTimestampWrites {
-                query_set: set,
-                beginning_of_pass_write_index: Some(b),
-                end_of_pass_write_index: Some(e),
-            }),
-        });
-        pass.set_pipeline(&self.pipeline);
-        pass.set_bind_group(0, &self.group, &[]);
-        pass.dispatch_workgroups(n32.div_ceil(CULL_WORKGROUP), 1, 1);
+        self.kernel.dispatch(
+            encoder,
+            &self.group,
+            [n32.div_ceil(CULL_WORKGROUP), 1, 1],
+            ts,
+        );
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pool_reuses_a_released_buffer_of_the_same_class_and_usage() {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let Ok(adapter) =
+            pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
+        else {
+            println!("SKIP pool test: no adapter");
+            return;
+        };
+        let (device, _queue) =
+            pollster::block_on(adapter.request_device(&Default::default())).expect("device");
+        let mut pool = BufferPool::default();
+        let usage = wgpu::BufferUsages::STORAGE;
+        let a = pool.acquire(&device, "a", 1000, usage);
+        assert_eq!(a.size(), 1024);
+        pool.release(a);
+        // 700 and 1000 share the 1024 class: reused, not created.
+        let b = pool.acquire(&device, "b", 700, usage);
+        assert_eq!(b.size(), 1024);
+        assert!(pool.free.is_empty());
+        // Another usage never takes it.
+        pool.release(b);
+        let c = pool.acquire(&device, "c", 700, wgpu::BufferUsages::UNIFORM);
+        assert_eq!(pool.free.len(), 1);
+        drop(c);
+    }
 
     #[test]
     fn struct_sizes_match_the_shader() {

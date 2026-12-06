@@ -11,7 +11,9 @@ use engine_render::{
 use wgpu::util::DeviceExt;
 
 use crate::caps::{CapPolicy, negotiate, requested_features};
-use crate::compute::{AsyncReadback, CullRun, GpuCuller, INDIRECT_ARGS_BYTES};
+use crate::compute::{
+    AsyncReadback, BufferPool, CullRun, GpuCuller, INDIRECT_ARGS_BYTES, KernelCache,
+};
 use crate::frame_graph::{self, FrameFlags, FrameGraph};
 use crate::gpu_timing::{MAX_TIMED_PASSES, PassTs, Stamps, TsRing, ticks_ms};
 use crate::pipeline::{
@@ -184,6 +186,10 @@ pub struct WgpuBackend {
     caps: GpuCapabilities,
     /// The culling kernel, built when the adapter can run it.
     culler: Option<GpuCuller>,
+    /// Compute pipelines and scratch buffers shared by every compute kernel.
+    #[allow(dead_code)] // the cull kernel is the only user until GPU-driven rendering
+    kernels: KernelCache,
+    pool: BufferPool,
     /// Culling inputs of the next submit (see `RenderBackend::set_cull`).
     cull_frame: Option<CullFrame>,
     cull_bounds: Vec<CullBound>,
@@ -545,7 +551,11 @@ impl WgpuBackend {
         );
         let frame_ts = TsRing::new(&device, &queue, "frame", 2 * MAX_TIMED_PASSES as u32);
         let caps = negotiate(&adapter, &device);
-        let culler = caps.gpu_cull().then(|| GpuCuller::new(&device));
+        let mut kernels = KernelCache::default();
+        let mut pool = BufferPool::default();
+        let culler = caps
+            .gpu_cull()
+            .then(|| GpuCuller::new(&device, &mut kernels, &mut pool));
         let cull_rb = culler.is_some().then(|| {
             AsyncReadback::new(
                 &device,
@@ -590,6 +600,8 @@ impl WgpuBackend {
             cpu_timings: BackendTimings::default(),
             caps,
             culler,
+            kernels,
+            pool,
             cull_frame: None,
             cull_bounds: Vec::new(),
             cull_draws: Vec::new(),
@@ -1499,6 +1511,7 @@ impl WgpuBackend {
             &self.device,
             &self.queue,
             encoder,
+            &mut self.pool,
             frame,
             &self.cull_bounds,
             &self.cull_draws,
@@ -1512,6 +1525,19 @@ impl WgpuBackend {
             );
         }
         true
+    }
+
+    /// Visibility of every bound: the GPU kernel when the device supports it, the CPU twin
+    /// otherwise or when the kernel run fails (COMP-03). Blocks for the readback like
+    /// [`WgpuBackend::run_cull_kernel`]; the frame path uses the non-blocking in-frame kernel.
+    pub fn cull(
+        &mut self,
+        input: &engine_render::CullInput,
+    ) -> (Vec<bool>, engine_render::ComputePath) {
+        let caps = self.caps.clone();
+        engine_render::run_with_fallback(&engine_render::CullWorkload, &caps, input, |i| {
+            self.run_cull_kernel(&i.frame, &i.bounds).map(|r| r.visible)
+        })
     }
 
     /// Runs the culling kernel alone on `bounds` and reads the result back, blocking until the
@@ -1551,18 +1577,19 @@ impl WgpuBackend {
             &self.device,
             &self.queue,
             &mut encoder,
+            &mut self.pool,
             frame,
             bounds,
             &draws,
             set.as_ref().map(|s| (s, 0, 1)),
         );
         let bytes = (n as u64 * INDIRECT_ARGS_BYTES).max(4);
-        let read = self.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("cull-run-read"),
-            size: bytes,
-            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-            mapped_at_creation: false,
-        });
+        let read = self.pool.acquire(
+            &self.device,
+            "cull-run-read",
+            bytes,
+            wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        );
         if n > 0 {
             encoder.copy_buffer_to_buffer(culler.args(), 0, &read, 0, bytes);
         }
@@ -1600,16 +1627,20 @@ impl WgpuBackend {
             })
             .map_err(backend_err)?;
         rx.recv().map_err(backend_err)?.map_err(backend_err)?;
-        let visible: Vec<bool> = {
+        let args: Vec<[u32; 5]> = {
             let view = read.slice(..).get_mapped_range().map_err(backend_err)?;
             view.as_chunks::<4>()
                 .0
-                .chunks(5)
+                .as_chunks::<5>()
+                .0
+                .iter()
                 .take(n)
-                .map(|c| u32::from_le_bytes(c[1]) != 0)
+                .map(|c| std::array::from_fn(|k| u32::from_le_bytes(c[k])))
                 .collect()
         };
+        let visible: Vec<bool> = args.iter().map(|a| a[1] != 0).collect();
         read.unmap();
+        self.pool.release(read);
         let gpu_ms = match (rx_ts, ts_buffers.as_ref()) {
             (Some(rx), Some(buf)) => rx.recv().ok().and_then(Result::ok).map(|()| {
                 let ticks: Vec<u64> = buf
@@ -1630,6 +1661,7 @@ impl WgpuBackend {
         };
         Ok(CullRun {
             visible,
+            args,
             gpu_ms,
             wall_ms: ms_since(started),
         })
