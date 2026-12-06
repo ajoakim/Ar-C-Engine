@@ -38,7 +38,7 @@ Phases 1-8 plus inserted Phase 7.1, 90 plans, 45/45 requirements. Full details: 
 
 - [x] **Phase 18: Seeded Planet Profile** - `PlanetProfile::from_seed`, archetype table and golden tests, no rendering, plus the ADR
 - [x] **Phase 19: Generated Planet Selection and Rocky Airless** - `--planet-seed` / `--archetype` flags, airless switches, first archetype and the offscreen review routine
-- [ ] **Phase 20: Desert Archetype** - Mars-like palette, thin atmosphere, craters and dry basins
+- [x] **Phase 20: Desert Archetype** - Mars-like palette, thin atmosphere, craters and dry basins
 - [ ] **Phase 21: Ice Archetype** - Europa-like ice palette and specular, ridges, few craters
 
 ## Phase Details
@@ -248,7 +248,14 @@ Plans:
   1. A desert seed shows an iron-oxide palette with dry basins and craters, not Earth colours
   2. A thin butterscotch atmosphere is visible at the limb and a pale sky near the surface, with clouds and water off
   3. Offscreen images from orbit, limb and near surface were viewed by the executor and corrected before the phase closes, and the rocky airless world is unchanged (image-diff golden)
-**Plans**: TBD
+**Plans**: 5 plans
+
+Plans:
+- [x] 20-01-PLAN.md - Rocky-airless golden (CPU hash and image diff) captured before any change
+- [x] 20-02-PLAN.md - Surface::Desert, basins layer, iron-oxide palette
+- [x] 20-03-PLAN.md - Desert in the app: CLI, forcing, thin butterscotch atmosphere, menu rows
+- [x] 20-04-PLAN.md - Review routine checklist and the executor's render-and-look pass
+- [x] 20-05-PLAN.md - Full gate and docs
 **UI hint**: yes
 
 ### Phase 21: Ice Archetype
@@ -277,7 +284,7 @@ Plans:
 | 16. GPU offload (user-prioritised) | v1.1 | 8/8 | Complete   | 2026-12-05 |
 | 18. Seeded Planet Profile | v1.2 | 4/4 | Complete | 2026-12-05 |
 | 19. Generated Planet Selection and Rocky Airless | v1.2 | 4/4 | Complete | 2026-12-05 |
-| 20. Desert Archetype | v1.2 | 0/0 | Not started | - |
+| 20. Desert Archetype | v1.2 | 5/5 | Complete | 2026-12-05 |
 | 21. Ice Archetype | v1.2 | 0/0 | Not started | - |
 
 ### Phase 16: GPU offload (USER-PRIORITISED)

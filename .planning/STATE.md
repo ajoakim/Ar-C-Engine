@@ -24,10 +24,10 @@ See: .planning/PROJECT.md (updated 2026-11-27)
 
 ## Current Position
 
-Phase: 19 complete (generated planet selection and rocky airless)
-Plan: 4 of 4
-Status: Ready for Phase 20 (desert archetype)
-Last activity: 2026-12-05 — Phase 19 executed and verified
+Phase: 20 complete (desert archetype)
+Plan: 5 of 5
+Status: Ready for Phase 21 (ice archetype)
+Last activity: 2026-12-05 — Phase 20 executed and verified
 
 ## Performance Metrics
 

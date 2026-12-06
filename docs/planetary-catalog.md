@@ -30,7 +30,7 @@ Common parameters for every planet:
 |---|---|---|---|---|---|
 | 1 | Earth-like | v3 continents, 30% land, ranges | standard, blue sky, clouds | oceans at 0 m | the current default |
 | 2 | Ocean / water world | almost no land, islands and shelf | thick, many clouds | global, no or few peaks | needs depth tint without land; wave detail |
-| 3 | Desert / Mars-like | dry basins, craters, one huge volcano, dust | thin, butterscotch sky | none (optional dry seabeds) | iron-oxide palette; red-brown haze, blue sunsets |
+| 3 | Desert / Mars-like | dry basins, craters, one huge volcano, dust | thin, butterscotch sky | none (optional dry seabeds) | iron-oxide palette; red-brown haze, blue sunsets. **Implemented in Phase 20** (see below) |
 | 4 | Rocky airless (Moon, Mercury) | heavy cratering, maria, no weathering | none, black sky, stars | none | sharp terminator, no haze; needs crater layer |
 | 5 | Ice world (Europa-like) | cracked ice plains, ridges, few craters | none or thin | frozen sea, optional subsurface leads | specular ice; crack network layer |
 | 6 | Snowball | global ice and snow, thin equatorial open water or bare rock | standard or thin | frozen | albedo high, cold palette, glare |
@@ -39,6 +39,11 @@ Common parameters for every planet:
 | 9 | Jungle / hothouse | little ice, big water share, dense cover | thick, humid | oceans | variation of 1 |
 | 10 | Volcanic moon (Io-like) | yellow sulphur plains, calderas | very thin | none | colour palette plus caldera layer |
 | 11 | Dwarf / asteroid-like | irregular or low-gravity sphere, craters | none | none | needs a non-spherical base or heavy noise |
+
+### Implemented: desert (Phase 20)
+
+- Shipped: `Surface::Desert` (`TerrainParams::desert`): seeded dry-basin layer with flat floors (`planetary-core/src/basins.rs`), craters at `crater_scale` 0.35 with a flat-floor depth cap, palette `planet-palette-desert` (basalt, iron-oxide, tan; column from height around the plains plus a smooth basin-darkening field), thin butterscotch atmosphere derived from the profile colour (Rayleigh from the colour, low dust Mie, blue absorbed), clouds forced off, no water.
+- Not implemented: the huge volcano, dust storms and optional dry seabeds.
 
 ### Gas and ice giants (no solid terrain)
 

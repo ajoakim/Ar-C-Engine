@@ -20,7 +20,7 @@ Scope rule for every requirement below: planet generation, archetypes, palettes 
 
 ### ARCH: Archetypes (one at a time, each reviewed offscreen)
 - [x] **ARCH-01**: Rocky airless (Moon/Mercury-like): palette, crater layer, black sky with stars, sharp terminator
-- [ ] **ARCH-02**: Desert (Mars-like): iron-oxide palette, thin butterscotch atmosphere, craters, dry basins
+- [x] **ARCH-02**: Desert (Mars-like): iron-oxide palette, thin butterscotch atmosphere, craters, dry basins
 - [ ] **ARCH-03**: Ice (Europa-like): ice palette and specular, ridges and few craters, no or thin atmosphere
 - [x] **ARCH-04**: Each archetype is reviewed from offscreen images the executor views itself before the next one starts
 
@@ -45,7 +45,7 @@ Scope rule for every requirement below: planet generation, archetypes, palettes 
 | CLI-01 | Phase 19 | Complete |
 | CLI-02 | Phase 19 | Complete |
 | ARCH-01 | Phase 19 | Complete |
-| ARCH-02 | Phase 20 | Pending |
+| ARCH-02 | Phase 20 | Complete |
 | ARCH-03 | Phase 21 | Pending |
 | ARCH-04 | Phase 19 | Complete |
 | DOC-01 | Phase 18 | Complete |
