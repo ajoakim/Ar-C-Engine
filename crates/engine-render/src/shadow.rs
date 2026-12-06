@@ -491,8 +491,10 @@ mod tests {
         bad(|s| s.strength = 1.5);
         bad(|s| s.normal_bias = -1.0);
         assert!(ContactShadowSettings::default().validate().is_ok());
-        let mut c = ContactShadowSettings::default();
-        c.steps = 0;
+        let c = ContactShadowSettings {
+            steps: 0,
+            ..ContactShadowSettings::default()
+        };
         assert!(c.validate().is_err());
     }
 }

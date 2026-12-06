@@ -9,16 +9,16 @@ Scope rule for every requirement below: GPU-facing types stay in `engine-render-
 ## v1.4 Requirements
 
 ### LIGHT: Light model (Phase 25)
-- [ ] **LIGHT-01**: A developer declares directional, point and spot lights in the scene description, and the extraction packet carries them without GPU types
-- [ ] **LIGHT-02**: The conventional scene shader evaluates all declared lights with one documented BRDF input contract, and the existing single-sun look is unchanged when only one directional light exists (image-diff golden)
+- [x] **LIGHT-01**: A developer declares directional, point and spot lights in the scene description, and the extraction packet carries them without GPU types
+- [x] **LIGHT-02**: The conventional scene shader evaluates all declared lights with one documented BRDF input contract, and the existing single-sun look is unchanged when only one directional light exists (image-diff golden)
 
 ### SHAD: Cascaded shadows (Phase 25, backlog 999.9 B1, B3)
-- [ ] **SHAD-01**: A directional light can cast shadows through a depth-only cascade pass declared in the render graph, with a per-pass flag and GPU timing
-- [ ] **SHAD-02**: Cascade splits are a pure CPU function of camera, light and settings, covered by unit and property tests (coverage, monotonic splits, stable texel snapping)
-- [ ] **SHAD-03**: Shadow sampling uses PCF with a slope and normal bias, shows no acne or peter-panning on the reference test scene, and blends between cascades without a visible seam
-- [ ] **SHAD-04**: Cascade extents and resolution are settings; the conventional scene shows shadows from centimetre props to hundreds-of-metre structures with cost reported per pass
-- [ ] **SHAD-05**: Screen-space contact shadows ray-march the depth buffer toward the light, run as a graph pass behind a flag, and add fine contact detail on the test scene
-- [ ] **SHAD-06**: The planetary extension supplies sun direction and shadow ranges to the generic shadow settings (no planet types in core); surface shadows render in the planetary app near the ground and are off at orbital altitude
+- [x] **SHAD-01**: A directional light can cast shadows through a depth-only cascade pass declared in the render graph, with a per-pass flag and GPU timing
+- [x] **SHAD-02**: Cascade splits are a pure CPU function of camera, light and settings, covered by unit and property tests (coverage, monotonic splits, stable texel snapping)
+- [x] **SHAD-03**: Shadow sampling uses PCF with a slope and normal bias, shows no acne or peter-panning on the reference test scene, and blends between cascades without a visible seam
+- [x] **SHAD-04**: Cascade extents and resolution are settings; the conventional scene shows shadows from centimetre props to hundreds-of-metre structures with cost reported per pass
+- [x] **SHAD-05**: Screen-space contact shadows ray-march the depth buffer toward the light, run as a graph pass behind a flag, and add fine contact detail on the test scene
+- [x] **SHAD-06**: The planetary extension supplies sun direction and shadow ranges to the generic shadow settings (no planet types in core); surface shadows render in the planetary app near the ground and are off at orbital altitude
 
 ### CLUS: Clustered lights (Phase 26, backlog 999.9 GC5)
 - [ ] **CLUS-01**: Light-to-cluster assignment runs in a compute pass on the compute framework, with a CPU twin and a parity test within a documented tolerance
@@ -85,8 +85,8 @@ Scope rule for every requirement below: GPU-facing types stay in `engine-render-
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| LIGHT-01, LIGHT-02 | Phase 25 | Pending |
-| SHAD-01 to SHAD-06 | Phase 25 | Pending |
+| LIGHT-01, LIGHT-02 | Phase 25 | Complete |
+| SHAD-01 to SHAD-06 | Phase 25 | Complete (see 25-VERIFICATION for limits) |
 | CLUS-01 to CLUS-04 | Phase 26 | Pending |
 | AO-01 to AO-03 | Phase 26 | Pending |
 | GI-01, GI-02 | Phase 26 | Pending |

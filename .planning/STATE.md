@@ -20,13 +20,13 @@ progress:
 See: .planning/PROJECT.md (updated 2026-12-06)
 
 **Core value:** The engine core stays general-purpose and independent of any specialized capability (planetary, physics, scripting).
-**Current focus:** v1.4 Lighting and atmosphere (Phases 25-28); next: /gsd-discuss-phase 25
+**Current focus:** v1.4 Lighting and atmosphere (Phases 25-28); Phase 25 executed (6 plans); next: Phase 26
 
 ## Current Position
 
-Phase: 25 not started (roadmap defined: Phases 25-28, 34 requirements)
+Phase: 25 complete (Phases 26-28 remain, 34 requirements in v1.4)
 Plan: —
-Status: Ready to discuss Phase 25
+Status: Ready to discuss Phase 26
 Last activity: 2026-12-06 — Milestone v1.4 started
 
 ## Performance Metrics

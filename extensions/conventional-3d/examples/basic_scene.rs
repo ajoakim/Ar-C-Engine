@@ -220,9 +220,11 @@ fn main() -> Result<(), SdkError> {
     ));
     let mut headless: Option<u32> = None;
     let (mut instances, mut gpu_instancing, mut hzb) = (0usize, false, false);
-    let mut shadows = engine_sdk::ShadowSettings::default();
-    shadows.max_distance = 80.0;
-    shadows.caster_distance = 60.0;
+    let mut shadows = engine_sdk::ShadowSettings {
+        max_distance: 80.0,
+        caster_distance: 60.0,
+        ..engine_sdk::ShadowSettings::default()
+    };
     let mut contact = false;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {

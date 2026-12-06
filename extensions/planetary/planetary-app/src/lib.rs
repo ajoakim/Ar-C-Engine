@@ -1711,7 +1711,7 @@ pub fn shadow_settings_for_altitude(
     altitude_m: f64,
     limit_m: f64,
 ) -> Option<engine_sdk::ShadowSettings> {
-    if !(limit_m > 0.0) || !altitude_m.is_finite() || altitude_m >= limit_m {
+    if !limit_m.is_finite() || limit_m <= 0.0 || !altitude_m.is_finite() || altitude_m >= limit_m {
         return None;
     }
     let alt = altitude_m.max(0.0);

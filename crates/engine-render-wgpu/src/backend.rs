@@ -825,10 +825,12 @@ impl WgpuBackend {
             rp.set_bind_group(0, &map.cascade_group, &[cascade_offset]);
             let mut last: Option<CasterKind> = None;
             let mut last_index_buffer: Option<BufferId> = None;
-            let mut index = 0usize;
-            for d in packet.passes.iter().flat_map(|p| p.draws.iter()) {
-                let this = index;
-                index += 1;
+            for (this, d) in packet
+                .passes
+                .iter()
+                .flat_map(|p| p.draws.iter())
+                .enumerate()
+            {
                 let Some(entry) = self.pipelines.get(&d.pipeline) else {
                     continue;
                 };

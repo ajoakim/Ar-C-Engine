@@ -103,13 +103,22 @@ fn extra_lights(rel: vec3<f32>, n: vec3<f32>, v: vec3<f32>) -> vec3<f32> {
   return sum;
 }
 
+// Component `i` of a vec4 without a dynamic vector index (WARP crashes compiling one).
+fn at4(v: vec4<f32>, i: i32) -> f32 {
+  return select(select(select(v.x, v.y, i == 1), v.z, i == 2), v.w, i == 3);
+}
+
 fn cascade_index(depth: f32) -> i32 {
   let cnt = i32(shadow.params.y);
   var c = 0;
-  for (var k = 0; k < 3; k = k + 1) {
-    if (k + 1 < cnt && depth > shadow.splits[k]) {
-      c = k + 1;
-    }
+  if (cnt > 1 && depth > shadow.splits.x) {
+    c = 1;
+  }
+  if (cnt > 2 && depth > shadow.splits.y) {
+    c = 2;
+  }
+  if (cnt > 3 && depth > shadow.splits.z) {
+    c = 3;
   }
   return c;
 }
@@ -121,20 +130,32 @@ fn cascade_index(depth: f32) -> i32 {
 fn shadow_tap(c: i32, rel: vec3<f32>, n: vec3<f32>, ndl: f32) -> f32 {
   let sin_t = sqrt(max(1.0 - ndl * ndl, 0.0));
   let tan_t = min(sin_t / max(ndl, 0.05), 8.0);
-  let texel = shadow.texel[c];
+  let texel = at4(shadow.texel, c);
   let p = rel + n * (shadow.bias.x * texel * sin_t);
-  let q = shadow.vp[c] * vec4<f32>(p, 1.0);
+  var m = shadow.vp[0];
+  if (c == 1) {
+    m = shadow.vp[1];
+  } else if (c == 2) {
+    m = shadow.vp[2];
+  } else if (c == 3) {
+    m = shadow.vp[3];
+  }
+  let q = m * vec4<f32>(p, 1.0);
   let uv = vec2<f32>(q.x * 0.5 + 0.5, 0.5 - q.y * 0.5);
   if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0 || q.z > 1.0) {
     return 1.0;
   }
-  let z = q.z - (shadow.bias.y * texel * (1.0 + tan_t)) / shadow.depth_range[c];
+  let z = q.z - (shadow.bias.y * texel * (1.0 + tan_t)) / at4(shadow.depth_range, c);
   var sum = 0.0;
-  for (var y = -1; y <= 1; y = y + 1) {
-    for (var x = -1; x <= 1; x = x + 1) {
-      sum = sum + textureSampleCompareLevel(shadow_map, shadow_cmp, uv + vec2<f32>(f32(x), f32(y)) * shadow.bias.w, c, z);
-    }
-  }
+  sum = sum + textureSampleCompareLevel(shadow_map, shadow_cmp, uv + vec2<f32>(-1.0, -1.0) * shadow.bias.w, c, z);
+  sum = sum + textureSampleCompareLevel(shadow_map, shadow_cmp, uv + vec2<f32>(0.0, -1.0) * shadow.bias.w, c, z);
+  sum = sum + textureSampleCompareLevel(shadow_map, shadow_cmp, uv + vec2<f32>(1.0, -1.0) * shadow.bias.w, c, z);
+  sum = sum + textureSampleCompareLevel(shadow_map, shadow_cmp, uv + vec2<f32>(-1.0, 0.0) * shadow.bias.w, c, z);
+  sum = sum + textureSampleCompareLevel(shadow_map, shadow_cmp, uv + vec2<f32>(0.0, 0.0) * shadow.bias.w, c, z);
+  sum = sum + textureSampleCompareLevel(shadow_map, shadow_cmp, uv + vec2<f32>(1.0, 0.0) * shadow.bias.w, c, z);
+  sum = sum + textureSampleCompareLevel(shadow_map, shadow_cmp, uv + vec2<f32>(-1.0, 1.0) * shadow.bias.w, c, z);
+  sum = sum + textureSampleCompareLevel(shadow_map, shadow_cmp, uv + vec2<f32>(0.0, 1.0) * shadow.bias.w, c, z);
+  sum = sum + textureSampleCompareLevel(shadow_map, shadow_cmp, uv + vec2<f32>(1.0, 1.0) * shadow.bias.w, c, z);
   return sum * (1.0 / 9.0);
 }
 
@@ -144,25 +165,32 @@ fn shadow_tap(c: i32, rel: vec3<f32>, n: vec3<f32>, ndl: f32) -> f32 {
 fn sun_visibility(rel: vec3<f32>, n: vec3<f32>, ndl: f32) -> f32 {
   let cnt = i32(shadow.params.y);
   let depth = dot(rel, shadow.cam_fwd.xyz);
-  if (depth > shadow.splits[cnt - 1]) {
+  if (depth > at4(shadow.splits, cnt - 1)) {
     return 1.0;
   }
   let c = cascade_index(depth);
-  var v = shadow_tap(c, rel, n, ndl);
-  if (c + 1 < cnt) {
-    let lo = select(shadow.cam_fwd.w, shadow.splits[max(c - 1, 0)], c > 0);
-    let band = max(shadow.params.z * (shadow.splits[c] - lo), 1.0e-4);
-    let t = clamp((depth - (shadow.splits[c] - band)) / band, 0.0, 1.0);
-    if (t > 0.0) {
-      v = mix(v, shadow_tap(c + 1, rel, n, ndl), t);
-    }
-  }
-  return v;
+  let c2 = min(c + 1, cnt - 1);
+  let lo = select(shadow.cam_fwd.w, at4(shadow.splits, max(c - 1, 0)), c > 0);
+  let hi = at4(shadow.splits, c);
+  let band = max(shadow.params.z * (hi - lo), 1.0e-4);
+  let t = select(0.0, clamp((depth - (hi - band)) / band, 0.0, 1.0), c + 1 < cnt);
+  let v1 = shadow_tap(c, rel, n, ndl);
+  let v2 = shadow_tap(c2, rel, n, ndl);
+  return mix(v1, v2, t);
 }
 
 fn shadow_tint(depth: f32) -> vec3<f32> {
-  var t = array<vec3<f32>, 4>(vec3<f32>(1.0, 0.45, 0.45), vec3<f32>(0.45, 1.0, 0.45), vec3<f32>(0.5, 0.6, 1.0), vec3<f32>(1.0, 1.0, 0.45));
-  return t[cascade_index(depth)];
+  let c = cascade_index(depth);
+  if (c == 0) {
+    return vec3<f32>(1.0, 0.45, 0.45);
+  }
+  if (c == 1) {
+    return vec3<f32>(0.45, 1.0, 0.45);
+  }
+  if (c == 2) {
+    return vec3<f32>(0.5, 0.6, 1.0);
+  }
+  return vec3<f32>(1.0, 1.0, 0.45);
 }
 
 // Lit sun term scale: the shadowed part keeps `1 - strength` of the sun.

@@ -102,7 +102,9 @@ fn render(shadows: bool, alt_m: f64, png: Option<&str>) -> Option<Vec<u8>> {
 
 fn mean_luma(img: &[u8]) -> f64 {
     let n = img.len() / 4;
-    img.chunks_exact(4)
+    img.as_chunks::<4>()
+        .0
+        .iter()
         .map(|p| f64::from(p[0]) + f64::from(p[1]) + f64::from(p[2]))
         .sum::<f64>()
         / (3.0 * n as f64)
