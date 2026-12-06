@@ -438,11 +438,11 @@ fn the_overlay_shows_cull_pyramid_and_draw_times() {
     let Ok(backend) = WgpuBackend::new_offscreen(BIG.0, BIG.1) else {
         return;
     };
-    if (backend.capabilities().software
+    if backend.capabilities().software
         || backend
             .adapter_summary()
             .to_lowercase()
-            .contains("paravirtual"))
+            .contains("paravirtual")
     {
         return;
     }

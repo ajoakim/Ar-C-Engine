@@ -67,11 +67,11 @@ impl App for Scene {
 
 fn render(gpu_cull: bool, name: &str) -> Option<(Vec<u8>, u32, u32, u32)> {
     let backend = WgpuBackend::new_offscreen(SIZE.0, SIZE.1).ok()?;
-    if (backend.capabilities().software
+    if backend.capabilities().software
         || backend
             .adapter_summary()
             .to_lowercase()
-            .contains("paravirtual"))
+            .contains("paravirtual")
     {
         println!("SKIP: software or paravirtual adapter");
         return None;
