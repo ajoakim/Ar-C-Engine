@@ -64,6 +64,21 @@ Offscreen renders of seeded worlds (seed 1 of each archetype).
 ![An ice world at the terminator with ridge lines and few craters](docs/images/generated-ice.jpg)
 *Ice: bright surface, few craters, no atmosphere.*
 
+## How generator v3 builds terrain
+
+Each step is a pure, deterministic function of the surface direction (exact arithmetic, golden-hash tested), so the same seed gives the same planet on every machine. Generators 1 and 2 stay bit-identical. Details and measurements are in [ADR-0020](docs/architecture/adr/0020-generator-v3-relief-and-height-derived-normals.md).
+
+1. **Continents.** A base layer shifted so land covers about 28 percent of the sphere (Earth is about 29), leaving real oceans.
+2. **Plate-boundary belts.** A jittered cellular partition at plate scale (about 3300 km cells) puts a mountain belt along cell borders. Each belt has a sharp front on one side, a crest and spurs on the other, and tapers to nothing at cell vertices. A quarter of the borders carry no belt, so plains and gaps remain.
+3. **Irregular clustering.** A strong low-frequency domain warp bends the belts, and a plate-scale density field gates them into clusters, so ranges are not evenly spaced.
+4. **Minor ridges and hot-spot chains.** Finer side ridges branch only inside an active belt, and hot-spot chains appear where a rare region field is high.
+5. **Mountain hierarchy.** A ridged multifractal with creases gives dominant summits of different heights, with heights following a bell curve rather than uniform humps.
+6. **Orogens on continents.** Mountains are multiplied by a continent factor and the belt density is biased toward margins, so ranges sit on land and are skipped in the deep ocean.
+7. **Plateaus and drainage valleys** are carved into the result.
+8. **Land-cover colour** from latitude, altitude, moisture and slope, with height-derived normals for relief lighting.
+
+`--relief <scale>` scales ridge, hill and mountain amplitudes (0.1 to 8.0) without raising the land. The generated planets below (`--planet-seed`) use their own per-archetype layers; see `docs/planetary-catalog.md`.
+
 ## Building
 
 Requires [rustup](https://rustup.rs). The repo pins Rust 1.99.0 via `rust-toolchain.toml`; rustup installs and selects it automatically.
