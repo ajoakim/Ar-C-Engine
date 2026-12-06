@@ -416,6 +416,10 @@ fn frame_baseline_hashes_are_unchanged() {
         }
     };
     println!("adapter: {}", b.adapter_summary());
+    if b.capabilities().software {
+        println!("SKIP frame_baseline: software adapter");
+        return;
+    }
     // (name, first render, second render): the second proves the view is deterministic.
     let mut results: Vec<(String, Vec<u8>, Vec<u8>)> = views()
         .into_iter()
