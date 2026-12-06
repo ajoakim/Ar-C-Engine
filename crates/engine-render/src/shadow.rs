@@ -86,7 +86,9 @@ impl ShadowSettings {
             ));
         }
         if !pos(self.caster_distance) || !pos(self.normal_bias) || !pos(self.depth_bias) {
-            return Err(RenderError::InvalidLight("shadow distance or bias negative"));
+            return Err(RenderError::InvalidLight(
+                "shadow distance or bias negative",
+            ));
         }
         Ok(())
     }
@@ -347,8 +349,13 @@ mod tests {
 
     fn frustum(pos: DVec3, yaw: f32) -> CameraFrustum {
         let mut c = Camera::new(
-            engine_math::WorldPos::from_xyz(engine_math::FrameRegistry::new().root(), 0.0, 0.0, 0.0)
-                .unwrap(),
+            engine_math::WorldPos::from_xyz(
+                engine_math::FrameRegistry::new().root(),
+                0.0,
+                0.0,
+                0.0,
+            )
+            .unwrap(),
         );
         c.orientation = Quat::from_rotation_y(yaw) * Quat::from_rotation_x(-0.3);
         CameraFrustum::of(&c, pos, 16.0 / 9.0)
@@ -383,7 +390,10 @@ mod tests {
         let u = cascade_splits(1.0, 101.0, 4, 0.0);
         assert!((u[1] - 26.0).abs() < 1e-3 && (u[2] - 51.0).abs() < 1e-3);
         let l = cascade_splits(1.0, 10_000.0, 4, 1.0);
-        assert!((l[1] - 10.0).abs() < 1e-2 && (l[2] - 100.0).abs() < 0.1, "{l:?}");
+        assert!(
+            (l[1] - 10.0).abs() < 1e-2 && (l[2] - 100.0).abs() < 0.1,
+            "{l:?}"
+        );
     }
 
     #[test]
@@ -437,7 +447,9 @@ mod tests {
         // Deterministic pseudo-random translations (LCG), up to 9 m.
         let mut s = 0x2545_F491_4F6C_DD1Du64;
         let mut next = || {
-            s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            s = s
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
             ((s >> 11) as f64 / (1u64 << 53) as f64) * 2.0 - 1.0
         };
         for _ in 0..200 {

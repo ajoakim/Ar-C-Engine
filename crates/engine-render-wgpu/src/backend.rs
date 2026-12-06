@@ -5,9 +5,9 @@ use std::sync::{Arc, Mutex};
 
 use engine_render::{
     BackendTimings, BufferDesc, BufferId, BufferUsage, CullBound, CullFrame, ExtractedBatch,
-    FramePacket, GpuCapabilities, GpuPassTimings, InstanceSettings, MAX_DRAWS_PER_FRAME,
-    PipelineDesc, PipelineId, PostSettings, RenderBackend, RenderError, RenderTarget,
-    ResourceTable, TextureDesc, TextureId,
+    ExtractedLight, FramePacket, GpuCapabilities, GpuPassTimings, InstanceSettings,
+    MAX_DRAWS_PER_FRAME, PipelineDesc, PipelineId, PostSettings, RenderBackend, RenderError, RenderTarget,
+    ResourceTable, ShaderId, ShadowFrame, TextureDesc, TextureId,
 };
 use wgpu::util::DeviceExt;
 
@@ -20,9 +20,11 @@ use crate::gpu_timing::{MAX_TIMED_PASSES, PassTs, Stamps, TsRing, ticks_ms};
 use crate::instancing::{InstFrame, Instancer};
 use crate::pipeline::{
     BindGroupLayouts, DEPTH_FORMAT, DRAW_UNIFORM_BYTES, DRAW_UNIFORM_STRIDE, DrawUniform,
-    FRAME_UNIFORM_BYTES, FrameUniform, create_bind_group_layouts, create_render_pipeline,
-    draw_uniform_offset, uniform_buffer_size, uses_texture,
+    FRAME_UNIFORM_BYTES, FrameUniform, LIGHTS_UNIFORM_BYTES, LightsUniform, SHADOW_UNIFORM_BYTES,
+    ShadowUniform, create_bind_group_layouts, create_render_pipeline, draw_uniform_offset,
+    uniform_buffer_size, uses_texture,
 };
+use crate::shadow::{CASCADE_STRIDE, CasterKind, ContactState, ContactUniform, ShadowState};
 use crate::post::{HDR_FORMAT, PostChain, PostCtx, PostPlan};
 use crate::present::{PresentConfig, PresentInfo, resolve_present_mode};
 use crate::target::Target;
@@ -171,6 +173,21 @@ pub struct WgpuBackend {
     uniform_buffer: wgpu::Buffer,
     frame_buffer: wgpu::Buffer,
     frame_bind_group: wgpu::BindGroup,
+    /// Extra lights uniform (group 0, binding 1) and shadow uniform (binding 2).
+    lights_buffer: wgpu::Buffer,
+    shadow_buffer: wgpu::Buffer,
+    /// Stand-in depth array while no shadow map exists, and the comparison sampler.
+    #[allow(dead_code)] // keeps the stand-in texture alive for the frame bind group
+    shadow_dummy: (wgpu::Texture, wgpu::TextureView),
+    shadow_sampler: wgpu::Sampler,
+    /// Shadow pipelines and map, built on the first frame with shadows.
+    shadow: Option<ShadowState>,
+    contact: Option<ContactState>,
+    /// The frame bind group points at the real shadow map (rebuilt when the map changes).
+    frame_group_map: Option<(u32, u32)>,
+    /// Lights and shadows set for the next submit (one-shot).
+    lights: Vec<ExtractedLight>,
+    shadow_in: Option<ShadowFrame>,
     draw_bind_group: wgpu::BindGroup,
     sampler: wgpu::Sampler,
     textures: HashMap<TextureId, GpuTexture>,
@@ -517,14 +534,25 @@ impl WgpuBackend {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let frame_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("frame-uniform-group"),
-            layout: &layouts.frame,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: frame_buffer.as_entire_binding(),
-            }],
-        });
+        let uniform = |label, size| {
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some(label),
+                size,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            })
+        };
+        let lights_buffer = uniform("lights-uniform", LIGHTS_UNIFORM_BYTES);
+        let shadow_buffer = uniform("shadow-uniform", SHADOW_UNIFORM_BYTES);
+        let shadow_dummy = crate::shadow::dummy_shadow_view(&device);
+        let shadow_sampler = crate::shadow::comparison_sampler(&device);
+        let frame_bind_group = crate::shadow::frame_group(
+            &device,
+            &layouts,
+            [&frame_buffer, &lights_buffer, &shadow_buffer],
+            &shadow_dummy.1,
+            &shadow_sampler,
+        );
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("base-sampler"),
             mag_filter: wgpu::FilterMode::Linear,
@@ -586,6 +614,15 @@ impl WgpuBackend {
             uniform_buffer,
             frame_buffer,
             frame_bind_group,
+            lights_buffer,
+            shadow_buffer,
+            shadow_dummy,
+            shadow_sampler,
+            shadow: None,
+            contact: None,
+            frame_group_map: None,
+            lights: Vec::new(),
+            shadow_in: None,
             draw_bind_group,
             sampler,
             textures: HashMap::new(),
@@ -614,6 +651,238 @@ impl WgpuBackend {
             #[cfg(feature = "egui-overlay")]
             overlay: crate::overlay::OverlayState::default(),
         })
+    }
+
+    /// Upload the extra lights and the shadow uniform, allocate the shadow map when the
+    /// cascades are on and point the frame bind group at it. Returns whether the cascade pass
+    /// runs this frame.
+    fn prepare_lighting(&mut self, lights: &[ExtractedLight], frame: Option<&ShadowFrame>) -> bool {
+        self.queue.write_buffer(
+            &self.lights_buffer,
+            0,
+            bytemuck::bytes_of(&LightsUniform::from_lights(lights)),
+        );
+        let mut uniform = <ShadowUniform as bytemuck::Zeroable>::zeroed();
+        let mut active = false;
+        if let Some(f) = frame.filter(|f| f.settings.enabled && !f.cascades.is_empty()) {
+            let state = self
+                .shadow
+                .get_or_insert_with(|| ShadowState::new(&self.device, &self.layouts));
+            state.ensure_map(&self.device, f.settings.resolution, f.cascades.len() as u32);
+            if let Some(map) = state.map.as_ref() {
+                let key = (map.resolution, map.layers);
+                if self.frame_group_map != Some(key) {
+                    self.frame_bind_group = crate::shadow::frame_group(
+                        &self.device,
+                        &self.layouts,
+                        [&self.frame_buffer, &self.lights_buffer, &self.shadow_buffer],
+                        &map.array_view,
+                        &self.shadow_sampler,
+                    );
+                    self.frame_group_map = Some(key);
+                }
+                for (i, c) in f.cascades.iter().take(map.layers as usize).enumerate() {
+                    self.queue.write_buffer(
+                        &map.cascade_buffer,
+                        i as u64 * CASCADE_STRIDE,
+                        bytemuck::bytes_of(&c.view_proj.to_cols_array_2d()),
+                    );
+                }
+                uniform = ShadowUniform::from_frame(f);
+                active = true;
+            }
+        }
+        self.queue
+            .write_buffer(&self.shadow_buffer, 0, bytemuck::bytes_of(&uniform));
+        active
+    }
+
+    /// Pass `contact-shadows`: darken the lit scene colour where a short ray toward the sun
+    /// passes behind the depth buffer.
+    fn record_contact(
+        &mut self,
+        f: &ShadowFrame,
+        hdr: bool,
+        color_view: &wgpu::TextureView,
+        encoder: &mut wgpu::CommandEncoder,
+        stamps: &mut Stamps,
+    ) -> Result<(), RenderError> {
+        let Some(depth) = self.depth.as_ref() else {
+            return Err(RenderError::Backend("depth target missing".into()));
+        };
+        let state = self
+            .contact
+            .get_or_insert_with(|| ContactState::new(&self.device));
+        let c = &f.contact;
+        let (w, h) = self.size;
+        let uniform = ContactUniform {
+            view_proj: f.view_proj.to_cols_array_2d(),
+            inv_view_proj: f.view_proj.inverse().to_cols_array_2d(),
+            light_dir: [f.light_dir.x, f.light_dir.y, f.light_dir.z, 0.0],
+            params: [c.ray_length, c.steps as f32, c.thickness, c.strength],
+            screen: [w as f32, h as f32, 1.0 / w as f32, 1.0 / h as f32],
+        };
+        self.queue
+            .write_buffer(&state.uniform, 0, bytemuck::bytes_of(&uniform));
+        let (view, format) = match (&self.post_chain, hdr) {
+            (Some(chain), true) => (chain.scene_view(), HDR_FORMAT),
+            _ => (color_view, self.color_format),
+        };
+        let group = state.bind_group(&self.device, &depth.1);
+        let pipeline = state.pipeline(&self.device, format);
+        let pass_ts = stamps.pass(frame_graph::CONTACT);
+        let mut rp = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("contact-shadows"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Load,
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: None,
+            timestamp_writes: pass_ts.as_ref().and_then(|t| t.writes(true, true)).map(
+                |(set, b, e)| wgpu::RenderPassTimestampWrites {
+                    query_set: set,
+                    beginning_of_pass_write_index: b,
+                    end_of_pass_write_index: e,
+                },
+            ),
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+        rp.set_pipeline(pipeline);
+        rp.set_bind_group(0, &group, &[]);
+        rp.draw(0..3, 0..1);
+        Ok(())
+    }
+
+    /// Pass `shadow-cascades`: one depth-only render pass per cascade over every lit draw of the
+    /// packet and every instance of every bucket (not only the camera-visible ones).
+    fn record_shadows(
+        &mut self,
+        f: &ShadowFrame,
+        packet: &FramePacket,
+        inst: Option<&InstFrame>,
+        encoder: &mut wgpu::CommandEncoder,
+        stamps: &mut Stamps,
+    ) -> Result<(), RenderError> {
+        let Some(state) = self.shadow.as_mut() else {
+            return Ok(());
+        };
+        let caster = |entry: &PipelineEntry, layout| {
+            (entry.desc.shader == ShaderId::LitTextured)
+                .then(|| CasterKind::of(layout, false))
+                .flatten()
+        };
+        for d in packet.passes.iter().flat_map(|p| p.draws.iter()) {
+            if let Some(kind) = self
+                .pipelines
+                .get(&d.pipeline)
+                .and_then(|e| caster(e, d.mesh.layout))
+            {
+                state.ensure_pipeline(&self.device, kind)?;
+            }
+        }
+        if inst.is_some_and(|i| !i.draws.is_empty()) {
+            state.ensure_pipeline(&self.device, CasterKind::Instanced)?;
+        }
+        let state = &*state;
+        let Some(map) = state.map.as_ref() else {
+            return Ok(());
+        };
+        let n = f.cascades.len().min(map.layers as usize);
+        if n == 0 {
+            return Ok(());
+        }
+        let pass_ts = stamps.pass(frame_graph::SHADOW);
+        for c in 0..n {
+            let mut rp = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("shadow-cascade"),
+                color_attachments: &[],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &map.layer_views[c],
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(1.0),
+                        store: wgpu::StoreOp::Store,
+                    }),
+                    stencil_ops: None,
+                }),
+                timestamp_writes: pass_ts
+                    .as_ref()
+                    .and_then(|t| t.writes(c == 0, c == n - 1))
+                    .map(|(set, b, e)| wgpu::RenderPassTimestampWrites {
+                        query_set: set,
+                        beginning_of_pass_write_index: b,
+                        end_of_pass_write_index: e,
+                    }),
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            let cascade_offset = (c as u64 * CASCADE_STRIDE) as u32;
+            rp.set_bind_group(0, &map.cascade_group, &[cascade_offset]);
+            let mut last: Option<CasterKind> = None;
+            let mut last_index_buffer: Option<BufferId> = None;
+            let mut index = 0usize;
+            for d in packet.passes.iter().flat_map(|p| p.draws.iter()) {
+                let this = index;
+                index += 1;
+                let Some(entry) = self.pipelines.get(&d.pipeline) else {
+                    continue;
+                };
+                let Some(kind) = caster(entry, d.mesh.layout) else {
+                    continue;
+                };
+                let (Some(pipeline), Some(vb)) = (
+                    state.pipeline(kind),
+                    self.buffers.get(&d.mesh.vertex_buffer),
+                ) else {
+                    continue;
+                };
+                if last != Some(kind) {
+                    rp.set_pipeline(pipeline);
+                    last = Some(kind);
+                }
+                rp.set_bind_group(
+                    1,
+                    &self.draw_bind_group,
+                    &[draw_uniform_offset(this) as u32],
+                );
+                rp.set_vertex_buffer(0, vb.slice(..));
+                match d.mesh.index {
+                    Some(ix) => {
+                        let Some(ib) = self.buffers.get(&ix.buffer) else {
+                            continue;
+                        };
+                        if last_index_buffer != Some(ix.buffer) {
+                            rp.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
+                            last_index_buffer = Some(ix.buffer);
+                        }
+                        rp.draw_indexed(ix.first..ix.first + ix.count, 0, 0..1);
+                    }
+                    None => rp.draw(0..d.mesh.vertex_count, 0..1),
+                }
+            }
+            if let (Some(inst), Some(pipeline)) = (inst, state.pipeline(CasterKind::Instanced)) {
+                rp.set_pipeline(pipeline);
+                rp.set_bind_group(2, &self.inst.draw_group, &[]);
+                for b in &inst.draws {
+                    let Some(ix) = b.mesh.index else { continue };
+                    let (Some(vb), Some(ib)) = (
+                        self.buffers.get(&b.mesh.vertex_buffer),
+                        self.buffers.get(&ix.buffer),
+                    ) else {
+                        continue;
+                    };
+                    rp.set_vertex_buffer(0, vb.slice(..));
+                    rp.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
+                    rp.draw_indexed(ix.first..ix.first + ix.count, 0, b.start..b.start + b.count);
+                }
+            }
+        }
+        Ok(())
     }
 
     /// The configured present mode, supported modes and frame latency.
@@ -943,6 +1212,13 @@ impl WgpuBackend {
                 timings.instances_visible = f.draws.iter().map(|d| d.visible).sum();
             }
         }
+        let shadow_frame = self.shadow_in.take();
+        let lights = std::mem::take(&mut self.lights);
+        let has_casters =
+            packet.passes.iter().any(|p| !p.draws.is_empty()) || inst_frame.is_some();
+        let shadow_on = self.prepare_lighting(&lights, shadow_frame.as_ref()) && has_casters;
+        let contact_on = !packet.passes.is_empty()
+            && shadow_frame.as_ref().is_some_and(|f| f.contact.enabled);
         let t_uniforms = std::time::Instant::now();
         let mut draw_index = 0usize;
         self.queue.write_buffer(
@@ -1019,6 +1295,8 @@ impl WgpuBackend {
                     gpu_cull: f.gpu,
                     occlusion: f.occlusion,
                 }),
+            shadow: shadow_on,
+            contact: contact_on,
             rt: rt_possible,
             post: plan,
             #[cfg(feature = "egui-overlay")]
@@ -1066,6 +1344,22 @@ impl WgpuBackend {
             match pass_name {
                 frame_graph::CULL => {
                     cull_active = self.record_cull(packet, &mut encoder, &mut stamps);
+                }
+                frame_graph::SHADOW => {
+                    if let Some(f) = shadow_frame.as_ref() {
+                        self.record_shadows(
+                            f,
+                            packet,
+                            inst_frame.as_ref(),
+                            &mut encoder,
+                            &mut stamps,
+                        )?;
+                    }
+                }
+                frame_graph::CONTACT => {
+                    if let Some(f) = shadow_frame.as_ref() {
+                        self.record_contact(f, hdr, color_view, &mut encoder, &mut stamps)?;
+                    }
                 }
                 frame_graph::SCENE => {
                     let last_pass = packet.passes.len().saturating_sub(1);
@@ -1521,6 +1815,15 @@ impl RenderBackend for WgpuBackend {
             Ok(f) => self.inst_frame = f,
             Err(e) => tracing::warn!(error = %e, "instances dropped"),
         }
+    }
+
+    fn set_lights(&mut self, lights: &[ExtractedLight]) {
+        self.lights.clear();
+        self.lights.extend_from_slice(lights);
+    }
+
+    fn set_shadows(&mut self, shadows: Option<&ShadowFrame>) {
+        self.shadow_in = shadows.cloned();
     }
 
     fn set_cull(&mut self, frame: Option<&CullFrame>, bounds: &[CullBound]) {

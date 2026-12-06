@@ -527,6 +527,10 @@ pub trait RenderBackend {
     /// packet's primary light. An empty slice, the default, is the exact single-light path.
     /// Backends without light support ignore them.
     fn set_lights(&mut self, _lights: &[crate::light::ExtractedLight]) {}
+    /// Cascaded sun shadows (and contact shadows) for the next [`RenderBackend::submit`]: the
+    /// cascades are cast from the packet's primary light. `None`, the default, renders no
+    /// shadows. Backends without shadow support ignore them.
+    fn set_shadows(&mut self, _shadows: Option<&crate::shadow::ShadowFrame>) {}
     /// Culling inputs for the next [`RenderBackend::submit`]: `bounds[i]` belongs to draw `i` of
     /// every pass. A backend that can run the culling kernel (see
     /// [`GpuCapabilities::gpu_cull`](crate::compute::GpuCapabilities::gpu_cull)) uses them to

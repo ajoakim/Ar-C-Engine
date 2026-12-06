@@ -47,6 +47,8 @@ pub(crate) struct BatchDraw {
     pub(crate) start: u32,
     /// Instances the CPU twin kept (CPU path only).
     pub(crate) visible: u32,
+    /// Every instance of the bucket (the shadow pass draws them all).
+    pub(crate) count: u32,
 }
 
 /// What `upload` prepared for one frame.
@@ -440,6 +442,7 @@ impl Instancer {
                 base_color: b.base_color,
                 start,
                 visible,
+                count,
             });
             start += count;
         }

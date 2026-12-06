@@ -1,0 +1,455 @@
+//! Cascaded shadow map resources (Phase 25): the depth array, the per-cascade uniform and the
+//! depth-only pipelines. Recording lives in `backend.rs` (it needs the draw tables).
+
+use std::collections::HashMap;
+
+use engine_render::{MAX_CASCADES, RenderError, VertexLayout};
+
+use crate::pipeline::{BindGroupLayouts, DEPTH_FORMAT, vertex_attributes};
+
+pub(crate) const SHADER_SHADOW: &str = include_str!("shaders/shadow.wgsl");
+/// Byte stride between cascade matrices (dynamic uniform offset alignment).
+pub(crate) const CASCADE_STRIDE: u64 = 256;
+
+/// Which depth-only pipeline a caster needs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum CasterKind {
+    Plain,
+    Morph,
+    MorphColor,
+    Instanced,
+}
+
+impl CasterKind {
+    /// Kind for a lit vertex layout; `None` for layouts that do not cast (unlit).
+    pub(crate) fn of(layout: VertexLayout, instanced: bool) -> Option<Self> {
+        match (layout, instanced) {
+            (VertexLayout::PosNormalUv, true) => Some(Self::Instanced),
+            (_, true) => None,
+            (VertexLayout::PosNormalUv, false) => Some(Self::Plain),
+            (VertexLayout::PosNormalUvMorph, false) => Some(Self::Morph),
+            (VertexLayout::PosNormalUvMorphColor, false) => Some(Self::MorphColor),
+            _ => None,
+        }
+    }
+
+    fn layout(self) -> VertexLayout {
+        match self {
+            Self::Plain | Self::Instanced => VertexLayout::PosNormalUv,
+            Self::Morph => VertexLayout::PosNormalUvMorph,
+            Self::MorphColor => VertexLayout::PosNormalUvMorphColor,
+        }
+    }
+
+    fn entry(self) -> &'static str {
+        match self {
+            Self::Plain => "vs_shadow",
+            Self::Morph | Self::MorphColor => "vs_shadow_morph",
+            Self::Instanced => "vs_shadow_instanced",
+        }
+    }
+}
+
+/// The depth array and what renders into it.
+pub(crate) struct ShadowMap {
+    pub(crate) resolution: u32,
+    pub(crate) layers: u32,
+    _texture: wgpu::Texture,
+    pub(crate) array_view: wgpu::TextureView,
+    pub(crate) layer_views: Vec<wgpu::TextureView>,
+    pub(crate) cascade_buffer: wgpu::Buffer,
+    pub(crate) cascade_group: wgpu::BindGroup,
+}
+
+/// Pipelines and the current map (built on the first frame with shadows).
+pub(crate) struct ShadowState {
+    cascade_layout: wgpu::BindGroupLayout,
+    module: wgpu::ShaderModule,
+    plain_layout: wgpu::PipelineLayout,
+    instanced_layout: wgpu::PipelineLayout,
+    pipelines: HashMap<CasterKind, wgpu::RenderPipeline>,
+    pub(crate) map: Option<ShadowMap>,
+}
+
+impl ShadowState {
+    pub(crate) fn new(device: &wgpu::Device, layouts: &BindGroupLayouts) -> Self {
+        let cascade_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("shadow-cascade-layout"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: true,
+                    min_binding_size: wgpu::BufferSize::new(64),
+                },
+                count: None,
+            }],
+        });
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("shadow"),
+            source: wgpu::ShaderSource::Wgsl(SHADER_SHADOW.into()),
+        });
+        let plain_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("shadow-plain"),
+            bind_group_layouts: &[Some(&cascade_layout), Some(&layouts.draw)],
+            immediate_size: 0,
+        });
+        let instanced_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("shadow-instanced"),
+            bind_group_layouts: &[Some(&cascade_layout), None, Some(&layouts.instances)],
+            immediate_size: 0,
+        });
+        Self {
+            cascade_layout,
+            module,
+            plain_layout,
+            instanced_layout,
+            pipelines: HashMap::new(),
+            map: None,
+        }
+    }
+
+    /// (Re)allocate the depth array when the size or cascade count changed.
+    pub(crate) fn ensure_map(&mut self, device: &wgpu::Device, resolution: u32, cascades: u32) -> bool {
+        let layers = cascades.clamp(1, MAX_CASCADES as u32);
+        if self
+            .map
+            .as_ref()
+            .is_some_and(|m| m.resolution == resolution && m.layers == layers)
+        {
+            return false;
+        }
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("shadow-map"),
+            size: wgpu::Extent3d {
+                width: resolution,
+                height: resolution,
+                depth_or_array_layers: layers,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: DEPTH_FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let array_view = texture.create_view(&wgpu::TextureViewDescriptor {
+            dimension: Some(wgpu::TextureViewDimension::D2Array),
+            ..Default::default()
+        });
+        let layer_views = (0..layers)
+            .map(|i| {
+                texture.create_view(&wgpu::TextureViewDescriptor {
+                    dimension: Some(wgpu::TextureViewDimension::D2),
+                    base_array_layer: i,
+                    array_layer_count: Some(1),
+                    ..Default::default()
+                })
+            })
+            .collect();
+        let cascade_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("shadow-cascades"),
+            size: CASCADE_STRIDE * MAX_CASCADES as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let cascade_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("shadow-cascade-group"),
+            layout: &self.cascade_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                    buffer: &cascade_buffer,
+                    offset: 0,
+                    size: wgpu::BufferSize::new(64),
+                }),
+            }],
+        });
+        self.map = Some(ShadowMap {
+            resolution,
+            layers,
+            _texture: texture,
+            array_view,
+            layer_views,
+            cascade_buffer,
+            cascade_group,
+        });
+        true
+    }
+
+    /// Build the pipeline of `kind` if missing.
+    pub(crate) fn ensure_pipeline(
+        &mut self,
+        device: &wgpu::Device,
+        kind: CasterKind,
+    ) -> Result<(), RenderError> {
+        if self.pipelines.contains_key(&kind) {
+            return Ok(());
+        }
+        let (stride, attributes) = vertex_attributes(kind.layout())?;
+        let layout = if kind == CasterKind::Instanced {
+            &self.instanced_layout
+        } else {
+            &self.plain_layout
+        };
+        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("shadow-caster"),
+            layout: Some(layout),
+            vertex: wgpu::VertexState {
+                module: &self.module,
+                entry_point: Some(kind.entry()),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                buffers: &[Some(wgpu::VertexBufferLayout {
+                    array_stride: stride,
+                    step_mode: wgpu::VertexStepMode::Vertex,
+                    attributes: &attributes,
+                })],
+            },
+            fragment: None,
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                front_face: wgpu::FrontFace::Ccw,
+                cull_mode: None,
+                ..Default::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: DEPTH_FORMAT,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(wgpu::CompareFunction::Less),
+                stencil: wgpu::StencilState::default(),
+                bias: wgpu::DepthBiasState {
+                    constant: 1,
+                    slope_scale: 1.0,
+                    clamp: 0.0,
+                },
+            }),
+            multisample: wgpu::MultisampleState::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+        self.pipelines.insert(kind, pipeline);
+        Ok(())
+    }
+
+    pub(crate) fn pipeline(&self, kind: CasterKind) -> Option<&wgpu::RenderPipeline> {
+        self.pipelines.get(&kind)
+    }
+}
+
+/// The frame bind group (group 0) with the given shadow depth view.
+pub(crate) fn frame_group(
+    device: &wgpu::Device,
+    layouts: &BindGroupLayouts,
+    buffers: [&wgpu::Buffer; 3],
+    shadow_view: &wgpu::TextureView,
+    cmp: &wgpu::Sampler,
+) -> wgpu::BindGroup {
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("frame-uniform-group"),
+        layout: &layouts.frame,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: buffers[0].as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: buffers[1].as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: buffers[2].as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 3,
+                resource: wgpu::BindingResource::TextureView(shadow_view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 4,
+                resource: wgpu::BindingResource::Sampler(cmp),
+            },
+        ],
+    })
+}
+
+/// A 1x1 depth array that stands in while no shadow map exists.
+pub(crate) fn dummy_shadow_view(device: &wgpu::Device) -> (wgpu::Texture, wgpu::TextureView) {
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("shadow-dummy"),
+        size: wgpu::Extent3d {
+            width: 1,
+            height: 1,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: DEPTH_FORMAT,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING,
+        view_formats: &[],
+    });
+    let view = texture.create_view(&wgpu::TextureViewDescriptor {
+        dimension: Some(wgpu::TextureViewDimension::D2Array),
+        ..Default::default()
+    });
+    (texture, view)
+}
+
+/// The comparison sampler of the shadow lookups (linear filtering gives 2x2 hardware PCF).
+pub(crate) fn comparison_sampler(device: &wgpu::Device) -> wgpu::Sampler {
+    device.create_sampler(&wgpu::SamplerDescriptor {
+        label: Some("shadow-sampler"),
+        mag_filter: wgpu::FilterMode::Linear,
+        min_filter: wgpu::FilterMode::Linear,
+        address_mode_u: wgpu::AddressMode::ClampToEdge,
+        address_mode_v: wgpu::AddressMode::ClampToEdge,
+        compare: Some(wgpu::CompareFunction::LessEqual),
+        ..Default::default()
+    })
+}
+
+pub(crate) const SHADER_CONTACT: &str = include_str!("shaders/contact.wgsl");
+
+/// Uniform of the contact shadow pass.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+pub(crate) struct ContactUniform {
+    pub view_proj: [[f32; 4]; 4],
+    pub inv_view_proj: [[f32; 4]; 4],
+    pub light_dir: [f32; 4],
+    /// ray length, steps, thickness, strength.
+    pub params: [f32; 4],
+    pub screen: [f32; 4],
+}
+
+/// Pipelines of the contact shadow pass (one per target format, built on first use).
+pub(crate) struct ContactState {
+    layout: wgpu::BindGroupLayout,
+    pipeline_layout: wgpu::PipelineLayout,
+    module: wgpu::ShaderModule,
+    pub(crate) uniform: wgpu::Buffer,
+    pipelines: HashMap<wgpu::TextureFormat, wgpu::RenderPipeline>,
+}
+
+impl ContactState {
+    pub(crate) fn new(device: &wgpu::Device) -> Self {
+        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("contact-layout"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: wgpu::BufferSize::new(std::mem::size_of::<
+                            ContactUniform,
+                        >() as u64),
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Depth,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+            ],
+        });
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("contact"),
+            bind_group_layouts: &[Some(&layout)],
+            immediate_size: 0,
+        });
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("contact"),
+            source: wgpu::ShaderSource::Wgsl(SHADER_CONTACT.into()),
+        });
+        let uniform = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("contact-uniform"),
+            size: std::mem::size_of::<ContactUniform>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        Self {
+            layout,
+            pipeline_layout,
+            module,
+            uniform,
+            pipelines: HashMap::new(),
+        }
+    }
+
+    pub(crate) fn bind_group(
+        &self,
+        device: &wgpu::Device,
+        depth: &wgpu::TextureView,
+    ) -> wgpu::BindGroup {
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("contact-group"),
+            layout: &self.layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: self.uniform.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(depth),
+                },
+            ],
+        })
+    }
+
+    /// The multiply-blend pipeline for `format`.
+    pub(crate) fn pipeline(
+        &mut self,
+        device: &wgpu::Device,
+        format: wgpu::TextureFormat,
+    ) -> &wgpu::RenderPipeline {
+        self.pipelines.entry(format).or_insert_with(|| {
+            let multiply = wgpu::BlendState {
+                color: wgpu::BlendComponent {
+                    src_factor: wgpu::BlendFactor::Zero,
+                    dst_factor: wgpu::BlendFactor::Src,
+                    operation: wgpu::BlendOperation::Add,
+                },
+                alpha: wgpu::BlendComponent {
+                    src_factor: wgpu::BlendFactor::Zero,
+                    dst_factor: wgpu::BlendFactor::One,
+                    operation: wgpu::BlendOperation::Add,
+                },
+            };
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("contact-shadows"),
+                layout: Some(&self.pipeline_layout),
+                vertex: wgpu::VertexState {
+                    module: &self.module,
+                    entry_point: Some("vs"),
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                    buffers: &[],
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &self.module,
+                    entry_point: Some("fs"),
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format,
+                        blend: Some(multiply),
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                primitive: wgpu::PrimitiveState::default(),
+                depth_stencil: None,
+                multisample: wgpu::MultisampleState::default(),
+                multiview_mask: None,
+                cache: None,
+            })
+        })
+    }
+}

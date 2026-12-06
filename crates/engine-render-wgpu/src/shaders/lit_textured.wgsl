@@ -1,6 +1,23 @@
 struct Frame { light_dir: vec4<f32>, light_color: vec4<f32>, ambient: vec4<f32>, fog: vec4<f32> };
 struct Draw { mvp: mat4x4<f32>, model: mat4x4<f32>, normal: mat3x3<f32>, base_color: vec4<f32>, params: vec4<f32> };
 @group(0) @binding(0) var<uniform> frame: Frame;
+// Extra lights and cascaded sun shadows (Phase 25, ADR-0037). `lights.count.x` is 0 and
+// `shadow.params.x` is 0 when neither is in use, and the code below then does no extra arithmetic.
+struct Light { pos_kind: vec4<f32>, dir_range: vec4<f32>, color: vec4<f32>, cone: vec4<f32> };
+struct Lights { count: vec4<u32>, items: array<Light, 16> };
+struct Shadow {
+  vp: array<mat4x4<f32>, 4>,
+  splits: vec4<f32>,
+  texel: vec4<f32>,
+  depth_range: vec4<f32>,
+  params: vec4<f32>,
+  bias: vec4<f32>,
+  cam_fwd: vec4<f32>,
+};
+@group(0) @binding(1) var<uniform> lights: Lights;
+@group(0) @binding(2) var<uniform> shadow: Shadow;
+@group(0) @binding(3) var shadow_map: texture_depth_2d_array;
+@group(0) @binding(4) var shadow_cmp: sampler_comparison;
 @group(1) @binding(0) var<uniform> draw: Draw;
 @group(2) @binding(0) var base_tex: texture_2d<f32>;
 @group(2) @binding(1) var base_smp: sampler;
@@ -49,11 +66,126 @@ struct VsOut { @builtin(position) clip: vec4<f32>, @location(0) nrm: vec3<f32>, 
   o.rel = (draw.model * vec4<f32>(p, 1.0)).xyz;
   return o;
 }
+// BRDF input contract (the CPU twin is `light_irradiance` in engine-render): each extra light adds
+// `colour * (n.l * attenuation * spot)`, which the caller multiplies by the albedo. Point and
+// spot lights: `attenuation = w^2 / max(d^2, 0.01)`, `w = clamp(1 - (d / range)^4, 0, 1)`; a spot
+// multiplies by smoothstep(cos_outer, cos_inner, cos_angle). `v` is the unit vector to the viewer.
+fn extra_lights(rel: vec3<f32>, n: vec3<f32>, v: vec3<f32>) -> vec3<f32> {
+  var sum = vec3<f32>(0.0);
+  for (var k = 0u; k < lights.count.x; k = k + 1u) {
+    let l = lights.items[k];
+    let kind = u32(l.pos_kind.w);
+    var to_l = -l.dir_range.xyz;
+    var s = 1.0;
+    if (kind != 0u) {
+      let d = l.pos_kind.xyz - rel;
+      let dist = length(d);
+      if (dist <= 1.0e-6) {
+        continue;
+      }
+      to_l = d / dist;
+      let q = dist / l.dir_range.w;
+      let w = clamp(1.0 - q * q * q * q, 0.0, 1.0);
+      s = w * w / max(dist * dist, 0.01);
+      if (kind == 2u) {
+        let span = max(l.cone.x - l.cone.y, 1.0e-6);
+        let t = clamp((dot(-to_l, l.dir_range.xyz) - l.cone.y) / span, 0.0, 1.0);
+        s = s * (t * t * (3.0 - 2.0 * t));
+      }
+    }
+    let ndl = max(dot(n, to_l), 0.0);
+    sum = sum + l.color.xyz * (ndl * s);
+    if (frame.ambient.w > 0.0 && ndl > 0.0) {
+      let h = normalize(v + to_l);
+      sum = sum + l.color.xyz * (frame.ambient.w * pow(max(dot(n, h), 0.0), 40.0) * s);
+    }
+  }
+  return sum;
+}
+
+fn cascade_index(depth: f32) -> i32 {
+  let cnt = i32(shadow.params.y);
+  var c = 0;
+  for (var k = 0; k < 3; k = k + 1) {
+    if (k + 1 < cnt && depth > shadow.splits[k]) {
+      c = k + 1;
+    }
+  }
+  return c;
+}
+
+// One cascade's visibility of the point `rel` (camera-relative, world axes): the point is moved
+// along the normal by `normal_bias` texels (scaled by the sine of the angle to the light), the
+// compare depth is lowered by `depth_bias` texels times (1 + tan of that angle), and a 3x3 grid
+// of hardware 2x2 compare taps (a 4x4 filter) gives the fraction lit.
+fn shadow_tap(c: i32, rel: vec3<f32>, n: vec3<f32>, ndl: f32) -> f32 {
+  let sin_t = sqrt(max(1.0 - ndl * ndl, 0.0));
+  let tan_t = min(sin_t / max(ndl, 0.05), 8.0);
+  let texel = shadow.texel[c];
+  let p = rel + n * (shadow.bias.x * texel * sin_t);
+  let q = shadow.vp[c] * vec4<f32>(p, 1.0);
+  let uv = vec2<f32>(q.x * 0.5 + 0.5, 0.5 - q.y * 0.5);
+  if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0 || q.z > 1.0) {
+    return 1.0;
+  }
+  let z = q.z - (shadow.bias.y * texel * (1.0 + tan_t)) / shadow.depth_range[c];
+  var sum = 0.0;
+  for (var y = -1; y <= 1; y = y + 1) {
+    for (var x = -1; x <= 1; x = x + 1) {
+      sum = sum + textureSampleCompareLevel(shadow_map, shadow_cmp, uv + vec2<f32>(f32(x), f32(y)) * shadow.bias.w, c, z);
+    }
+  }
+  return sum * (1.0 / 9.0);
+}
+
+// Fraction of the sun that reaches `rel` in [0, 1]: the cascade is chosen by the distance along
+// the view axis, the last `blend_fraction` of a slice blends into the next cascade, and beyond
+// the last split everything is lit.
+fn sun_visibility(rel: vec3<f32>, n: vec3<f32>, ndl: f32) -> f32 {
+  let cnt = i32(shadow.params.y);
+  let depth = dot(rel, shadow.cam_fwd.xyz);
+  if (depth > shadow.splits[cnt - 1]) {
+    return 1.0;
+  }
+  let c = cascade_index(depth);
+  var v = shadow_tap(c, rel, n, ndl);
+  if (c + 1 < cnt) {
+    let lo = select(shadow.cam_fwd.w, shadow.splits[max(c - 1, 0)], c > 0);
+    let band = max(shadow.params.z * (shadow.splits[c] - lo), 1.0e-4);
+    let t = clamp((depth - (shadow.splits[c] - band)) / band, 0.0, 1.0);
+    if (t > 0.0) {
+      v = mix(v, shadow_tap(c + 1, rel, n, ndl), t);
+    }
+  }
+  return v;
+}
+
+fn shadow_tint(depth: f32) -> vec3<f32> {
+  var t = array<vec3<f32>, 4>(vec3<f32>(1.0, 0.45, 0.45), vec3<f32>(0.45, 1.0, 0.45), vec3<f32>(0.5, 0.6, 1.0), vec3<f32>(1.0, 1.0, 0.45));
+  return t[cascade_index(depth)];
+}
+
+// Lit sun term scale: the shadowed part keeps `1 - strength` of the sun.
+fn sun_scale(vis: f32) -> f32 {
+  return mix(1.0 - shadow.params.w, 1.0, vis);
+}
+
 fn main_lit(i: VsOut) -> vec4<f32> {
   let n = normalize(i.nrm);
   let ndl = max(dot(n, -frame.light_dir.xyz), 0.0);
   let albedo = textureSample(base_tex, base_smp, i.uv) * draw.base_color;
-  var color = vec4<f32>(albedo.rgb * (frame.ambient.xyz + frame.light_color.xyz * ndl), albedo.a);
+  var direct = frame.light_color.xyz * ndl;
+  if (shadow.params.x > 0.5 && ndl > 0.0) {
+    direct = direct * sun_scale(sun_visibility(i.rel, n, ndl));
+  }
+  var extra = vec3<f32>(0.0);
+  if (lights.count.x > 0u) {
+    extra = extra_lights(i.rel, n, -normalize(i.rel));
+  }
+  var color = vec4<f32>(albedo.rgb * (frame.ambient.xyz + direct + extra), albedo.a);
+  if (shadow.params.x > 0.5 && shadow.bias.z > 0.5) {
+    color = vec4<f32>(color.rgb * shadow_tint(dot(i.rel, shadow.cam_fwd.xyz)), color.a);
+  }
   if (frame.ambient.w > 0.0 && ndl > 0.0) {
     // Blinn-Phong highlight (ice worlds): `ambient.w` is the specular strength, `i.rel` the
     // camera-relative position, so the view vector is its negation.
@@ -424,7 +556,19 @@ fn color_core(i: VsColorOut) -> ColorCore {
     water = select(0.0, 1.0, cov >= 0.5);
   }
   let ndl = max(dot(n, -frame.light_dir.xyz), 0.0);
-  var lit = alb * (frame.ambient.xyz + frame.light_color.xyz * ndl);
+  var direct = frame.light_color.xyz * ndl;
+  if (shadow.params.x > 0.5 && ndl > 0.0 && frame.light_dir.w < 0.5) {
+    let ng = n0;
+    direct = direct * sun_scale(sun_visibility(i.rel, ng, max(dot(ng, -frame.light_dir.xyz), 0.0)));
+  }
+  var extra = vec3<f32>(0.0);
+  if (lights.count.x > 0u) {
+    extra = extra_lights(i.rel, n, -normalize(i.rel));
+  }
+  var lit = alb * (frame.ambient.xyz + direct + extra);
+  if (shadow.params.x > 0.5 && shadow.bias.z > 0.5 && frame.light_dir.w < 0.5) {
+    lit = lit * shadow_tint(dot(i.rel, shadow.cam_fwd.xyz));
+  }
   if (i.aux.z > 0.0) {
     // Soft knee: linear below 0.6, then an exponential approach to 1, so lit snow keeps its
     // shading instead of clipping to flat white.
@@ -452,7 +596,15 @@ fn color_core(i: VsColorOut) -> ColorCore {
   let c = color_core(i);
   var o: HdrOut;
   if (frame.light_dir.w > 0.5) {
-    o.color = vec4<f32>(c.alb, 1.0);
+    // Deferred: the sky pass lights the albedo, so a shadow can only darken the albedo (an
+    // approximation of "sun term only": 20 percent of the light is kept as sky and bounce light).
+    var alb = c.alb;
+    let ng = normalize(i.nrm);
+    let gdl = max(dot(ng, -frame.light_dir.xyz), 0.0);
+    if (shadow.params.x > 0.5 && gdl > 0.0) {
+      alb = alb * mix(1.0 - 0.8 * shadow.params.w, 1.0, sun_visibility(i.rel, ng, gdl));
+    }
+    o.color = vec4<f32>(alb, 1.0);
     // Material id and relief character: 1 land, 2 water, plus 0.45 times the vertex roughness.
     o.gbuf = vec4<f32>(c.n, 1.0 + c.water + 0.45 * i.aux.x);
   } else {

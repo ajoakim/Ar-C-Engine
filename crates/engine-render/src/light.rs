@@ -82,17 +82,23 @@ impl Light {
             return Err(RenderError::InvalidLight("non-finite light value"));
         }
         if intensity < 0.0 || color.iter().any(|c| *c < 0.0) {
-            return Err(RenderError::InvalidLight("negative light colour or intensity"));
+            return Err(RenderError::InvalidLight(
+                "negative light colour or intensity",
+            ));
         }
         if let Light::Directional { direction, .. } | Light::Spot { direction, .. } = self
             && (!direction.is_finite() || direction.length() <= 1e-6)
         {
-            return Err(RenderError::InvalidLight("zero or non-finite light direction"));
+            return Err(RenderError::InvalidLight(
+                "zero or non-finite light direction",
+            ));
         }
         if let Light::Point { range, .. } | Light::Spot { range, .. } = self
             && !(range.is_finite() && *range > 0.0)
         {
-            return Err(RenderError::InvalidLight("light range must be finite and > 0"));
+            return Err(RenderError::InvalidLight(
+                "light range must be finite and > 0",
+            ));
         }
         if let Light::Spot {
             inner_angle,
@@ -254,11 +260,7 @@ pub fn light_irradiance(light: &ExtractedLight, rel_pos: Vec3, normal: Vec3) -> 
             let l = d / dist;
             let mut s = attenuation(dist, light.range);
             if light.kind == LightKind::Spot {
-                s *= spot_factor(
-                    (-l).dot(light.direction),
-                    light.cos_inner,
-                    light.cos_outer,
-                );
+                s *= spot_factor((-l).dot(light.direction), light.cos_inner, light.cos_outer);
             }
             (l, s)
         }

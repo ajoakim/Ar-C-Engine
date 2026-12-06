@@ -8,6 +8,11 @@
 //! [--gpu-instancing] [--hzb]`. `--instances` adds `n` copies of a cube as one instance bucket
 //! (one draw call); `--gpu-instancing` culls them on the GPU into indirect draws; `--hzb` adds
 //! depth-pyramid occlusion culling (needs `--gpu-instancing`).
+//!
+//! Shadows (off by default): `--shadows` renders cascaded sun shadows (`--shadow-res <n>`, a power
+//! of two from 256 to 8192, and `--shadow-distance <m>` set the cascade resolution and reach),
+//! `--contact-shadows` adds screen-space contact shadows. F3 shows the cost per pass
+//! (`shadow-cascades`, `contact-shadows`) with the `egui-overlay` feature.
 #![allow(clippy::result_large_err)]
 
 use std::path::PathBuf;
@@ -21,7 +26,7 @@ use engine_sdk::prelude::*;
 use engine_sdk::tracing;
 use engine_sdk::{Engine, EngineConfig, EntityId, NullBackend, Runtime, WindowConfig};
 
-const USAGE: &str = "usage: basic_scene [--model <path>] [--headless <frames>] [--instances <n>] [--gpu-instancing] [--hzb]";
+const USAGE: &str = "usage: basic_scene [--model <path>] [--headless <frames>] [--instances <n>] [--gpu-instancing] [--hzb] [--shadows] [--contact-shadows] [--shadow-res <n>] [--shadow-distance <m>]";
 
 struct BasicScene {
     loader: Option<ModelLoader>,
@@ -35,6 +40,8 @@ struct BasicScene {
     instances: usize,
     gpu_instancing: bool,
     hzb: bool,
+    shadows: engine_sdk::ShadowSettings,
+    contact: bool,
     /// F3 toggles the overlay (feature `egui-overlay`).
     overlay_on: bool,
     #[cfg(feature = "egui-overlay")]
@@ -55,6 +62,12 @@ impl BasicScene {
             instances: 0,
             gpu_instancing: false,
             hzb: false,
+            shadows: engine_sdk::ShadowSettings {
+                max_distance: 80.0,
+                caster_distance: 60.0,
+                ..engine_sdk::ShadowSettings::default()
+            },
+            contact: false,
             overlay_on: false,
             #[cfg(feature = "egui-overlay")]
             report: None,
@@ -141,6 +154,8 @@ impl App for BasicScene {
             ambient: [0.15, 0.15, 0.18],
             specular: 0.0,
         };
+        scene.shadows = self.shadows;
+        scene.contact_shadows.enabled = self.contact;
         scene.clear_color = [0.45, 0.6, 0.8, 1.0];
         let cam_pos = WorldPos::new(scene.frames.root(), base + DVec3::new(0.0, 2.5, 9.0))?;
         scene.camera = Camera::new(cam_pos);
@@ -205,6 +220,10 @@ fn main() -> Result<(), SdkError> {
     ));
     let mut headless: Option<u32> = None;
     let (mut instances, mut gpu_instancing, mut hzb) = (0usize, false, false);
+    let mut shadows = engine_sdk::ShadowSettings::default();
+    shadows.max_distance = 80.0;
+    shadows.caster_distance = 60.0;
+    let mut contact = false;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -223,6 +242,20 @@ fn main() -> Result<(), SdkError> {
             }
             "--gpu-instancing" => gpu_instancing = true,
             "--hzb" => hzb = true,
+            "--shadows" => shadows.enabled = true,
+            "--contact-shadows" => contact = true,
+            "--shadow-res" => {
+                shadows.resolution = args
+                    .next()
+                    .and_then(|v| v.parse::<u32>().ok())
+                    .ok_or_else(|| SdkError::App(USAGE.into()))?;
+            }
+            "--shadow-distance" => {
+                shadows.max_distance = args
+                    .next()
+                    .and_then(|v| v.parse::<f32>().ok())
+                    .ok_or_else(|| SdkError::App(USAGE.into()))?;
+            }
             "--model" => {
                 let p = args.next().ok_or_else(|| SdkError::App(USAGE.into()))?;
                 model_path = PathBuf::from(p);
@@ -235,6 +268,8 @@ fn main() -> Result<(), SdkError> {
     app.instances = instances;
     app.gpu_instancing = gpu_instancing;
     app.hzb = hzb;
+    app.shadows = shadows;
+    app.contact = contact;
     if let Some(n) = headless {
         let mut rt = Runtime::new(Engine::new(EngineConfig::default()), NullBackend::new())?;
         rt.setup(&mut app)?;
@@ -249,6 +284,15 @@ fn main() -> Result<(), SdkError> {
         println!(
             "basic_scene headless: {n} frames, {draws} draws in last frame, {submitted} submits"
         );
+        if let Some(s) = rt.backend().shadows() {
+            println!(
+                "basic_scene headless: shadows {} ({} cascades of {}), contact shadows {}",
+                if s.settings.enabled { "on" } else { "off" },
+                s.cascades.len(),
+                s.settings.resolution,
+                if s.contact.enabled { "on" } else { "off" },
+            );
+        }
         if instances > 0 {
             let (buckets, total) = rt.backend().instance_counts();
             println!("basic_scene headless: {total} instances in {buckets} bucket(s)");

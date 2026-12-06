@@ -74,6 +74,10 @@ pub struct SceneState {
     /// Extra lights (directional, point, spot; at most `MAX_LIGHTS`) in addition to `light`, the
     /// primary sun that casts shadows. Empty by default.
     pub lights: Vec<engine_render::Light>,
+    /// Cascaded shadows of the primary sun `light` (off by default).
+    pub shadows: engine_render::ShadowSettings,
+    /// Screen-space contact shadows toward the primary sun (off by default).
+    pub contact_shadows: engine_render::ContactShadowSettings,
     /// Distance fog (density 0, the default, disables it).
     pub fog: DistanceFog,
     /// Post-processing (HDR scene, sky and space composite, bloom, tone mapping); `None`, the
@@ -120,6 +124,8 @@ impl SceneState {
             materials: MaterialTable::new(),
             light: DirectionalLight::default(),
             lights: Vec::new(),
+            shadows: engine_render::ShadowSettings::default(),
+            contact_shadows: engine_render::ContactShadowSettings::default(),
             fog: DistanceFog::default(),
             post: None,
             startup: StartupInfo::default(),

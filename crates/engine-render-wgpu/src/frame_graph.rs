@@ -15,11 +15,13 @@ use crate::post::{PostPlan, bloom_levels, glare_levels};
 
 pub(crate) const CULL: &str = "cull";
 pub(crate) const INST_CULL: &str = "instance-cull";
+pub(crate) const SHADOW: &str = "shadow-cascades";
 pub(crate) const SCENE: &str = "scene";
 pub(crate) const INST_DRAW: &str = "instance-draw";
 pub(crate) const DEPTH_PYRAMID: &str = "depth-pyramid";
 pub(crate) const OCC_CULL: &str = "occlusion-cull";
 pub(crate) const INST_DRAW_LATE: &str = "instance-draw-late";
+pub(crate) const CONTACT: &str = "contact-shadows";
 pub(crate) const AS_BUILD: &str = "as-build";
 pub(crate) const LUTS: &str = "atmosphere-luts";
 pub(crate) const CLOUDS: &str = "clouds";
@@ -33,14 +35,16 @@ pub(crate) const COMPOSITE: &str = "composite";
 pub(crate) const OVERLAY: &str = "overlay";
 
 /// Every pass name the frame can run, in declaration (recording) order.
-const ALL: [&str; 18] = [
+const ALL: [&str; 20] = [
     CULL,
     INST_CULL,
+    SHADOW,
     SCENE,
     INST_DRAW,
     DEPTH_PYRAMID,
     OCC_CULL,
     INST_DRAW_LATE,
+    CONTACT,
     AS_BUILD,
     LUTS,
     CLOUDS,
@@ -83,6 +87,10 @@ pub(crate) struct FrameFlags {
     pub overlay: bool,
     /// Instance buckets (drawn after the scene pass).
     pub inst: InstPlan,
+    /// The cascaded shadow pass runs before the scene.
+    pub shadow: bool,
+    /// The contact shadow pass runs after the scene and instance draws.
+    pub contact: bool,
 }
 
 /// Declare the frame for `flags`.
@@ -149,6 +157,12 @@ pub(crate) fn declare(flags: FrameFlags) -> RenderGraph {
             Lifetime::Persistent,
         ),
         ok_desc(
+            "shadow-map",
+            SizeClass::Fixed(0, 0),
+            ResourceFormat::R32Float,
+            Lifetime::Persistent,
+        ),
+        ok_desc(
             "draw-args",
             SizeClass::Fixed(0, 0),
             ResourceFormat::R32Float,
@@ -169,17 +183,27 @@ pub(crate) fn declare(flags: FrameFlags) -> RenderGraph {
         .chain(bloom_names.iter().map(String::as_str))
         .collect();
     // The instance draws add to what the scene pass wrote: they read and write the same targets.
-    let inst_reads: Vec<&str> = std::iter::once("inst-args")
+    let inst_reads: Vec<&str> = ["inst-args", "shadow-map"]
+        .into_iter()
         .chain(hdr_scene_writes.iter().copied())
         .collect();
-    let inst_late_reads: Vec<&str> = std::iter::once("inst-args-late")
+    let inst_late_reads: Vec<&str> = ["inst-args-late", "shadow-map"]
+        .into_iter()
         .chain(hdr_scene_writes.iter().copied())
         .collect();
+    let contact_reads = inst_reads_contact(flags.hdr);
+    // Contact shadows read the depth and darken the colour target in place.
+    let contact_writes: &[&str] = if flags.hdr {
+        &["scene-hdr"]
+    } else {
+        &[BACKBUFFER]
+    };
     // Declaration order is the recording order; resources are versioned by it.
-    let passes: [(&str, &[&str], &[&str]); 18] = [
+    let passes: [(&str, &[&str], &[&str]); 20] = [
         (CULL, &[], &["draw-args"]),
         (INST_CULL, &[], &["inst-args"]),
-        (SCENE, &["draw-args"], hdr_scene_writes),
+        (SHADOW, &[], &["shadow-map"]),
+        (SCENE, &["draw-args", "shadow-map"], hdr_scene_writes),
         (INST_DRAW, &inst_reads, hdr_scene_writes),
         (DEPTH_PYRAMID, &[DEPTH], &["depth-pyramid"]),
         (
@@ -188,6 +212,7 @@ pub(crate) fn declare(flags: FrameFlags) -> RenderGraph {
             &["inst-args-late"],
         ),
         (INST_DRAW_LATE, &inst_late_reads, hdr_scene_writes),
+        (CONTACT, &contact_reads, contact_writes),
         (AS_BUILD, &[], &["tlas"]),
         (LUTS, &[], &["atmo-luts"]),
         (CLOUDS, &["scene-hdr", DEPTH, "atmo-luts"], &["bloom-0"]),
@@ -225,6 +250,8 @@ pub(crate) fn declare(flags: FrameFlags) -> RenderGraph {
         (DEPTH_PYRAMID, i.draw && i.gpu_cull && i.occlusion),
         (OCC_CULL, i.draw && i.gpu_cull && i.occlusion),
         (INST_DRAW_LATE, i.draw && i.gpu_cull && i.occlusion),
+        (SHADOW, flags.shadow),
+        (CONTACT, flags.contact),
         (AS_BUILD, on(flags.rt)),
         (LUTS, on(p.atmosphere)),
         (CLOUDS, on(p.clouds)),
@@ -240,6 +267,14 @@ pub(crate) fn declare(flags: FrameFlags) -> RenderGraph {
         ok(g.set_enabled(name, enabled));
     }
     g
+}
+
+fn inst_reads_contact(hdr: bool) -> Vec<&'static str> {
+    if hdr {
+        vec!["scene-hdr", "gbuf", DEPTH]
+    } else {
+        vec![BACKBUFFER, DEPTH]
+    }
 }
 
 fn ok_desc(name: &str, size: SizeClass, format: ResourceFormat, life: Lifetime) -> ResourceDesc {
@@ -267,6 +302,8 @@ pub(crate) fn glare_bloom_sharing(size: (u32, u32)) -> Vec<Option<usize>> {
         post: all,
         overlay: false,
         inst: InstPlan::default(),
+        shadow: false,
+        contact: false,
     };
     let Ok(compiled) = declare(flags).compile() else {
         return vec![None; glare_levels(size.0, size.1)];
@@ -331,6 +368,8 @@ mod tests {
             post,
             overlay: false,
             inst: InstPlan::default(),
+            shadow: false,
+            contact: false,
         }
     }
 
@@ -465,6 +504,29 @@ mod tests {
         let mut ldr = flags(false, false, false, PostPlan::default());
         ldr.inst.draw = true;
         assert_eq!(order(ldr), [SCENE, INST_DRAW]);
+    }
+
+    #[test]
+    fn shadow_and_contact_passes_wrap_the_scene_and_only_when_asked() {
+        let mut f = flags(true, false, false, PostPlan::default());
+        f.shadow = true;
+        assert_eq!(order(f), [SHADOW, SCENE, SKY, COMPOSITE]);
+        f.contact = true;
+        assert_eq!(order(f), [SHADOW, SCENE, CONTACT, SKY, COMPOSITE]);
+        f.inst.draw = true;
+        f.inst.gpu_cull = true;
+        assert_eq!(
+            order(f),
+            [INST_CULL, SHADOW, SCENE, INST_DRAW, CONTACT, SKY, COMPOSITE]
+        );
+        // LDR: the contact pass darkens the backbuffer after every scene draw.
+        let mut ldr = flags(false, false, false, PostPlan::default());
+        ldr.shadow = true;
+        ldr.contact = true;
+        ldr.inst.draw = true;
+        assert_eq!(order(ldr), [SHADOW, SCENE, INST_DRAW, CONTACT]);
+        // Off by default: the orders of the other tests are unchanged.
+        assert_eq!(order(flags(false, false, false, PostPlan::default())), [SCENE]);
     }
 
     #[test]

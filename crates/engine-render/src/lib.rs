@@ -66,6 +66,6 @@ pub use post::{
 pub use resources::{BufferInfo, ResourceTable, TextureInfo, validate_texture_data};
 pub use scene::{DrawItem, RenderItem, RenderScene, extract};
 pub use shadow::{
-    Cascade, CameraFrustum, ContactShadowSettings, MAX_CASCADES, ShadowFrame, ShadowSettings,
+    CameraFrustum, Cascade, ContactShadowSettings, MAX_CASCADES, ShadowFrame, ShadowSettings,
     build_shadow_frame, cascade_splits, fit_cascade, light_basis,
 };

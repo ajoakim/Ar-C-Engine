@@ -16,6 +16,7 @@ mod overlay;
 mod pipeline;
 mod post;
 mod present;
+mod shadow;
 pub mod rt;
 mod target;
 

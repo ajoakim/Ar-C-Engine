@@ -16,6 +16,10 @@ pub(crate) const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth3
 
 /// Size of the per-frame uniform (light, ambient, fog).
 pub(crate) const FRAME_UNIFORM_BYTES: u64 = 64;
+/// Size of the lights uniform (count vector plus 16 lights of 64 bytes).
+pub(crate) const LIGHTS_UNIFORM_BYTES: u64 = 16 + 16 * 64;
+/// Size of the shadow uniform (four cascade matrices and six vectors).
+pub(crate) const SHADOW_UNIFORM_BYTES: u64 = 4 * 64 + 6 * 16;
 /// Size of the per-draw uniform (mvp, model, normal columns, base color, params).
 pub(crate) const DRAW_UNIFORM_BYTES: u64 = 208;
 
@@ -46,6 +50,93 @@ impl FrameUniform {
             ambient: [l.ambient[0], l.ambient[1], l.ambient[2], l.specular],
             fog: [fog.color[0], fog.color[1], fog.color[2], fog.density],
         }
+    }
+}
+
+/// One extra light as the lit shader reads it.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+pub(crate) struct LightGpu {
+    /// Camera-relative position, kind (0 directional, 1 point, 2 spot) in w.
+    pub pos_kind: [f32; 4],
+    /// Unit travel direction, range in w.
+    pub dir_range: [f32; 4],
+    /// Colour times intensity.
+    pub color: [f32; 4],
+    /// x = cos(inner), y = cos(outer).
+    pub cone: [f32; 4],
+}
+
+/// Extra lights (group 0, binding 1).
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+pub(crate) struct LightsUniform {
+    pub count: [u32; 4],
+    pub items: [LightGpu; 16],
+}
+
+impl LightsUniform {
+    pub(crate) fn from_lights(lights: &[engine_render::ExtractedLight]) -> Self {
+        let mut u = <Self as bytemuck::Zeroable>::zeroed();
+        for (slot, l) in u.items.iter_mut().zip(lights) {
+            *slot = LightGpu {
+                pos_kind: [l.position.x, l.position.y, l.position.z, l.kind.id() as f32],
+                dir_range: [l.direction.x, l.direction.y, l.direction.z, l.range],
+                color: [l.color[0], l.color[1], l.color[2], 0.0],
+                cone: [l.cos_inner, l.cos_outer, 0.0, 0.0],
+            };
+        }
+        u.count[0] = lights.len().min(16) as u32;
+        u
+    }
+}
+
+/// Cascaded shadow parameters (group 0, binding 2). `params.x` is 0 when shadows are off.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+pub(crate) struct ShadowUniform {
+    pub vp: [[[f32; 4]; 4]; 4],
+    /// Far end of each cascade along the view axis.
+    pub splits: [f32; 4],
+    pub texel: [f32; 4],
+    pub depth_range: [f32; 4],
+    /// x on, y cascade count, z blend fraction, w strength.
+    pub params: [f32; 4],
+    /// x normal bias, y depth bias (texels), z debug tint, w 1 / resolution.
+    pub bias: [f32; 4],
+    /// Unit view axis, near split in w.
+    pub cam_fwd: [f32; 4],
+}
+
+impl ShadowUniform {
+    pub(crate) fn from_frame(f: &engine_render::ShadowFrame) -> Self {
+        let mut u = <Self as bytemuck::Zeroable>::zeroed();
+        for (i, c) in f.cascades.iter().take(4).enumerate() {
+            u.vp[i] = c.view_proj.to_cols_array_2d();
+            u.splits[i] = f.splits[i + 1];
+            u.texel[i] = c.world_texel;
+            u.depth_range[i] = c.depth_range;
+        }
+        let s = &f.settings;
+        u.params = [
+            f32::from(u8::from(s.enabled)),
+            f.cascades.len().min(4) as f32,
+            s.blend_fraction,
+            s.strength,
+        ];
+        u.bias = [
+            s.normal_bias,
+            s.depth_bias,
+            f32::from(u8::from(s.debug_tint)),
+            1.0 / s.resolution as f32,
+        ];
+        u.cam_fwd = [
+            f.camera_forward.x,
+            f.camera_forward.y,
+            f.camera_forward.z,
+            f.splits[0],
+        ];
+        u
     }
 }
 
@@ -119,13 +210,33 @@ pub(crate) fn create_bind_group_layouts(device: &wgpu::Device) -> BindGroupLayou
         },
         count: None,
     };
+    let frag_uniform = |binding: u32, size: u64| wgpu::BindGroupLayoutEntry {
+        binding,
+        ..uniform(wgpu::ShaderStages::FRAGMENT, false, size)
+    };
     let frame = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some("frame-uniform-layout"),
-        entries: &[uniform(
-            wgpu::ShaderStages::FRAGMENT,
-            false,
-            FRAME_UNIFORM_BYTES,
-        )],
+        entries: &[
+            uniform(wgpu::ShaderStages::FRAGMENT, false, FRAME_UNIFORM_BYTES),
+            frag_uniform(1, LIGHTS_UNIFORM_BYTES),
+            frag_uniform(2, SHADOW_UNIFORM_BYTES),
+            wgpu::BindGroupLayoutEntry {
+                binding: 3,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Depth,
+                    view_dimension: wgpu::TextureViewDimension::D2Array,
+                    multisampled: false,
+                },
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 4,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison),
+                count: None,
+            },
+        ],
     });
     let draw = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some("draw-uniform-layout"),
