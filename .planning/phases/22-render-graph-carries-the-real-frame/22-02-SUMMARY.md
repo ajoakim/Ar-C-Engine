@@ -1,0 +1,3 @@
+# 22-02 Summary: graph core in engine-render
+
+`crates/engine-render/src/graph.rs` now has `ResourceDesc` (size class, engine format enum, lifetime class Transient/Persistent/Imported/History), `declare`, per-pass `set_enabled` and `set_side_effect`, dead-pass culling by backward reachability from roots (passes writing an import or flagged side-effect; a graph with no roots culls only disabled passes so the P0 graph and old tests are unchanged), greedy transient slot planning (`transient_slots`), history reporting plus `history_parity`. Culled passes are listed as `disabled()` or `dead()`. A read whose producers were culled is not an error. 8 new unit tests; engine-render has no GPU types; clippy -D warnings and `cargo xtask check-deps` green.

@@ -37,7 +37,8 @@ pub use compute::{
 pub use error::RenderError;
 pub use glam::{Mat3, Mat4, Quat};
 pub use graph::{
-    BACKBUFFER, CompiledGraph, DEPTH, GraphError, MAIN_PASS, PassDesc, PipelineSet, RenderGraph,
+    BACKBUFFER, CompiledGraph, DEPTH, GraphError, Lifetime, MAIN_PASS, PassDesc, PipelineSet,
+    RenderGraph, ResourceDesc, ResourceFormat, SizeClass, TransientSlot,
 };
 pub use handles::{BufferId, IndexBufferHandle, MeshHandle, MeshIndices, PipelineId, TextureId};
 pub use material::{

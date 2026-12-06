@@ -33,12 +33,85 @@ pub enum GraphError {
         /// Resource name.
         resource: String,
     },
+    /// Resource name declared twice.
+    #[error("duplicate resource {0}")]
+    DuplicateResource(String),
+    /// A flag or output was set on a pass that does not exist.
+    #[error("unknown pass {0}")]
+    UnknownPass(String),
     /// Dependency cycle.
     #[error("cycle among passes {passes:?}")]
     Cycle {
         /// Passes that could not be ordered.
         passes: Vec<String>,
     },
+}
+
+/// Size of a graph resource relative to the frame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum SizeClass {
+    /// The frame size.
+    Full,
+    /// Half the frame size in each dimension.
+    Half,
+    /// A fixed size in texels.
+    Fixed(u32, u32),
+}
+
+/// Texel format of a graph resource (engine vocabulary; the backend maps it to its own).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ResourceFormat {
+    /// 8-bit RGBA.
+    Rgba8,
+    /// 16-bit float RGBA (HDR colour).
+    Rgba16Float,
+    /// 16-bit float RG.
+    Rg16Float,
+    /// 32-bit float, one channel.
+    R32Float,
+    /// 32-bit float depth.
+    Depth32Float,
+}
+
+/// How long a resource lives.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Lifetime {
+    /// Lives inside one frame; the backend pools it and compatible transients may share storage.
+    Transient,
+    /// Survives across frames and is owned by one pass family (for example exposure state).
+    Persistent,
+    /// Provided from outside the graph (the surface, the depth target).
+    Imported,
+    /// Two copies that swap every frame: last frame's result is readable (temporal denoiser).
+    History,
+}
+
+/// A resource declaration: size, format and lifetime class.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResourceDesc {
+    /// Unique name, the one passes read and write.
+    pub name: String,
+    /// Size class.
+    pub size: SizeClass,
+    /// Format.
+    pub format: ResourceFormat,
+    /// Lifetime class.
+    pub lifetime: Lifetime,
+}
+
+impl ResourceDesc {
+    /// A resource of the given shape and lifetime.
+    pub fn new(name: &str, size: SizeClass, format: ResourceFormat, lifetime: Lifetime) -> Self {
+        Self {
+            name: name.to_owned(),
+            size,
+            format,
+            lifetime,
+        }
+    }
 }
 
 /// A pass declaration.
@@ -50,12 +123,28 @@ pub struct PassDesc {
     pub reads: Vec<String>,
     /// Resources written.
     pub writes: Vec<String>,
+    /// A disabled pass is removed at compile time, together with passes that only fed it.
+    pub enabled: bool,
+    /// Kept even when nothing reads its outputs (it has an effect outside the graph).
+    pub side_effect: bool,
+}
+
+/// A slot of pooled storage shared by transient resources whose lifetimes do not overlap.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TransientSlot {
+    /// Size class of the slot.
+    pub size: SizeClass,
+    /// Format of the slot.
+    pub format: ResourceFormat,
+    /// Resources assigned to the slot, in execution order.
+    pub resources: Vec<String>,
 }
 
 /// Graph under construction.
 #[derive(Debug, Clone, Default)]
 pub struct RenderGraph {
     imports: Vec<String>,
+    resources: Vec<ResourceDesc>,
     passes: Vec<PassDesc>,
 }
 
@@ -88,8 +177,40 @@ impl RenderGraph {
             name: name.to_owned(),
             reads: reads.iter().map(|s| (*s).to_owned()).collect(),
             writes: writes.iter().map(|s| (*s).to_owned()).collect(),
+            enabled: true,
+            side_effect: false,
         });
         Ok(())
+    }
+
+    /// Declare a resource with its size, format and lifetime class. Names used only by
+    /// `add_pass` stay valid (untyped); declaring one adds the information pooling needs.
+    pub fn declare(&mut self, desc: ResourceDesc) -> Result<(), GraphError> {
+        if self.resources.iter().any(|r| r.name == desc.name) {
+            return Err(GraphError::DuplicateResource(desc.name));
+        }
+        self.resources.push(desc);
+        Ok(())
+    }
+
+    /// Enable or disable a pass. A disabled pass and any pass that only fed it are removed from
+    /// the compiled graph; passes that read its outputs stay (they see the stale resource).
+    pub fn set_enabled(&mut self, pass: &str, enabled: bool) -> Result<(), GraphError> {
+        self.pass_mut(pass)?.enabled = enabled;
+        Ok(())
+    }
+
+    /// Mark a pass as having an effect outside the graph, so it is never culled as dead.
+    pub fn set_side_effect(&mut self, pass: &str) -> Result<(), GraphError> {
+        self.pass_mut(pass)?.side_effect = true;
+        Ok(())
+    }
+
+    fn pass_mut(&mut self, name: &str) -> Result<&mut PassDesc, GraphError> {
+        self.passes
+            .iter_mut()
+            .find(|p| p.name == name)
+            .ok_or_else(|| GraphError::UnknownPass(name.to_owned()))
     }
 
     /// Validate and topologically sort (Kahn, lowest insertion index first).
@@ -99,8 +220,9 @@ impl RenderGraph {
         }
         for p in &self.passes {
             for r in &p.reads {
-                let known =
-                    self.imports.contains(r) || self.passes.iter().any(|w| w.writes.contains(r));
+                let known = self.imports.contains(r)
+                    || self.resources.iter().any(|d| &d.name == r)
+                    || self.passes.iter().any(|w| w.writes.contains(r));
                 if !known {
                     return Err(GraphError::UnknownResource {
                         pass: p.name.clone(),
@@ -109,18 +231,23 @@ impl RenderGraph {
                 }
             }
         }
-        let n = self.passes.len();
-        // deps[i] = passes that must run before i.
-        let deps: Vec<Vec<usize>> = self
+        let (kept, dead, disabled) = self.live_passes();
+        let passes: Vec<&PassDesc> = self
             .passes
+            .iter()
+            .zip(&kept)
+            .filter_map(|(p, k)| k.then_some(p))
+            .collect();
+        let n = passes.len();
+        // deps[i] = passes that must run before i.
+        let deps: Vec<Vec<usize>> = passes
             .iter()
             .enumerate()
             .map(|(i, p)| {
                 (0..n)
                     .filter(|&w| {
                         w != i
-                            && self
-                                .passes
+                            && passes
                                 .get(w)
                                 .is_some_and(|wp| p.reads.iter().any(|r| wp.writes.contains(r)))
                     })
@@ -137,8 +264,7 @@ impl RenderGraph {
                         .is_some_and(|d| d.iter().all(|&w| done.get(w).copied().unwrap_or(false)))
             });
             let Some(i) = next else {
-                let passes = self
-                    .passes
+                let passes = passes
                     .iter()
                     .zip(&done)
                     .filter(|(_, d)| !**d)
@@ -146,22 +272,122 @@ impl RenderGraph {
                     .collect();
                 return Err(GraphError::Cycle { passes });
             };
-            if let (Some(d), Some(p)) = (done.get_mut(i), self.passes.get(i)) {
+            if let (Some(d), Some(p)) = (done.get_mut(i), passes.get(i)) {
                 *d = true;
-                ordered.push(p.clone());
+                ordered.push((*p).clone());
             }
         }
-        Ok(CompiledGraph { ordered })
+        let (transient_slots, history) = self.plan_resources(&ordered);
+        Ok(CompiledGraph {
+            ordered,
+            dead,
+            disabled,
+            transient_slots,
+            history,
+        })
+    }
+
+    /// Which passes survive: enabled ones reachable backwards from the roots (passes writing an
+    /// import or marked `side_effect`). Without any root nothing is dead, only disabled passes go.
+    /// Returns the keep mask plus the names of dead and disabled passes.
+    fn live_passes(&self) -> (Vec<bool>, Vec<String>, Vec<String>) {
+        let is_root =
+            |p: &PassDesc| p.side_effect || p.writes.iter().any(|w| self.imports.contains(w));
+        let has_roots = self.passes.iter().any(|p| p.enabled && is_root(p));
+        let mut kept: Vec<bool> = self
+            .passes
+            .iter()
+            .map(|p| p.enabled && (!has_roots || is_root(p)))
+            .collect();
+        let mut changed = has_roots;
+        while changed {
+            changed = false;
+            for i in 0..self.passes.len() {
+                let Some(p) = self.passes.get(i) else {
+                    continue;
+                };
+                if kept.get(i).copied().unwrap_or(true) || !p.enabled {
+                    continue;
+                }
+                let feeds = self
+                    .passes
+                    .iter()
+                    .zip(&kept)
+                    .any(|(q, k)| *k && q.reads.iter().any(|r| p.writes.contains(r)));
+                if feeds && let Some(k) = kept.get_mut(i) {
+                    *k = true;
+                    changed = true;
+                }
+            }
+        }
+        let names = |want: &dyn Fn(&PassDesc, bool) -> bool| {
+            self.passes
+                .iter()
+                .zip(&kept)
+                .filter(|(p, k)| want(p, **k))
+                .map(|(p, _)| p.name.clone())
+                .collect::<Vec<_>>()
+        };
+        let dead = names(&|p, k| p.enabled && !k);
+        let disabled = names(&|p, _| !p.enabled);
+        (kept, dead, disabled)
+    }
+
+    /// Transient slot assignment (greedy interval colouring over the executed order) and the
+    /// history resources the executed passes touch.
+    fn plan_resources(&self, ordered: &[PassDesc]) -> (Vec<TransientSlot>, Vec<String>) {
+        let span = |name: &str| {
+            let mut hits = ordered
+                .iter()
+                .enumerate()
+                .filter(|(_, p)| p.reads.iter().chain(&p.writes).any(|r| r == name))
+                .map(|(i, _)| i);
+            let first = hits.next()?;
+            Some((first, hits.next_back().unwrap_or(first)))
+        };
+        let mut slots: Vec<(TransientSlot, usize)> = Vec::new();
+        let mut history = Vec::new();
+        for r in &self.resources {
+            let Some((first, last)) = span(&r.name) else {
+                continue;
+            };
+            match r.lifetime {
+                Lifetime::History => history.push(r.name.clone()),
+                Lifetime::Transient => {
+                    let fit = slots
+                        .iter_mut()
+                        .find(|(s, end)| s.size == r.size && s.format == r.format && *end < first);
+                    if let Some((s, end)) = fit {
+                        s.resources.push(r.name.clone());
+                        *end = last;
+                    } else {
+                        slots.push((
+                            TransientSlot {
+                                size: r.size,
+                                format: r.format,
+                                resources: vec![r.name.clone()],
+                            },
+                            last,
+                        ));
+                    }
+                }
+                _ => {}
+            }
+        }
+        (slots.into_iter().map(|(s, _)| s).collect(), history)
     }
 
     /// The P0 graph: one main pass writing backbuffer and depth.
     pub fn main_p0() -> Self {
         Self {
             imports: vec![BACKBUFFER.to_owned(), DEPTH.to_owned()],
+            resources: Vec::new(),
             passes: vec![PassDesc {
                 name: MAIN_PASS.to_owned(),
                 reads: Vec::new(),
                 writes: vec![BACKBUFFER.to_owned(), DEPTH.to_owned()],
+                enabled: true,
+                side_effect: false,
             }],
         }
     }
@@ -204,9 +430,44 @@ impl PipelineSet {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CompiledGraph {
     ordered: Vec<PassDesc>,
+    dead: Vec<String>,
+    disabled: Vec<String>,
+    transient_slots: Vec<TransientSlot>,
+    history: Vec<String>,
 }
 
 impl CompiledGraph {
+    /// Whether the pass survived compilation (enabled and not dead).
+    pub fn contains(&self, pass: &str) -> bool {
+        self.ordered.iter().any(|p| p.name == pass)
+    }
+
+    /// Passes removed because a flag disabled them.
+    pub fn disabled(&self) -> &[String] {
+        &self.disabled
+    }
+
+    /// Enabled passes removed because nothing live reads their outputs.
+    pub fn dead(&self) -> &[String] {
+        &self.dead
+    }
+
+    /// Pooled storage slots for the transient resources of the executed passes.
+    pub fn transient_slots(&self) -> &[TransientSlot] {
+        &self.transient_slots
+    }
+
+    /// History resources used by the executed passes.
+    pub fn history(&self) -> &[String] {
+        &self.history
+    }
+
+    /// Which of a history resource's two copies a frame reads and writes: `(read, write)`.
+    pub fn history_parity(frame: u64) -> (usize, usize) {
+        let w = (frame % 2) as usize;
+        (1 - w, w)
+    }
+
     /// Pass names in execution order.
     pub fn pass_names(&self) -> Vec<&str> {
         self.ordered.iter().map(|p| p.name.as_str()).collect()
@@ -295,6 +556,152 @@ mod tests {
             .into_iter()
             .map(str::to_owned)
             .collect()
+    }
+
+    fn rd(name: &str, size: SizeClass, life: Lifetime) -> ResourceDesc {
+        ResourceDesc::new(name, size, ResourceFormat::Rgba16Float, life)
+    }
+
+    /// scene -> hdr; glare-src -> glare (feeds only glare); sky(hdr, glare) -> out; out is imported.
+    fn frame() -> RenderGraph {
+        let mut g = RenderGraph::new();
+        g.import(BACKBUFFER).unwrap();
+        g.add_pass("scene", &[], &["hdr"]).unwrap();
+        g.add_pass("glare", &["hdr"], &["glare-acc"]).unwrap();
+        g.add_pass("exposure", &["hdr"], &["ev"]).unwrap();
+        g.add_pass("composite", &["hdr", "glare-acc", "ev"], &[BACKBUFFER])
+            .unwrap();
+        g
+    }
+
+    #[test]
+    fn disabling_a_pass_removes_it_without_errors_and_keeps_readers() {
+        let mut g = frame();
+        g.set_enabled("glare", false).unwrap();
+        let c = g.compile().unwrap();
+        assert_eq!(c.pass_names(), ["scene", "exposure", "composite"]);
+        assert_eq!(c.disabled(), ["glare"]);
+        assert!(c.dead().is_empty());
+    }
+
+    #[test]
+    fn a_pass_that_only_fed_a_disabled_pass_is_culled() {
+        let mut g = RenderGraph::new();
+        g.import(BACKBUFFER).unwrap();
+        g.add_pass("as-build", &[], &["tlas"]).unwrap();
+        g.add_pass("rt-trace", &["tlas"], &["rt-vis"]).unwrap();
+        g.add_pass("sky", &["rt-vis"], &[BACKBUFFER]).unwrap();
+        g.add_pass("tonemap", &[], &[BACKBUFFER]).unwrap();
+        g.set_enabled("sky", false).unwrap();
+        let c = g.compile().unwrap();
+        assert_eq!(c.pass_names(), ["tonemap"]);
+        assert_eq!(c.dead(), ["as-build", "rt-trace"]);
+        assert_eq!(c.disabled(), ["sky"]);
+    }
+
+    #[test]
+    fn side_effect_passes_survive_without_readers() {
+        let mut g = frame();
+        g.add_pass("cull", &[], &["draw-args"]).unwrap();
+        assert!(!g.compile().unwrap().contains("cull"));
+        g.set_side_effect("cull").unwrap();
+        assert!(g.compile().unwrap().contains("cull"));
+        assert_eq!(
+            g.set_side_effect("nope").unwrap_err(),
+            GraphError::UnknownPass("nope".into())
+        );
+    }
+
+    #[test]
+    fn a_graph_without_outputs_culls_nothing() {
+        let mut g = RenderGraph::new();
+        g.add_pass("a", &[], &["x"]).unwrap();
+        g.add_pass("b", &[], &["y"]).unwrap();
+        assert_eq!(g.compile().unwrap().pass_names(), ["a", "b"]);
+    }
+
+    #[test]
+    fn transients_with_disjoint_lifetimes_and_equal_shape_share_a_slot() {
+        let mut g = RenderGraph::new();
+        g.import(BACKBUFFER).unwrap();
+        for (n, s) in [
+            ("a", SizeClass::Half),
+            ("b", SizeClass::Half),
+            ("c", SizeClass::Full),
+        ] {
+            g.declare(rd(n, s, Lifetime::Transient)).unwrap();
+        }
+        g.add_pass("p1", &[], &["a"]).unwrap();
+        g.add_pass("p2", &["a"], &["c"]).unwrap();
+        g.add_pass("p3", &[], &["b"]).unwrap();
+        g.add_pass("p4", &["b", "c"], &[BACKBUFFER]).unwrap();
+        let c = g.compile().unwrap();
+        let shared: Vec<&Vec<String>> = c.transient_slots().iter().map(|s| &s.resources).collect();
+        // a (p1..p2) and b (p3..p4) share; c has another size and overlaps both.
+        assert!(
+            shared.contains(&&vec!["a".to_owned(), "b".to_owned()]),
+            "{shared:?}"
+        );
+        assert_eq!(c.transient_slots().len(), 2);
+    }
+
+    #[test]
+    fn overlapping_transients_do_not_share() {
+        let mut g = RenderGraph::new();
+        g.import(BACKBUFFER).unwrap();
+        g.declare(rd("a", SizeClass::Full, Lifetime::Transient))
+            .unwrap();
+        g.declare(rd("b", SizeClass::Full, Lifetime::Transient))
+            .unwrap();
+        g.add_pass("p1", &[], &["a"]).unwrap();
+        g.add_pass("p2", &["a"], &["b"]).unwrap();
+        g.add_pass("p3", &["b"], &[BACKBUFFER]).unwrap();
+        // a is last read by p2, which also writes b: they must not alias.
+        assert_eq!(g.compile().unwrap().transient_slots().len(), 2);
+    }
+
+    #[test]
+    fn history_resources_are_reported_and_alternate() {
+        let mut g = RenderGraph::new();
+        g.import(BACKBUFFER).unwrap();
+        g.declare(rd("denoise-history", SizeClass::Full, Lifetime::History))
+            .unwrap();
+        g.declare(rd("unused-history", SizeClass::Full, Lifetime::History))
+            .unwrap();
+        g.add_pass("denoise", &["denoise-history"], &["denoise-history", "vis"])
+            .unwrap();
+        g.add_pass("sky", &["vis"], &[BACKBUFFER]).unwrap();
+        let c = g.compile().unwrap();
+        assert_eq!(c.history(), ["denoise-history"]);
+        assert_eq!(CompiledGraph::history_parity(0), (1, 0));
+        assert_eq!(CompiledGraph::history_parity(1), (0, 1));
+        assert_eq!(CompiledGraph::history_parity(7), (0, 1));
+    }
+
+    #[test]
+    fn declared_names_are_known_and_duplicates_rejected() {
+        let mut g = RenderGraph::new();
+        g.declare(rd("x", SizeClass::Full, Lifetime::Persistent))
+            .unwrap();
+        assert_eq!(
+            g.declare(rd("x", SizeClass::Half, Lifetime::Transient))
+                .unwrap_err(),
+            GraphError::DuplicateResource("x".into())
+        );
+        g.add_pass("p", &["x"], &[]).unwrap();
+        assert!(g.compile().is_ok());
+    }
+
+    #[test]
+    fn compile_order_is_deterministic_with_flags() {
+        for _ in 0..50 {
+            let mut g = frame();
+            g.set_enabled("exposure", false).unwrap();
+            assert_eq!(
+                g.compile().unwrap().pass_names(),
+                ["scene", "glare", "composite"]
+            );
+        }
     }
 
     #[test]
