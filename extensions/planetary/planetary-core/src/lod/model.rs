@@ -256,6 +256,9 @@ impl LodModel {
                 if p.surface == crate::terrain::Surface::Desert {
                     model.residual[level] += crate::basins::basin_residual_bound_m(p.radius, s);
                 }
+                if p.surface == crate::terrain::Surface::Ice {
+                    model.residual[level] += crate::lineae::residual_bound_m(p.radius, s);
+                }
                 let span = model.height.max - model.height.min;
                 if model.residual[level] > span {
                     model.residual[level] = span;

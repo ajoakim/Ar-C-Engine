@@ -37,20 +37,22 @@ pub const BATHYMETRY_SCALE_MIN: f64 = 0.1;
 pub const BATHYMETRY_SCALE_MAX: f64 = 10.0;
 
 /// Surface family. `Airless` adds the seeded crater layer (Phase 19) on top of the generator;
-/// `Desert` adds dry basins and eroded craters (Phase 20).
+/// `Desert` adds dry basins and eroded craters (Phase 20); `Ice` adds long double ridges and a few
+/// shallow craters (Phase 21).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Surface {
     #[default]
     Earthlike,
     Airless,
     Desert,
+    Ice,
 }
 
 impl Surface {
     /// Whether the seeded crater layer applies.
     #[must_use]
     pub fn has_craters(self) -> bool {
-        matches!(self, Surface::Airless | Surface::Desert)
+        matches!(self, Surface::Airless | Surface::Desert | Surface::Ice)
     }
 }
 
@@ -214,6 +216,31 @@ impl TerrainParams {
         }
     }
 
+    /// Ice world (Europa-like): almost flat plains, long double ridges and a few shallow,
+    /// flat-floored craters. `sea_level` is the floor of the height range, below the deepest
+    /// trough and crater.
+    #[must_use]
+    pub fn ice(radius_m: f64) -> Self {
+        let k = radius_m / 6_371_000.0 * 0.08;
+        let v3 = Self::demo_v3();
+        let floor = -((v3.base_amplitude + v3.detail_amplitude) * k)
+            - V3_CONTINENT_SHIFT
+            - crate::lineae::trough_max_m(radius_m)
+            - crate::lineae::crater_floor_cap_m(radius_m);
+        Self {
+            radius: radius_m,
+            sea_level: floor,
+            base_amplitude: v3.base_amplitude * k,
+            detail_amplitude: v3.detail_amplitude * k,
+            ridge_amplitude: v3.ridge_amplitude * k,
+            hills_amplitude: v3.hills_amplitude * k,
+            mountains_amplitude: v3.mountains_amplitude * k,
+            surface: Surface::Ice,
+            crater_scale: 0.12,
+            ..v3
+        }
+    }
+
     /// Upper bound of any height above the reference radius.
     #[must_use]
     pub fn max_relief(&self) -> f64 {
@@ -222,7 +249,12 @@ impl TerrainParams {
         } else {
             0.0
         };
-        rim + self.max_relief_procedural()
+        let lineae = if self.surface == Surface::Ice {
+            crate::lineae::crest_max_m(self.radius)
+        } else {
+            0.0
+        };
+        rim + lineae + self.max_relief_procedural()
     }
 
     fn max_relief_procedural(&self) -> f64 {
@@ -352,6 +384,8 @@ pub struct LayerSeeds {
     pub craters: u64,
     /// Basin layer seed (0 unless the surface is desert).
     pub basins: u64,
+    /// Ridge-line layer seed (0 unless the surface is ice).
+    pub lineae: u64,
 }
 
 /// Height (meters above the reference radius) and mask at one direction.
@@ -1175,6 +1209,9 @@ impl PlanetTerrain {
         if self.params.surface == Surface::Desert {
             // Flat-floored craters: the bowl bottoms out at the cap.
             basins + craters.max(-crate::basins::crater_floor_cap_m(self.params.radius))
+        } else if self.params.surface == Surface::Ice {
+            let lines = crate::lineae::lineae_height(self.seeds.lineae, self.params.radius, d);
+            lines + craters.max(-crate::lineae::crater_floor_cap_m(self.params.radius))
         } else {
             basins + craters
         }
@@ -1501,6 +1538,11 @@ impl PlanetTerrain {
             },
             basins: if params.surface == Surface::Desert {
                 layer_seed(world_seed, "planet.basins", 1)
+            } else {
+                0
+            },
+            lineae: if params.surface == Surface::Ice {
+                layer_seed(world_seed, "planet.lineae", 1)
             } else {
                 0
             },

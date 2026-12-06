@@ -17,6 +17,7 @@ pub use mapping::{
     patch_corner_dirs, vertex_dir,
 };
 pub mod basins;
+pub mod lineae;
 pub mod cell_payload;
 pub mod craters;
 pub mod hex;

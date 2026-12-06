@@ -339,6 +339,30 @@ fn desert_height_norm(col: f64, mask: f64, basin: f64, p: &crate::terrain::Terra
     ((h_m - p.sea_level) / (p.max_relief() - p.sea_level)).clamp(0.0, 1.0)
 }
 
+/// Ice palette column: a base near the white-blue end of the ramp, a smooth brown-red stain along
+/// the ridge lines (`lineae_stain`, resolved by every level), seeded mask mottling and a very
+/// gentle height term. Like the desert column it never follows height steeply.
+const ICE_BASE: f64 = 0.18;
+const ICE_STAIN_K: f64 = 0.62;
+const ICE_MASK: f64 = 0.16;
+const ICE_H_SPAN_M: f64 = 40_000.0;
+
+fn ice_stain(terrain: &PlanetTerrain, dir: DVec3) -> f64 {
+    ICE_STAIN_K * crate::lineae::lineae_stain(terrain.seeds().lineae, dir)
+}
+
+fn ice_t(h_m: f64, mask: f64, stain: f64, radius: f64) -> f64 {
+    let span = ICE_H_SPAN_M * radius / 6_371_000.0;
+    (ICE_BASE + h_m / span + ICE_MASK * (mask.clamp(0.0, 1.0) - 0.5) + stain).clamp(0.0, 1.0)
+}
+
+fn ice_height_norm(col: f64, mask: f64, stain: f64, p: &crate::terrain::TerrainParams) -> f64 {
+    let span = ICE_H_SPAN_M * p.radius / 6_371_000.0;
+    let t = (col - AIRLESS_COL0) / AIRLESS_COL_SPAN;
+    let h_m = (t - ICE_BASE - ICE_MASK * (mask - 0.5) - stain) * span;
+    ((h_m - p.sea_level) / (p.max_relief() - p.sea_level)).clamp(0.0, 1.0)
+}
+
 /// Slope below which a generator-v3 vertex is not rock. Calibrated on the plan 11-03 land slopes
 /// (cube L8 p50 2.06 deg: `1 - cos` = 6.5e-4; p90 14 deg: 0.030; p99 27 deg: 0.11): LO sits
 /// below the hills/plains boundary, HI near the mountain slope.
@@ -376,6 +400,12 @@ pub(crate) fn uv_v2(uv: [f32; 2], normal: DVec3, dir: DVec3, terrain: &PlanetTer
         let h_m = f64::from(uv[0]) * (p.max_relief() - p.sea_level) + p.sea_level;
         let col = AIRLESS_COL0
             + AIRLESS_COL_SPAN * desert_t(h_m, mask, desert_basin(terrain, dir), p.radius);
+        return [col as f32, ramp_row(0.5) as f32];
+    }
+    if p.surface == crate::terrain::Surface::Ice {
+        let h_m = f64::from(uv[0]) * (p.max_relief() - p.sea_level) + p.sea_level;
+        let col =
+            AIRLESS_COL0 + AIRLESS_COL_SPAN * ice_t(h_m, mask, ice_stain(terrain, dir), p.radius);
         return [col as f32, ramp_row(0.5) as f32];
     }
     if p.surface == crate::terrain::Surface::Airless {
@@ -613,6 +643,8 @@ fn v1_uv(terrain: &PlanetTerrain, uv: [f32; 2], built: bool, dir: DVec3) -> [f32
     let m = mask_at(terrain.seeds().mask, p, dir);
     let x = if built && p.surface == crate::terrain::Surface::Desert {
         desert_height_norm(f64::from(uv[0]), m, desert_basin(terrain, dir), p) as f32
+    } else if built && p.surface == crate::terrain::Surface::Ice {
+        ice_height_norm(f64::from(uv[0]), m, ice_stain(terrain, dir), p) as f32
     } else if built && p.surface == crate::terrain::Surface::Airless {
         // Inverse of the airless column in `uv_v2` (height plus the seeded albedo shift).
         ((f64::from(uv[0]) - AIRLESS_COL0) / AIRLESS_COL_SPAN - AIRLESS_MARIA * (m - 0.5))
