@@ -13,6 +13,11 @@ gltf.workspace = true
 image.workspace = true
 thiserror.workspace = true
 
+# GPU test only (tests/gpu_instancing.rs); `[dependencies]` stays SDK-only (tests/sdk_only.rs).
+[dev-dependencies]
+engine-render-wgpu.workspace = true
+png.workspace = true
+
 [features]
 # F3 overlay in the example (adapter, capabilities, instance counters and per-pass GPU time). Off by
 # default so default builds carry no egui.

@@ -35,6 +35,6 @@ Every drawn item cost one draw call, one uniform slot (at most 1024 per frame) a
 - Instances are uploaded every frame (64 bytes each, camera-relative, so a moving camera changes them all): 100k instances are 6.4 MB per frame. A static scatter with an origin-relative buffer is future work.
 - Culling is by bounding sphere only (no per-instance LOD, no screen-size cull); the visible-count telemetry is read back a few frames late.
 - The occlusion test treats a box that touches the camera plane as visible, uses one pyramid level (4 samples) and a 0.1 percent depth margin; thin occluders that cover under one pyramid texel are not used. Phase 1 reuses last frame's visibility, so a fast camera cut draws more in phase 2, never less correctly.
-- The instanced pipeline needs storage buffers in the vertex stage; where creation fails the runtime ignores the buckets with a warning.
+- The instanced pipeline needs storage buffers in the vertex stage and is created on the first frame that has buckets. An error the backend returns from `create_pipeline` makes the runtime ignore the buckets with a warning; a wgpu validation failure instead arrives through the uncaptured-error slot and fails the next submit. Neither path was tested on an adapter without vertex-stage storage buffers.
 - Draw order inside a bucket is not stable on the GPU path (atomics); the depth test makes it invisible except for exactly coincident surfaces.
 - Instancing draws lit textured meshes in the scene pass target; no shadows, no material variants per instance, no per-instance colour yet.

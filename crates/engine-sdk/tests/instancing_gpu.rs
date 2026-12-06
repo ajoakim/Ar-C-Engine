@@ -353,6 +353,22 @@ fn a_hundred_thousand_instances_take_one_draw() {
     save("instances_100k_gpu", &shot.rgba, BIG);
     let hdr = render(b_hdr, Mode::Gpu, Layout::Field(100_000), true, 12);
     save("instances_100k_gpu_hdr", &hdr.rgba, BIG);
+    // The CPU path (flag off) draws the same picture from the same 100k instances.
+    let Ok(b_cpu) = WgpuBackend::new_offscreen(BIG.0, BIG.1) else {
+        return;
+    };
+    let cpu = render(b_cpu, Mode::Cpu, Layout::Field(100_000), false, 12);
+    save("instances_100k_cpu", &cpu.rgba, BIG);
+    let (m, f) = diff(&shot.rgba, &cpu.rgba);
+    println!(
+        "100k gpu vs cpu: max {m} bad {f}; drawn {} vs {}",
+        shot.drawn, cpu.drawn
+    );
+    assert!(
+        f < 0.002,
+        "GPU and CPU paths differ in {f} of the channels (max {m})"
+    );
+    assert_eq!(shot.drawn, cpu.drawn);
     assert_eq!(hdr.draws, 1);
     assert!(covered(&hdr.rgba) > 5000);
     println!(

@@ -20,7 +20,8 @@ pub struct Runtime<B: RenderBackend> {
     scene: SceneState,
     compiled: CompiledGraph,
     pipelines: PipelineSet,
-    /// Pipeline of the instance buckets (lit layout, per-instance model matrices).
+    /// Pipeline of the instance buckets (lit layout, per-instance model matrices), created on
+    /// the first frame that has buckets so apps without instancing pay nothing.
     instanced: Option<PipelineId>,
     frame_index: u64,
     /// Camera position and backend size of the previous frame (post history reprojection).
@@ -84,16 +85,6 @@ impl<B: RenderBackend> Runtime<B> {
             vertex_layout: VertexLayout::PosNormalUvMorphColor,
         })?;
         pipelines.insert(VertexLayout::PosNormalUvMorphColor, lit_morph_color);
-        // Optional: an adapter that cannot bind storage buffers in the vertex stage draws no
-        // buckets (the rest of the frame is unaffected).
-        let instanced = backend
-            .create_pipeline(&PipelineDesc {
-                label: "lit_instanced",
-                shader: ShaderId::LitInstanced,
-                vertex_layout: VertexLayout::PosNormalUv,
-            })
-            .inspect_err(|e| engine_diagnostics::tracing::warn!(error = %e, "instanced pipeline unavailable"))
-            .ok();
         let compiled = RenderGraph::main_p0()
             .compile()
             .map_err(RenderError::from)?;
@@ -105,7 +96,7 @@ impl<B: RenderBackend> Runtime<B> {
             scene,
             compiled,
             pipelines,
-            instanced,
+            instanced: None,
             frame_index: 0,
             prev_camera: None,
         })
@@ -224,6 +215,19 @@ impl<B: RenderBackend> Runtime<B> {
                 .set_cull(self.scene.cull_frame.as_ref(), &self.scene.cull_bounds);
         } else {
             self.backend.set_cull(None, &[]);
+        }
+        if self.instanced.is_none() && !self.scene.instances.is_empty() {
+            self.instanced = self
+                .backend
+                .create_pipeline(&PipelineDesc {
+                    label: "lit_instanced",
+                    shader: ShaderId::LitInstanced,
+                    vertex_layout: VertexLayout::PosNormalUv,
+                })
+                .inspect_err(|e| {
+                    engine_diagnostics::tracing::warn!(error = %e, "instanced pipeline unavailable");
+                })
+                .ok();
         }
         match self.instanced.filter(|_| !self.scene.instances.is_empty()) {
             Some(pipeline) => {

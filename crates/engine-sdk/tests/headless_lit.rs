@@ -103,6 +103,6 @@ fn headless_mixed_scene_uses_two_pipelines() {
     assert_eq!(draws.len(), 2);
     assert_ne!(draws[0].pipeline, draws[1].pipeline);
     // unlit, lit, (since 07.1-21) the lit morph pipeline and (since 14-03) the colour morph
-    // pipeline are registered up front.
+    // pipeline are registered up front (the instanced pipeline only once buckets are submitted).
     assert_eq!(rt.backend().pipeline_count(), 4);
 }
