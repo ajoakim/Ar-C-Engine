@@ -203,6 +203,8 @@ cargo run --release -p planetary-app --features debug-overlay --example planetar
 
 Press F3 in the window to show it. Headless runs ignore the overlay.
 
+The overlay's first rows are the GPU report (ADR-0035): adapter and graphics API, whether compute and the GPU cull kernel are available, which optional capabilities the device was opened with (timestamp queries, indirect first instance, multi-draw indirect, subgroups, ray query) and, for each one that is off, the fallback the engine uses. Below the gauges come the per-pass times (`gpu <pass>`, by render-graph pass name) and per-dispatch times (`gpu dispatch:cull`). When the device has no timestamp queries the rows read `cpu <pass>` (CPU encode time) and a `timing: CPU timers` line says so. The environment variable `ARC_GPU_CAPS=none` opens the device without requesting any optional feature, which is the all-off set the fallbacks are tested on; every other value negotiates normally.
+
 ## Settings menu (F1) and settings file
 
 F1 opens an interactive "Settings (F1)" window in the planetary flight; Esc or F1 closes it. The F3 overlay stays unchanged and both can show together. The menu needs the cargo feature, which is the price of the menu: default builds stay egui-free, so without `--features debug-overlay` F1 only prints a hint once. The settings file is still read at start without the feature.

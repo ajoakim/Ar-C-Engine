@@ -36,6 +36,16 @@ pub struct Histogram {
     pub bins: Vec<u32>,
 }
 
+/// What the per-pass times of a snapshot were measured with.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PassClock {
+    /// GPU timestamp queries.
+    #[default]
+    Gpu,
+    /// CPU timers (encode time): the fallback when timestamp queries are unsupported.
+    Cpu,
+}
+
 /// One frame of overlay data.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct DiagnosticsSnapshot {
@@ -45,6 +55,10 @@ pub struct DiagnosticsSnapshot {
     /// GPU milliseconds per render-graph pass name, in execution order (empty without timestamp
     /// support or before the first readback).
     pub pass_ms: Vec<(String, f64)>,
+    /// The clock behind `pass_ms`.
+    pub pass_clock: PassClock,
+    /// Plain text lines shown as they are: adapter, capabilities, fallbacks, the CPU-timer notice.
+    pub notes: Vec<String>,
     pub budgets: Vec<Budget>,
     pub histograms: Vec<Histogram>,
 }
@@ -61,6 +75,13 @@ impl DiagnosticsSnapshot {
     #[must_use]
     pub fn pass_time(mut self, pass: impl Into<String>, ms: f64) -> Self {
         self.pass_ms.push((pass.into(), ms));
+        self
+    }
+
+    /// Append a plain text line.
+    #[must_use]
+    pub fn note(mut self, line: impl Into<String>) -> Self {
+        self.notes.push(line.into());
         self
     }
 

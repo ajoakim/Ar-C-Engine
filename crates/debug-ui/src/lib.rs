@@ -5,7 +5,7 @@
 //! in the application and backend crates, not here.
 
 use egui::{Align2, ClippedPrimitive, Color32, Context, RawInput, Rect, Sense, Ui, Vec2, Window};
-use engine_diagnostics::{DiagnosticsSnapshot, Histogram, SettingItem, SettingValue};
+use engine_diagnostics::{DiagnosticsSnapshot, Histogram, PassClock, SettingItem, SettingValue};
 
 /// Height of one histogram, in points.
 const HIST_HEIGHT: f32 = 36.0;
@@ -54,9 +54,13 @@ fn header_text(snapshot: &DiagnosticsSnapshot) -> String {
     )
 }
 
-/// Text of one GPU pass time row (times always keep decimals).
-fn pass_text(pass: &str, ms: f64) -> String {
-    format!("gpu {pass}: {} ms", fmt_ms(ms))
+/// Text of one pass time row (times always keep decimals); `cpu` rows are the fallback clock.
+fn pass_text(clock: PassClock, pass: &str, ms: f64) -> String {
+    let clock = match clock {
+        PassClock::Gpu => "gpu",
+        PassClock::Cpu => "cpu",
+    };
+    format!("{clock} {pass}: {} ms", fmt_ms(ms))
 }
 
 /// Text of one gauge row.
@@ -68,11 +72,14 @@ fn gauge_text(label: &str, value: f64) -> String {
 /// bar histogram per histogram. Non-finite numbers are sanitised, never laid out.
 pub fn panel(ui: &mut Ui, snapshot: &DiagnosticsSnapshot) {
     ui.label(header_text(snapshot));
+    for line in &snapshot.notes {
+        ui.label(line);
+    }
     for (label, value) in &snapshot.gauges {
         ui.label(gauge_text(label, *value));
     }
     for (pass, ms) in &snapshot.pass_ms {
-        ui.label(pass_text(pass, *ms));
+        ui.label(pass_text(snapshot.pass_clock, pass, *ms));
     }
     for budget in &snapshot.budgets {
         let text = format!(
@@ -403,7 +410,8 @@ mod tests {
     #[test]
     fn row_text_uses_integer_counts() {
         assert_eq!(gauge_text("selected", 593.0), "selected: 593");
-        assert_eq!(pass_text("sky", 1.0), "gpu sky: 1.00 ms");
+        assert_eq!(pass_text(PassClock::Gpu, "sky", 1.0), "gpu sky: 1.00 ms");
+        assert_eq!(pass_text(PassClock::Cpu, "sky", 1.0), "cpu sky: 1.00 ms");
         assert_eq!(header_text(&snapshot()), "frame 8.30 ms  prepare 1.20 ms");
     }
 

@@ -910,6 +910,9 @@ pub struct PlanetaryApp {
     /// F3 toggles the read-only debug overlay (hidden at start).
     #[cfg(feature = "debug-overlay")]
     overlay_visible: bool,
+    /// Capabilities of the GPU backend, copied from the scene each frame for the overlay.
+    #[cfg(feature = "debug-overlay")]
+    gpu_caps: engine_sdk::GpuCapabilities,
 }
 
 /// Smallest elevation used for the shadow reach (rad, 2 degrees): below it the reach is clamped.
@@ -1151,6 +1154,8 @@ impl PlanetaryApp {
             lookahead: settings.lookahead,
             #[cfg(feature = "debug-overlay")]
             overlay_visible: false,
+            #[cfg(feature = "debug-overlay")]
+            gpu_caps: engine_sdk::GpuCapabilities::default(),
         })
     }
 
@@ -1318,6 +1323,7 @@ impl PlanetaryApp {
             &self.terrain.wanted_levels(),
             self.terrain.stream_budget(),
             self.terrain.held_mesh_cap(),
+            &self.gpu_caps,
         )
     }
 
@@ -1796,6 +1802,10 @@ impl App for PlanetaryApp {
     }
 
     fn update(&mut self, dt: f64, scene: &mut SceneState) -> AppControl {
+        #[cfg(feature = "debug-overlay")]
+        if self.gpu_caps != scene.caps {
+            self.gpu_caps = scene.caps.clone();
+        }
         if dt.is_finite() && dt > 0.0 {
             self.time += dt;
         }

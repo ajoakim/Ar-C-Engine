@@ -40,6 +40,50 @@ pub(crate) fn requested_features(adapter: &wgpu::Adapter, policy: CapPolicy) -> 
     }
 }
 
+/// Everything `request_device` is given.
+pub(crate) struct DeviceRequest {
+    pub(crate) features: wgpu::Features,
+    pub(crate) limits: wgpu::Limits,
+    pub(crate) experimental: wgpu::ExperimentalFeatures,
+    /// Whether the experimental ray tracing device is requested.
+    pub(crate) rt_active: Option<wgpu::ExperimentalFeatures>,
+}
+
+/// Optional features and limits for one device, ray tracing included. `CapPolicy::None` never
+/// opens the ray tracing device, so `ARC_GPU_CAPS=none` is all-off even with `ARC_RT=1`.
+pub(crate) fn device_request(
+    adapter: &wgpu::Adapter,
+    policy: CapPolicy,
+    want_rt: bool,
+) -> DeviceRequest {
+    let want_rt = want_rt && policy == CapPolicy::Negotiate;
+    let rt_token = crate::rt::experimental_token()
+        .filter(|_| want_rt && adapter.features().contains(crate::rt::rt_features()));
+    let mut features = requested_features(adapter, policy);
+    let mut limits = wgpu::Limits::default();
+    let mut experimental = wgpu::ExperimentalFeatures::disabled();
+    if let Some(token) = rt_token {
+        features |= crate::rt::rt_features();
+        let l = adapter.limits();
+        limits.max_blas_primitive_count = l.max_blas_primitive_count;
+        limits.max_blas_geometry_count = l.max_blas_geometry_count;
+        limits.max_tlas_instance_count = l.max_tlas_instance_count;
+        limits.max_acceleration_structures_per_shader_stage =
+            l.max_acceleration_structures_per_shader_stage.min(1);
+        experimental = token;
+    } else if want_rt {
+        tracing::warn!(
+            "ray tracing requested but unavailable (feature `raytracing` off or adapter lacks ray query): raster path"
+        );
+    }
+    DeviceRequest {
+        features,
+        limits,
+        experimental,
+        rt_active: rt_token,
+    }
+}
+
 /// Reads what the opened device can do (the features it was created with, not what the adapter
 /// could offer).
 pub(crate) fn negotiate(adapter: &wgpu::Adapter, device: &wgpu::Device) -> GpuCapabilities {

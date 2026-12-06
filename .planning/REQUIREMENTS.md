@@ -17,18 +17,18 @@ Scope rule for every requirement below: GPU-facing types stay in `engine-render-
 - [x] **GRAPH-06**: GPU timing is reported per graph pass name in the diagnostics snapshot and overlay
 
 ### CAP: Capability negotiation (Phase 23, backlog 999.3)
-- [ ] **CAP-01**: One place requests optional wgpu features and limits at device creation and exposes a capabilities struct
-- [ ] **CAP-02**: Each optional capability (timestamp queries, multi-draw indirect, subgroups, ray query) has a defined fallback, and the default path never requires a native-only feature
-- [ ] **CAP-03**: The overlay and telemetry report the adapter, backend and negotiated capabilities
+- [x] **CAP-01**: One place requests optional wgpu features and limits at device creation and exposes a capabilities struct
+- [x] **CAP-02**: Each optional capability (timestamp queries, multi-draw indirect, subgroups, ray query) has a defined fallback, and the default path never requires a native-only feature
+- [x] **CAP-03**: The overlay and telemetry report the adapter, backend and negotiated capabilities
 
 ### COMP: Compute framework and parity harness (Phase 23, backlog 999.3)
-- [ ] **COMP-01**: A compute-pass abstraction (pipeline cache, bind groups, buffer pool, dispatch and indirect dispatch, scratch allocator) lives in the render backend and the Phase 16 GPU cull kernel is ported onto it
-- [ ] **COMP-02**: A parity harness runs a seeded input through a CPU function and its GPU twin on the headless software adapter and asserts a per-field tolerance table
-- [ ] **COMP-03**: Compute workloads declare a CPU fallback trait and degrade to it when the capability is missing, without changing results beyond the tolerance
+- [x] **COMP-01**: A compute-pass abstraction (pipeline cache, bind groups, buffer pool, dispatch and indirect dispatch, scratch allocator) lives in the render backend and the Phase 16 GPU cull kernel is ported onto it
+- [x] **COMP-02**: A parity harness runs a seeded input through a CPU function and its GPU twin on the headless software adapter and asserts a per-field tolerance table
+- [x] **COMP-03**: Compute workloads declare a CPU fallback trait and degrade to it when the capability is missing, without changing results beyond the tolerance
 
 ### PROF: GPU profiler (Phase 23, backlog 999.3)
-- [ ] **PROF-01**: Timestamp queries wrap every graph pass and compute dispatch and feed the diagnostics snapshot
-- [ ] **PROF-02**: When timestamp queries are unsupported, the profiler falls back to CPU timers and says so in the overlay
+- [ ] **PROF-01**: Timestamp queries wrap every graph pass and compute dispatch and feed the diagnostics snapshot (partial after Phase 23: every pass and the cull dispatch; the RT and denoise internal dispatches are timed only within their graph pass)
+- [x] **PROF-02**: When timestamp queries are unsupported, the profiler falls back to CPU timers and says so in the overlay
 
 ### DRAW: GPU-driven rendering (Phase 24, backlog 999.4)
 - [ ] **DRAW-01**: A developer submits many instances of one mesh and material through a CPU instancing path that issues one draw per bucket
@@ -59,9 +59,10 @@ Scope rule for every requirement below: GPU-facing types stay in `engine-render-
 |-------------|-------|--------|
 | GRAPH-01, GRAPH-03 to GRAPH-06 | Phase 22 | Complete |
 | GRAPH-02 | Phase 22 | Partial (declared resources and slot plan done; pooling realised for glare/bloom only) |
-| CAP-01 to CAP-03 | Phase 23 | Pending |
-| COMP-01 to COMP-03 | Phase 23 | Pending |
-| PROF-01 to PROF-02 | Phase 23 | Pending |
+| CAP-01 to CAP-03 | Phase 23 | Complete |
+| COMP-01 to COMP-03 | Phase 23 | Complete |
+| PROF-01 | Phase 23 | Partial |
+| PROF-02 | Phase 23 | Complete |
 | DRAW-01 to DRAW-05 | Phase 24 | Pending |
 
 **Coverage:** 19 requirements, 19 mapped, 0 unmapped.

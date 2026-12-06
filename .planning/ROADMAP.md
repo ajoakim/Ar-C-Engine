@@ -46,7 +46,7 @@ Phases 18-21, 18 plans, 11/11 requirements: seeded planet profile, `--planet-see
 **Milestone Goal:** Give the renderer the foundations every later feature needs: a render graph that carries the real frame, a compute framework with capability negotiation and a GPU profiler, and GPU-driven rendering (culling, indirect draws, instancing, HZB occlusion). Engine core stays planet-independent; every GPU path keeps a CPU fallback.
 
 - [x] **Phase 22: Render graph carries the real frame** - Declared passes, resource lifetimes, per-pass flags and timing, post/atmosphere/cull/RT migrated behind image-diff goldens (promoted from 999.16)
-- [ ] **Phase 23: Compute framework, capability negotiation and GPU profiler** - Capabilities struct, compute-pass abstraction, parity harness, timestamp profiler with CPU-timer fallback (promoted from 999.3)
+- [x] **Phase 23: Compute framework, capability negotiation and GPU profiler** - Capabilities struct, compute-pass abstraction, parity harness, timestamp profiler with CPU-timer fallback (promoted from 999.3)
 - [ ] **Phase 24: GPU-driven rendering** - Instancing, GPU culling to indirect draws, optional multi-draw, HZB occlusion, 100k-instance scene (promoted from 999.4)
 
 
@@ -314,7 +314,12 @@ Plans:
   2. The Phase 16 GPU cull kernel runs on the new compute abstraction with unchanged output
   3. A parity test compares a GPU kernel with its CPU twin on the headless software adapter within a documented tolerance
   4. Per-pass and per-dispatch GPU timings appear in the snapshot, or CPU timers with a visible notice when timestamps are unsupported
-**Plans**: TBD
+**Plans**: 3 plans
+
+Plans:
+- [x] 23-01-PLAN.md - Baselines, one place for capability negotiation, all-off set (CAP-01..03)
+- [x] 23-02-PLAN.md - Kernel/cache/pool, cull port, CPU fallback workload, parity harness (COMP-01..03)
+- [x] 23-03-PLAN.md - Per-dispatch stamps, CPU-timer fallback, overlay capability lines, docs, gate (PROF-01 partial, PROF-02, CAP-03)
 
 ### Phase 24: GPU-driven rendering
 **Goal**: Many instances render with a handful of draws: CPU instancing first, then GPU frustum/distance culling into indirect draws, optional multi-draw, and HZB occlusion; the first prerequisite for surface props (promoted from backlog 999.4; GC3, GC4, A2).
@@ -346,7 +351,7 @@ Plans:
 | 20. Desert Archetype | v1.2 | 5/5 | Complete | 2026-12-05 |
 | 21. Ice Archetype | v1.2 | 5/5 | Complete | 2026-12-05 |
 | 22. Render graph carries the real frame | v1.3 | 6/6 | Complete (GRAPH-02 partial) | 2026-12-06 |
-| 23. Compute framework, capabilities, GPU profiler | v1.3 | 0/0 | Not started | - |
+| 23. Compute framework, capabilities, GPU profiler | v1.3 | 3/3 | Complete (PROF-01 partial) | 2026-12-06 |
 | 24. GPU-driven rendering | v1.3 | 0/0 | Not started | - |
 
 ### Phase 16: GPU offload (USER-PRIORITISED)

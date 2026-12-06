@@ -1,0 +1,8 @@
+# 23-03 Summary: profiler, overlay, docs, gate
+
+- Per-dispatch timing: the cull graph pass `cull` is bracketed by empty-pass stamps and the kernel dispatch inside it has its own pair (`dispatch:cull`). Ring and `PassTimeList` capacity raised 16 to 24 (two entries per stamp).
+- CPU-timer fallback: `BackendTimings.cpu_passes` holds the CPU encode time of every executed graph pass. `DiagnosticsSnapshot` gained `notes` and `pass_clock` (`PassClock::Gpu|Cpu`); `debug-ui` draws notes first and `gpu <pass>` or `cpu <pass>` rows. The planetary overlay snapshot lists adapter, API, compute and gpu-cull availability, optional capabilities on, one `fallback:` line per missing one, and when the device has no timestamps switches to CPU rows plus `timing: CPU timers (GPU timestamp queries unsupported on this device)`.
+- Executor checkpoint (done): `overlay_pass_times` rendered 1280x720 PNGs and both were VIEWED with the Read tool: `C:/development/gate-target/phase23/overlay/overlay_pass_times.png` shows the adapter (Intel Arc B580, Vulkan), capability lines and GPU rows (cull, dispatch:cull, scene, clouds, sky, exposure, bloom, composite); `overlay_cpu_timers.png` (device opened with no optional feature) shows all five fallbacks, the CPU-timer notice and `cpu` rows (cull, scene, atmosphere-luts, clouds, sky, exposure, bloom, composite, overlay). Both panels fit and are legible. Tests assert the same.
+- Docs: `docs/sdk-usage.md` (overlay section, `ARC_GPU_CAPS=none`), ADR-0035 and its index row. No new CLI flag.
+- Gate: see 23-VERIFICATION.md.
+- Added after review: the `overlay` pass is stamped (empty-pass brackets around egui's pass), capability lines are logged once at device creation, `caps::device_request` owns the RT part of the request.

@@ -5,3 +5,4 @@
 - `GpuCapabilities` (still GPU-type-free) gained `adapter`, `subgroups`, `ray_query`, `fallbacks()` and `summary_lines()`; each optional capability has a documented fallback and the default path needs none.
 - Tests: `tests/caps_negotiation.rs` (all-off set reports every optional flag false, cull kernel still runs), unit test for the fallback table.
 - Deviation: the device now also requests indirect-first-instance, multi-draw-indirect-count and subgroups when offered (nothing uses them yet; Phase 24 will).
+- Follow-up in 23-03: the ray tracing features, limits and token also moved into `caps::device_request`; `CapPolicy::None` never opens the RT device, so `ARC_GPU_CAPS=none` is all-off even with `ARC_RT=1`. The device creation logs `gpu capabilities negotiated` (tracing info).

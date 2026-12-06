@@ -20,14 +20,14 @@ progress:
 See: .planning/PROJECT.md (updated 2026-12-06)
 
 **Core value:** The engine core stays general-purpose and independent of any specialized capability (planetary, physics, scripting).
-**Current focus:** v1.3 Renderer foundations: Phase 22 done, Phase 23 next (compute framework, capabilities, GPU profiler)
+**Current focus:** v1.3 Renderer foundations: Phases 22 and 23 done, Phase 24 next (GPU-driven rendering)
 
 ## Current Position
 
-Phase: 22 complete (Render graph carries the real frame); next Phase 23
-Plan: 6/6
-Status: Phase 22 executed and verified (GRAPH-02 partial, see 22-VERIFICATION.md)
-Last activity: 2026-12-06 — Phase 22 executed
+Phase: 23 complete (Compute framework, capability negotiation, GPU profiler); next Phase 24
+Plan: 3/3
+Status: Phase 23 executed and verified (PROF-01 partial, see 23-VERIFICATION.md)
+Last activity: 2026-12-06 — Phase 23 executed
 
 ## Performance Metrics
 

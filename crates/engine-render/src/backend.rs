@@ -370,8 +370,8 @@ impl Default for PassTimeList {
 }
 
 impl PassTimeList {
-    /// Most passes one frame can report.
-    pub const CAPACITY: usize = 16;
+    /// Most passes and dispatches one frame can report.
+    pub const CAPACITY: usize = 24;
 
     /// Append a pass time; passes beyond the capacity are dropped.
     pub fn push(&mut self, name: &'static str, ms: f64) {
@@ -465,6 +465,9 @@ pub struct BackendTimings {
     /// Newest GPU timings that finished reading back (a few frames old); `None` without
     /// timestamp query support or before the first readback.
     pub gpu: Option<GpuPassTimings>,
+    /// CPU time spent recording each render-graph pass of the last frame, in execution order. The
+    /// profiler falls back to these when the device has no timestamp queries.
+    pub cpu_passes: PassTimeList,
 }
 
 /// Backend-agnostic rendering interface over engine-owned handles.

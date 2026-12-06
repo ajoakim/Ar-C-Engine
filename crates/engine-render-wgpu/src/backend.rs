@@ -10,7 +10,7 @@ use engine_render::{
 };
 use wgpu::util::DeviceExt;
 
-use crate::caps::{CapPolicy, negotiate, requested_features};
+use crate::caps::{CapPolicy, negotiate};
 use crate::compute::{
     AsyncReadback, BufferPool, CullRun, GpuCuller, INDIRECT_ARGS_BYTES, KernelCache,
 };
@@ -456,27 +456,11 @@ impl WgpuBackend {
     ) -> Result<Self, RenderError> {
         // Experimental hardware ray tracing (ADR-0029): only when asked for, built with the
         // `raytracing` feature and reported by the adapter; otherwise this is the raster device.
-        let rt_token = crate::rt::experimental_token()
-            .filter(|_| want_rt && adapter.features().contains(crate::rt::rt_features()));
-        let mut required_features = requested_features(&adapter, policy);
-        let mut required_limits = wgpu::Limits::default();
-        let mut experimental_features = wgpu::ExperimentalFeatures::disabled();
-        if let Some(token) = rt_token {
-            required_features |= crate::rt::rt_features();
-            let l = adapter.limits();
-            required_limits.max_blas_primitive_count = l.max_blas_primitive_count;
-            required_limits.max_blas_geometry_count = l.max_blas_geometry_count;
-            required_limits.max_tlas_instance_count = l.max_tlas_instance_count;
-            required_limits.max_acceleration_structures_per_shader_stage =
-                l.max_acceleration_structures_per_shader_stage.min(1);
-            experimental_features = token;
-        } else if want_rt {
-            tracing::warn!(
-                "ray tracing requested but unavailable (feature `raytracing` off or adapter lacks ray query): raster path"
-            );
-        }
+        let req = crate::caps::device_request(&adapter, policy, want_rt);
+        let (required_features, required_limits, experimental_features) =
+            (req.features, req.limits, req.experimental);
+        let rt_token = req.rt_active;
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-            // GPU timing of the post passes when the adapter offers it.
             required_features,
             required_limits,
             experimental_features,
@@ -551,6 +535,7 @@ impl WgpuBackend {
         );
         let frame_ts = TsRing::new(&device, &queue, "frame", 2 * MAX_TIMED_PASSES as u32);
         let caps = negotiate(&adapter, &device);
+        tracing::info!(capabilities = ?caps.summary_lines(), "gpu capabilities negotiated");
         let mut kernels = KernelCache::default();
         let mut pool = BufferPool::default();
         let culler = caps
@@ -1030,6 +1015,7 @@ impl WgpuBackend {
         }
         let mut t_post = std::time::Instant::now();
         for pass_name in order {
+            let t_pass = std::time::Instant::now();
             match pass_name {
                 frame_graph::CULL => {
                     cull_active = self.record_cull(packet, &mut encoder, &mut stamps);
@@ -1239,6 +1225,15 @@ impl WgpuBackend {
                 frame_graph::OVERLAY => {
                     #[cfg(feature = "egui-overlay")]
                     {
+                        // egui owns its render pass, so the stamps bracket it with empty passes.
+                        let ov_ts: Option<PassTs> = self
+                            .overlay
+                            .has_pending()
+                            .then(|| stamps.pass("overlay"))
+                            .flatten();
+                        if let Some(t) = &ov_ts {
+                            t.stamp_begin(&mut encoder);
+                        }
                         extra_buffers = self.overlay.record(
                             &self.device,
                             &self.queue,
@@ -1247,12 +1242,17 @@ impl WgpuBackend {
                             self.color_format,
                             self.size,
                         );
+                        if let Some(t) = &ov_ts {
+                            t.stamp_end(&mut encoder);
+                        }
                     }
                 }
                 other => {
                     return Err(RenderError::Backend(format!("unknown frame pass {other}")));
                 }
             }
+            // CPU encode time of the pass: the timer when the device has no timestamp queries.
+            timings.cpu_passes.push(pass_name, ms_since(t_pass));
         }
         timings.post_encode_ms = ms_since(t_post);
         let stamped = match (self.frame_ts.as_mut(), frame_slot) {
@@ -1505,8 +1505,14 @@ impl WgpuBackend {
                 .iter()
                 .filter_map(|d| d.mesh.index.map(|ix| (ix.first, ix.count))),
         );
+        // The graph pass `cull` is bracketed by empty-pass stamps; the dispatch inside it has its
+        // own pair (`dispatch:cull`), the per-dispatch time of the compute kernel.
         let cull_ts = stamps.pass("cull");
-        let ts = cull_ts.as_ref().map(|t| (&t.set, t.begin, t.end));
+        let dispatch_ts = stamps.pass("dispatch:cull");
+        if let Some(t) = &cull_ts {
+            t.stamp_begin(encoder);
+        }
+        let ts = dispatch_ts.as_ref().map(|t| (&t.set, t.begin, t.end));
         culler.record(
             &self.device,
             &self.queue,
@@ -1517,6 +1523,9 @@ impl WgpuBackend {
             &self.cull_draws,
             ts,
         );
+        if let Some(t) = &cull_ts {
+            t.stamp_end(encoder);
+        }
         if let Some(rb) = self.cull_rb.as_mut() {
             self.cull_rb_slot = rb.encode_copy(
                 encoder,

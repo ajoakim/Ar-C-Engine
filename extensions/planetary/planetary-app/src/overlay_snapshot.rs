@@ -3,7 +3,7 @@
 //! Level and patch vocabulary stays here; the overlay UI only sees gauges, budgets and
 //! histograms.
 
-use engine_sdk::DiagnosticsSnapshot;
+use engine_sdk::{DiagnosticsSnapshot, GpuCapabilities, PassClock};
 use planetary_terrain::StreamBudget;
 
 use crate::telemetry::FrameSample;
@@ -29,8 +29,14 @@ pub fn build(
     wanted_levels: &[u8],
     budget: StreamBudget,
     held_mesh_cap: u64,
+    caps: &GpuCapabilities,
 ) -> DiagnosticsSnapshot {
-    let mut s = DiagnosticsSnapshot::default()
+    let mut s = DiagnosticsSnapshot::default();
+    // Adapter, backend, negotiated capabilities and the fallback of every missing one.
+    for line in caps.summary_lines() {
+        s = s.note(line);
+    }
+    s = s
         .histogram("LOD drawn", level_histogram(drawn_levels))
         .histogram("LOD wanted", level_histogram(wanted_levels))
         .gauge("selected", sample.wanted_leaves as f64)
@@ -53,9 +59,19 @@ pub fn build(
             f64::from(sample.started),
             f64::from(budget.starts),
         );
-    // GPU time by graph pass name, from the newest readback (a few frames old).
-    if let Some(g) = sample.prev.backend.gpu {
-        for (pass, ms) in g.passes.as_slice() {
+    if caps.timestamp_query {
+        // GPU time per graph pass and per compute dispatch, from the newest readback (a few
+        // frames old).
+        if let Some(g) = sample.prev.backend.gpu {
+            for (pass, ms) in g.passes.as_slice() {
+                s = s.pass_time(*pass, *ms);
+            }
+        }
+    } else {
+        // No timestamp queries: CPU encode time per pass, and say so.
+        s.pass_clock = PassClock::Cpu;
+        s = s.note("timing: CPU timers (GPU timestamp queries unsupported on this device)");
+        for (pass, ms) in sample.prev.backend.cpu_passes.as_slice() {
             s = s.pass_time(*pass, *ms);
         }
     }
@@ -94,7 +110,14 @@ mod tests {
     #[test]
     fn maps_fields() {
         let (sample, budget) = inputs();
-        let s = build(&sample, &[1, 1, 3], &[2, 3], budget, 1500);
+        let s = build(
+            &sample,
+            &[1, 1, 3],
+            &[2, 3],
+            budget,
+            1500,
+            &GpuCapabilities::default(),
+        );
         assert_eq!(s.histograms[0].label, "LOD drawn");
         assert_eq!(s.histograms[0].bins, vec![0, 2, 0, 1]);
         assert_eq!(s.histograms[1].label, "LOD wanted");
@@ -122,11 +145,34 @@ mod tests {
     }
 
     #[test]
+    fn caps_lines_and_the_timer_notice_follow_timestamp_support() {
+        let (mut sample, budget) = inputs();
+        sample.prev.backend.cpu_passes.push("scene", 0.5);
+        let off = build(&sample, &[], &[], budget, 10, &GpuCapabilities::default());
+        assert_eq!(off.pass_clock, PassClock::Cpu);
+        assert!(
+            off.notes
+                .iter()
+                .any(|n| n.starts_with("timing: CPU timers"))
+        );
+        assert!(off.notes.iter().any(|n| n.starts_with("adapter:")));
+        assert_eq!(off.pass_ms, vec![("scene".to_string(), 0.5)]);
+        let caps = GpuCapabilities {
+            timestamp_query: true,
+            ..GpuCapabilities::default()
+        };
+        let on = build(&sample, &[], &[], budget, 10, &caps);
+        assert_eq!(on.pass_clock, PassClock::Gpu);
+        assert!(!on.notes.iter().any(|n| n.starts_with("timing:")));
+        assert!(on.pass_ms.is_empty(), "no GPU readback yet");
+    }
+
+    #[test]
     fn deterministic_and_empty_levels_ok() {
         let (sample, budget) = inputs();
         assert_eq!(
-            build(&sample, &[2], &[], budget, 10),
-            build(&sample, &[2], &[], budget, 10)
+            build(&sample, &[2], &[], budget, 10, &GpuCapabilities::default()),
+            build(&sample, &[2], &[], budget, 10, &GpuCapabilities::default())
         );
         assert!(level_histogram(&[]).is_empty());
     }
@@ -136,7 +182,7 @@ mod tests {
         // Default cap is 526 base + 1500 detail = 2026; the flight showed 2026 held.
         let (mut sample, budget) = inputs();
         sample.held_meshes = 2026;
-        let s = build(&sample, &[], &[], budget, 2026);
+        let s = build(&sample, &[], &[], budget, 2026, &GpuCapabilities::default());
         let b = s
             .budgets
             .iter()
