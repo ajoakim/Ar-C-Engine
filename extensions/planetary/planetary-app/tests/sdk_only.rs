@@ -251,7 +251,8 @@ fn sources_use_only_allowed_roots() {
         ),
         (
             sibling("planetary-core").join("src"),
-            &["engine_sdk", "crate", "self", "super", "std", "core"],
+            // `stream`, `table`: child modules of profile (Phase 18) imported by its bare name.
+            &["engine_sdk", "crate", "self", "super", "std", "core", "stream", "table"],
         ),
     ];
     for (dir, allowed) in cases {
