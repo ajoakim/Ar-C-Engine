@@ -12,7 +12,7 @@ gaps: []
 
 ## Commands run
 - `cargo test -p planetary-core -p planetary-terrain`: all binaries ok (existing goldens unchanged; new `craters` suite 7 tests).
-- `cargo test -p planetary-app`: lib, generated_planet (5), example tests ok; `appearance_handover` ok when run alone (610 s, exceeds a 10 minute wrapper if run with the rest); remaining test binaries run separately.
+- `cargo test -p planetary-app`: lib, generated_planet (5), example tests and every integration binary ok; `appearance_handover` passes alone (610 s). `sdk_only` had failed on the Phase 18 profile child modules (`stream`, `table`) and was fixed in the allowlist.
 - `cargo clippy -p planetary-core -p planetary-terrain -p planetary-app --all-targets -- -D warnings`: clean.
 - `cargo run -p xtask -- check-deps`: OK (22 packages).
 - CLI: `--archetype nope` exit 1 naming `rocky-airless, desert, ice`; `--archetype ice --dataset x` exit 1 naming `--dataset`; `--planet-seed 1 --archetype rocky-airless --headless 30` exit 0.
