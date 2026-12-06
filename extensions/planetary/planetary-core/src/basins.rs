@@ -25,6 +25,14 @@ pub fn basin_depth_max_m(radius_m: f64) -> f64 {
     DEPTH_MAX_EARTH_M * radius_m / 6_371_000.0
 }
 
+/// Deepest a desert crater bowl goes (metres below the surrounding ground): larger craters get a
+/// flat floor at this depth, like eroded, sediment-filled Martian craters. It also keeps the
+/// height range, and so the atmosphere's lowest ground, within a few kilometres.
+#[must_use]
+pub fn crater_floor_cap_m(radius_m: f64) -> f64 {
+    3000.0 * radius_m / 6_371_000.0
+}
+
 fn cell_hash(seed: u64, c: [f64; 3]) -> u64 {
     let mut h = splitmix64(seed);
     for v in c {

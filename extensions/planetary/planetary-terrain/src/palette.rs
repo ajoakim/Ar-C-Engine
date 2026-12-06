@@ -248,7 +248,7 @@ pub fn palette_rgba8_airless(seed: u64) -> Vec<u8> {
     out
 }
 
-/// Desert (Mars-like) RGBA8 palette, `PALETTE_W * PALETTE_H_V2 * 4` bytes. Columns run from dark
+/// Desert (Mars-like) RGBA8 palette (plains sit at column 0.5, see `DESERT_H_SPAN_M` in planetary-core), `PALETTE_W * PALETTE_H_V2 * 4` bytes. Columns run from dark
 /// basalt (dry basin floors, low ground) through iron-oxide red-brown to bright orange-tan (high
 /// ground and crater rims); every texel has red > green > blue. Each row gets a small seeded albedo
 /// offset (+-6 per cent, three knots joined linearly, no terraces). Seeded dark-versus-bright
@@ -256,10 +256,10 @@ pub fn palette_rgba8_airless(seed: u64) -> Vec<u8> {
 #[must_use]
 pub fn palette_rgba8_desert(seed: u64) -> Vec<u8> {
     use engine_sdk::procedural::{splitmix64, unit_f64};
-    const BASALT: [f64; 3] = [46.0, 40.0, 38.0];
-    const IRON: [f64; 3] = [150.0, 70.0, 45.0];
-    const TAN: [f64; 3] = [210.0, 135.0, 80.0];
-    const KNEE: f64 = 0.3;
+    const BASALT: [f64; 3] = [36.0, 30.0, 28.0];
+    const IRON: [f64; 3] = [138.0, 74.0, 54.0];
+    const TAN: [f64; 3] = [190.0, 128.0, 92.0];
+    const KNEE: f64 = 0.5;
     let knot = |i: u64| 0.12 * unit_f64(splitmix64(seed ^ splitmix64(0x00DE_5E47 + i))) - 0.06;
     let offs: Vec<f64> = (0..PALETTE_H_V2)
         .map(|r| {

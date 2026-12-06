@@ -197,8 +197,9 @@ impl TerrainParams {
         let v3 = Self::demo_v3();
         let crater_scale = 0.35;
         let floor = -((v3.base_amplitude + v3.detail_amplitude) * k)
+            - V3_CONTINENT_SHIFT
             - crate::basins::basin_depth_max_m(radius_m)
-            - crate::craters::crater_depth_max_m(radius_m) * crater_scale;
+            - crate::basins::crater_floor_cap_m(radius_m);
         Self {
             radius: radius_m,
             sea_level: floor,
@@ -1169,9 +1170,14 @@ impl PlanetTerrain {
         } else {
             0.0
         };
-        basins
-            + crate::craters::crater_height(self.seeds.craters, self.params.radius, d)
-                * self.params.crater_scale
+        let craters = crate::craters::crater_height(self.seeds.craters, self.params.radius, d)
+            * self.params.crater_scale;
+        if self.params.surface == Surface::Desert {
+            // Flat-floored craters: the bowl bottoms out at the cap.
+            basins + craters.max(-crate::basins::crater_floor_cap_m(self.params.radius))
+        } else {
+            basins + craters
+        }
     }
 
     fn sample_base(&self, d: DVec3) -> TerrainSample {

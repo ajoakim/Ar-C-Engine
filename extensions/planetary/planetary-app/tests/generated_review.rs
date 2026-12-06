@@ -2,10 +2,11 @@
 //!
 //! - `ARC_GEN_DIR`: output directory (required)
 //! - `ARC_GEN_SEED`: planet seed (default 1)
-//! - `ARC_GEN_ARCHETYPE`: archetype name (default `rocky-airless`)
+//! - `ARC_GEN_ARCHETYPE`: archetype name (default `rocky-airless`; `desert` also works)
 //! - `ARC_GEN_SOFTWARE`: `1` renders on the software adapter
 //! - `ARC_GEN_SIZE`: `WxH` image size (default 1280x720)
 //! - `ARC_GEN_CRATER_SCALE`: crater height multiplier (0 renders without craters)
+//! - `ARC_GEN_NO_ATMOSPHERE`: set to render without the physical atmosphere (debugging)
 //! - `ARC_GEN_ONLY`: comma-separated pose names (default all four)
 //!
 //! Writes `<dir>/<archetype>_<seed>_<pose>.png` for the poses `orbit`, `limb`, `near_surface` and
@@ -208,6 +209,9 @@ fn generated_review() {
         s.viewport_width = w;
         s.viewport_height = h;
         s.post = true;
+        if std::env::var("ARC_GEN_NO_ATMOSPHERE").is_ok() {
+            s.atmosphere = false;
+        }
         s.sun = pose_sun(p.sun);
         let (s_seed, s_params) = (s.terrain.world_seed, s.terrain.terrain);
         let backend = if software {
@@ -269,6 +273,15 @@ fn generated_review() {
                     &px[..3]
                 );
             }
+        }
+        if p.name == "limb" && archetype == Archetype::Desert {
+            // A thin atmosphere lights the sky above the horizon (the airless sky is black).
+            let (w, h) = (w as usize, h as usize);
+            let top: u64 = rgba[..h / 10 * w * 4]
+                .chunks(4)
+                .map(|px| px[..3].iter().map(|&c| u64::from(c)).sum::<u64>())
+                .sum();
+            assert!(top > 0, "desert limb sky is pure black");
         }
         app.shutdown();
     }

@@ -1585,10 +1585,14 @@ impl PlanetaryApp {
         let base = self
             .generated_desert
             .map_or_else(engine_sdk::AtmosphereSettings::earth_like, |g| {
-                desert_atmosphere(&g)
+                desert_atmosphere(&g, self.nominal_radius)
             });
         engine_sdk::AtmosphereSettings {
-            planet_radius_m: self.nominal_radius as f32,
+            planet_radius_m: if self.generated_desert.is_some() {
+                base.planet_radius_m
+            } else {
+                self.nominal_radius as f32
+            },
             sun_direction: [-d.x, -d.y, -d.z],
             planet_center: [-pos.x as f32, -pos.y as f32, -pos.z as f32],
             moon: self.moon_settings(pos),
@@ -1667,18 +1671,26 @@ impl PlanetaryApp {
 /// Thin butterscotch atmosphere of a desert world from its profile (starting values, tuned in the
 /// plan 20-04 render pass). Rayleigh follows the profile colour at about a third of Earth's
 /// strength, so the sky near the surface is pale and warm and the limb glow is faint orange.
-fn desert_atmosphere(g: &PlanetProfile) -> engine_sdk::AtmosphereSettings {
+fn desert_atmosphere(g: &PlanetProfile, radius_m: f64) -> engine_sdk::AtmosphereSettings {
+    // Basins and craters sit below the nominal radius; the atmosphere composite assumes the ground
+    // is never below its planet radius, so it starts at the lowest possible terrain height.
+    let floor = TerrainParams::desert(radius_m).sea_level;
     let c = g.atmosphere_colour;
     let peak = c.iter().copied().fold(f64::MIN_POSITIVE, f64::max);
-    let k = 12.0e-6 * g.atmosphere_thickness.clamp(0.3, 1.5);
+    let k = 16.0e-6 * (0.5 + g.atmosphere_thickness.clamp(0.0, 1.0));
     engine_sdk::AtmosphereSettings {
-        atmosphere_height_m: 60_000.0,
+        planet_radius_m: (radius_m + floor) as f32,
+        atmosphere_height_m: (60_000.0 - floor) as f32,
         rayleigh_scattering: [0, 1, 2].map(|i| (c[i] / peak * k) as f32),
         rayleigh_scale_height_m: 11_000.0,
-        mie_scattering: 12.0e-6,
-        mie_absorption: 2.0e-6,
-        mie_scale_height_m: 3_000.0,
-        ozone_absorption: [0.0; 3],
+        // Blue is absorbed low down (dust), so the sky and limb read warm instead of grey.
+        ozone_absorption: [0.0, 2.0e-6, 8.0e-6],
+        ozone_center_m: (3_000.0 - floor) as f32,
+        ozone_half_width_m: 8_000.0,
+        mie_scattering: 14.0e-6,
+        mie_absorption: 3.0e-6,
+        mie_scale_height_m: 6_000.0,
+        mie_g: 0.7,
         ground_albedo: [0.30, 0.16, 0.09],
         ..engine_sdk::AtmosphereSettings::earth_like()
     }
@@ -1957,17 +1969,17 @@ mod look_tests {
     use super::*;
 
     #[test]
-    fn desert_atmosphere_is_thin_warm_and_valid() {
+    fn desert_atmosphere_is_low_warm_and_valid() {
         let g = PlanetProfile::from_seed(2, Some(Archetype::Desert));
-        let a = desert_atmosphere(&g);
+        let a = desert_atmosphere(&g, 3.39e6);
         a.validate().expect("valid");
         let earth = engine_sdk::AtmosphereSettings::earth_like();
         let max = a.rayleigh_scattering.iter().copied().fold(0.0, f32::max);
+        assert!(max > 0.0 && a.atmosphere_height_m < 100_000.0, "{max}");
         assert!(
-            max <= 18.0e-6 && max < earth.rayleigh_scattering[2] * 0.6,
-            "{max}"
+            a.ozone_absorption[2] > a.ozone_absorption[0],
+            "blue absorbed"
         );
-        assert_eq!(a.ozone_absorption, [0.0; 3]);
         assert!(
             a.rayleigh_scattering[0] >= a.rayleigh_scattering[2],
             "warm: {:?}",

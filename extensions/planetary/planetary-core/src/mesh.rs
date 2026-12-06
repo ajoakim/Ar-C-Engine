@@ -307,6 +307,38 @@ const AIRLESS_COL_SPAN: f64 = 0.92;
 /// Albedo variation: the seeded mask shifts the column by up to half of this (maria versus highlands).
 const AIRLESS_MARIA: f64 = 0.5;
 
+/// Desert palette column: the plains (height 0) sit mid-column, the column rises or falls by one
+/// unit per `DESERT_H_SPAN_M` of height (scaled with the planet radius, so a basin floor reads as
+/// dark basalt and a rim or mountain as bright tan), shifted by the seeded mask. The normalised
+/// height range is tens of kilometres wide (it covers the crater depth bound), so the airless
+/// column over normalised height would leave basins at the plains' colour.
+///
+/// The gain is gentle on purpose: a colour that follows height steeply aliases on coarse cells
+/// (hexagon tone patches). Basins darken through their own smooth field (`DESERT_BASIN_K`), which
+/// every level resolves.
+const DESERT_H_SPAN_M: f64 = 22_000.0;
+const DESERT_MASK: f64 = 0.3;
+const DESERT_BASIN_K: f64 = 0.35;
+
+/// Desert column parameter `t` of a height in metres and a mask value, and its inverse.
+fn desert_basin(terrain: &PlanetTerrain, dir: DVec3) -> f64 {
+    let p = terrain.params();
+    DESERT_BASIN_K * crate::basins::basin_height(terrain.seeds().basins, p.radius, dir)
+        / crate::basins::basin_depth_max_m(p.radius)
+}
+
+fn desert_t(h_m: f64, mask: f64, basin: f64, radius: f64) -> f64 {
+    let span = DESERT_H_SPAN_M * radius / 6_371_000.0;
+    (0.5 + h_m / span + DESERT_MASK * (mask.clamp(0.0, 1.0) - 0.5) + basin).clamp(0.0, 1.0)
+}
+
+fn desert_height_norm(col: f64, mask: f64, basin: f64, p: &crate::terrain::TerrainParams) -> f64 {
+    let span = DESERT_H_SPAN_M * p.radius / 6_371_000.0;
+    let t = (col - AIRLESS_COL0) / AIRLESS_COL_SPAN;
+    let h_m = (t - 0.5 - DESERT_MASK * (mask - 0.5) - basin) * span;
+    ((h_m - p.sea_level) / (p.max_relief() - p.sea_level)).clamp(0.0, 1.0)
+}
+
 /// Slope below which a generator-v3 vertex is not rock. Calibrated on the plan 11-03 land slopes
 /// (cube L8 p50 2.06 deg: `1 - cos` = 6.5e-4; p90 14 deg: 0.030; p99 27 deg: 0.11): LO sits
 /// below the hills/plains boundary, HI near the mountain slope.
@@ -340,8 +372,14 @@ pub(crate) fn uv_v2(uv: [f32; 2], normal: DVec3, dir: DVec3, terrain: &PlanetTer
         return uv_dataset(uv, normal, dir, p);
     }
     let mask = f64::from(uv[1]);
-    if p.surface.has_craters() {
-        // Rocky airless and desert: palette column is the normalised height (low ground dark, rims and
+    if p.surface == crate::terrain::Surface::Desert {
+        let h_m = f64::from(uv[0]) * (p.max_relief() - p.sea_level) + p.sea_level;
+        let col = AIRLESS_COL0
+            + AIRLESS_COL_SPAN * desert_t(h_m, mask, desert_basin(terrain, dir), p.radius);
+        return [col as f32, ramp_row(0.5) as f32];
+    }
+    if p.surface == crate::terrain::Surface::Airless {
+        // Rocky airless: palette column is the normalised height (low ground dark, rims and
         // highlands bright) shifted by the seeded mask (maria versus highland albedo); every
         // quantity is continuous, so no terraces at palette row boundaries.
         let t = (f64::from(uv[0]) + AIRLESS_MARIA * (mask.clamp(0.0, 1.0) - 0.5)).clamp(0.0, 1.0);
@@ -573,7 +611,9 @@ fn v1_uv(terrain: &PlanetTerrain, uv: [f32; 2], built: bool, dir: DVec3) -> [f32
         return [x as f32, y as f32];
     }
     let m = mask_at(terrain.seeds().mask, p, dir);
-    let x = if built && p.surface.has_craters() {
+    let x = if built && p.surface == crate::terrain::Surface::Desert {
+        desert_height_norm(f64::from(uv[0]), m, desert_basin(terrain, dir), p) as f32
+    } else if built && p.surface == crate::terrain::Surface::Airless {
         // Inverse of the airless column in `uv_v2` (height plus the seeded albedo shift).
         ((f64::from(uv[0]) - AIRLESS_COL0) / AIRLESS_COL_SPAN - AIRLESS_MARIA * (m - 0.5))
             .clamp(0.0, 1.0) as f32

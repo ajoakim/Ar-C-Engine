@@ -15,7 +15,7 @@ ARC_GEN_DIR=<out dir> ARC_GEN_SEED=<n> ARC_GEN_ARCHETYPE=<name> \
 |----------|---------|---------|
 | `ARC_GEN_DIR` | output directory (required) | |
 | `ARC_GEN_SEED` | planet seed | 1 |
-| `ARC_GEN_ARCHETYPE` | `rocky-airless`, `desert` or `ice` (the last two fail until implemented) | `rocky-airless` |
+| `ARC_GEN_ARCHETYPE` | `rocky-airless` and `desert` work; `ice` fails until implemented | `rocky-airless` |
 | `ARC_GEN_SIZE` | `WxH` | 1280x720 |
 | `ARC_GEN_SOFTWARE` | `1` uses the software adapter | off |
 | `ARC_GEN_ONLY` | comma list of poses | all four |
@@ -44,4 +44,14 @@ three seeds and fix mismatches before closing a phase.
 - Sharp terminator; the unlit side is black.
 - No cracks or seams at the limb; no per-cell tone steps.
 
-Desert and ice checklists are added by phases 20 and 21.
+## Checklist: desert
+
+- Iron-oxide red and orange palette with seeded albedo variation; no green, blue or grey Earth or Moon colours.
+- Darker basalt in dry basins with flat floors and soft edges.
+- Fewer and shallower craters than the airless world (low, eroded rims).
+- No water, no sea-level line, no clouds.
+- Thin butterscotch glow visible at the limb from orbit; pale warm sky near the surface.
+- Visible terminator with a soft falloff (thin atmosphere, not black like airless).
+- No cracks, hexagon tone patches or palette terraces; seeds visibly differ.
+
+Only the ice checklist remains, added by Phase 21.
