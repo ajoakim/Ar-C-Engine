@@ -81,11 +81,11 @@ All images below were rendered at 1920x1080.
 ![Rocky airless world, seed 5, low over a cratered terminator](docs/images/generated-rocky-terminator-seed5.jpg)
 *Rocky airless (seed 5) near the terminator: long shadows in the craters under a grazing sun.*
 
-![Desert world, seed 11, from orbit](docs/images/generated-desert-orbit-seed11.jpg)
-*Desert (seed 11) from orbit: pale-rimmed basins on an iron-oxide surface, with the atmosphere softening the terminator.*
+![Desert world, seed 10, from orbit](docs/images/generated-desert-orbit-seed10.jpg)
+*Desert (seed 10) from orbit: pale-rimmed basins on an iron-oxide surface, with the atmosphere softening the terminator.*
 
-![Desert world, seed 5, a large crater near the terminator with a hazy limb](docs/images/generated-desert-terminator-seed5.jpg)
-*Desert (seed 5) near the terminator: a large crater and the thin atmosphere glowing along the limb.*
+![Desert world, seed 10, craters near the terminator with a hazy limb](docs/images/generated-desert-terminator-seed10.jpg)
+*Desert (seed 10) near the terminator: craters and basins and the thin atmosphere glowing along the limb.*
 
 ![Ice world, seed 8, from orbit](docs/images/generated-ice-orbit-seed8.jpg)
 *Ice (seed 8) from orbit: a long brown ridge line, blue-white mottling and a sun specular.*
