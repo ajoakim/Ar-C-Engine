@@ -5,7 +5,7 @@ A general-purpose 3D engine in Rust with a strictly layered core and pluggable e
 - **Conventional 3D** (`extensions/conventional-3d`): lit meshes, materials, glTF, fly camera. Builds and runs with every planetary crate removed (enforced in CI).
 - **Planetary** (`extensions/planetary`): a streamed planet you can fly down to from orbit, with level-of-detail terrain on a hex-grid or cube-sphere topology. The planet is either procedurally generated or a real Earth baked from open datasets. The planetary work is the engine's stress test: it was chosen because it is hard, and every capability it needs lives in the core or a general extension, never in planetary-only code.
 
-> **Status: early development.** The v1.0 milestone (Phases 1-8, including the hex-grid planet, descent performance and hardening) is complete; its audit found all 45 requirements satisfied, with remaining tech debt in `.planning/v1.0-MILESTONE-AUDIT.md`. Milestone v1.1 (visual fidelity and flight) is nearly done: Phases 9 to 13, 15 (HDR atmosphere, lighting, clouds, real-time sun and moon) and 16 (GPU offload, with an experimental ray-tracing spike and its shadow cost options) are built; the real-Earth dataset planet (Phase 14) awaits a final data sign-off and a flight acceptance. A long-term roadmap of advanced engine capabilities (GPU-driven rendering, a surface mesh pipeline, shadows, animation, tooling) is in [.planning/research/advanced-engine-roadmap.md](.planning/research/advanced-engine-roadmap.md). APIs will change. Hosted CI for Linux, macOS and Windows is configured, but local verification has been Windows-first. See [.planning/ROADMAP.md](.planning/ROADMAP.md).
+> **Status: early development.** The v1.0 milestone (Phases 1-8, including the hex-grid planet, descent performance and hardening) is complete; its audit found all 45 requirements satisfied, with remaining tech debt in `.planning/v1.0-MILESTONE-AUDIT.md`. Milestone v1.2 (seeded planet generator) is complete: a seed picks a rocky airless, desert or ice world. Milestone v1.1 (visual fidelity and flight) is nearly done: Phases 9 to 13, 15 (HDR atmosphere, lighting, clouds, real-time sun and moon) and 16 (GPU offload, with an experimental ray-tracing spike and its shadow cost options) are built; the real-Earth dataset planet (Phase 14) awaits a final data sign-off and a flight acceptance. A long-term roadmap of advanced engine capabilities (GPU-driven rendering, a surface mesh pipeline, shadows, animation, tooling) is in [.planning/research/advanced-engine-roadmap.md](.planning/research/advanced-engine-roadmap.md). APIs will change. Hosted CI for Linux, macOS and Windows is configured, but local verification has been Windows-first. See [.planning/ROADMAP.md](.planning/ROADMAP.md).
 
 ## Highlights
 
@@ -25,6 +25,7 @@ A general-purpose 3D engine in Rust with a strictly layered core and pluggable e
 - Photographic orbit look: an HDR render chain with ACES tone mapping, bloom and automatic exposure; a physically based atmosphere (Rayleigh, Mie and ozone, with precomputed tables) that is continuous from the ground to deep space, with aerial perspective and limb glow; surfaces lit through the atmosphere with sun extinction, sky ambient, ocean Fresnel reflection and sun glint; and a global cloud shell with weather structure and shadows. Each effect has a flag: `--no-post`, `--no-atmosphere`, `--no-clouds`, `--cloud-quality`, `--exposure`, `--sun` (ADR-0022 to ADR-0025).
 - Real sun and moon: the default sky for the real Earth follows the system's current UTC (`--sun utc`, `--utc <ISO time>`, `--time-scale <x>`). The Sun's and Moon's positions, the Moon's phase and Earth's rotation angle come from published low-precision ephemeris formulas (about 0.01 degrees for the Sun, 0.1 to 0.3 degrees for the Moon), the Moon is drawn at its true direction and apparent size with phase shading, and the stars rotate with sidereal time. `--sun cycle:<minutes>` gives a day and night loop, and `--sun follow` keeps the old headlight sun, which is continuous over the poles (ADR-0027, ADR-0026 for the smooth shoreline field and cloud depth texel fix).
 - Streaming that anticipates: a velocity lookahead selects and prefetches the cells the camera will need, at lower priority than the current view, and per-frame GPU uploads are capped by bytes (`--lookahead`, `--upload-kb`). Free-flight speed is smoothed so crossing ridges does not make it lurch.
+- Generated planets (`--planet-seed <n>`, `--archetype rocky-airless|desert|ice`): a seed deterministically yields a planet profile (archetype, radius, terrain layers, atmosphere, clouds). Rocky airless worlds have grey palettes, craters, a black starry sky and a sharp terminator; desert worlds have an iron-oxide palette, dry basins and a thin butterscotch atmosphere; ice worlds have a bright palette, long ridge lines, few craters and a specular response. Combining the flags with `--dataset` or `--generator` is an error. See `docs/planetary-catalog.md` and `docs/planet-review-routine.md`.
 - Regression and performance tests: image-diff goldens rendered on software adapters in CI, and criterion benches (non-blocking CI job).
 - Telemetry: frame time, altitude, selection and streaming stats, per-scope prepare timings, morph and handover statistics, CSV log, and headless descent and streaming benchmarks.
 
@@ -49,6 +50,19 @@ Renders from the offscreen review harness on the real-Earth pack (GEBCO heights,
 
 ![Antarctica at the terminator, from 7000 km](docs/images/terminator-antarctica.jpg)
 *Antarctica at the day/night terminator from 7000 km, lit by the real sun.*
+
+### Generated planets
+
+Offscreen renders of seeded worlds (seed 1 of each archetype).
+
+![A rocky airless world at the terminator: craters, black starry sky, sharp shadows](docs/images/generated-rocky-airless.jpg)
+*Rocky airless: craters under a raking sun, no atmosphere.*
+
+![A desert world from orbit with a thin atmosphere at the limb](docs/images/generated-desert.jpg)
+*Desert: iron-oxide palette, dry basins and a thin atmosphere.*
+
+![An ice world at the terminator with ridge lines and few craters](docs/images/generated-ice.jpg)
+*Ice: bright surface, few craters, no atmosphere.*
 
 ## Building
 
@@ -78,6 +92,10 @@ cargo run --release -p planetary-app --example planetary_flight -- --dataset tar
 
 # The sky at a chosen UTC instant, with time running an hour per second
 cargo run --release -p planetary-app --example planetary_flight -- --dataset target/earth/gebco-l6s --utc 2026-06-21T05:00:00Z --time-scale 3600
+
+# Generated planet from a seed, or a chosen archetype (rocky-airless, desert, ice)
+cargo run --release -p planetary-app --example planetary_flight -- --planet-seed 7
+cargo run --release -p planetary-app --example planetary_flight -- --archetype desert --planet-seed 3
 
 # Scripted orbit-to-surface descent, with a per-frame CSV log
 cargo run --release -p planetary-app --example planetary_flight -- --descent --perf-log flight.csv
