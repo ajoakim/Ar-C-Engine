@@ -546,7 +546,7 @@ impl AppSettings {
 
     /// Makes the planet a generated one (`--planet-seed` / `--archetype`): radius, world seed and
     /// terrain parameters come from `profile` (Phase 18 D-02: no RON file, no picker). Only the
-    /// rocky airless archetype exists so far. An earlier relief or bathymetry scale is kept. On
+    /// rocky airless and desert archetypes exist so far. An earlier relief or bathymetry scale is kept. On
     /// error the settings are unchanged.
     ///
     /// # Errors
@@ -558,9 +558,10 @@ impl AppSettings {
         let radius_m = profile.radius_earth * EARTH_RADIUS_M;
         let mut p = match profile.archetype {
             Archetype::RockyAirless => TerrainParams::rocky_airless(radius_m),
+            Archetype::Desert => TerrainParams::desert(radius_m),
             a => {
                 return Err(format!(
-                    "archetype {} is not implemented yet (implemented: rocky-airless)",
+                    "archetype {} is not implemented yet (implemented: rocky-airless, desert)",
                     a.name()
                 ));
             }
@@ -862,6 +863,8 @@ pub struct PlanetaryApp {
     atmosphere: bool,
     /// The generated planet has no atmosphere: black sky, no haze, no ambient light.
     generated_airless: bool,
+    /// The generated planet is a desert: clouds forced off, thin profile-coloured atmosphere on.
+    generated_desert: Option<PlanetProfile>,
     /// Post-processing settings sent to the scene every frame (`None`: render straight).
     post: Option<engine_sdk::PostSettings>,
     /// Cloud layer template (time is filled per frame); `None` is a clear sky.
@@ -1005,6 +1008,13 @@ impl PlanetaryApp {
             settings.haze = false;
             settings.clouds = false;
         }
+        let generated_desert = settings
+            .generated
+            .filter(|g| g.archetype == Archetype::Desert);
+        if generated_desert.is_some() {
+            // Desert has no clouds; the atmosphere and haze stay on (thin butterscotch sky).
+            settings.clouds = false;
+        }
         let mut terrain_cfg = settings.terrain.clone();
         terrain_cfg.adaptive |= settings.adaptive_streaming;
         terrain_cfg.diagnostics |= settings.diagnostics;
@@ -1075,6 +1085,7 @@ impl PlanetaryApp {
             haze: settings.haze,
             atmosphere: settings.atmosphere,
             generated_airless,
+            generated_desert,
             post: settings.post.then(|| post_cfg.clone()),
             clouds: settings.clouds.then(|| clouds_cfg.clone()),
             post_cfg,
@@ -1571,6 +1582,11 @@ impl PlanetaryApp {
     fn atmosphere_settings(&self) -> engine_sdk::AtmosphereSettings {
         let pos = self.camera.position();
         let d = self.light.direction;
+        let base = self
+            .generated_desert
+            .map_or_else(engine_sdk::AtmosphereSettings::earth_like, |g| {
+                desert_atmosphere(&g)
+            });
         engine_sdk::AtmosphereSettings {
             planet_radius_m: self.nominal_radius as f32,
             sun_direction: [-d.x, -d.y, -d.z],
@@ -1581,7 +1597,7 @@ impl PlanetaryApp {
                 time_s: self.time as f32,
                 ..c
             }),
-            ..engine_sdk::AtmosphereSettings::earth_like()
+            ..base
         }
     }
 
@@ -1645,6 +1661,26 @@ impl PlanetaryApp {
             scene.fog = haze.fog;
             scene.clear_color = haze.clear_color;
         }
+    }
+}
+
+/// Thin butterscotch atmosphere of a desert world from its profile (starting values, tuned in the
+/// plan 20-04 render pass). Rayleigh follows the profile colour at about a third of Earth's
+/// strength, so the sky near the surface is pale and warm and the limb glow is faint orange.
+fn desert_atmosphere(g: &PlanetProfile) -> engine_sdk::AtmosphereSettings {
+    let c = g.atmosphere_colour;
+    let peak = c.iter().copied().fold(f64::MIN_POSITIVE, f64::max);
+    let k = 12.0e-6 * g.atmosphere_thickness.clamp(0.3, 1.5);
+    engine_sdk::AtmosphereSettings {
+        atmosphere_height_m: 60_000.0,
+        rayleigh_scattering: [0, 1, 2].map(|i| (c[i] / peak * k) as f32),
+        rayleigh_scale_height_m: 11_000.0,
+        mie_scattering: 12.0e-6,
+        mie_absorption: 2.0e-6,
+        mie_scale_height_m: 3_000.0,
+        ozone_absorption: [0.0; 3],
+        ground_albedo: [0.30, 0.16, 0.09],
+        ..engine_sdk::AtmosphereSettings::earth_like()
     }
 }
 
@@ -1919,6 +1955,31 @@ impl App for PlanetaryApp {
 #[cfg(test)]
 mod look_tests {
     use super::*;
+
+    #[test]
+    fn desert_atmosphere_is_thin_warm_and_valid() {
+        let g = PlanetProfile::from_seed(2, Some(Archetype::Desert));
+        let a = desert_atmosphere(&g);
+        a.validate().expect("valid");
+        let earth = engine_sdk::AtmosphereSettings::earth_like();
+        let max = a.rayleigh_scattering.iter().copied().fold(0.0, f32::max);
+        assert!(
+            max <= 18.0e-6 && max < earth.rayleigh_scattering[2] * 0.6,
+            "{max}"
+        );
+        assert_eq!(a.ozone_absorption, [0.0; 3]);
+        assert!(
+            a.rayleigh_scattering[0] >= a.rayleigh_scattering[2],
+            "warm: {:?}",
+            a.rayleigh_scattering
+        );
+        // Earth-like and dataset planets keep exactly the earth coefficients.
+        let app = PlanetaryApp::new(AppSettings::default()).unwrap();
+        let e = app.atmosphere_settings();
+        assert_eq!(e.rayleigh_scattering, earth.rayleigh_scattering);
+        assert_eq!(e.atmosphere_height_m, earth.atmosphere_height_m);
+        assert_eq!(e.ozone_absorption, earth.ozone_absorption);
+    }
 
     #[test]
     fn rt_turns_culling_off_only_with_an_active_device() {

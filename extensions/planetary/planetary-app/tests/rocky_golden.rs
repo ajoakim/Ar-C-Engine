@@ -39,7 +39,10 @@ fn fnv(bytes: &[u8]) -> u64 {
 }
 
 fn fnv_f(vals: impl IntoIterator<Item = f64>) -> u64 {
-    let bytes: Vec<u8> = vals.into_iter().flat_map(|v| v.to_bits().to_le_bytes()).collect();
+    let bytes: Vec<u8> = vals
+        .into_iter()
+        .flat_map(|v| v.to_bits().to_le_bytes())
+        .collect();
     fnv(&bytes)
 }
 
@@ -119,7 +122,11 @@ fn rocky_airless_cpu_golden() {
         std::fs::write(&path, &text).expect("write golden");
     }
     let want = std::fs::read_to_string(&path).expect("golden (ARC_UPDATE_GOLDENS=1 creates it)");
-    assert_eq!(text, want.replace("\r\n", "\n"), "rocky airless CPU output changed");
+    assert_eq!(
+        text,
+        want.replace("\r\n", "\n"),
+        "rocky airless CPU output changed"
+    );
 }
 
 fn platform_dir() -> &'static str {
@@ -134,7 +141,9 @@ fn platform_dir() -> &'static str {
 
 fn read_png(path: &Path) -> (Vec<u8>, u32, u32) {
     let bytes = std::fs::read(path).expect("read golden");
-    let mut reader = png::Decoder::new(Cursor::new(bytes)).read_info().expect("decode");
+    let mut reader = png::Decoder::new(Cursor::new(bytes))
+        .read_info()
+        .expect("decode");
     let mut buf = vec![0u8; reader.output_buffer_size().expect("size")];
     let info = reader.next_frame(&mut buf).expect("frame");
     buf.truncate(info.buffer_size());
@@ -153,7 +162,8 @@ fn render(pose: &view::Pose, backend: WgpuBackend) -> Vec<u8> {
     s.post = true;
     s.sun = view::pose_sun(pose.sun);
     let (seed, params) = (s.terrain.world_seed, s.terrain.terrain);
-    let radius = PlanetProfile::from_seed(1, Some(Archetype::RockyAirless)).radius_earth * 6_371_000.0;
+    let radius =
+        PlanetProfile::from_seed(1, Some(Archetype::RockyAirless)).radius_earth * 6_371_000.0;
     let mut rt = Runtime::new(Engine::new(EngineConfig::default()), backend).expect("runtime");
     let mut app = PlanetaryApp::new(s).expect("app");
     rt.setup(&mut app).expect("setup");
@@ -226,7 +236,12 @@ fn rocky_airless_image_golden() {
         if bad as f64 / f64::from(W * H) > MAX_BAD_FRACTION {
             let out = PathBuf::from("C:/development/gate-target/review20/golden-diff");
             std::fs::create_dir_all(&out).expect("dir");
-            view::write_png(&out.join(format!("{}_actual.png", pose.name)), &actual, W, H);
+            view::write_png(
+                &out.join(format!("{}_actual.png", pose.name)),
+                &actual,
+                W,
+                H,
+            );
             let diff: Vec<u8> = actual
                 .chunks(4)
                 .zip(golden.chunks(4))

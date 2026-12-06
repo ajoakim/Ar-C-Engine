@@ -116,7 +116,9 @@ impl PlanetaryApp {
         let post_on = self.post.is_some();
         let needs_post = (!post_on).then_some("needs post");
         let airless = self.generated_airless.then_some("airless world");
+        let no_clouds = self.generated_desert.is_some().then_some("no clouds");
         let sky_off = airless
+            .or(no_clouds)
             .or_else(|| (!(post_on && self.atmosphere)).then_some("needs post and atmosphere"));
         let rt_off = if !self.rt_device {
             Some("needs ARC_RT=1")

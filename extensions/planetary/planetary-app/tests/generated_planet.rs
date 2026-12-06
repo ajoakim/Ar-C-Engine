@@ -42,7 +42,10 @@ fn unimplemented_archetypes_and_datasets_are_errors() {
     let e = s
         .set_generated(&PlanetProfile::from_seed(1, Some(Archetype::Ice)))
         .unwrap_err();
-    assert!(e.contains("ice") && e.contains("rocky-airless"), "{e}");
+    assert!(
+        e.contains("ice") && e.contains("implemented: rocky-airless, desert"),
+        "{e}"
+    );
     assert!(s.generated.is_none());
     s.dataset_dir = Some("somewhere".into());
     assert!(
@@ -68,4 +71,67 @@ fn airless_world_disables_sky_rows_but_not_sun_or_rt() {
     assert_eq!(get("sun").disabled, None);
     assert_ne!(get("rt_shadows").disabled, Some("airless world"));
     assert_ne!(get("exposure_ev").disabled, Some("airless world"));
+}
+
+fn desert() -> PlanetProfile {
+    PlanetProfile::from_seed(2, Some(Archetype::Desert))
+}
+
+#[test]
+fn set_generated_builds_a_desert_planet() {
+    let mut s = AppSettings::default();
+    let g = desert();
+    s.set_generated(&g).unwrap();
+    assert_eq!(s.terrain.terrain.surface, Surface::Desert);
+    assert_eq!(s.terrain.world_seed, g.seed);
+    assert!((s.terrain.terrain.radius - g.radius_earth * 6_371_000.0).abs() < 1e-6);
+}
+
+#[test]
+fn desert_world_forces_clouds_off_but_keeps_atmosphere_and_haze() {
+    let mut s = AppSettings {
+        post: true,
+        atmosphere: true,
+        haze: true,
+        clouds: true,
+        ..AppSettings::default()
+    };
+    s.set_generated(&desert()).unwrap();
+    let app = PlanetaryApp::new(s).expect("app");
+    let items = app.settings_items();
+    let get = |id: &str| items.iter().find(|i| i.id == id).expect("row");
+    for id in ["clouds", "cloud_quality"] {
+        assert_eq!(get(id).disabled, Some("no clouds"), "{id}");
+    }
+    for id in ["atmosphere", "haze"] {
+        assert_eq!(get(id).disabled, None, "{id}");
+    }
+    assert!(matches!(
+        get("clouds").value,
+        engine_sdk::SettingValue::Bool(false)
+    ));
+    assert!(matches!(
+        get("atmosphere").value,
+        engine_sdk::SettingValue::Bool(true)
+    ));
+}
+
+#[test]
+fn airless_forcing_is_unchanged_by_the_desert_arm() {
+    let mut s = AppSettings {
+        post: true,
+        atmosphere: true,
+        haze: true,
+        clouds: true,
+        ..AppSettings::default()
+    };
+    s.set_generated(&airless()).unwrap();
+    let items = PlanetaryApp::new(s).expect("app").settings_items();
+    for id in ["atmosphere", "haze", "clouds"] {
+        let i = items.iter().find(|i| i.id == id).expect("row");
+        assert!(
+            matches!(i.value, engine_sdk::SettingValue::Bool(false)),
+            "{id}"
+        );
+    }
 }
