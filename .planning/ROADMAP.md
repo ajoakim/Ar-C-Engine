@@ -593,3 +593,10 @@ Detail: `.planning/research/engine-architecture-review.md` (section 5.2)
 **Requirements:** TBD
 **Plans:** 0 plans
 Detail: `.planning/research/engine-architecture-review.md` (section 5.3)
+
+### Phase 999.34: Per-archetype crater layouts for generated planets (BACKLOG)
+
+**Goal:** The same seed gives a different crater layout per archetype, so `--archetype` on one seed no longer yields recoloured copies of the same world (found while picking README gallery shots: rocky airless and desert share every large crater at every seed). Salt the crater (and basin) streams by archetype in `planetary-core`; keep `from_seed(seed, None)` picks and profile goldens (GEN-02) stable unless deliberately re-captured.
+**Requirements:** TBD
+**Plans:** 0 plans
+Note: changes the rocky airless, desert and ice image and CPU-hash goldens (captured in Phases 19 to 21), so re-capture them as part of the phase and re-run the review routine (`docs/planet-review-routine.md`); refresh the README gallery seeds afterwards.
