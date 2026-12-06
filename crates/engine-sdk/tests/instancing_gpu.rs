@@ -345,7 +345,7 @@ fn a_hundred_thousand_instances_take_one_draw() {
     let Ok(b_hdr) = WgpuBackend::new_offscreen(BIG.0, BIG.1) else {
         return;
     };
-    if (b.capabilities().software || b.adapter_summary().to_lowercase().contains("paravirtual")) {
+    if b.capabilities().software || b.adapter_summary().to_lowercase().contains("paravirtual") {
         println!("SKIP: software or paravirtual adapter");
         return;
     }
