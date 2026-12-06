@@ -24,6 +24,10 @@ pub(crate) const DEPTH_PYRAMID: &str = "depth-pyramid";
 pub(crate) const OCC_CULL: &str = "occlusion-cull";
 pub(crate) const INST_DRAW_LATE: &str = "instance-draw-late";
 pub(crate) const CONTACT: &str = "contact-shadows";
+pub(crate) const AO_DEPTH: &str = "ao-depth";
+pub(crate) const AO: &str = "ao";
+pub(crate) const AO_DENOISE: &str = "ao-denoise";
+pub(crate) const AO_APPLY: &str = "ao-apply";
 pub(crate) const AS_BUILD: &str = "as-build";
 pub(crate) const LUTS: &str = "atmosphere-luts";
 pub(crate) const CLOUDS: &str = "clouds";
@@ -37,7 +41,7 @@ pub(crate) const COMPOSITE: &str = "composite";
 pub(crate) const OVERLAY: &str = "overlay";
 
 /// Every pass name the frame can run, in declaration (recording) order.
-const ALL: [&str; 22] = [
+const ALL: [&str; 26] = [
     CULL,
     INST_CULL,
     CLUSTER_CULL,
@@ -49,6 +53,10 @@ const ALL: [&str; 22] = [
     OCC_CULL,
     INST_DRAW_LATE,
     CONTACT,
+    AO_DEPTH,
+    AO,
+    AO_DENOISE,
+    AO_APPLY,
     AS_BUILD,
     LUTS,
     CLOUDS,
@@ -99,6 +107,8 @@ pub(crate) struct FrameFlags {
     pub cluster: bool,
     /// The local light shadow atlas pass runs before the scene (Phase 26).
     pub local_shadow: bool,
+    /// The ambient occlusion passes run after the contact shadows (Phase 26).
+    pub ao: bool,
 }
 
 /// Declare the frame for `flags`.
@@ -177,6 +187,24 @@ pub(crate) fn declare(flags: FrameFlags) -> RenderGraph {
             Lifetime::Persistent,
         ),
         ok_desc(
+            "ao-lin",
+            SizeClass::Fixed(0, 0),
+            ResourceFormat::R32Float,
+            Lifetime::Persistent,
+        ),
+        ok_desc(
+            "ao-raw",
+            SizeClass::Fixed(0, 0),
+            ResourceFormat::R32Float,
+            Lifetime::Persistent,
+        ),
+        ok_desc(
+            "ao-den",
+            SizeClass::Fixed(0, 0),
+            ResourceFormat::R32Float,
+            Lifetime::Persistent,
+        ),
+        ok_desc(
             "shadow-map",
             SizeClass::Fixed(0, 0),
             ResourceFormat::R32Float,
@@ -218,8 +246,11 @@ pub(crate) fn declare(flags: FrameFlags) -> RenderGraph {
     } else {
         &[BACKBUFFER]
     };
+    let ao_apply_reads: Vec<&str> = std::iter::once("ao-den")
+        .chain(contact_writes.iter().copied())
+        .collect();
     // Declaration order is the recording order; resources are versioned by it.
-    let passes: [(&str, &[&str], &[&str]); 22] = [
+    let passes: [(&str, &[&str], &[&str]); 26] = [
         (CULL, &[], &["draw-args"]),
         (INST_CULL, &[], &["inst-args"]),
         (CLUSTER_CULL, &[], &["cluster-lists"]),
@@ -244,6 +275,10 @@ pub(crate) fn declare(flags: FrameFlags) -> RenderGraph {
         ),
         (INST_DRAW_LATE, &inst_late_reads, hdr_scene_writes),
         (CONTACT, &contact_reads, contact_writes),
+        (AO_DEPTH, &[DEPTH], &["ao-lin"]),
+        (AO, &["ao-lin"], &["ao-raw"]),
+        (AO_DENOISE, &["ao-raw", "ao-lin"], &["ao-den"]),
+        (AO_APPLY, &ao_apply_reads, contact_writes),
         (AS_BUILD, &[], &["tlas"]),
         (LUTS, &[], &["atmo-luts"]),
         (CLOUDS, &["scene-hdr", DEPTH, "atmo-luts"], &["bloom-0"]),
@@ -285,6 +320,10 @@ pub(crate) fn declare(flags: FrameFlags) -> RenderGraph {
         (LOCAL_SHADOW, flags.local_shadow),
         (CLUSTER_CULL, flags.cluster),
         (CONTACT, flags.contact),
+        (AO_DEPTH, flags.ao),
+        (AO, flags.ao),
+        (AO_DENOISE, flags.ao),
+        (AO_APPLY, flags.ao),
         (AS_BUILD, on(flags.rt)),
         (LUTS, on(p.atmosphere)),
         (CLOUDS, on(p.clouds)),
@@ -339,6 +378,7 @@ pub(crate) fn glare_bloom_sharing(size: (u32, u32)) -> Vec<Option<usize>> {
         contact: false,
         cluster: false,
         local_shadow: false,
+        ao: false,
     };
     let Ok(compiled) = declare(flags).compile() else {
         return vec![None; glare_levels(size.0, size.1)];
@@ -407,6 +447,7 @@ mod tests {
             contact: false,
             cluster: false,
             local_shadow: false,
+            ao: false,
         }
     }
 
@@ -562,6 +603,22 @@ mod tests {
         ldr.contact = true;
         ldr.inst.draw = true;
         assert_eq!(order(ldr), [SHADOW, SCENE, INST_DRAW, CONTACT]);
+        // Ambient occlusion: four passes after the contact shadows, before the sky.
+        f.ao = true;
+        assert_eq!(
+            order(f),
+            [
+                INST_CULL, SHADOW, SCENE, INST_DRAW, CONTACT, AO_DEPTH, AO, AO_DENOISE, AO_APPLY,
+                SKY, COMPOSITE
+            ]
+        );
+        ldr.ao = true;
+        assert_eq!(
+            order(ldr),
+            [
+                SHADOW, SCENE, INST_DRAW, CONTACT, AO_DEPTH, AO, AO_DENOISE, AO_APPLY
+            ]
+        );
         // Off by default: the orders of the other tests are unchanged.
         assert_eq!(
             order(flags(false, false, false, PostPlan::default())),

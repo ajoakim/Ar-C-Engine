@@ -504,3 +504,59 @@ fn a_thousand_lights_with_clusters_still_shadow_the_most_important_one() {
     println!("{changed} pixels differ with the shadowed local light");
     assert!(changed > 300, "no visible local shadow among 1001 lights");
 }
+
+fn ao_scene() -> Shot {
+    let mut s = Shot::new(DVec3::new(0.0, 4.0, 8.0), -0.45);
+    s.sun.intensity = 0.8;
+    s.sun.ambient = [0.25, 0.27, 0.32];
+    s.boxes = vec![
+        (DVec3::new(0.0, 0.5, 0.0), Vec3::ONE),
+        (DVec3::new(2.5, 1.0, 0.0), Vec3::new(1.0, 2.0, 2.0)),
+    ];
+    s
+}
+
+#[test]
+fn ambient_occlusion_darkens_contacts_and_leaves_open_ground_alone() {
+    let base = ao_scene();
+    let Some(off) = render(&base, "ao_off") else {
+        return;
+    };
+    let mut on_shot = base.clone();
+    on_shot.tweak = |s| {
+        s.ao.enabled = true;
+        s.ao.radius = 1.0;
+        s.ao.intensity = 1.5;
+    };
+    let on = render(&on_shot, "ao_on").expect("adapter");
+    // The default (AO off) is the same picture as a scene that never mentions AO.
+    let again = render(&base, "ao_off_again").expect("adapter");
+    assert_eq!(
+        max_diff(&off, &again),
+        0,
+        "AO off is not the default picture"
+    );
+    // Ground right in front of the box foot, in the crease between the two boxes, and open ground.
+    let foot = DVec3::new(0.0, 0.0, 0.62);
+    let crease = DVec3::new(1.8, 0.0, 0.0);
+    let open = DVec3::new(-6.0, 0.0, 3.0);
+    let ratio = |p| on.luma(p) / off.luma(p);
+    println!(
+        "AO luma ratio on/off: foot {:.3}, crease {:.3}, open {:.3}",
+        ratio(foot),
+        ratio(crease),
+        ratio(open)
+    );
+    assert!(ratio(foot) < 0.9, "box foot not darkened: {}", ratio(foot));
+    assert!(
+        ratio(crease) < 0.95,
+        "crease not darkened: {}",
+        ratio(crease)
+    );
+    assert!(ratio(open) > 0.97, "open ground darkened: {}", ratio(open));
+    assert!(
+        on.gpu_ms.iter().any(|(n, _)| n == "ao"),
+        "the ao pass is not timed: {:?}",
+        on.gpu_ms
+    );
+}

@@ -4,6 +4,7 @@
 //! `docs/architecture/dependency-direction.md`.
 //! No other crate may depend on wgpu.
 
+mod ao;
 mod backend;
 mod caps;
 mod compute;

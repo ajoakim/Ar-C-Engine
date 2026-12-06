@@ -189,6 +189,7 @@ pub struct WgpuBackend {
     /// Shadow pipelines and map, built on the first frame with shadows.
     shadow: Option<ShadowState>,
     contact: Option<ContactState>,
+    ao: Option<crate::ao::AoState>,
     /// The frame bind group points at the real shadow map (rebuilt when the map changes).
     frame_group_map: Option<MapKeys>,
     /// Storage buffers behind the Phase 26 lighting bindings of the frame group.
@@ -648,6 +649,7 @@ impl WgpuBackend {
             shadow_sampler,
             shadow: None,
             contact: None,
+            ao: None,
             frame_group_map: None,
             lighting_buffers,
             local_dummy,
@@ -1444,6 +1446,17 @@ impl WgpuBackend {
         let shadow_on = shadow_active && has_casters;
         let contact_on =
             !packet.passes.is_empty() && shadow_frame.as_ref().is_some_and(|f| f.contact.enabled);
+        let ao_frame = lighting
+            .ao
+            .filter(|a| a.settings.enabled && !packet.passes.is_empty());
+        if let Some(a) = ao_frame.as_ref() {
+            let (device, size) = (&self.device, self.size);
+            let state = self
+                .ao
+                .get_or_insert_with(|| crate::ao::AoState::new(device));
+            state.ensure(device, size);
+            state.write(&self.queue, a);
+        }
         let t_uniforms = std::time::Instant::now();
         let mut draw_index = 0usize;
         self.queue.write_buffer(
@@ -1522,6 +1535,7 @@ impl WgpuBackend {
                 }),
             shadow: shadow_on,
             contact: contact_on,
+            ao: ao_frame.is_some(),
             cluster: cluster_cells.is_some(),
             local_shadow: local_tiles > 0 && has_casters,
             rt: rt_possible,
@@ -1604,6 +1618,44 @@ impl WgpuBackend {
                 frame_graph::CONTACT => {
                     if let Some(f) = shadow_frame.as_ref() {
                         self.record_contact(f, hdr, color_view, &mut encoder, &mut stamps)?;
+                    }
+                }
+                frame_graph::AO_DEPTH | frame_graph::AO | frame_graph::AO_DENOISE => {
+                    let (stage, name) = match pass_name {
+                        frame_graph::AO_DEPTH => (crate::ao::Stage::Depth, frame_graph::AO_DEPTH),
+                        frame_graph::AO => (crate::ao::Stage::Ao, frame_graph::AO),
+                        _ => (crate::ao::Stage::Denoise, frame_graph::AO_DENOISE),
+                    };
+                    if let (Some(state), Some(depth)) = (self.ao.as_mut(), self.depth.as_ref()) {
+                        let pass_ts = stamps.pass(name);
+                        let ts = pass_ts.as_ref().and_then(|t| t.writes(true, true)).map(
+                            |(set, b, e)| wgpu::RenderPassTimestampWrites {
+                                query_set: set,
+                                beginning_of_pass_write_index: b,
+                                end_of_pass_write_index: e,
+                            },
+                        );
+                        state.record_stage(&self.device, &mut encoder, stage, &depth.1, ts);
+                    }
+                }
+                frame_graph::AO_APPLY => {
+                    if let (Some(state), Some(depth), Some(a)) =
+                        (self.ao.as_mut(), self.depth.as_ref(), ao_frame.as_ref())
+                    {
+                        let (view, format) = match (&self.post_chain, hdr) {
+                            (Some(chain), true) => (chain.scene_view(), HDR_FORMAT),
+                            _ => (color_view, self.color_format),
+                        };
+                        let pass_ts = stamps.pass(frame_graph::AO_APPLY);
+                        let ts = pass_ts.as_ref().and_then(|t| t.writes(true, true)).map(
+                            |(set, b, e)| wgpu::RenderPassTimestampWrites {
+                                query_set: set,
+                                beginning_of_pass_write_index: b,
+                                end_of_pass_write_index: e,
+                            },
+                        );
+                        let _ = a;
+                        state.record_apply(&self.device, &mut encoder, view, format, &depth.1, ts);
                     }
                 }
                 frame_graph::SCENE => {
@@ -2409,6 +2461,59 @@ impl WgpuBackend {
     /// loop over the light pool (tests of the fallback path).
     pub fn disable_cluster_compute(&mut self) {
         self.cluster_culler = None;
+    }
+
+    /// Runs the `ao` and `ao-denoise` passes alone on a synthetic distance image (row 0 on top) and
+    /// reads back the raw and the denoised visibility (tests only; blocks).
+    ///
+    /// # Errors
+    /// Fails when the readback fails or `view_z` does not match `size`.
+    pub fn run_ao(
+        &mut self,
+        view_z: &[f32],
+        size: (u32, u32),
+        frame: &engine_render::AoFrame,
+    ) -> Result<(Vec<f32>, Vec<f32>), RenderError> {
+        if view_z.len() != (size.0 * size.1) as usize {
+            return Err(RenderError::Backend("view_z length mismatch".into()));
+        }
+        let depth = self
+            .depth
+            .as_ref()
+            .ok_or_else(|| RenderError::Backend("depth target missing".into()))?;
+        let state = self
+            .ao
+            .get_or_insert_with(|| crate::ao::AoState::new(&self.device));
+        state.ensure(&self.device, size);
+        state.write(&self.queue, frame);
+        state.upload_lin(&self.queue, view_z);
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("ao-run"),
+            });
+        state.record_stage(
+            &self.device,
+            &mut encoder,
+            crate::ao::Stage::Ao,
+            &depth.1,
+            None,
+        );
+        state.record_stage(
+            &self.device,
+            &mut encoder,
+            crate::ao::Stage::Denoise,
+            &depth.1,
+            None,
+        );
+        self.queue.submit(Some(encoder.finish()));
+        let raw = state
+            .read_map(&self.device, &self.queue, 1)
+            .map_err(backend_err)?;
+        let den = state
+            .read_map(&self.device, &self.queue, 2)
+            .map_err(backend_err)?;
+        Ok((raw, den))
     }
 
     /// Runs the cluster-cull kernel alone on `lights` (point and spot lights only; indices are

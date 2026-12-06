@@ -237,6 +237,15 @@ impl<B: RenderBackend> Runtime<B> {
             } else {
                 None
             },
+            ao: if self.scene.ao.enabled {
+                Some(engine_render::AoFrame::of(
+                    &self.scene.camera,
+                    aspect,
+                    &self.scene.ao,
+                )?)
+            } else {
+                None
+            },
             local_shadows: if self.scene.local_shadows.enabled {
                 Some(engine_render::build_local_shadow_frame(
                     &self.scene.local_shadows,

@@ -3,6 +3,7 @@
 //! Tier 3 crate. Allowed dependencies and layering rules are documented in
 //! `docs/architecture/dependency-direction.md`.
 
+mod ao;
 mod atmosphere;
 mod backend;
 mod camera;
@@ -22,6 +23,10 @@ mod resources;
 mod scene;
 mod shadow;
 
+pub use ao::{
+    AO_MAX_DENOISE, AO_SLICES, AO_STEPS, AoFrame, AoSettings, DepthImage, ao_factor,
+    bilateral_pixel, gtao_pixel, linear_depth,
+};
 pub use atmosphere::{
     AtmosphereSettings, CloudMap, CloudQuality, CloudSettings, MULTISCATTER_SIZE, MoonSettings,
     TRANSMITTANCE_SIZE, distance_to_top, medium, transmittance_params, transmittance_to_top,

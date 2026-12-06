@@ -13,12 +13,14 @@ pub struct LightingFrame {
     pub cluster: Option<ClusterFrame>,
     /// Shadowed point and spot lights (atlas tiles).
     pub local_shadows: Option<LocalShadowFrame>,
+    /// Ambient occlusion of the lit colour.
+    pub ao: Option<crate::ao::AoFrame>,
 }
 
 impl LightingFrame {
     /// No feature is requested.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.cluster.is_none() && self.local_shadows.is_none()
+        self.cluster.is_none() && self.local_shadows.is_none() && self.ao.is_none()
     }
 }

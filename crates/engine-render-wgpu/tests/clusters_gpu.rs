@@ -251,6 +251,7 @@ fn software_adapter_clustered_frame_equals_the_loop() {
     b.set_lighting(&LightingFrame {
         cluster: Some(frame),
         local_shadows: None,
+        ao: None,
     });
     b.submit(&packet).unwrap();
     let clustered = b.read_offscreen_rgba8().unwrap();
@@ -388,6 +389,7 @@ fn local_shadow_check(mut b: WgpuBackend) {
     b.set_lighting(&LightingFrame {
         cluster: None,
         local_shadows: None,
+        ao: None,
     });
     b.submit(&packet).unwrap();
     let off = b.read_offscreen_rgba8().unwrap();
@@ -395,6 +397,7 @@ fn local_shadow_check(mut b: WgpuBackend) {
     b.set_lighting(&LightingFrame {
         cluster: None,
         local_shadows: Some(local),
+        ao: None,
     });
     b.submit(&packet).unwrap();
     let on = b.read_offscreen_rgba8().unwrap();

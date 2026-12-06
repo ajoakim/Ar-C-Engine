@@ -79,6 +79,8 @@ pub struct SceneState {
     pub clusters: engine_render::ClusterSettings,
     /// Shadows of the most important point and spot lights (off by default).
     pub local_shadows: engine_render::LocalShadowSettings,
+    /// Ambient occlusion of the lit colour (off by default; Phase 26).
+    pub ao: engine_render::AoSettings,
     /// Cascaded shadows of the primary sun `light` (off by default).
     pub shadows: engine_render::ShadowSettings,
     /// Screen-space contact shadows toward the primary sun (off by default).
@@ -131,6 +133,7 @@ impl SceneState {
             lights: Vec::new(),
             clusters: engine_render::ClusterSettings::default(),
             local_shadows: engine_render::LocalShadowSettings::default(),
+            ao: engine_render::AoSettings::default(),
             shadows: engine_render::ShadowSettings::default(),
             contact_shadows: engine_render::ContactShadowSettings::default(),
             fog: DistanceFog::default(),
