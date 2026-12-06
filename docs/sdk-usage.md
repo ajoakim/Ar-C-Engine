@@ -57,6 +57,8 @@ cargo run --release -p planetary-app --example planetary_flight -- --bench-desce
 | `--retain-frames <n>` | Frames a culled split cell stays split (default 8, 0 disables) |
 | `--present-mode <fifo\|mailbox\|immediate\|auto>` | Surface present mode (default `fifo`) |
 | `--frame-latency <1\|2\|3>` | Maximum frames in flight (default 2) |
+| `--planet-seed <n>` | Start a generated planet from a seed; without `--archetype` the seed picks `rocky-airless`, `desert` or `ice`. Cannot be combined with `--dataset` or `--generator` |
+| `--archetype <name>` | Force the generated archetype (`rocky-airless`, `desert`, `ice`); unknown names exit with an error |
 | `--generator <1\|2\|3>` | Terrain generator version (default 2; 3 adds hills and mountains, ADR-0020) |
 | `--relief <scale>` | Relief exaggeration for generator 3 (0.1 to 8, default 1.0; ignored below 3) |
 | `--bathymetry-scale <scale>` | Scale of the sea-floor relief under water (dataset planets only, 0.1 to 10, default 1.0) |
