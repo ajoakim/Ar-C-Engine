@@ -4,9 +4,10 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use engine_render::{
-    BackendTimings, BufferDesc, BufferId, BufferUsage, CullBound, CullFrame, FramePacket,
-    GpuCapabilities, GpuPassTimings, MAX_DRAWS_PER_FRAME, PipelineDesc, PipelineId, PostSettings,
-    RenderBackend, RenderError, RenderTarget, ResourceTable, TextureDesc, TextureId,
+    BackendTimings, BufferDesc, BufferId, BufferUsage, CullBound, CullFrame, ExtractedBatch,
+    FramePacket, GpuCapabilities, GpuPassTimings, InstanceSettings, MAX_DRAWS_PER_FRAME,
+    PipelineDesc, PipelineId, PostSettings, RenderBackend, RenderError, RenderTarget,
+    ResourceTable, TextureDesc, TextureId,
 };
 use wgpu::util::DeviceExt;
 
@@ -14,8 +15,9 @@ use crate::caps::{CapPolicy, negotiate};
 use crate::compute::{
     AsyncReadback, BufferPool, CullRun, GpuCuller, INDIRECT_ARGS_BYTES, KernelCache,
 };
-use crate::frame_graph::{self, FrameFlags, FrameGraph};
+use crate::frame_graph::{self, FrameFlags, FrameGraph, InstPlan};
 use crate::gpu_timing::{MAX_TIMED_PASSES, PassTs, Stamps, TsRing, ticks_ms};
+use crate::instancing::{InstFrame, Instancer};
 use crate::pipeline::{
     BindGroupLayouts, DEPTH_FORMAT, DRAW_UNIFORM_BYTES, DRAW_UNIFORM_STRIDE, DrawUniform,
     FRAME_UNIFORM_BYTES, FrameUniform, create_bind_group_layouts, create_render_pipeline,
@@ -187,7 +189,8 @@ pub struct WgpuBackend {
     /// The culling kernel, built when the adapter can run it.
     culler: Option<GpuCuller>,
     /// Compute pipelines and scratch buffers shared by every compute kernel.
-    #[allow(dead_code)] // the cull kernel is the only user until GPU-driven rendering
+    #[allow(dead_code)]
+    // kernels live in `Instancer` and `GpuCuller`; the cache is kept for later ones
     kernels: KernelCache,
     pool: BufferPool,
     /// Culling inputs of the next submit (see `RenderBackend::set_cull`).
@@ -198,6 +201,12 @@ pub struct WgpuBackend {
     cull_rb: Option<AsyncReadback>,
     cull_rb_slot: Option<usize>,
     cull_stats: (u32, u32),
+    /// Instance buffers, the cull and the depth pyramid (Phase 24).
+    inst: Instancer,
+    /// Instance buckets prepared by `set_instances` for the next submit.
+    inst_frame: Option<InstFrame>,
+    /// The last frame culled its instances on the GPU (the visible count is read back).
+    inst_gpu: bool,
     /// Staging of all per-draw uniforms (one upload per frame).
     uniform_staging: Vec<u8>,
     /// Upload the per-draw uniforms with one write (default) instead of one write per draw.
@@ -549,6 +558,7 @@ impl WgpuBackend {
                 3,
             )
         });
+        let inst = Instancer::new(&device, &mut kernels, &layouts, &caps);
         Ok(Self {
             instance,
             target,
@@ -593,6 +603,9 @@ impl WgpuBackend {
             cull_rb,
             cull_rb_slot: None,
             cull_stats: (0, 0),
+            inst,
+            inst_frame: None,
+            inst_gpu: false,
             uniform_staging: Vec::new(),
             batch_uniforms: std::env::var_os("ARC_PER_DRAW_UNIFORMS").is_none(),
             #[cfg(feature = "egui-overlay")]
@@ -903,6 +916,30 @@ impl WgpuBackend {
             self.prepare_post(packet)?;
             timings.hdr_compile_ms = ms_since(t);
         }
+        // One-shot: the buckets belong to this submit only. They need a scene pass to draw over.
+        let inst_frame = self.inst_frame.take().filter(|_| !packet.passes.is_empty());
+        if let Some(f) = &inst_frame {
+            if hdr {
+                for d in &f.draws {
+                    if let Some(entry) = self.pipelines.get_mut(&d.pipeline)
+                        && entry.hdr.is_none()
+                    {
+                        entry.hdr = Some(create_render_pipeline(
+                            &self.device,
+                            &entry.desc,
+                            HDR_FORMAT,
+                            &self.layouts,
+                        )?);
+                    }
+                }
+            }
+            self.inst_gpu = f.gpu;
+            timings.instances_total = f.total;
+            timings.instance_draws = f.draws.len() as u32 * if f.occlusion { 2 } else { 1 };
+            if !f.gpu {
+                timings.instances_visible = f.draws.iter().map(|d| d.visible).sum();
+            }
+        }
         let t_uniforms = std::time::Instant::now();
         let mut draw_index = 0usize;
         self.queue.write_buffer(
@@ -972,6 +1009,13 @@ impl WgpuBackend {
             size: self.size,
             hdr,
             cull: self.culler.is_some() && self.cull_frame.is_some(),
+            inst: inst_frame
+                .as_ref()
+                .map_or_else(InstPlan::default, |f| InstPlan {
+                    draw: true,
+                    gpu_cull: f.gpu,
+                    occlusion: f.occlusion,
+                }),
             rt: rt_possible,
             post: plan,
             #[cfg(feature = "egui-overlay")]
@@ -1179,6 +1223,51 @@ impl WgpuBackend {
                     timings.scene_encode_ms = ms_since(t_scene);
                     t_post = std::time::Instant::now();
                 }
+                frame_graph::INST_CULL => {
+                    if let Some(f) = &inst_frame {
+                        let pass_ts = stamps.pass(frame_graph::INST_CULL);
+                        let ts = pass_ts.as_ref().map(|t| (&t.set, t.begin, t.end));
+                        self.inst.record_cull(&self.device, &mut encoder, f, 0, ts);
+                        if !f.occlusion {
+                            self.inst.record_readback(&mut encoder, f);
+                        }
+                    }
+                }
+                frame_graph::INST_DRAW | frame_graph::INST_DRAW_LATE => {
+                    if let Some(f) = &inst_frame {
+                        let late = pass_name == frame_graph::INST_DRAW_LATE;
+                        self.record_instance_draw(
+                            f,
+                            usize::from(late),
+                            pass_name,
+                            hdr,
+                            color_view,
+                            &mut encoder,
+                            &mut stamps,
+                        )?;
+                    }
+                }
+                frame_graph::DEPTH_PYRAMID => {
+                    if let (Some(_), Some(depth)) = (&inst_frame, self.depth.as_ref()) {
+                        let pass_ts = stamps.pass(frame_graph::DEPTH_PYRAMID);
+                        if let Some(t) = &pass_ts {
+                            t.stamp_begin(&mut encoder);
+                        }
+                        self.inst
+                            .record_pyramid(&self.device, &mut encoder, &depth.1);
+                        if let Some(t) = &pass_ts {
+                            t.stamp_end(&mut encoder);
+                        }
+                    }
+                }
+                frame_graph::OCC_CULL => {
+                    if let Some(f) = &inst_frame {
+                        let pass_ts = stamps.pass(frame_graph::OCC_CULL);
+                        let ts = pass_ts.as_ref().map(|t| (&t.set, t.begin, t.end));
+                        self.inst.record_cull(&self.device, &mut encoder, f, 1, ts);
+                        self.inst.record_readback(&mut encoder, f);
+                    }
+                }
                 frame_graph::AS_BUILD => {
                     if let Some(rt) = self.rt.as_mut() {
                         if rt.trace.as_ref().map(crate::rt::RtTrace::size) != Some(self.size) {
@@ -1269,6 +1358,7 @@ impl WgpuBackend {
         if let (Some(rb), Some(slot)) = (self.cull_rb.as_ref(), self.cull_rb_slot.take()) {
             rb.start(slot);
         }
+        self.inst.start_readback();
         let acquire_present_ms = self.cpu_timings.acquire_present_ms;
         self.cpu_timings = timings;
         self.cpu_timings.acquire_present_ms = acquire_present_ms;
@@ -1411,6 +1501,25 @@ impl RenderBackend for WgpuBackend {
         self.caps.clone()
     }
 
+    fn set_instances(&mut self, batches: &[ExtractedBatch], settings: &InstanceSettings) {
+        self.inst_frame = None;
+        if batches.is_empty() {
+            return;
+        }
+        match self.inst.upload(
+            &self.device,
+            &self.queue,
+            &self.layouts,
+            &self.caps,
+            batches,
+            settings,
+            self.size,
+        ) {
+            Ok(f) => self.inst_frame = f,
+            Err(e) => tracing::warn!(error = %e, "instances dropped"),
+        }
+    }
+
     fn set_cull(&mut self, frame: Option<&CullFrame>, bounds: &[CullBound]) {
         match frame {
             Some(f) if self.culler.is_some() => {
@@ -1445,6 +1554,10 @@ impl RenderBackend for WgpuBackend {
                 u32::try_from(total).unwrap_or(u32::MAX),
                 u32::try_from(visible).unwrap_or(u32::MAX),
             );
+        }
+        self.inst.poll();
+        if self.inst_gpu && out.instances_total > 0 {
+            out.instances_visible = self.inst.drawn;
         }
         out.cull_total = self.cull_stats.0;
         out.cull_visible = self.cull_stats.1;
@@ -1534,6 +1647,154 @@ impl WgpuBackend {
             );
         }
         true
+    }
+
+    /// Records one render pass drawing the instance buckets over what the scene pass wrote
+    /// (colour and depth are loaded). `phase` 0 is the first (or only) draw, 1 the late phase of
+    /// occlusion culling.
+    #[allow(clippy::too_many_arguments)]
+    fn record_instance_draw(
+        &self,
+        f: &InstFrame,
+        phase: usize,
+        name: &'static str,
+        hdr: bool,
+        color_view: &wgpu::TextureView,
+        encoder: &mut wgpu::CommandEncoder,
+        stamps: &mut Stamps,
+    ) -> Result<(), RenderError> {
+        let depth = self
+            .depth
+            .as_ref()
+            .ok_or_else(|| RenderError::Backend("depth target missing".into()))?;
+        let scene_view = match (&self.post_chain, hdr) {
+            (Some(chain), true) => chain.scene_view(),
+            _ => color_view,
+        };
+        let load = wgpu::Operations {
+            load: wgpu::LoadOp::Load,
+            store: wgpu::StoreOp::Store,
+        };
+        let attach = |view| wgpu::RenderPassColorAttachment {
+            view,
+            depth_slice: None,
+            resolve_target: None,
+            ops: load,
+        };
+        let first = Some(attach(scene_view));
+        let second = match (&self.post_chain, hdr) {
+            (Some(chain), true) => Some(attach(chain.gbuf_view())),
+            _ => None,
+        };
+        let attachments = [first, second];
+        let pass_ts = stamps.pass(name);
+        let mut rp = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some(name),
+            color_attachments: if hdr {
+                &attachments[..]
+            } else {
+                &attachments[..1]
+            },
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: &depth.1,
+                depth_ops: Some(wgpu::Operations {
+                    load: wgpu::LoadOp::Load,
+                    store: wgpu::StoreOp::Store,
+                }),
+                stencil_ops: None,
+            }),
+            timestamp_writes: pass_ts.as_ref().and_then(|t| t.writes(true, true)).map(
+                |(set, b, e)| wgpu::RenderPassTimestampWrites {
+                    query_set: set,
+                    beginning_of_pass_write_index: b,
+                    end_of_pass_write_index: e,
+                },
+            ),
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+        rp.set_bind_group(0, &self.frame_bind_group, &[]);
+        rp.set_bind_group(3, &self.inst.draw_group, &[]);
+        let buckets = f.draws.len() as u64;
+        let mut last_pipeline = None;
+        for (k, d) in f.draws.iter().enumerate() {
+            let Some(ix) = d.mesh.index else { continue };
+            if !f.gpu && d.visible == 0 {
+                continue;
+            }
+            let entry = self
+                .pipelines
+                .get(&d.pipeline)
+                .ok_or_else(|| RenderError::Backend("pipeline missing".into()))?;
+            let pipeline = if hdr {
+                entry
+                    .hdr
+                    .as_ref()
+                    .ok_or_else(|| RenderError::Backend("hdr pipeline missing".into()))?
+            } else {
+                &entry.ldr
+            };
+            let vb = self
+                .buffers
+                .get(&d.mesh.vertex_buffer)
+                .ok_or_else(|| RenderError::Backend("buffer missing".into()))?;
+            let ib = self
+                .buffers
+                .get(&ix.buffer)
+                .ok_or_else(|| RenderError::Backend("index buffer missing".into()))?;
+            let texture = match d.texture {
+                Some(t) => {
+                    &self
+                        .textures
+                        .get(&t)
+                        .ok_or_else(|| RenderError::Backend("texture missing".into()))?
+                        .bind_group
+                }
+                None => &self.default_texture.bind_group,
+            };
+            if last_pipeline != Some(d.pipeline) {
+                rp.set_pipeline(pipeline);
+                last_pipeline = Some(d.pipeline);
+            }
+            rp.set_bind_group(
+                1,
+                &self.inst.batch_group,
+                &[(k as u64 * DRAW_UNIFORM_STRIDE) as u32],
+            );
+            rp.set_bind_group(2, texture, &[]);
+            rp.set_vertex_buffer(0, vb.slice(..));
+            rp.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
+            if f.gpu {
+                let slot = phase as u64 * buckets + k as u64;
+                rp.draw_indexed_indirect(&self.inst.args, slot * INDIRECT_ARGS_BYTES);
+            } else {
+                rp.draw_indexed(
+                    ix.first..ix.first + ix.count,
+                    0,
+                    d.start..d.start + d.visible,
+                );
+            }
+        }
+        Ok(())
+    }
+
+    /// Visibility of every instance of one bucket with the GPU kernel when the device can run
+    /// it, the CPU twin otherwise or when the run fails. Blocks for the readback (tests and
+    /// benchmarks; the frame path never waits).
+    pub fn cull_instances(
+        &mut self,
+        input: &engine_render::InstanceCullInput,
+    ) -> (Vec<bool>, engine_render::ComputePath) {
+        let caps = self.caps.clone();
+        engine_render::run_with_fallback(&engine_render::InstanceCullWorkload, &caps, input, |i| {
+            if !self.inst.gpu_available() {
+                return Err(RenderError::Backend(
+                    "instance cull kernel unavailable".into(),
+                ));
+            }
+            self.inst
+                .run_blocking(&self.device, &self.queue, &self.layouts, i)
+        })
     }
 
     /// Visibility of every bound: the GPU kernel when the device supports it, the CPU twin

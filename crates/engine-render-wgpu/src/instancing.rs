@@ -1,0 +1,664 @@
+//! GPU instancing (Phase 24): instance buffers, the CPU and GPU cull into per-bucket visible
+//! lists, indirect draw arguments and the depth pyramid for occlusion culling.
+//!
+//! One bucket per [`ExtractedBatch`]: its instances sit in one shared model buffer, the bucket's
+//! visible list in the same range of the visible buffer, and its draw takes one indexed draw
+//! (direct on the CPU path, indirect on the GPU path). The vertex shader reads
+//! `models[visible[slot]]`, so the draw call count is the bucket count whatever the instance count.
+
+use std::sync::Arc;
+
+use engine_render::{
+    ExtractedBatch, GpuCapabilities, INSTANCE_CULL_WORKGROUP, InstanceCullFrame, InstanceCullInput,
+    InstanceSettings, MAX_INSTANCE_BATCHES, MeshHandle, PipelineId, RenderError, TextureId,
+    cull_instances,
+};
+
+use crate::compute::{AsyncReadback, Binding, INDIRECT_ARGS_BYTES, Kernel, KernelCache};
+use crate::pipeline::{BindGroupLayouts, DRAW_UNIFORM_BYTES, DRAW_UNIFORM_STRIDE, DrawUniform};
+
+const MODEL_BYTES: u64 = 64;
+const INITIAL_CAPACITY: u32 = 1024;
+const MAX_BATCHES: u64 = MAX_INSTANCE_BATCHES as u64;
+
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct CullFrameData {
+    planes: [[f32; 4]; 6],
+    view_proj: [[f32; 4]; 4],
+    params: [f32; 4],
+    counts: [u32; 4],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct BatchData {
+    sphere: [f32; 4],
+    range: [u32; 4],
+}
+
+/// One bucket of the frame.
+pub(crate) struct BatchDraw {
+    pub(crate) mesh: MeshHandle,
+    pub(crate) pipeline: PipelineId,
+    pub(crate) texture: Option<TextureId>,
+    /// First instance of the bucket in the shared buffers.
+    pub(crate) start: u32,
+    /// Instances the CPU twin kept (CPU path only).
+    pub(crate) visible: u32,
+}
+
+/// What `upload` prepared for one frame.
+pub(crate) struct InstFrame {
+    pub(crate) draws: Vec<BatchDraw>,
+    pub(crate) total: u32,
+    /// Cull on the GPU (indirect draws).
+    pub(crate) gpu: bool,
+    /// Two-phase occlusion culling is in effect (implies `gpu`).
+    pub(crate) occlusion: bool,
+}
+
+/// The depth pyramid: `levels` mips of R32Float, level 0 is half the frame (rounded up).
+struct Hzb {
+    size: (u32, u32),
+    levels: u32,
+    full: wgpu::TextureView,
+    mips: Vec<wgpu::TextureView>,
+}
+
+fn hzb_levels(w: u32, h: u32) -> u32 {
+    w.max(h).max(1).ilog2() + 1
+}
+
+pub(crate) struct Instancer {
+    cull: Option<Arc<Kernel>>,
+    hzb_init: Option<Arc<Kernel>>,
+    hzb_down: Option<Arc<Kernel>>,
+    capacity: u32,
+    pub(crate) models: wgpu::Buffer,
+    visible: wgpu::Buffer,
+    state: wgpu::Buffer,
+    pub(crate) draw_group: wgpu::BindGroup,
+    batch_tab: wgpu::Buffer,
+    pub(crate) args: wgpu::Buffer,
+    frames: [wgpu::Buffer; 2],
+    batch_uniform: wgpu::Buffer,
+    pub(crate) batch_group: wgpu::BindGroup,
+    dummy_hzb: wgpu::TextureView,
+    hzb: Option<Hzb>,
+    rb: AsyncReadback,
+    pub(crate) rb_slot: Option<usize>,
+    /// Buckets of the frame being recorded (readback length).
+    buckets: u32,
+    /// Instances drawn by the newest finished readback.
+    pub(crate) drawn: u32,
+    models_staging: Vec<[[f32; 4]; 4]>,
+    visible_staging: Vec<u32>,
+}
+
+fn storage(
+    device: &wgpu::Device,
+    label: &str,
+    size: u64,
+    extra: wgpu::BufferUsages,
+) -> wgpu::Buffer {
+    device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some(label),
+        size,
+        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST | extra,
+        mapped_at_creation: false,
+    })
+}
+
+impl Instancer {
+    pub(crate) fn new(
+        device: &wgpu::Device,
+        cache: &mut KernelCache,
+        layouts: &BindGroupLayouts,
+        caps: &GpuCapabilities,
+    ) -> Self {
+        use Binding::*;
+        let gpu = caps.instance_cull();
+        let cull = gpu.then(|| {
+            cache.get(
+                device,
+                "instance-cull",
+                include_str!("shaders/instance_cull.wgsl"),
+                &[
+                    Uniform,
+                    StorageRead,
+                    StorageRead,
+                    StorageReadWrite,
+                    StorageReadWrite,
+                    StorageReadWrite,
+                    Texture,
+                ],
+            )
+        });
+        let hzb_init = gpu.then(|| {
+            cache.get(
+                device,
+                "hzb-init",
+                include_str!("shaders/hzb_init.wgsl"),
+                &[DepthTexture, StorageTextureR32],
+            )
+        });
+        let hzb_down = gpu.then(|| {
+            cache.get(
+                device,
+                "hzb-down",
+                include_str!("shaders/hzb_down.wgsl"),
+                &[Texture, StorageTextureR32],
+            )
+        });
+        let capacity = INITIAL_CAPACITY;
+        let models = storage(
+            device,
+            "instance-models",
+            u64::from(capacity) * MODEL_BYTES,
+            wgpu::BufferUsages::empty(),
+        );
+        let visible = storage(
+            device,
+            "instance-visible",
+            u64::from(capacity) * 4,
+            wgpu::BufferUsages::COPY_SRC,
+        );
+        let state = storage(
+            device,
+            "instance-state",
+            u64::from(capacity) * 4,
+            wgpu::BufferUsages::empty(),
+        );
+        let draw_group = Self::draw_group(device, layouts, &models, &visible);
+        let frame = |label| {
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some(label),
+                size: std::mem::size_of::<CullFrameData>() as u64,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            })
+        };
+        let batch_uniform = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("instance-batch-uniforms"),
+            size: MAX_BATCHES * DRAW_UNIFORM_STRIDE,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let batch_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("instance-batch-group"),
+            layout: &layouts.draw,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                    buffer: &batch_uniform,
+                    offset: 0,
+                    size: wgpu::BufferSize::new(DRAW_UNIFORM_BYTES),
+                }),
+            }],
+        });
+        let dummy = device
+            .create_texture(&wgpu::TextureDescriptor {
+                label: Some("hzb-dummy"),
+                size: wgpu::Extent3d {
+                    width: 1,
+                    height: 1,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::R32Float,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            })
+            .create_view(&wgpu::TextureViewDescriptor::default());
+        Self {
+            cull,
+            hzb_init,
+            hzb_down,
+            capacity,
+            models,
+            visible,
+            state,
+            draw_group,
+            batch_tab: storage(
+                device,
+                "instance-batches",
+                MAX_BATCHES * 32,
+                wgpu::BufferUsages::empty(),
+            ),
+            args: storage(
+                device,
+                "instance-args",
+                2 * MAX_BATCHES * INDIRECT_ARGS_BYTES,
+                wgpu::BufferUsages::INDIRECT | wgpu::BufferUsages::COPY_SRC,
+            ),
+            frames: [
+                frame("instance-cull-frame-1"),
+                frame("instance-cull-frame-2"),
+            ],
+            batch_uniform,
+            batch_group,
+            dummy_hzb: dummy,
+            hzb: None,
+            rb: AsyncReadback::new(
+                device,
+                "instances",
+                2 * MAX_BATCHES * INDIRECT_ARGS_BYTES,
+                3,
+            ),
+            rb_slot: None,
+            buckets: 0,
+            drawn: 0,
+            models_staging: Vec::new(),
+            visible_staging: Vec::new(),
+        }
+    }
+
+    fn draw_group(
+        device: &wgpu::Device,
+        layouts: &BindGroupLayouts,
+        models: &wgpu::Buffer,
+        visible: &wgpu::Buffer,
+    ) -> wgpu::BindGroup {
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("instance-draw-group"),
+            layout: &layouts.instances,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: models.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: visible.as_entire_binding(),
+                },
+            ],
+        })
+    }
+
+    fn reserve(
+        &mut self,
+        device: &wgpu::Device,
+        layouts: &BindGroupLayouts,
+        total: u32,
+    ) -> Result<(), RenderError> {
+        if total <= self.capacity {
+            return Ok(());
+        }
+        let capacity = total.next_power_of_two();
+        if u64::from(capacity) * MODEL_BYTES > device.limits().max_storage_buffer_binding_size {
+            return Err(RenderError::Backend(format!(
+                "{total} instances exceed the storage buffer binding limit"
+            )));
+        }
+        self.models = storage(
+            device,
+            "instance-models",
+            u64::from(capacity) * MODEL_BYTES,
+            wgpu::BufferUsages::empty(),
+        );
+        self.visible = storage(
+            device,
+            "instance-visible",
+            u64::from(capacity) * 4,
+            wgpu::BufferUsages::COPY_SRC,
+        );
+        self.state = storage(
+            device,
+            "instance-state",
+            u64::from(capacity) * 4,
+            wgpu::BufferUsages::empty(),
+        );
+        self.draw_group = Self::draw_group(device, layouts, &self.models, &self.visible);
+        self.capacity = capacity;
+        Ok(())
+    }
+
+    fn ensure_hzb(&mut self, device: &wgpu::Device, size: (u32, u32)) {
+        let half = (size.0.div_ceil(2).max(1), size.1.div_ceil(2).max(1));
+        if self.hzb.as_ref().is_some_and(|h| h.size == half) {
+            return;
+        }
+        let levels = hzb_levels(half.0, half.1);
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("depth-pyramid"),
+            size: wgpu::Extent3d {
+                width: half.0,
+                height: half.1,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: levels,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::R32Float,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::STORAGE_BINDING,
+            view_formats: &[],
+        });
+        let mips = (0..levels)
+            .map(|k| {
+                texture.create_view(&wgpu::TextureViewDescriptor {
+                    base_mip_level: k,
+                    mip_level_count: Some(1),
+                    ..Default::default()
+                })
+            })
+            .collect();
+        let full = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        self.hzb = Some(Hzb {
+            size: half,
+            levels,
+            full,
+            mips,
+        });
+    }
+
+    /// Uploads the frame's instances, buckets and arguments, and (CPU path) the visible lists.
+    /// Returns `None` when there is nothing to draw.
+    ///
+    /// # Errors
+    /// Fails when the instances do not fit the device's storage buffer limit.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn upload(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        layouts: &BindGroupLayouts,
+        caps: &GpuCapabilities,
+        batches: &[ExtractedBatch],
+        settings: &InstanceSettings,
+        size: (u32, u32),
+    ) -> Result<Option<InstFrame>, RenderError> {
+        let total: usize = batches.iter().map(|b| b.models.len()).sum();
+        if total == 0 || batches.len() > MAX_INSTANCE_BATCHES {
+            return Ok(None);
+        }
+        let total =
+            u32::try_from(total).map_err(|_| RenderError::Backend("too many instances".into()))?;
+        self.reserve(device, layouts, total)?;
+        let gpu = settings.gpu_cull && self.cull.is_some();
+        let occlusion = gpu && settings.occlusion;
+        // Models of every bucket back to back.
+        self.models_staging.clear();
+        for b in batches {
+            self.models_staging
+                .extend(b.models.iter().map(engine_render::Mat4::to_cols_array_2d));
+        }
+        queue.write_buffer(&self.models, 0, bytemuck::cast_slice(&self.models_staging));
+        let cull_frame = InstanceCullFrame::new(&settings.view_proj, settings.max_distance);
+        let k = u32::try_from(batches.len()).unwrap_or(u32::MAX);
+        self.buckets = k;
+        let first_instance = caps.indirect_first_instance;
+        let mut draws = Vec::with_capacity(batches.len());
+        let mut table = Vec::with_capacity(batches.len());
+        let mut args = vec![0u32; batches.len() * 5];
+        let mut start = 0u32;
+        for (i, b) in batches.iter().enumerate() {
+            let count = b.models.len() as u32;
+            let (first, index_count) = b.mesh.index.map_or((0, 0), |ix| (ix.first, ix.count));
+            let mut visible = 0;
+            if !gpu && index_count > 0 {
+                let keep = cull_instances(&cull_frame, b.bound_center, b.bound_radius, &b.models);
+                self.visible_staging.clear();
+                self.visible_staging.extend(keep.iter().map(|j| start + j));
+                visible = self.visible_staging.len() as u32;
+                if visible > 0 {
+                    queue.write_buffer(
+                        &self.visible,
+                        u64::from(start) * 4,
+                        bytemuck::cast_slice(&self.visible_staging),
+                    );
+                }
+            }
+            table.push(BatchData {
+                sphere: [
+                    b.bound_center.x,
+                    b.bound_center.y,
+                    b.bound_center.z,
+                    b.bound_radius,
+                ],
+                range: [start, count, 0, 0],
+            });
+            args[i * 5] = index_count;
+            args[i * 5 + 2] = first;
+            args[i * 5 + 4] = if first_instance { start } else { 0 };
+            // Direct draws and indirect draws with a first instance index the visible list by
+            // `instance_index`; indirect draws without one add the bucket's first slot.
+            let base = if gpu && !first_instance { start } else { 0 };
+            let uniform = DrawUniform::batch(&settings.view_proj, b.base_color, base);
+            queue.write_buffer(
+                &self.batch_uniform,
+                i as u64 * DRAW_UNIFORM_STRIDE,
+                bytemuck::bytes_of(&uniform),
+            );
+            draws.push(BatchDraw {
+                mesh: b.mesh,
+                pipeline: b.pipeline,
+                texture: b.texture,
+                start,
+                visible,
+            });
+            start += count;
+        }
+        if gpu {
+            queue.write_buffer(&self.batch_tab, 0, bytemuck::cast_slice(&table));
+            // Phase 2 arguments follow phase 1's.
+            let mut both = args.clone();
+            both.extend_from_slice(&args);
+            queue.write_buffer(&self.args, 0, bytemuck::cast_slice(&both));
+            if occlusion {
+                self.ensure_hzb(device, size);
+            }
+            let (hw, hh, levels) = self.hzb.as_ref().map_or((1.0, 1.0, 1.0), |h| {
+                (h.size.0 as f32, h.size.1 as f32, h.levels as f32)
+            });
+            let mode = |m: u32, base: u32| CullFrameData {
+                planes: cull_frame.planes,
+                view_proj: settings.view_proj.to_cols_array_2d(),
+                params: [settings.max_distance, hw, hh, levels],
+                counts: [total, k, m, base],
+            };
+            queue.write_buffer(
+                &self.frames[0],
+                0,
+                bytemuck::bytes_of(&mode(u32::from(occlusion), 0)),
+            );
+            queue.write_buffer(&self.frames[1], 0, bytemuck::bytes_of(&mode(2, k * 5)));
+        }
+        Ok(Some(InstFrame {
+            draws,
+            total,
+            gpu,
+            occlusion,
+        }))
+    }
+
+    /// Records the cull dispatch of `phase` (0, or 1 for the occlusion phase 2). `ts` writes the
+    /// pass-boundary timestamps.
+    pub(crate) fn record_cull(
+        &self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        f: &InstFrame,
+        phase: usize,
+        ts: Option<(&wgpu::QuerySet, u32, u32)>,
+    ) {
+        let Some(kernel) = &self.cull else { return };
+        let hzb = self
+            .hzb
+            .as_ref()
+            .filter(|_| phase == 1)
+            .map_or(&self.dummy_hzb, |h| &h.full);
+        let group = kernel.bind_resources(
+            device,
+            &[
+                self.frames[phase].as_entire_binding(),
+                self.models.as_entire_binding(),
+                self.batch_tab.as_entire_binding(),
+                self.args.as_entire_binding(),
+                self.visible.as_entire_binding(),
+                self.state.as_entire_binding(),
+                wgpu::BindingResource::TextureView(hzb),
+            ],
+        );
+        kernel.dispatch(
+            encoder,
+            &group,
+            [f.total.div_ceil(INSTANCE_CULL_WORKGROUP), 1, 1],
+            ts,
+        );
+    }
+
+    /// Records the depth pyramid build from `depth`.
+    pub(crate) fn record_pyramid(
+        &self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        depth: &wgpu::TextureView,
+    ) {
+        let (Some(h), Some(init), Some(down)) = (&self.hzb, &self.hzb_init, &self.hzb_down) else {
+            return;
+        };
+        let groups = |w: u32, hh: u32| [w.div_ceil(8), hh.div_ceil(8), 1];
+        let g0 = init.bind_resources(
+            device,
+            &[
+                wgpu::BindingResource::TextureView(depth),
+                wgpu::BindingResource::TextureView(&h.mips[0]),
+            ],
+        );
+        init.dispatch(encoder, &g0, groups(h.size.0, h.size.1), None);
+        for k in 1..h.levels {
+            let g = down.bind_resources(
+                device,
+                &[
+                    wgpu::BindingResource::TextureView(&h.mips[k as usize - 1]),
+                    wgpu::BindingResource::TextureView(&h.mips[k as usize]),
+                ],
+            );
+            let (w, hh) = ((h.size.0 >> k).max(1), (h.size.1 >> k).max(1));
+            down.dispatch(encoder, &g, groups(w, hh), None);
+        }
+    }
+
+    /// Copies the arguments of the frame's buckets for the asynchronous visible count.
+    pub(crate) fn record_readback(&mut self, encoder: &mut wgpu::CommandEncoder, f: &InstFrame) {
+        let len = u64::from(self.buckets) * INDIRECT_ARGS_BYTES * if f.occlusion { 2 } else { 1 };
+        self.rb_slot = self.rb.encode_copy(encoder, &self.args, len);
+    }
+
+    pub(crate) fn start_readback(&mut self) {
+        if let Some(slot) = self.rb_slot.take() {
+            self.rb.start(slot);
+        }
+    }
+
+    /// Collects a finished readback: instances drawn (sum of the instance counts).
+    pub(crate) fn poll(&mut self) {
+        if let Some(bytes) = self.rb.take() {
+            let words = bytes.as_chunks::<4>().0;
+            self.drawn = words
+                .chunks(5)
+                .filter_map(|c| c.get(1))
+                .map(|w| u32::from_le_bytes(*w))
+                .sum();
+        }
+    }
+
+    /// Runs the cull kernel alone on one bucket and waits for the visible instances (tests and
+    /// benchmarks; the frame path never waits).
+    ///
+    /// # Errors
+    /// Fails when the kernel is unavailable or the readback fails.
+    pub(crate) fn run_blocking(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        layouts: &BindGroupLayouts,
+        input: &InstanceCullInput,
+    ) -> Result<Vec<bool>, RenderError> {
+        let n = input.models.len();
+        if n == 0 {
+            return Ok(Vec::new());
+        }
+        let total =
+            u32::try_from(n).map_err(|_| RenderError::Backend("too many instances".into()))?;
+        self.reserve(device, layouts, total)?;
+        let mats: Vec<[[f32; 4]; 4]> = input
+            .models
+            .iter()
+            .map(engine_render::Mat4::to_cols_array_2d)
+            .collect();
+        queue.write_buffer(&self.models, 0, bytemuck::cast_slice(&mats));
+        let c = input.center;
+        let table = [BatchData {
+            sphere: [c.x, c.y, c.z, input.radius],
+            range: [0, total, 0, 0],
+        }];
+        queue.write_buffer(&self.batch_tab, 0, bytemuck::cast_slice(&table));
+        queue.write_buffer(&self.args, 0, bytemuck::cast_slice(&[0u32; 5]));
+        let frame = CullFrameData {
+            planes: input.frame.planes,
+            view_proj: engine_render::Mat4::IDENTITY.to_cols_array_2d(),
+            params: [input.frame.max_distance, 1.0, 1.0, 1.0],
+            counts: [total, 1, 0, 0],
+        };
+        queue.write_buffer(&self.frames[0], 0, bytemuck::bytes_of(&frame));
+        let f = InstFrame {
+            draws: Vec::new(),
+            total,
+            gpu: true,
+            occlusion: false,
+        };
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("instance-cull-blocking"),
+        });
+        self.record_cull(device, &mut encoder, &f, 0, None);
+        let bytes = u64::from(total) * 4;
+        let out = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("instance-cull-readback"),
+            size: bytes + 20,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        encoder.copy_buffer_to_buffer(&self.visible, 0, &out, 0, bytes);
+        encoder.copy_buffer_to_buffer(&self.args, 0, &out, bytes, 20);
+        queue.submit(Some(encoder.finish()));
+        let (tx, rx) = std::sync::mpsc::channel();
+        out.slice(..).map_async(wgpu::MapMode::Read, move |r| {
+            let _ = tx.send(r);
+        });
+        device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .map_err(|e| RenderError::Backend(format!("poll: {e}")))?;
+        rx.recv()
+            .map_err(|e| RenderError::Backend(e.to_string()))?
+            .map_err(|e| RenderError::Backend(e.to_string()))?;
+        let data = out
+            .slice(..)
+            .get_mapped_range()
+            .map_err(|e| RenderError::Backend(e.to_string()))?
+            .to_vec();
+        out.unmap();
+        let words: Vec<u32> = data
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|c| u32::from_le_bytes(*c))
+            .collect();
+        let count = words[n + 1] as usize;
+        let mut flags = vec![false; n];
+        for &i in words.iter().take(count.min(n)) {
+            if let Some(f) = flags.get_mut(i as usize) {
+                *f = true;
+            }
+        }
+        Ok(flags)
+    }
+
+    /// Whether the kernel can run (compute capability and workgroup limits).
+    pub(crate) fn gpu_available(&self) -> bool {
+        self.cull.is_some()
+    }
+}

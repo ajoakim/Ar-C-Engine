@@ -78,6 +78,20 @@ impl DrawUniform {
     }
 }
 
+impl DrawUniform {
+    /// Uniform of an instance bucket: `mvp` is the camera-relative view-projection and `base`
+    /// the bucket's first slot in the visible list (0 when the draw carries a first instance).
+    pub(crate) fn batch(view_proj: &engine_render::Mat4, base_color: [f32; 4], base: u32) -> Self {
+        Self {
+            mvp: view_proj.to_cols_array_2d(),
+            model: engine_render::Mat4::IDENTITY.to_cols_array_2d(),
+            normal: [[0.0; 4]; 3],
+            base_color,
+            params: [0.0, base as f32, 0.0, 0.0],
+        }
+    }
+}
+
 pub(crate) fn draw_uniform_offset(index: usize) -> u64 {
     index as u64 * DRAW_UNIFORM_STRIDE
 }
@@ -90,6 +104,8 @@ pub(crate) struct BindGroupLayouts {
     pub frame: wgpu::BindGroupLayout,
     pub draw: wgpu::BindGroupLayout,
     pub texture: wgpu::BindGroupLayout,
+    /// Instance models and the visible list (vertex stage, read-only storage).
+    pub instances: wgpu::BindGroupLayout,
 }
 
 pub(crate) fn create_bind_group_layouts(device: &wgpu::Device) -> BindGroupLayouts {
@@ -140,22 +156,37 @@ pub(crate) fn create_bind_group_layouts(device: &wgpu::Device) -> BindGroupLayou
             },
         ],
     });
+    let storage = |binding| wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::VERTEX,
+        ty: wgpu::BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Storage { read_only: true },
+            has_dynamic_offset: false,
+            min_binding_size: None,
+        },
+        count: None,
+    };
+    let instances = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("instances-layout"),
+        entries: &[storage(0), storage(1)],
+    });
     BindGroupLayouts {
         frame,
         draw,
         texture,
+        instances,
     }
 }
 
 pub(crate) fn cull_mode_for(shader: ShaderId) -> Option<wgpu::Face> {
     match shader {
-        ShaderId::LitTextured => Some(wgpu::Face::Back),
+        ShaderId::LitTextured | ShaderId::LitInstanced => Some(wgpu::Face::Back),
         _ => None,
     }
 }
 
 pub(crate) fn uses_texture(shader: ShaderId) -> bool {
-    matches!(shader, ShaderId::LitTextured)
+    matches!(shader, ShaderId::LitTextured | ShaderId::LitInstanced)
 }
 
 pub(crate) fn vertex_attributes(
@@ -245,6 +276,10 @@ pub(crate) fn vertex_entry_point(
     layout: VertexLayout,
 ) -> Result<&'static str, RenderError> {
     match (shader, layout) {
+        (ShaderId::LitInstanced, VertexLayout::PosNormalUv) => Ok("vs_instanced"),
+        (ShaderId::LitInstanced, _) => Err(RenderError::Backend(
+            "the instanced shader requires the PosNormalUv layout".into(),
+        )),
         (ShaderId::LitTextured, VertexLayout::PosNormalUvMorph) => Ok("vs_morph"),
         (ShaderId::LitTextured, VertexLayout::PosNormalUvMorphColor) => Ok("vs_morph_color"),
         (_, VertexLayout::PosNormalUvMorph | VertexLayout::PosNormalUvMorphColor) => Err(
@@ -273,7 +308,7 @@ pub(crate) fn create_render_pipeline(
 ) -> Result<wgpu::RenderPipeline, RenderError> {
     let source = match desc.shader {
         ShaderId::UnlitVertexColor => SHADER_UNLIT_VERTEX_COLOR,
-        ShaderId::LitTextured => SHADER_LIT_TEXTURED,
+        ShaderId::LitTextured | ShaderId::LitInstanced => SHADER_LIT_TEXTURED,
         #[allow(unreachable_patterns)]
         _ => return Err(RenderError::Backend("unsupported shader".into())),
     };
@@ -283,15 +318,23 @@ pub(crate) fn create_render_pipeline(
         label: Some(desc.label),
         source: wgpu::ShaderSource::Wgsl(source.into()),
     });
-    let group_layouts: Vec<Option<&wgpu::BindGroupLayout>> = if uses_texture(desc.shader) {
-        vec![
-            Some(&layouts.frame),
-            Some(&layouts.draw),
-            Some(&layouts.texture),
-        ]
-    } else {
-        vec![Some(&layouts.frame), Some(&layouts.draw)]
-    };
+    let group_layouts: Vec<Option<&wgpu::BindGroupLayout>> =
+        if desc.shader == ShaderId::LitInstanced {
+            vec![
+                Some(&layouts.frame),
+                Some(&layouts.draw),
+                Some(&layouts.texture),
+                Some(&layouts.instances),
+            ]
+        } else if uses_texture(desc.shader) {
+            vec![
+                Some(&layouts.frame),
+                Some(&layouts.draw),
+                Some(&layouts.texture),
+            ]
+        } else {
+            vec![Some(&layouts.frame), Some(&layouts.draw)]
+        };
     // The HDR scene pass has a second target (shading normal and material id, plan 15-03).
     let hdr = color_format == crate::post::HDR_FORMAT;
     let target = Some(wgpu::ColorTargetState {

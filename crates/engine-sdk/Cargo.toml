@@ -32,5 +32,8 @@ egui-overlay = ["engine-render-wgpu/egui-overlay", "dep:debug-ui", "dep:egui"]
 # Experimental hardware ray tracing (ADR-0029); off by default.
 raytracing = ["engine-render-wgpu/raytracing"]
 
+[dev-dependencies]
+png.workspace = true
+
 [lints]
 workspace = true

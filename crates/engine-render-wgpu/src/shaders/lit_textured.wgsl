@@ -4,6 +4,11 @@ struct Draw { mvp: mat4x4<f32>, model: mat4x4<f32>, normal: mat3x3<f32>, base_co
 @group(1) @binding(0) var<uniform> draw: Draw;
 @group(2) @binding(0) var base_tex: texture_2d<f32>;
 @group(2) @binding(1) var base_smp: sampler;
+// Instance buckets (Phase 24): `inst_visible` lists the instances to draw (the CPU twin or the
+// cull kernel fills it), `draw.params.y` is the bucket's first slot when the draw cannot carry a
+// first instance, `draw.mvp` is the camera-relative view-projection.
+@group(3) @binding(0) var<storage, read> inst_models: array<mat4x4<f32>>;
+@group(3) @binding(1) var<storage, read> inst_visible: array<u32>;
 struct VsIn { @location(0) pos: vec3<f32>, @location(1) nrm: vec3<f32>, @location(2) uv: vec2<f32> };
 struct VsMorphIn { @location(0) pos: vec3<f32>, @location(1) nrm: vec3<f32>, @location(2) uv: vec2<f32>, @location(3) mpos: vec3<f32>, @location(4) muv: vec2<f32>, @location(5) mnrm: vec4<f32> };
 struct VsOut { @builtin(position) clip: vec4<f32>, @location(0) nrm: vec3<f32>, @location(1) uv: vec2<f32>, @location(2) rel: vec3<f32> };
@@ -13,6 +18,22 @@ struct VsOut { @builtin(position) clip: vec4<f32>, @location(0) nrm: vec3<f32>, 
   o.nrm = draw.normal * i.nrm;
   o.uv = i.uv;
   o.rel = (draw.model * vec4<f32>(i.pos, 1.0)).xyz;
+  return o;
+}
+@vertex fn vs_instanced(i: VsIn, @builtin(instance_index) ii: u32) -> VsOut {
+  let m = inst_models[inst_visible[u32(draw.params.y) + ii]];
+  let wp = m * vec4<f32>(i.pos, 1.0);
+  var o: VsOut;
+  o.clip = draw.mvp * wp;
+  // Inverse transpose by cofactors (columns b x c, c x a, a x b over the determinant); the
+  // fragment shader normalises, so only the sign of the determinant matters.
+  let a = m[0].xyz;
+  let b = m[1].xyz;
+  let c = m[2].xyz;
+  let cof = mat3x3<f32>(cross(b, c), cross(c, a), cross(a, b));
+  o.nrm = (cof * i.nrm) * select(1.0, -1.0, dot(a, cross(b, c)) < 0.0);
+  o.uv = i.uv;
+  o.rel = wp.xyz;
   return o;
 }
 // Blend toward the second position, uv and normal by draw.params.x. A zero second normal

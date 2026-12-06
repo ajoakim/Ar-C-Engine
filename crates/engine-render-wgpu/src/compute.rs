@@ -139,6 +139,12 @@ pub(crate) enum Binding {
     Uniform,
     StorageRead,
     StorageReadWrite,
+    /// A sampled `texture_2d<f32>` (non-filterable, all mips of the bound view).
+    Texture,
+    /// A `texture_depth_2d`.
+    DepthTexture,
+    /// A write-only `r32float` storage texture.
+    StorageTextureR32,
 }
 
 /// One compute pipeline with its bind group layout: build once, bind buffers, dispatch directly
@@ -147,6 +153,14 @@ pub(crate) struct Kernel {
     pipeline: wgpu::ComputePipeline,
     layout: wgpu::BindGroupLayout,
     name: &'static str,
+}
+
+fn buffer_ty(ty: wgpu::BufferBindingType) -> wgpu::BindingType {
+    wgpu::BindingType::Buffer {
+        ty,
+        has_dynamic_offset: false,
+        min_binding_size: None,
+    }
 }
 
 impl Kernel {
@@ -161,18 +175,28 @@ impl Kernel {
             .map(|(i, b)| wgpu::BindGroupLayoutEntry {
                 binding: i as u32,
                 visibility: wgpu::ShaderStages::COMPUTE,
-                ty: wgpu::BindingType::Buffer {
-                    ty: match b {
-                        Binding::Uniform => wgpu::BufferBindingType::Uniform,
-                        Binding::StorageRead => {
-                            wgpu::BufferBindingType::Storage { read_only: true }
-                        }
-                        Binding::StorageReadWrite => {
-                            wgpu::BufferBindingType::Storage { read_only: false }
-                        }
+                ty: match b {
+                    Binding::Uniform => buffer_ty(wgpu::BufferBindingType::Uniform),
+                    Binding::StorageRead => {
+                        buffer_ty(wgpu::BufferBindingType::Storage { read_only: true })
+                    }
+                    Binding::StorageReadWrite => {
+                        buffer_ty(wgpu::BufferBindingType::Storage { read_only: false })
+                    }
+                    Binding::Texture | Binding::DepthTexture => wgpu::BindingType::Texture {
+                        sample_type: if matches!(b, Binding::Texture) {
+                            wgpu::TextureSampleType::Float { filterable: false }
+                        } else {
+                            wgpu::TextureSampleType::Depth
+                        },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
                     },
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
+                    Binding::StorageTextureR32 => wgpu::BindingType::StorageTexture {
+                        access: wgpu::StorageTextureAccess::WriteOnly,
+                        format: wgpu::TextureFormat::R32Float,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                    },
                 },
                 count: None,
             })
@@ -209,6 +233,28 @@ impl Kernel {
             .map(|(i, b)| wgpu::BindGroupEntry {
                 binding: i as u32,
                 resource: b.as_entire_binding(),
+            })
+            .collect();
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some(self.name),
+            layout: &self.layout,
+            entries: &entries,
+        })
+    }
+
+    /// Bind group over arbitrary resources (buffers and texture views), binding `i` to
+    /// `resources[i]`.
+    pub(crate) fn bind_resources(
+        &self,
+        device: &wgpu::Device,
+        resources: &[wgpu::BindingResource<'_>],
+    ) -> wgpu::BindGroup {
+        let entries: Vec<wgpu::BindGroupEntry> = resources
+            .iter()
+            .enumerate()
+            .map(|(i, r)| wgpu::BindGroupEntry {
+                binding: i as u32,
+                resource: r.clone(),
             })
             .collect();
         device.create_bind_group(&wgpu::BindGroupDescriptor {

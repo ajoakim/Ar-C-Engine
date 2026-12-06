@@ -14,7 +14,12 @@ use engine_render::{
 use crate::post::{PostPlan, bloom_levels, glare_levels};
 
 pub(crate) const CULL: &str = "cull";
+pub(crate) const INST_CULL: &str = "instance-cull";
 pub(crate) const SCENE: &str = "scene";
+pub(crate) const INST_DRAW: &str = "instance-draw";
+pub(crate) const DEPTH_PYRAMID: &str = "depth-pyramid";
+pub(crate) const OCC_CULL: &str = "occlusion-cull";
+pub(crate) const INST_DRAW_LATE: &str = "instance-draw-late";
 pub(crate) const AS_BUILD: &str = "as-build";
 pub(crate) const LUTS: &str = "atmosphere-luts";
 pub(crate) const CLOUDS: &str = "clouds";
@@ -28,10 +33,37 @@ pub(crate) const COMPOSITE: &str = "composite";
 pub(crate) const OVERLAY: &str = "overlay";
 
 /// Every pass name the frame can run, in declaration (recording) order.
-const ALL: [&str; 13] = [
-    CULL, SCENE, AS_BUILD, LUTS, CLOUDS, RT_TRACE, DENOISE, SKY, EXPOSURE, GLARE, BLOOM, COMPOSITE,
+const ALL: [&str; 18] = [
+    CULL,
+    INST_CULL,
+    SCENE,
+    INST_DRAW,
+    DEPTH_PYRAMID,
+    OCC_CULL,
+    INST_DRAW_LATE,
+    AS_BUILD,
+    LUTS,
+    CLOUDS,
+    RT_TRACE,
+    DENOISE,
+    SKY,
+    EXPOSURE,
+    GLARE,
+    BLOOM,
+    COMPOSITE,
     OVERLAY,
 ];
+
+/// Instance passes of the frame (Phase 24): all off without instance buckets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) struct InstPlan {
+    /// Instance buckets are drawn.
+    pub draw: bool,
+    /// The cull runs on the GPU (indirect draws).
+    pub gpu_cull: bool,
+    /// Two-phase occlusion culling with a depth pyramid.
+    pub occlusion: bool,
+}
 
 /// What decides which passes run this frame. Equal flags give the same compiled order, so the
 /// compiled order is cached.
@@ -49,6 +81,8 @@ pub(crate) struct FrameFlags {
     pub post: PostPlan,
     /// Overlay data is staged: the egui overlay is drawn over the finished target.
     pub overlay: bool,
+    /// Instance buckets (drawn after the scene pass).
+    pub inst: InstPlan,
 }
 
 /// Declare the frame for `flags`.
@@ -97,6 +131,24 @@ pub(crate) fn declare(flags: FrameFlags) -> RenderGraph {
         res("exposure", SizeClass::Fixed(1, 1), Lifetime::Persistent),
         res("atmo-luts", SizeClass::Fixed(0, 0), Lifetime::Persistent),
         ok_desc(
+            "inst-args",
+            SizeClass::Fixed(0, 0),
+            ResourceFormat::R32Float,
+            Lifetime::Persistent,
+        ),
+        ok_desc(
+            "inst-args-late",
+            SizeClass::Fixed(0, 0),
+            ResourceFormat::R32Float,
+            Lifetime::Persistent,
+        ),
+        ok_desc(
+            "depth-pyramid",
+            SizeClass::Fixed(0, 0),
+            ResourceFormat::R32Float,
+            Lifetime::Persistent,
+        ),
+        ok_desc(
             "draw-args",
             SizeClass::Fixed(0, 0),
             ResourceFormat::R32Float,
@@ -116,10 +168,26 @@ pub(crate) fn declare(flags: FrameFlags) -> RenderGraph {
     let bloom_writes: Vec<&str> = std::iter::once("bloom-0")
         .chain(bloom_names.iter().map(String::as_str))
         .collect();
+    // The instance draws add to what the scene pass wrote: they read and write the same targets.
+    let inst_reads: Vec<&str> = std::iter::once("inst-args")
+        .chain(hdr_scene_writes.iter().copied())
+        .collect();
+    let inst_late_reads: Vec<&str> = std::iter::once("inst-args-late")
+        .chain(hdr_scene_writes.iter().copied())
+        .collect();
     // Declaration order is the recording order; resources are versioned by it.
-    let passes: [(&str, &[&str], &[&str]); 13] = [
+    let passes: [(&str, &[&str], &[&str]); 18] = [
         (CULL, &[], &["draw-args"]),
+        (INST_CULL, &[], &["inst-args"]),
         (SCENE, &["draw-args"], hdr_scene_writes),
+        (INST_DRAW, &inst_reads, hdr_scene_writes),
+        (DEPTH_PYRAMID, &[DEPTH], &["depth-pyramid"]),
+        (
+            OCC_CULL,
+            &["depth-pyramid", "inst-args"],
+            &["inst-args-late"],
+        ),
+        (INST_DRAW_LATE, &inst_late_reads, hdr_scene_writes),
         (AS_BUILD, &[], &["tlas"]),
         (LUTS, &[], &["atmo-luts"]),
         (CLOUDS, &["scene-hdr", DEPTH, "atmo-luts"], &["bloom-0"]),
@@ -149,8 +217,14 @@ pub(crate) fn declare(flags: FrameFlags) -> RenderGraph {
     }
     let p = flags.post;
     let on = |hdr_only: bool| flags.hdr && hdr_only;
+    let i = flags.inst;
     for (name, enabled) in [
         (CULL, flags.cull),
+        (INST_CULL, i.draw && i.gpu_cull),
+        (INST_DRAW, i.draw),
+        (DEPTH_PYRAMID, i.draw && i.gpu_cull && i.occlusion),
+        (OCC_CULL, i.draw && i.gpu_cull && i.occlusion),
+        (INST_DRAW_LATE, i.draw && i.gpu_cull && i.occlusion),
         (AS_BUILD, on(flags.rt)),
         (LUTS, on(p.atmosphere)),
         (CLOUDS, on(p.clouds)),
@@ -192,6 +266,7 @@ pub(crate) fn glare_bloom_sharing(size: (u32, u32)) -> Vec<Option<usize>> {
         rt: true,
         post: all,
         overlay: false,
+        inst: InstPlan::default(),
     };
     let Ok(compiled) = declare(flags).compile() else {
         return vec![None; glare_levels(size.0, size.1)];
@@ -255,6 +330,7 @@ mod tests {
             rt,
             post,
             overlay: false,
+            inst: InstPlan::default(),
         }
     }
 
@@ -355,6 +431,40 @@ mod tests {
                 assert_eq!(*j, k + 1, "same-size level only");
             }
         }
+    }
+
+    #[test]
+    fn instance_passes_follow_the_scene_and_only_with_buckets() {
+        let mut f = flags(true, false, false, PostPlan::default());
+        assert_eq!(order(f), [SCENE, SKY, COMPOSITE]);
+        f.inst = InstPlan {
+            draw: true,
+            ..InstPlan::default()
+        };
+        assert_eq!(order(f), [SCENE, INST_DRAW, SKY, COMPOSITE]);
+        f.inst.gpu_cull = true;
+        assert_eq!(order(f), [INST_CULL, SCENE, INST_DRAW, SKY, COMPOSITE]);
+        f.inst.occlusion = true;
+        assert_eq!(
+            order(f),
+            [
+                INST_CULL,
+                SCENE,
+                INST_DRAW,
+                DEPTH_PYRAMID,
+                OCC_CULL,
+                INST_DRAW_LATE,
+                SKY,
+                COMPOSITE
+            ]
+        );
+        // Without the GPU cull the occlusion flag does nothing.
+        f.inst.gpu_cull = false;
+        assert_eq!(order(f), [SCENE, INST_DRAW, SKY, COMPOSITE]);
+        // The LDR frame draws buckets over the backbuffer too.
+        let mut ldr = flags(false, false, false, PostPlan::default());
+        ldr.inst.draw = true;
+        assert_eq!(order(ldr), [SCENE, INST_DRAW]);
     }
 
     #[test]
