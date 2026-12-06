@@ -81,6 +81,11 @@ pub struct SceneState {
     pub local_shadows: engine_render::LocalShadowSettings,
     /// Ambient occlusion of the lit colour (off by default; Phase 26).
     pub ao: engine_render::AoSettings,
+    /// Baked irradiance volume (used in place of the constant ambient when `probe_settings`
+    /// enables it; Phase 26).
+    pub probes: Option<engine_render::ProbeVolume>,
+    /// Switch for `probes`.
+    pub probe_settings: engine_render::ProbeSettings,
     /// Cascaded shadows of the primary sun `light` (off by default).
     pub shadows: engine_render::ShadowSettings,
     /// Screen-space contact shadows toward the primary sun (off by default).
@@ -134,6 +139,8 @@ impl SceneState {
             clusters: engine_render::ClusterSettings::default(),
             local_shadows: engine_render::LocalShadowSettings::default(),
             ao: engine_render::AoSettings::default(),
+            probes: None,
+            probe_settings: engine_render::ProbeSettings::default(),
             shadows: engine_render::ShadowSettings::default(),
             contact_shadows: engine_render::ContactShadowSettings::default(),
             fog: DistanceFog::default(),

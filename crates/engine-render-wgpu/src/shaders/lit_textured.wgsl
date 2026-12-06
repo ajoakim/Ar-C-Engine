@@ -363,6 +363,49 @@ fn sun_scale(vis: f32) -> f32 {
   return mix(1.0 - shadow.params.w, 1.0, vis);
 }
 
+// Probe `ix, iy, iz` coefficient `k` (rgb).
+fn probe_at(ix: u32, iy: u32, iz: u32, k: u32) -> vec3<f32> {
+  let dx = ext.probe_dims.x;
+  let dy = ext.probe_dims.y;
+  return probes[((iz * dy + iy) * dx + ix) * 4u + k].xyz;
+}
+
+// Trilinear L1 ambient of the probe volume at `rel` for normal `n` (engine-render/src/probe.rs).
+fn probe_ambient(rel: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
+  let dims = vec3<f32>(ext.probe_dims.xyz);
+  let g = clamp((rel - ext.probe_origin.xyz) / ext.probe_origin.w, vec3<f32>(0.0), dims - vec3<f32>(1.0));
+  let lo = min(floor(g), max(dims - vec3<f32>(2.0), vec3<f32>(0.0)));
+  let t = g - lo;
+  let i0 = vec3<u32>(lo);
+  let i1 = min(i0 + vec3<u32>(1u), ext.probe_dims.xyz - vec3<u32>(1u));
+  var sh0 = vec3<f32>(0.0);
+  var sh1 = vec3<f32>(0.0);
+  var sh2 = vec3<f32>(0.0);
+  var sh3 = vec3<f32>(0.0);
+  for (var c = 0u; c < 8u; c = c + 1u) {
+    let sx = (c & 1u) == 1u;
+    let sy = ((c >> 1u) & 1u) == 1u;
+    let sz = ((c >> 2u) & 1u) == 1u;
+    let w = select(1.0 - t.x, t.x, sx) * select(1.0 - t.y, t.y, sy) * select(1.0 - t.z, t.z, sz);
+    let ix = select(i0.x, i1.x, sx);
+    let iy = select(i0.y, i1.y, sy);
+    let iz = select(i0.z, i1.z, sz);
+    sh0 = sh0 + w * probe_at(ix, iy, iz, 0u);
+    sh1 = sh1 + w * probe_at(ix, iy, iz, 1u);
+    sh2 = sh2 + w * probe_at(ix, iy, iz, 2u);
+    sh3 = sh3 + w * probe_at(ix, iy, iz, 3u);
+  }
+  return max(sh0 + sh1 * n.y + sh2 * n.z + sh3 * n.x, vec3<f32>(0.0)) * ext.probe_params.x;
+}
+
+// The ambient term: the constant of the frame, or the baked probe volume when one is bound.
+fn ambient_at(rel: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
+  if (ext.mode.w != 0u) {
+    return probe_ambient(rel, n);
+  }
+  return frame.ambient.xyz;
+}
+
 fn main_lit(i: VsOut) -> vec4<f32> {
   let n = normalize(i.nrm);
   let ndl = max(dot(n, -frame.light_dir.xyz), 0.0);
@@ -377,7 +420,7 @@ fn main_lit(i: VsOut) -> vec4<f32> {
   } else if (ext.mode.x != 0u) {
     extra = pool_lights(i.rel, n, -normalize(i.rel));
   }
-  var color = vec4<f32>(albedo.rgb * (frame.ambient.xyz + direct + extra), albedo.a);
+  var color = vec4<f32>(albedo.rgb * (ambient_at(i.rel, n) + direct + extra), albedo.a);
   if (shadow.params.x > 0.5 && shadow.bias.z > 0.5) {
     color = vec4<f32>(color.rgb * shadow_tint(dot(i.rel, shadow.cam_fwd.xyz)), color.a);
   }
@@ -762,7 +805,7 @@ fn color_core(i: VsColorOut) -> ColorCore {
   } else if (ext.mode.x != 0u) {
     extra = pool_lights(i.rel, n, -normalize(i.rel));
   }
-  var lit = alb * (frame.ambient.xyz + direct + extra);
+  var lit = alb * (ambient_at(i.rel, n) + direct + extra);
   if (shadow.params.x > 0.5 && shadow.bias.z > 0.5 && frame.light_dir.w < 0.5) {
     lit = lit * shadow_tint(dot(i.rel, shadow.cam_fwd.xyz));
   }

@@ -237,6 +237,14 @@ impl<B: RenderBackend> Runtime<B> {
             } else {
                 None
             },
+            probes: match (&self.scene.probes, self.scene.probe_settings.enabled) {
+                (Some(v), true) => Some(engine_render::ProbeFrame::of(
+                    v,
+                    self.scene.camera.position.local(),
+                    &self.scene.probe_settings,
+                )?),
+                _ => None,
+            },
             ao: if self.scene.ao.enabled {
                 Some(engine_render::AoFrame::of(
                     &self.scene.camera,

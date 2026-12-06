@@ -9,7 +9,8 @@ use engine_render_wgpu::WgpuBackend;
 use engine_sdk::prelude::*;
 use engine_sdk::{
     ClusterFrame, ClusterSettings, Engine, EngineConfig, ExtractedLight, Light, LightKind,
-    RenderBackend, Runtime, assign_lights, light_irradiance,
+    Occluder, ProbeVolume, RenderBackend, Runtime, assign_lights, bake_probe_volume,
+    light_irradiance,
 };
 
 const SIZE: (u32, u32) = (960, 540);
@@ -558,5 +559,81 @@ fn ambient_occlusion_darkens_contacts_and_leaves_open_ground_alone() {
         on.gpu_ms.iter().any(|(n, _)| n == "ao"),
         "the ao pass is not timed: {:?}",
         on.gpu_ms
+    );
+}
+
+fn probe_scene() -> Shot {
+    let mut s = Shot::new(DVec3::new(0.0, 5.0, 9.0), -0.5);
+    s.sun.intensity = 0.0;
+    s.sun.ambient = [0.3; 3];
+    s.boxes = vec![(DVec3::new(0.0, 3.2, 0.0), Vec3::new(6.0, 0.4, 6.0))];
+    s
+}
+
+fn roof_volume() -> ProbeVolume {
+    let sky = |v: Vec3| {
+        if v.y > 0.0 {
+            [0.55, 0.65, 0.85]
+        } else {
+            [0.15, 0.12, 0.1]
+        }
+    };
+    let roof = Occluder {
+        min: BASE + DVec3::new(-3.0, 3.0, -3.0),
+        max: BASE + DVec3::new(3.0, 3.4, 3.0),
+    };
+    bake_probe_volume(
+        BASE + DVec3::new(-10.0, 0.5, -10.0),
+        2.0,
+        [11, 2, 11],
+        256,
+        &sky,
+        &[roof],
+    )
+    .expect("volume")
+}
+
+#[test]
+fn a_baked_probe_volume_replaces_the_constant_ambient_and_matches_its_cpu_twin() {
+    let mut on_shot = probe_scene();
+    on_shot.tweak = |s| {
+        s.probes = Some(roof_volume());
+        s.probe_settings.enabled = true;
+    };
+    let Some(off) = render(&probe_scene(), "probes_off") else {
+        return;
+    };
+    let on = render(&on_shot, "probes_on").expect("adapter");
+    let under = DVec3::new(0.0, 0.0, 1.0);
+    let open = DVec3::new(-7.0, 0.0, 3.0);
+    // The constant ambient lights both places alike; the volume shades the one under the roof.
+    let (off_u, off_o) = (off.luma(under), off.luma(open));
+    let (on_u, on_o) = (on.luma(under), on.luma(open));
+    println!(
+        "ground luma: constant under {off_u:.1} open {off_o:.1}; probes under {on_u:.1} open {on_o:.1}"
+    );
+    assert!(
+        (off_u - off_o).abs() < 1.5,
+        "constant ambient is not uniform"
+    );
+    assert!(
+        on_u < 0.8 * on_o,
+        "no shade under the roof: {on_u} vs {on_o}"
+    );
+    // CPU twin of the ground pixel: albedo 0.6 times the volume's ambient, sRGB encoded.
+    let vol = roof_volume();
+    let mut worst = 0.0f32;
+    for p in [under, open, DVec3::new(5.0, 0.0, 5.0)] {
+        let (px, py) = on.project(p).expect("on screen");
+        let got = on.pixel(px, py);
+        let amb = vol.evaluate((BASE + p - vol.origin).as_vec3(), Vec3::Y);
+        for c in 0..3 {
+            worst = worst.max((encode_srgb(0.6 * amb[c]) * 255.0 - f32::from(got[c])).abs());
+        }
+    }
+    println!("probe ambient vs CPU twin: worst channel difference {worst:.2}/255");
+    assert!(
+        worst < 3.0,
+        "GPU probe ambient differs from the CPU twin by {worst}"
     );
 }

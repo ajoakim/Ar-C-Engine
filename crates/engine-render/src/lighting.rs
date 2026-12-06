@@ -15,12 +15,17 @@ pub struct LightingFrame {
     pub local_shadows: Option<LocalShadowFrame>,
     /// Ambient occlusion of the lit colour.
     pub ao: Option<crate::ao::AoFrame>,
+    /// Baked irradiance volume replacing the constant ambient.
+    pub probes: Option<crate::probe::ProbeFrame>,
 }
 
 impl LightingFrame {
     /// No feature is requested.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.cluster.is_none() && self.local_shadows.is_none() && self.ao.is_none()
+        self.cluster.is_none()
+            && self.local_shadows.is_none()
+            && self.ao.is_none()
+            && self.probes.is_none()
     }
 }

@@ -252,6 +252,7 @@ fn software_adapter_clustered_frame_equals_the_loop() {
         cluster: Some(frame),
         local_shadows: None,
         ao: None,
+        probes: None,
     });
     b.submit(&packet).unwrap();
     let clustered = b.read_offscreen_rgba8().unwrap();
@@ -390,6 +391,7 @@ fn local_shadow_check(mut b: WgpuBackend) {
         cluster: None,
         local_shadows: None,
         ao: None,
+        probes: None,
     });
     b.submit(&packet).unwrap();
     let off = b.read_offscreen_rgba8().unwrap();
@@ -398,6 +400,7 @@ fn local_shadow_check(mut b: WgpuBackend) {
         cluster: None,
         local_shadows: Some(local),
         ao: None,
+        probes: None,
     });
     b.submit(&packet).unwrap();
     let on = b.read_offscreen_rgba8().unwrap();
@@ -416,5 +419,37 @@ fn local_shadow_check(mut b: WgpuBackend) {
     assert!(
         pixel(&on, lit).abs_diff(pixel(&off, lit)) <= 1,
         "lit floor changed"
+    );
+    // A one-probe volume of ambient 0.5 lights the whole floor, shadowed part included.
+    let mut coeffs = [[0.0f32; 3]; 4];
+    coeffs[0] = [0.5; 3];
+    let vol =
+        engine_render::ProbeVolume::new(glam::DVec3::ZERO, 1.0, [1, 1, 1], vec![coeffs]).unwrap();
+    let probes = engine_render::ProbeFrame::of(
+        &vol,
+        glam::DVec3::ZERO,
+        &engine_render::ProbeSettings {
+            enabled: true,
+            strength: 1.0,
+        },
+    )
+    .unwrap();
+    b.set_lights(&[light]);
+    b.set_lighting(&LightingFrame {
+        cluster: None,
+        local_shadows: None,
+        ao: None,
+        probes: Some(probes),
+    });
+    b.submit(&packet).unwrap();
+    let amb = b.read_offscreen_rgba8().unwrap();
+    println!(
+        "probe ambient: floor {} -> {}",
+        pixel(&off, lit),
+        pixel(&amb, lit)
+    );
+    assert!(
+        pixel(&amb, shadowed) > pixel(&off, shadowed) + 40,
+        "probe ambient missing"
     );
 }

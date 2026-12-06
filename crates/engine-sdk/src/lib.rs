@@ -31,6 +31,7 @@ pub use engine_math::{DQuat, DVec3, FrameId, FrameRegistry, MathError, Vec3, Wor
 pub use engine_platform::{InputEvent, KeyCode, MouseButton, WindowConfig};
 /// Deterministic procedural generation (re-export of `engine-procedural`).
 pub use engine_procedural as procedural;
+pub use engine_render::{AoSettings, Occluder, ProbeSettings, ProbeVolume, bake_probe_volume};
 pub use engine_render::{
     AtmosphereSettings, AutoExposure, Camera, CloudMap, CloudQuality, CloudSettings,
     DirectionalLight, DistanceFog, IndexBufferHandle, MAX_DRAWS_PER_FRAME, MAX_TEXTURE_DIMENSION,

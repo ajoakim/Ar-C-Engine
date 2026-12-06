@@ -19,6 +19,7 @@ mod local_shadow;
 mod material;
 mod null;
 mod post;
+mod probe;
 mod resources;
 mod scene;
 mod shadow;
@@ -80,6 +81,9 @@ pub use null::NullBackend;
 pub use post::{
     AutoExposure, GlarePsf, PostSettings, RayTracingSettings, Tonemap, aces_channel, grade_rgb,
     metered_luminance, reinhard_channel, tonemap_rgb,
+};
+pub use probe::{
+    MAX_PROBES, Occluder, ProbeFrame, ProbeSettings, ProbeSh, ProbeVolume, bake_probe_volume,
 };
 pub use resources::{BufferInfo, ResourceTable, TextureInfo, validate_texture_data};
 pub use scene::{DrawItem, RenderItem, RenderScene, extract};

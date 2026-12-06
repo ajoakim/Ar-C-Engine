@@ -190,6 +190,8 @@ pub struct WgpuBackend {
     shadow: Option<ShadowState>,
     contact: Option<ContactState>,
     ao: Option<crate::ao::AoState>,
+    /// Id of the probe volume currently in the storage buffer.
+    probes_uploaded: u64,
     /// The frame bind group points at the real shadow map (rebuilt when the map changes).
     frame_group_map: Option<MapKeys>,
     /// Storage buffers behind the Phase 26 lighting bindings of the frame group.
@@ -650,6 +652,7 @@ impl WgpuBackend {
             shadow: None,
             contact: None,
             ao: None,
+            probes_uploaded: 0,
             frame_group_map: None,
             lighting_buffers,
             local_dummy,
@@ -817,6 +820,28 @@ impl WgpuBackend {
             );
         }
         debug_assert!(use_pool || ext.mode[0] == MODE_UNIFORM);
+        if let Some(p) = lighting.probes.as_ref() {
+            let v = &p.volume;
+            if self.probes_uploaded != v.id {
+                let words: Vec<[f32; 16]> = v
+                    .coeffs
+                    .iter()
+                    .map(|sh| {
+                        std::array::from_fn(|i| if i % 4 < 3 { sh[i / 4][i % 4] } else { 0.0 })
+                    })
+                    .collect();
+                self.queue.write_buffer(
+                    &self.lighting_buffers.probes,
+                    0,
+                    bytemuck::cast_slice(&words),
+                );
+                self.probes_uploaded = v.id;
+            }
+            ext.mode[3] = 1;
+            ext.probe_origin = [p.origin_rel.x, p.origin_rel.y, p.origin_rel.z, v.spacing];
+            ext.probe_dims = [v.dims[0], v.dims[1], v.dims[2], 0];
+            ext.probe_params = [p.strength, 0.0, 0.0, 0.0];
+        }
         self.queue
             .write_buffer(&self.lighting_buffers.ext, 0, bytemuck::bytes_of(&ext));
         let mut uniform = <ShadowUniform as bytemuck::Zeroable>::zeroed();
