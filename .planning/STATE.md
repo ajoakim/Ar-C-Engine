@@ -20,13 +20,13 @@ progress:
 See: .planning/PROJECT.md (updated 2026-12-06)
 
 **Core value:** The engine core stays general-purpose and independent of any specialized capability (planetary, physics, scripting).
-**Current focus:** v1.4 Lighting and atmosphere (Phases 25-28); Phases 25 and 26 executed; next: Phase 27
+**Current focus:** v1.4 Lighting and atmosphere (Phases 25-28); Phases 25 to 27 executed; next: Phase 28
 
 ## Current Position
 
-Phase: 26 complete (Phases 27-28 remain)
+Phase: 27 complete (Phase 28 remains)
 Plan: —
-Status: Ready to discuss Phase 27
+Status: Ready to discuss Phase 28
 Last activity: 2026-12-06 — Milestone v1.4 started
 
 ## Performance Metrics

@@ -36,18 +36,18 @@ Scope rule for every requirement below: GPU-facing types stay in `engine-render-
 - [x] **GI-02**: Stage one is delivered: a low-order irradiance probe volume (baked or CPU-computed from the sky and sun) feeds ambient diffuse in the conventional scene, replacing the constant ambient term, behind a flag with the old term as fallback
 
 ### TAA: Temporal anti-aliasing and upscaling (Phase 27, backlog 999.10 C3)
-- [ ] **TAA-01**: Sub-pixel camera jitter (a documented low-discrepancy sequence) and per-pixel motion vectors for static and moving geometry are available through the render graph, and jitter is camera-relative so f64 precision is unaffected
-- [ ] **TAA-02**: A TAA resolve pass uses a history resource with reprojection and neighbourhood clamping, behind a flag, and reduces edge shimmer on a scripted camera path versus the non-TAA image (measured by the test)
-- [ ] **TAA-03**: A temporal upscaler renders the scene at a reduced internal resolution and resolves to display resolution, with a render-scale setting and a visible-quality review against native
-- [ ] **TAA-04**: History is invalidated and rejected on camera cuts, origin rebase, resize and disocclusion without ghost trails, shown by a scripted test
+- [x] **TAA-01**: Sub-pixel camera jitter (a documented low-discrepancy sequence) and per-pixel motion vectors for static and moving geometry are available through the render graph, and jitter is camera-relative so f64 precision is unaffected
+- [x] **TAA-02**: A TAA resolve pass uses a history resource with reprojection and neighbourhood clamping, behind a flag, and reduces edge shimmer on a scripted camera path versus the non-TAA image (measured by the test)
+- [x] **TAA-03**: A temporal upscaler renders the scene at a reduced internal resolution and resolves to display resolution, with a render-scale setting and a visible-quality review against native
+- [x] **TAA-04**: History is invalidated and rejected on camera cuts, origin rebase, resize and disocclusion without ghost trails, shown by a scripted test
 
 ### OIT: Transparency (Phase 27, backlog 999.10 C6)
-- [ ] **OIT-01**: Weighted blended order-independent transparency (accumulation and revealage targets plus a resolve) renders overlapping transparent meshes in the conventional scene without sorting
-- [ ] **OIT-02**: Transparent geometry is depth-tested against opaque geometry, composes with TAA and exposure, and has a flag and per-pass timing
+- [x] **OIT-01**: Weighted blended order-independent transparency (accumulation and revealage targets plus a resolve) renders overlapping transparent meshes in the conventional scene without sorting
+- [x] **OIT-02**: Transparent geometry is depth-tested against opaque geometry, composes with TAA and exposure, and has a flag and per-pass timing
 
 ### GRADE: Image quality finish (Phase 27, backlog 999.10 C1, C2)
-- [ ] **GRADE-01**: The generic post chain gains a selectable tone-mapping operator set, a 3D colour-grading LUT and vignette as settings in `engine-render`, defaulting to the current look (image-diff golden unchanged by default)
-- [ ] **GRADE-02**: Auto-exposure by luminance histogram runs as a compute pass with a CPU twin and a parity test, and replaces the fixed exposure only when enabled
+- [x] **GRADE-01**: The generic post chain gains a selectable tone-mapping operator set, a 3D colour-grading LUT and vignette as settings in `engine-render`, defaulting to the current look (image-diff golden unchanged by default)
+- [x] **GRADE-02**: Auto-exposure by luminance histogram runs as a compute pass with a CPU twin and a parity test, and replaces the fixed exposure only when enabled
 
 ### ATM: Atmosphere interface and scattering (Phase 28, backlog 999.10 B7)
 - [ ] **ATM-01**: A generic atmosphere description (planet radius, layer densities, scattering and absorption coefficients, sun) lives in `engine-render` with no planet topology, and the existing limb and LUT atmosphere is expressed through it with unchanged goldens
@@ -91,9 +91,9 @@ Scope rule for every requirement below: GPU-facing types stay in `engine-render-
 | AO-01 | Phase 26 | Partial (composite after the lit passes, not read by the lit shader; 26-VERIFICATION.md) |
 | AO-02, AO-03 | Phase 26 | Complete |
 | GI-01, GI-02 | Phase 26 | Complete |
-| TAA-01 to TAA-04 | Phase 27 | Pending |
-| OIT-01, OIT-02 | Phase 27 | Pending |
-| GRADE-01, GRADE-02 | Phase 27 | Pending |
+| TAA-01 to TAA-04 | Phase 27 | Complete |
+| OIT-01, OIT-02 | Phase 27 | Complete |
+| GRADE-01, GRADE-02 | Phase 27 | Complete |
 | ATM-01 to ATM-05 | Phase 28 | Pending |
 | VOL-01 to VOL-04 | Phase 28 | Pending |
 

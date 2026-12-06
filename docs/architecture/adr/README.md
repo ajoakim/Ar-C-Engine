@@ -39,5 +39,7 @@ To add an ADR, copy `0000-template.md` to the next free number (4-digit zero-pad
 | [0037](0037-lights-and-cascaded-shadows.md) | Light model, cascaded shadows and contact shadows | accepted |
 | [0038](0038-clustered-lights-local-shadows-and-ambient-occlusion.md) | Clustered lights, local light shadows and ambient occlusion | accepted |
 | [0039](0039-global-illumination-stages.md) | Global illumination stages and the probe volume | accepted |
+| [0040](0040-taa-upscaling-and-oit.md) | Temporal anti-aliasing, temporal upscaling and order-independent transparency | accepted |
+| [0041](0041-colour-grading-and-histogram-exposure.md) | Colour grading, tone-map operators and histogram auto-exposure | accepted |
 
 The LOD transition technique (WS-05) is the combination of [ADR-0010](0010-terrain-lod-skirts-and-shared-border-sampling.md) (skirts, shared-border sampling) and [ADR-0014](0014-vertex-morph-attribute-geomorphing.md) (geomorphing), extended by [ADR-0031](0031-appearance-morph.md) (appearance morph).

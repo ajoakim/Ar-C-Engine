@@ -347,7 +347,7 @@ Plans:
 
 - [x] **Phase 25: Light model and cascaded shadows** - Light declarations in the scene, cascaded shadow maps, contact shadows, planetary sun feed
 - [x] **Phase 26: Clustered lights, ambient occlusion and GI staging** - Compute light culling, GTAO, GI ADR and irradiance probe stage one
-- [ ] **Phase 27: Image quality: TAA, upscaling, OIT, grading** - Jitter and motion vectors, TAA, temporal upscale, weighted blended OIT, tone-map set, LUT grade, auto-exposure
+- [x] **Phase 27: Image quality: TAA, upscaling, OIT, grading** - Jitter and motion vectors, TAA, temporal upscale, weighted blended OIT, tone-map set, LUT grade, auto-exposure
 - [ ] **Phase 28: Atmosphere and volumetrics upgrade** - Generic atmosphere description, multi-scattering LUTs, aerial perspective, planetary parameters, froxel fog
 
 ### Phase 25: Light model and cascaded shadows
@@ -420,7 +420,7 @@ Plans:
 | 24. GPU-driven rendering | v1.3 | 6/6 | Complete | 2026-12-06 |
 | 25. Light model and cascaded shadows | v1.4 | 0/0 | Not started | - |
 | 26. Clustered lights, AO and GI staging | v1.4 | 0/0 | Not started | - |
-| 27. Image quality: TAA, upscaling, OIT, grading | v1.4 | 0/0 | Not started | - |
+| 27. Image quality: TAA, upscaling, OIT, grading | v1.4 | 6/6 | Complete | 2026-12-06 |
 | 28. Atmosphere and volumetrics upgrade | v1.4 | 0/0 | Not started | - |
 
 ### Phase 16: GPU offload (USER-PRIORITISED)

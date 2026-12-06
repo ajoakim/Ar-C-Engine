@@ -31,7 +31,7 @@ use engine_sdk::prelude::*;
 use engine_sdk::tracing;
 use engine_sdk::{Engine, EngineConfig, EntityId, NullBackend, Runtime, WindowConfig};
 
-const USAGE: &str = "usage: basic_scene [--model <path>] [--headless <frames>] [--instances <n>] [--gpu-instancing] [--hzb] [--shadows] [--contact-shadows] [--shadow-res <n>] [--shadow-distance <m>] [--lights <n>] [--cluster] [--local-shadows] [--ao] [--probes]";
+const USAGE: &str = "usage: basic_scene [--model <path>] [--headless <frames>] [--instances <n>] [--gpu-instancing] [--hzb] [--shadows] [--contact-shadows] [--shadow-res <n>] [--shadow-distance <m>] [--lights <n>] [--cluster] [--local-shadows] [--ao] [--probes] [--taa] [--render-scale <0.5..1>] [--oit] [--tonemap <aces|reinhard|clamp|filmic|neutral>] [--vignette <0..1>] [--lut <file.cube>] [--auto-exposure-hist]";
 
 struct BasicScene {
     loader: Option<ModelLoader>,
@@ -52,10 +52,63 @@ struct BasicScene {
     local_shadows: bool,
     ao: bool,
     probes: bool,
+    /// Image quality (Phase 27): the HDR chain is switched on when any of these is set.
+    iq: ImageQuality,
     /// F3 toggles the overlay (feature `egui-overlay`).
     overlay_on: bool,
     #[cfg(feature = "egui-overlay")]
     report: Option<engine_sdk::DiagnosticsSnapshot>,
+}
+
+/// The Phase 27 command-line options.
+#[derive(Default)]
+struct ImageQuality {
+    taa: bool,
+    render_scale: Option<f32>,
+    oit: bool,
+    tonemap: Option<engine_sdk::Tonemap>,
+    vignette: f32,
+    lut: Option<PathBuf>,
+    hist: bool,
+}
+
+impl ImageQuality {
+    fn any(&self) -> bool {
+        self.taa
+            || self.render_scale.is_some()
+            || self.oit
+            || self.tonemap.is_some()
+            || self.vignette > 0.0
+            || self.lut.is_some()
+            || self.hist
+    }
+
+    fn post(&self) -> Result<engine_sdk::PostSettings, SdkError> {
+        let mut p = engine_sdk::PostSettings::default();
+        if let Some(t) = self.tonemap {
+            p.tonemap = t;
+        }
+        if self.taa || self.render_scale.is_some() {
+            p.taa = Some(engine_sdk::TaaSettings {
+                render_scale: self.render_scale.unwrap_or(1.0),
+                ..engine_sdk::TaaSettings::default()
+            });
+        }
+        p.grade.vignette = self.vignette;
+        if let Some(path) = &self.lut {
+            let text = std::fs::read_to_string(path).map_err(|e| SdkError::App(e.to_string()))?;
+            p.grade.lut = Some(
+                engine_sdk::ColorLut::from_cube(&text).map_err(|e| SdkError::App(e.to_string()))?,
+            );
+        }
+        if self.hist {
+            p.auto_exposure = Some(engine_sdk::AutoExposure {
+                histogram: true,
+                ..engine_sdk::AutoExposure::earth_like()
+            });
+        }
+        Ok(p)
+    }
 }
 
 impl BasicScene {
@@ -83,6 +136,7 @@ impl BasicScene {
             local_shadows: false,
             ao: false,
             probes: false,
+            iq: ImageQuality::default(),
             overlay_on: false,
             #[cfg(feature = "egui-overlay")]
             report: None,
@@ -190,6 +244,10 @@ impl App for BasicScene {
         scene.clusters.enabled = self.cluster;
         scene.local_shadows.enabled = self.local_shadows;
         scene.ao.enabled = self.ao;
+        if self.iq.any() {
+            scene.post = Some(self.iq.post()?);
+            scene.oit.enabled = self.iq.oit;
+        }
         if self.probes {
             // Every prop is a 1 m box; the sky is a two-tone gradient.
             let occluders: Vec<engine_sdk::Occluder> = (-1i32..=1)
@@ -294,6 +352,7 @@ fn main() -> Result<(), SdkError> {
     let mut contact = false;
     let (mut lights, mut cluster, mut local_shadows, mut ao, mut probes) =
         (0usize, false, false, false, false);
+    let mut iq = ImageQuality::default();
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -324,6 +383,38 @@ fn main() -> Result<(), SdkError> {
             "--local-shadows" => local_shadows = true,
             "--ao" => ao = true,
             "--probes" => probes = true,
+            "--taa" => iq.taa = true,
+            "--oit" => iq.oit = true,
+            "--auto-exposure-hist" => iq.hist = true,
+            "--render-scale" => {
+                iq.render_scale = Some(
+                    args.next()
+                        .and_then(|v| v.parse::<f32>().ok())
+                        .ok_or_else(|| SdkError::App(USAGE.into()))?,
+                );
+            }
+            "--vignette" => {
+                iq.vignette = args
+                    .next()
+                    .and_then(|v| v.parse::<f32>().ok())
+                    .ok_or_else(|| SdkError::App(USAGE.into()))?;
+            }
+            "--lut" => {
+                iq.lut = Some(PathBuf::from(
+                    args.next().ok_or_else(|| SdkError::App(USAGE.into()))?,
+                ));
+            }
+            "--tonemap" => {
+                use engine_sdk::Tonemap;
+                iq.tonemap = Some(match args.next().as_deref() {
+                    Some("aces") => Tonemap::Aces,
+                    Some("reinhard") => Tonemap::Reinhard,
+                    Some("clamp") => Tonemap::Clamp,
+                    Some("filmic") => Tonemap::Filmic,
+                    Some("neutral") => Tonemap::Neutral,
+                    _ => return Err(SdkError::App(USAGE.into())),
+                });
+            }
             "--shadow-res" => {
                 shadows.resolution = args
                     .next()
@@ -355,6 +446,7 @@ fn main() -> Result<(), SdkError> {
     app.local_shadows = local_shadows;
     app.ao = ao;
     app.probes = probes;
+    app.iq = iq;
     if let Some(n) = headless {
         let mut rt = Runtime::new(Engine::new(EngineConfig::default()), NullBackend::new())?;
         rt.setup(&mut app)?;
@@ -387,6 +479,22 @@ fn main() -> Result<(), SdkError> {
             if l.ao.is_some() { "on" } else { "off" },
             if l.probes.is_some() { "on" } else { "off" },
         );
+        if let Some(p) = &app.iq.any().then(|| app.iq.post()).transpose()? {
+            println!(
+                "basic_scene headless: post on, taa {} (render scale {}), oit {}, tonemap {:?}, vignette {}, lut {}, histogram exposure {}",
+                if p.taa.is_some() { "on" } else { "off" },
+                p.taa.map_or(1.0, |t| t.render_scale),
+                if app.iq.oit { "on" } else { "off" },
+                p.tonemap,
+                p.grade.vignette,
+                if p.grade.lut.is_some() { "on" } else { "off" },
+                if p.auto_exposure.is_some_and(|a| a.histogram) {
+                    "on"
+                } else {
+                    "off"
+                },
+            );
+        }
         if instances > 0 {
             let (buckets, total) = rt.backend().instance_counts();
             println!("basic_scene headless: {total} instances in {buckets} bucket(s)");

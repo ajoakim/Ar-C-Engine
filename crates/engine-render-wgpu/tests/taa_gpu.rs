@@ -38,7 +38,7 @@ fn frame(
 }
 
 fn coverage(img: &[u8], x: usize) -> f32 {
-    let (bg, fg) = (decode(px(img, N, 5, 32)[0]), decode(px(img, N, 60, 32)[0]));
+    let (bg, fg) = (decode(px(img, N, 5, 32)[0]), decode(px(img, N, 50, 32)[0]));
     (decode(px(img, N, x, 32)[0]) - bg) / (fg - bg)
 }
 
@@ -293,4 +293,65 @@ fn a_moving_draw_gets_its_own_motion_vectors_without_disturbing_the_frame() {
     assert!(decode(px(&img, N, 28, 32)[0]) > 0.5);
     assert!(decode(px(&img, N, 3, 32)[0]) < 0.01);
     assert!(decode(px(&img, N, 60, 32)[0]) < 0.01);
+}
+
+#[test]
+fn a_scripted_sub_pixel_pan_keeps_the_edge_coverage_with_taa() {
+    let Some(mut b) = hardware(N as u32, N as u32) else {
+        return;
+    };
+    let pipe = lit_pipeline(&mut b);
+    // The camera pans right by 0.2 pixel per frame: the scene moves left, and the previous
+    // clip position of a point is its current one plus the step.
+    let step = 0.2 / 32.0;
+    let q = quad(&mut b, 30.6 / 32.0 - 1.0, -1.0, 1.0, 1.0, 0.0);
+    let (mut on, mut off) = (Vec::new(), Vec::new());
+    for i in 0..26u64 {
+        let mvp = Mat4::from_translation(glam::Vec3::new(-step * i as f32, 0.0, 0.5));
+        let d = vec![draw(pipe, q, mvp, [0.8, 0.8, 0.8, 1.0])];
+        let mut p = settings(true, i, false);
+        p.prev_view_proj = Mat4::from_translation(glam::Vec3::new(step, 0.0, 0.0));
+        on = render(&mut b, &packet(d.clone(), i), Some(&p));
+        if i == 25 {
+            off = render(&mut b, &packet(d, i), Some(&settings(false, i, false)));
+        }
+    }
+    save_png(&format!("{OUT}/taa_pan_on.png"), N as u32, N as u32, &on);
+    // The edge is now at 25.6 pixels: pixel 25 is 40 percent covered.
+    let (e_on, e_off) = (
+        (coverage(&on, 25) - 0.4).abs(),
+        (coverage(&off, 25) - 0.4).abs(),
+    );
+    println!("pan edge coverage error: off {e_off:.3}, taa {e_on:.3}");
+    assert!(e_on < 0.2 && e_on < e_off, "taa {e_on} vs off {e_off}");
+}
+
+#[test]
+fn oit_composes_with_taa() {
+    use engine_render::{OitSettings, RenderBackend};
+    let Some(mut b) = hardware(N as u32, N as u32) else {
+        return;
+    };
+    let pipe = lit_pipeline(&mut b);
+    let wall = quad(&mut b, -1.0, -1.0, 1.0, 1.0, 0.0);
+    let glass = quad(&mut b, -0.5, -0.5, 0.5, 0.5, 0.0);
+    let mut img = Vec::new();
+    for i in 0..8u64 {
+        b.set_transparent(
+            &[draw(pipe, glass, depth(), [0.1, 0.1, 0.9, 0.5])],
+            &OitSettings { enabled: true },
+        );
+        let opaque = vec![draw(
+            pipe,
+            wall,
+            Mat4::from_translation(glam::Vec3::new(0.0, 0.0, 0.2)),
+            [0.5, 0.5, 0.5, 1.0],
+        )];
+        img = render(&mut b, &packet(opaque, i), Some(&settings(true, i, false)));
+    }
+    save_png(&format!("{OUT}/taa_oit.png"), N as u32, N as u32, &img);
+    let inside = px(&img, N, 32, 32);
+    let outside = px(&img, N, 4, 4);
+    assert!(inside[2] > inside[0], "glass tints blue: {inside:?}");
+    assert!(outside[0] > 0, "wall visible: {outside:?}");
 }
