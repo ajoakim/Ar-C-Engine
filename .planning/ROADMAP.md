@@ -6,6 +6,7 @@
 - ✅ **v1.1 Visual Fidelity & Flight** — Phases 9-16 (shipped 2026-12-05, audit gaps accepted) — [archive](milestones/v1.1-ROADMAP.md)
 - ✅ **v1.2 Planet Generator** — Phases 18-21 (shipped 2026-12-06, tech debt accepted) — [archive](milestones/v1.2-ROADMAP.md)
 - ✅ **v1.3 Renderer foundations** — Phases 22-24 (shipped 2026-12-06, tech debt accepted) — [archive](milestones/v1.3-ROADMAP.md)
+- 🚧 **v1.4 Lighting and atmosphere** — Phases 25-28 (started 2026-12-06)
 - ⭐ **Phase 14 Real Earth: dataset-backed planet** — user-prioritised next (decided 2026-11-28); see below
 - ⭐ **Phase 15 Atmosphere, lighting and post (photographic orbit look)** - user-prioritised (decided 2026-11-28, after the user could not see a credible orbit view); see below
 - ⭐ **Phase 16 GPU offload (profile, compute framework, GPU-driven draw, GPU tile generation spike)** - user-prioritised (decided 2026-11-29: "focus on offloading work to the GPU from the CPU"); see below
@@ -340,6 +341,63 @@ Plans:
 - [x] 24-05-PLAN.md - Depth pyramid and two-phase occlusion cull, off by default (DRAW-04)
 - [x] 24-06-PLAN.md - Timings, example flags, docs, gate (DRAW-05)
 
+### v1.4 Lighting and atmosphere (Phases 25-28, started 2026-12-06)
+
+**Milestone Goal:** The general renderer gets a lighting and image-quality baseline (light model, cascaded and contact shadows, clustered lights, GTAO, TAA with upscaling, OIT) and an upgraded generic atmosphere with volumetric fog, built on the v1.3 frame graph, capability negotiation, compute framework and GPU timing. Promoted from backlog 999.9 and 999.10. Requirements: `.planning/REQUIREMENTS.md`.
+
+- [ ] **Phase 25: Light model and cascaded shadows** - Light declarations in the scene, cascaded shadow maps, contact shadows, planetary sun feed
+- [ ] **Phase 26: Clustered lights, ambient occlusion and GI staging** - Compute light culling, GTAO, GI ADR and irradiance probe stage one
+- [ ] **Phase 27: Image quality: TAA, upscaling, OIT, grading** - Jitter and motion vectors, TAA, temporal upscale, weighted blended OIT, tone-map set, LUT grade, auto-exposure
+- [ ] **Phase 28: Atmosphere and volumetrics upgrade** - Generic atmosphere description, multi-scattering LUTs, aerial perspective, planetary parameters, froxel fog
+
+### Phase 25: Light model and cascaded shadows
+**Goal**: Sun shadows work in the general renderer: lights are declared in the scene, a cascaded depth-only pass is a graph pass, contact shadows add fine detail, and the planetary extension feeds the generic settings (promoted from backlog 999.9: B1, B3).
+**Depends on**: Phase 24 (graph, timing, instancing), Phase 22
+**Requirements**: LIGHT-01, LIGHT-02, SHAD-01, SHAD-02, SHAD-03, SHAD-04, SHAD-05, SHAD-06
+**Success Criteria** (what must be TRUE):
+  1. Directional, point and spot lights declared in a scene reach the lit shader, and a single-sun scene is image-identical to the pre-phase golden
+  2. A cascaded shadow pass appears as a named graph pass with GPU time, can be turned off by flag, and instanced meshes cast shadows
+  3. Cascade splits are a tested pure function, and reviewed offscreen images show no acne, peter-panning or visible cascade seam
+  4. Contact shadows add detail at prop contacts behind a flag
+  5. The planetary app shows surface shadows near the ground through generic settings only, with no planet type in core
+**Plans**: TBD
+
+### Phase 26: Clustered lights, ambient occlusion and GI staging
+**Goal**: Many lights are affordable and ambient light is believable: compute clustered culling with a CPU twin, GTAO, a GI stage plan, and a probe-volume ambient term (promoted from backlog 999.9: GC5, B6, B4 stage one).
+**Depends on**: Phase 25
+**Requirements**: CLUS-01, CLUS-02, CLUS-03, CLUS-04, AO-01, AO-02, AO-03, GI-01, GI-02
+**Success Criteria** (what must be TRUE):
+  1. 1000 point lights render in the test scene with cluster culling timed as its own pass, and the CPU twin matches the GPU within the documented tolerance
+  2. With compute unavailable or the flag off, the fallback path renders the same scene within tolerance
+  3. A bounded number of local lights cast shadows from the atlas
+  4. GTAO darkens creases and prop bases without halos, and the shader matches the CPU reference
+  5. The GI ADR is accepted and the probe-volume ambient replaces the constant term behind a flag, with the old term as fallback
+**Plans**: TBD
+
+### Phase 27: Image quality: TAA, upscaling, OIT, grading
+**Goal**: A stable, scalable final image: jittered TAA with motion vectors and a temporal upscaler, weighted blended OIT, and the finishing chain (operators, LUT grade, histogram auto-exposure) (promoted from backlog 999.10: C1 to C3, C6).
+**Depends on**: Phase 25 (shadow stability under jitter), Phase 26 (AO denoise inputs)
+**Requirements**: TAA-01, TAA-02, TAA-03, TAA-04, OIT-01, OIT-02, GRADE-01, GRADE-02
+**Success Criteria** (what must be TRUE):
+  1. Jitter and motion vectors are available as graph resources and TAA reduces measured edge shimmer on a scripted path
+  2. History is rejected on cuts, rebases and resizes with no ghost trails, shown by a scripted test
+  3. Rendering at a reduced scale with the temporal upscaler is visually reviewed against native and timed per pass
+  4. Overlapping transparent meshes render without sorting, depth-tested against opaque, and compose with TAA
+  5. Default settings keep the current look (image-diff golden), and auto-exposure matches its CPU twin
+**Plans**: TBD
+
+### Phase 28: Atmosphere and volumetrics upgrade
+**Goal**: A generic atmosphere interface with multi-scattering LUTs and aerial perspective works from ground to space in the conventional scene and the planet, with froxel volumetric fog; planet parameters stay in the planetary extension (promoted from backlog 999.10: B7, B8).
+**Depends on**: Phase 25 (cascade shadows), Phase 26 (clustered lights), Phase 27 (TAA reprojection)
+**Requirements**: ATM-01, ATM-02, ATM-03, ATM-04, ATM-05, VOL-01, VOL-02, VOL-03, VOL-04
+**Success Criteria** (what must be TRUE):
+  1. The existing atmosphere is expressed through the generic description with unchanged goldens, and LUT compute passes match their CPU reference
+  2. The conventional outdoor scene shows aerial perspective and a seamless sky with a time-of-day sun, and the planet is continuous from ground to orbit
+  3. Archetype atmosphere parameters come from the planetary extension, and airless and ice worlds stay thin or absent
+  4. Froxel fog with cascade shadows produces a reviewed light-shaft image, off by default, with inject, light and integrate timed per pass
+  5. An ADR records the cloud-layer decision, and sunset images were viewed and corrected by the executor
+**Plans**: TBD
+
 ## Progress
 
 | Phase | Milestone | Plans Complete | Status | Completed |
@@ -360,6 +418,10 @@ Plans:
 | 22. Render graph carries the real frame | v1.3 | 6/6 | Complete (GRAPH-02 partial) | 2026-12-06 |
 | 23. Compute framework, capabilities, GPU profiler | v1.3 | 3/3 | Complete (PROF-01 partial) | 2026-12-06 |
 | 24. GPU-driven rendering | v1.3 | 6/6 | Complete | 2026-12-06 |
+| 25. Light model and cascaded shadows | v1.4 | 0/0 | Not started | - |
+| 26. Clustered lights, AO and GI staging | v1.4 | 0/0 | Not started | - |
+| 27. Image quality: TAA, upscaling, OIT, grading | v1.4 | 0/0 | Not started | - |
+| 28. Atmosphere and volumetrics upgrade | v1.4 | 0/0 | Not started | - |
 
 ### Phase 16: GPU offload (USER-PRIORITISED)
 **Goal**: Move CPU work to the GPU where measurement says it pays, behind a capability negotiation with a CPU fallback, with the CPU function remaining the single source of truth for collision and gameplay (roadmap pillar GC).
@@ -430,19 +492,13 @@ Detail: `.planning/research/advanced-engine-roadmap.md` (section 10a. The flagsh
 **Plans:** 0 plans
 Detail: `.planning/research/advanced-engine-roadmap.md` (section 5. Pillar E / 2. Pillar A)
 
-### Phase 999.9: Shadows and lighting baseline: cascaded and contact shadows, clustered lights, AO, GI staging (BACKLOG)
+### Phase 999.9: Shadows and lighting baseline: cascaded and contact shadows, clustered lights, AO, GI staging (PROMOTED)
 
-**Goal:** B1, B3, B6, GC5, B4; virtual shadow maps and full GI are long-term. Vision backlog, not committed; scope wording awaits user approval.
-**Requirements:** TBD
-**Plans:** 0 plans
-Detail: `.planning/research/advanced-engine-roadmap.md` (section 3. Pillar B)
+Promoted to milestone v1.4 Lighting and atmosphere, Phases 25 and 26 (2026-12-06); virtual shadow maps, dynamic GI beyond probe stage one, DoF, motion blur and AA selection remain future work. Detail: `.planning/research/advanced-engine-roadmap.md` (section 3. Pillar B)
 
-### Phase 999.10: Atmosphere and volumetrics upgrade; HDR, tonemapping, bloom, TAA and upscaling, OIT (BACKLOG)
+### Phase 999.10: Atmosphere and volumetrics upgrade; HDR, tonemapping, bloom, TAA and upscaling, OIT (PROMOTED)
 
-**Goal:** B7, B8, Pillar C. Vision backlog, not committed; scope wording awaits user approval.
-**Requirements:** TBD
-**Plans:** 0 plans
-Detail: `.planning/research/advanced-engine-roadmap.md` (section 4. Pillar C)
+Promoted to milestone v1.4 Lighting and atmosphere, Phases 27 and 28 (2026-12-06); virtual shadow maps, dynamic GI beyond probe stage one, DoF, motion blur and AA selection remain future work. Detail: `.planning/research/advanced-engine-roadmap.md` (section 4. Pillar C)
 
 ### Phase 999.11: Virtualized (cluster) geometry and virtual texturing (long-term research) (BACKLOG)
 

@@ -1,17 +1,16 @@
 ---
 gsd_state_version: 1.0
-milestone: v1.3
-milestone_name: Renderer foundations
-status: complete
-stopped_at: v1.3 milestone completed; next is /gsd-new-milestone
-last_updated: "2026-12-06T17:21:57.442Z"
+milestone: v1.4
+milestone_name: Lighting and atmosphere
+status: planning
+last_updated: "2026-12-06T18:50:37.938Z"
 last_activity: 2026-12-06
 progress:
-  total_phases: 49
-  completed_phases: 15
-  total_plans: 98
-  completed_plans: 98
-  percent: 100
+  total_phases: 0
+  completed_phases: 0
+  total_plans: 0
+  completed_plans: 0
+  percent: 0
 ---
 
 # Project State
@@ -21,14 +20,14 @@ progress:
 See: .planning/PROJECT.md (updated 2026-12-06)
 
 **Core value:** The engine core stays general-purpose and independent of any specialized capability (planetary, physics, scripting).
-**Current focus:** v1.3 Renderer foundations shipped 2026-12-06; planning the next milestone
+**Current focus:** v1.4 Lighting and atmosphere (Phases 25-28); next: /gsd-discuss-phase 25
 
 ## Current Position
 
-Phase: 24 complete (GPU-driven rendering)
-Plan: 6/6
-Status: v1.3 milestone complete (audit tech_debt, tagged v1.3); next: /gsd-new-milestone
-Last activity: 2026-12-06 — v1.3 milestone completed
+Phase: 25 not started (roadmap defined: Phases 25-28, 34 requirements)
+Plan: —
+Status: Ready to discuss Phase 25
+Last activity: 2026-12-06 — Milestone v1.4 started
 
 ## Performance Metrics
 

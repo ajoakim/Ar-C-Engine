@@ -16,6 +16,18 @@ Shipped v1.0 (2026-11-27), v1.1 (2026-12-05), v1.2 (2026-12-06) and v1.3 (2026-1
 
 The frame is scheduled through a declared render graph with per-pass flags and GPU timing, optional GPU capabilities are negotiated in one place with CPU fallbacks, a compute framework and CPU/GPU parity harness exist, and 100k instances render through GPU culling to indirect draws (HZB occlusion and multi-draw available, off by default). Accepted tech debt (GRAPH-02 and PROF-01 partial, one-machine goldens, windowed instancing example not run): `.planning/milestones/v1.3-MILESTONE-AUDIT.md`. Previous: v1.2 Planet Generator (`.planning/milestones/v1.2-MILESTONE-AUDIT.md`). Deferred generator work (gas giants, rings, lava and ocean worlds, RON profile file, star systems) and backlog 999.2 and 999.34 remain future candidates. Design source: `.planning/research/advanced-engine-roadmap.md`.
 
+## Current Milestone: v1.4 Lighting and atmosphere
+
+**Goal:** Give the general renderer a real lighting and image-quality baseline (shadows, many lights, ambient occlusion, TAA, OIT) and upgrade the atmosphere to a generic scattering interface with volumetrics, built on the v1.3 frame graph, capability negotiation, compute framework and GPU timing. Promoted from backlog 999.9 and 999.10.
+
+**Target features:**
+- Light model and cascaded shadow maps, then contact shadows (Phase 25)
+- Clustered light culling in compute, GTAO and staged GI step one (Phase 26)
+- TAA with temporal upscaling, weighted blended OIT, colour grading (Phase 27)
+- Generic atmosphere interface with multi-scattering LUTs, aerial perspective and froxel fog; planet parameters stay in the planetary extension (Phase 28)
+
+Scope rules: GPU types stay in `engine-render-wgpu`, graph and settings types stay GPU-type-free in `engine-render`, general lighting lives in the core renderer, planet-specific atmosphere parameters live only in the planetary extension, every new pass is a graph pass with a flag and GPU timing, and each feature has a CPU or reference check on the headless software adapter. Requirements: `.planning/REQUIREMENTS.md`.
+
 ## Requirements
 
 ### Validated
@@ -40,7 +52,7 @@ The frame is scheduled through a declared render graph with per-pass flags and G
 
 ### Active
 
-None defined. Run `/gsd-new-milestone`. Candidates: close GRAPH-02 and PROF-01, GPU culling for planet patches, backlog 999.x.
+v1.4 Lighting and atmosphere: see `.planning/REQUIREMENTS.md` (LIGHT, SHAD, CLUS, AO, GI, TAA, OIT, GRADE, ATM, VOL). Other candidates: close GRAPH-02 and PROF-01, GPU culling for planet patches, backlog 999.x.
 
 ### Out of Scope (P0)
 
@@ -105,4 +117,4 @@ This document evolves at phase transitions and milestone boundaries.
 4. Update Context with current state
 
 ---
-*Last updated: 2026-12-06 after v1.3 milestone*
+*Last updated: 2026-12-06 after starting milestone v1.4 Lighting and atmosphere*
