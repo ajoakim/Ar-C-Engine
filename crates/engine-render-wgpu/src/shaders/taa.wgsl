@@ -7,6 +7,7 @@ struct U {
   fb: vec4<f32>,      // feedback min, feedback max, history valid (0/1)
   isize: vec4<f32>,   // internal w, h, 1/w, 1/h
   dsize: vec4<f32>,   // display w, h, 1/w, 1/h
+  jit: vec4<f32>,     // this frame's jitter in internal pixels (x right, y down)
 };
 @group(0) @binding(0) var<uniform> u: U;
 @group(0) @binding(1) var cur: texture_2d<f32>;
@@ -44,7 +45,9 @@ struct Out { @location(0) color: vec4<f32>, @location(1) history: vec4<f32> };
   let c8 = tap(ip, 1, 1);
   let mn = min(min(min(c0, c1), min(c2, c3)), min(min(c4, c5), min(c6, min(c7, c8))));
   let mx = max(max(max(c0, c1), max(c2, c3)), max(max(c4, c5), max(c6, max(c7, c8))));
-  let center = textureSampleLevel(cur, smp, uv, 0.0).rgb;
+  // Upscaling: the nearest internal pixel (each jittered frame lands its own samples; a bilinear
+  // tap would blur what the accumulation reconstructs). At native scale the two are the same.
+  let center = c4;
   let v = textureLoad(vel, ip, 0).xy;
   let huv = uv + v;
   let h = textureSampleLevel(hist, smp, huv, 0.0).rgb;
@@ -56,7 +59,14 @@ struct Out { @location(0) color: vec4<f32>, @location(1) history: vec4<f32> };
   let clipped = select(h, mid + (h - mid) / m, m > 1.0);
   let vpx = length(v * u.dsize.xy);
   let fb = mix(u.fb.y, u.fb.x, clamp(vpx / 4.0, 0.0, 1.0));
-  let blended = center + (clipped - center) * fb;
+  // Upscaling: a display pixel only takes the new sample in proportion to how close the
+  // jittered sample really lies to it (native scale keeps the plain exponential blend).
+  let sample_at = vec2<f32>(ip) + vec2<f32>(0.5) - u.jit.xy;
+  let d = uv * u.isize.xy - sample_at;
+  let w = exp(-3.0 * dot(d, d));
+  let upscale = select(0.0, 1.0, u.isize.x < u.dsize.x - 0.5 || u.isize.y < u.dsize.y - 0.5);
+  let fb_eff = 1.0 - (1.0 - fb) * mix(1.0, w, upscale);
+  let blended = center + (clipped - center) * fb_eff;
   let ok = u.fb.z > 0.5 && inside;
   let rgb = select(center, blended, ok);
   var o: Out;

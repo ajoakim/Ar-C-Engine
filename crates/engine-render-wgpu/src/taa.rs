@@ -34,6 +34,7 @@ struct TaaUniform {
     fb: [f32; 4],
     isize: [f32; 4],
     dsize: [f32; 4],
+    jit: [f32; 4],
 }
 
 /// Per-draw uniform of the moving-geometry velocity pass.
@@ -478,6 +479,7 @@ impl TaaState {
         valid: bool,
         s: &TaaSettings,
         sizes: ((u32, u32), (u32, u32)),
+        jitter_px: [f32; 2],
         ts: Option<wgpu::RenderPassTimestampWrites<'_>>,
     ) {
         let (Some((_, hist)), Some((_, velocity))) =
@@ -509,6 +511,7 @@ impl TaaState {
                     1.0 / f(display.0),
                     1.0 / f(display.1),
                 ],
+                jit: [jitter_px[0], jitter_px[1], 0.0, 0.0],
             }),
         );
         let (read, write) = (1 - self.cur, self.cur);

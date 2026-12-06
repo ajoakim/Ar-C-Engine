@@ -199,6 +199,8 @@ pub struct WgpuBackend {
     color_format: wgpu::TextureFormat,
     offscreen: Option<TexView>,
     depth: Option<TexView>,
+    /// Size of `depth` (the internal render size while TAA upscales).
+    depth_size: (u32, u32),
     size: (u32, u32),
     table: ResourceTable,
     buffers: HashMap<BufferId, wgpu::Buffer>,
@@ -673,6 +675,7 @@ impl WgpuBackend {
             color_format,
             offscreen: None,
             depth: None,
+            depth_size: (0, 0),
             size,
             table: ResourceTable::new(),
             buffers: HashMap::new(),
@@ -926,6 +929,7 @@ impl WgpuBackend {
         encoder: &mut wgpu::CommandEncoder,
         stamps: &mut Stamps,
     ) -> Result<(), RenderError> {
+        let (w, h) = self.render_size();
         let Some(depth) = self.depth.as_ref() else {
             return Err(RenderError::Backend("depth target missing".into()));
         };
@@ -933,7 +937,6 @@ impl WgpuBackend {
             .contact
             .get_or_insert_with(|| ContactState::new(&self.device));
         let c = &f.contact;
-        let (w, h) = self.size;
         let uniform = ContactUniform {
             view_proj: f.view_proj.to_cols_array_2d(),
             inv_view_proj: f.view_proj.inverse().to_cols_array_2d(),
@@ -1386,11 +1389,21 @@ impl WgpuBackend {
         format: wgpu::TextureFormat,
         usage: wgpu::TextureUsages,
     ) -> TexView {
+        self.make_texture_sized(label, self.size, format, usage)
+    }
+
+    fn make_texture_sized(
+        &self,
+        label: &str,
+        size: (u32, u32),
+        format: wgpu::TextureFormat,
+        usage: wgpu::TextureUsages,
+    ) -> TexView {
         let texture = self.device.create_texture(&wgpu::TextureDescriptor {
             label: Some(label),
             size: wgpu::Extent3d {
-                width: self.size.0,
-                height: self.size.1,
+                width: size.0,
+                height: size.1,
                 depth_or_array_layers: 1,
             },
             mip_level_count: 1,
@@ -1426,6 +1439,7 @@ impl WgpuBackend {
             DEPTH_FORMAT,
             wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
         ));
+        self.depth_size = self.size;
         self.post_chain = None;
         Ok(())
     }
@@ -1454,6 +1468,28 @@ impl WgpuBackend {
     /// uses (compiled on first use, so apps that never enable post pay nothing).
     /// The TAA jitter as a clip-space translation for the frame being prepared (`None` without
     /// TAA): the draws' matrices are multiplied by it, the culling and shadows are not.
+    /// The size the scene is drawn at: the display size, or the smaller TAA render size.
+    fn render_size(&self) -> (u32, u32) {
+        self.post
+            .as_ref()
+            .and_then(|p| p.taa)
+            .map_or(self.size, |t| t.internal_size(self.size))
+    }
+
+    /// The depth buffer follows the render size (it changes with the TAA render scale).
+    fn ensure_depth(&mut self) {
+        let want = self.render_size();
+        if self.depth_size != want && want.0 > 0 && want.1 > 0 {
+            self.depth = Some(self.make_texture_sized(
+                "depth",
+                want,
+                DEPTH_FORMAT,
+                wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            ));
+            self.depth_size = want;
+        }
+    }
+
     fn jitter_matrix(&self) -> Option<engine_render::Mat4> {
         let p = self.post.as_ref()?;
         let t = p.taa?;
@@ -1464,8 +1500,9 @@ impl WgpuBackend {
     }
 
     fn prepare_post(&mut self, packet: &FramePacket) -> Result<(), RenderError> {
-        if self.post_chain.as_ref().map(PostChain::size) != Some(self.size) {
-            self.post_chain = Some(PostChain::new(&self.device, self.size, self.color_format));
+        let internal = self.render_size();
+        if self.post_chain.as_ref().map(PostChain::size) != Some(internal) {
+            self.post_chain = Some(PostChain::new(&self.device, internal, self.color_format));
         }
         for pass in &packet.passes {
             for d in &pass.draws {
@@ -1489,6 +1526,7 @@ impl WgpuBackend {
         packet: &FramePacket,
         color_view: &wgpu::TextureView,
     ) -> Result<(), RenderError> {
+        self.ensure_depth();
         let hdr = self.post.is_some();
         let jitter = self.jitter_matrix();
         let motion = std::mem::take(&mut self.motion_in);
@@ -1536,7 +1574,7 @@ impl WgpuBackend {
             .ao
             .filter(|a| a.settings.enabled && !packet.passes.is_empty());
         if let Some(a) = ao_frame.as_ref() {
-            let (device, size) = (&self.device, self.size);
+            let (device, size) = (&self.device, self.render_size());
             let state = self
                 .ao
                 .get_or_insert_with(|| crate::ao::AoState::new(device));
@@ -1630,7 +1668,7 @@ impl WgpuBackend {
             _ => PostPlan::default(),
         };
         let flags = FrameFlags {
-            size: self.size,
+            size: self.render_size(),
             hdr,
             cull: self.culler.is_some() && self.cull_frame.is_some(),
             inst: inst_frame
@@ -1660,7 +1698,7 @@ impl WgpuBackend {
         // The composite writes the LDR intermediate while a finishing pass follows it.
         let finish_view: Option<wgpu::TextureView> = if flags.finish.any() {
             let format = self.color_format;
-            let size = self.size;
+            let size = self.render_size();
             let device = &self.device;
             Some(
                 self.finish
@@ -1673,7 +1711,7 @@ impl WgpuBackend {
         let post_out: &wgpu::TextureView = finish_view.as_ref().unwrap_or(color_view);
         // TAA: the motion vectors and the history at their sizes, and whether last frame's
         // output may be read (first frame, resize, scale change and reset all say no).
-        let internal = taa_cfg.map_or(self.size, |t| t.internal_size(self.size));
+        let internal = self.render_size();
         let mut taa_valid = false;
         let mut taa_target: Option<wgpu::TextureView> = None;
         if let (true, Some(t)) = (flags.finish.taa, taa_cfg) {
@@ -1697,7 +1735,7 @@ impl WgpuBackend {
             state.tracker.clear();
         }
         if !transparent.is_empty() {
-            let size = self.size;
+            let size = self.render_size();
             let state = self
                 .oit
                 .get_or_insert_with(|| crate::oit::OitState::new(&self.device, HDR_FORMAT));
@@ -2027,8 +2065,8 @@ impl WgpuBackend {
                 }
                 frame_graph::AS_BUILD => {
                     if let Some(rt) = self.rt.as_mut() {
-                        if rt.trace.as_ref().map(crate::rt::RtTrace::size) != Some(self.size) {
-                            rt.trace = Some(crate::rt::RtTrace::new(&self.device, self.size));
+                        if rt.trace.as_ref().map(crate::rt::RtTrace::size) != Some(internal) {
+                            rt.trace = Some(crate::rt::RtTrace::new(&self.device, internal));
                         }
                         let draws: Vec<&engine_render::DrawCommand> = packet
                             .passes
@@ -2196,6 +2234,9 @@ impl WgpuBackend {
                             taa_valid,
                             &t,
                             (internal, size),
+                            self.post.as_ref().map_or([0.0; 2], |p| {
+                                engine_render::jitter_pixels(p.frame_index, t.phases())
+                            }),
                             ts,
                         );
                     }
@@ -2533,7 +2574,7 @@ impl RenderBackend for WgpuBackend {
             &self.caps,
             batches,
             settings,
-            self.size,
+            self.render_size(),
             self.jitter_matrix().as_ref(),
         ) {
             Ok(f) => self.inst_frame = f,

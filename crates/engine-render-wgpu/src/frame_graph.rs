@@ -609,6 +609,23 @@ mod tests {
     }
 
     #[test]
+    fn the_taa_passes_run_the_velocity_after_the_scene_and_the_resolve_between_composite_and_grade()
+    {
+        let mut f = flags(true, false, false, all_post());
+        assert!(!order(f).contains(&TAA) && !order(f).contains(&VELOCITY));
+        f.finish = FinishPlan {
+            grade: true,
+            taa: true,
+        };
+        let o = order(f);
+        let at = |n| o.iter().position(|p| *p == n).expect(n);
+        assert!(at(SCENE) < at(VELOCITY) && at(VELOCITY) < at(TAA));
+        assert!(at(COMPOSITE) < at(TAA) && at(TAA) < at(GRADE));
+        f.hdr = false;
+        assert!(!order(f).contains(&TAA), "no taa without the hdr chain");
+    }
+
+    #[test]
     fn ldr_frame_is_scene_only_unless_culling() {
         assert_eq!(order(flags(false, false, false, all_post())), [SCENE]);
         assert_eq!(order(flags(false, true, false, all_post())), [CULL, SCENE]);
