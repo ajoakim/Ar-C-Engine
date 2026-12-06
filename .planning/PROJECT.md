@@ -10,22 +10,13 @@ The engine core must remain general-purpose and independent of any specialized c
 
 ## Current State
 
-Shipped v1.0 (2026-11-27): about 55,300 lines of Rust across a tiered Cargo workspace (core, platform, render, world/spatial/assets, jobs/streaming/procedural, SDK, debug-ui, planetary extension), two SDK-only reference apps (conventional-3d, planetary-app) and ADRs 0001-0019. All 45 v1 requirements are complete; milestone accepted with tech debt (see `.planning/v1.0-MILESTONE-AUDIT.md`). The planetary reference runs on an H3-inspired hex topology with the cube-sphere kept as oracle.
+Shipped v1.0 (2026-11-27), v1.1 (2026-12-05) and v1.2 (2026-12-06). v1.0: about 55,300 lines of Rust across a tiered Cargo workspace (core, platform, render, world/spatial/assets, jobs/streaming/procedural, SDK, debug-ui, planetary extension), two SDK-only reference apps (conventional-3d, planetary-app) and ADRs 0001-0019. All 45 v1 requirements are complete; milestone accepted with tech debt (see `.planning/v1.0-MILESTONE-AUDIT.md`). The planetary reference runs on an H3-inspired hex topology with the cube-sphere kept as oracle.
 
-## Current Milestone: v1.2 Planet Generator
+## Current Milestone
 
-**Goal:** Create a planet deterministically from a seed, as an archetype, entirely inside the planetary extension (engine core untouched).
+None active. v1.2 Planet Generator shipped 2026-12-06: `PlanetProfile::from_seed`, `--planet-seed` / `--archetype`, and rocky airless, desert and ice archetypes in the planetary extension, engine core untouched (one `DirectionalLight.specular` addition, default 0). Accepted tech debt: `.planning/milestones/v1.2-MILESTONE-AUDIT.md`.
 
-**Target features:**
-- `PlanetProfile::from_seed`, an archetype table and golden tests first (no rendering)
-- Airless rocky, desert and ice archetypes on the Earth terrain pipeline with new palettes and a crater layer
-- `--planet-seed <n>` and `--archetype <name>` flags; a seed alone picks a weighted random archetype; same seed gives the same planet on every platform
-- Per-archetype atmosphere, cloud and water settings; real-time sun, F1 menu and RT options keep working
-- One archetype at a time, reviewed with offscreen images before moving on
-
-**Deferred:** gas giants, rings, lava and ocean worlds, a RON profile file and menu picker, star systems. v1.3 is planned for backlog 999.2 (multi-scale, then strategy map).
-
-**Design source:** `docs/planetary-catalog.md`; locked decisions in `.planning/todos/pending/2026-11-27-planet-generator-from-seed.md`.
+**Next candidates:** backlog 999.2 (multi-scale universe, then strategy map). Deferred generator work: gas giants, rings, lava and ocean worlds, a RON profile file and menu picker, star systems. Design source: `docs/planetary-catalog.md`.
 
 ## Requirements
 
@@ -44,9 +35,11 @@ Shipped v1.0 (2026-11-27): about 55,300 lines of Rust across a tiered Cargo work
 - ✓ Two reference applications on the public SDK — v1.0
 - ✓ Diagnostics, tests (unit, integration, perf, image-diff) and ADRs for open decisions — v1.0
 
+- ✓ Seeded planet profile, `--planet-seed` / `--archetype` selection, rocky airless, desert and ice archetypes — v1.2
+
 ### Active
 
-Defined in `.planning/REQUIREMENTS.md` (v1.1): VIS (LOD detail transition), TERR (terrain relief and normals), CAM (6DOF free flight), DEBT (tech-debt sweep).
+None defined; run `/gsd-new-milestone`.
 
 ### Out of Scope (P0)
 
@@ -89,6 +82,7 @@ This project starts from a single source document: `HLD.md` (v2.0, ~2,257 lines)
 | Rendering API, ECS, spatial backends, planet LOD/transition technique | Decided via prototypes/benchmarks: wgpu (ADR-0005), hash-grid spatial (ADR-0006), no ECS in P0 (ADR-0017), geomorphing (ADR-0014) | ✓ Good (v1.0) |
 | Hex planet topology: aperture-4 half-cell hierarchy on an icosahedron, gnomonic exact-op projection, `Topology` trait with cube-sphere as oracle (ADR-0011) | Hex cells give the visible LOD unit without H3 gaps or trigonometry in the deterministic path; proven by coverage and seam proofs and the full scripted descent at real defaults | ✓ Good (v1.0) |
 | Atmosphere as limb-ring mesh, not shader pass (ADR-0019) | Cheapest minimal atmosphere meeting PLAN-08; user override accepted | ⚠️ Revisit if a true scattering pass is wanted |
+| Seeded planet profile from independent streams, three archetypes in the planetary extension only (ADR-0033) | Same seed gives the same planet on every platform; changing one parameter never reshuffles others; core untouched | ✓ Good (v1.2; Linux/macOS golden run pending) |
 | egui debug overlay confined to debug-ui and an optional SDK feature (ADR-0018) | Diagnostics without egui leaking into core | ✓ Good (v1.0) |
 
 ## Evolution
@@ -109,4 +103,4 @@ This document evolves at phase transitions and milestone boundaries.
 4. Update Context with current state
 
 ---
-*Last updated: 2026-12-05 after starting milestone v1.2*
+*Last updated: 2026-12-06 after v1.2 milestone*

@@ -4,7 +4,7 @@
 
 - ✅ **v1.0 Engine Prototype** — Phases 1-8 incl. 7.1 (shipped 2026-11-27) — [archive](milestones/v1.0-ROADMAP.md)
 - ✅ **v1.1 Visual Fidelity & Flight** — Phases 9-16 (shipped 2026-12-05, audit gaps accepted) — [archive](milestones/v1.1-ROADMAP.md)
-- 🚧 **v1.2 Planet Generator** — Phases 18-21 (in progress): seeded planet profile and archetypes (rocky airless, desert, ice) in the planetary extension
+- ✅ **v1.2 Planet Generator** — Phases 18-21 (shipped 2026-12-06, tech debt accepted) — [archive](milestones/v1.2-ROADMAP.md)
 - ⭐ **Phase 14 Real Earth: dataset-backed planet** — user-prioritised next (decided 2026-11-28); see below
 - ⭐ **Phase 15 Atmosphere, lighting and post (photographic orbit look)** - user-prioritised (decided 2026-11-28, after the user could not see a credible orbit view); see below
 - ⭐ **Phase 16 GPU offload (profile, compute framework, GPU-driven draw, GPU tile generation spike)** - user-prioritised (decided 2026-11-29: "focus on offloading work to the GPU from the CPU"); see below
@@ -30,16 +30,15 @@ Phases 1-8 plus inserted Phase 7.1, 90 plans, 45/45 requirements. Full details: 
 - [x] **Phase 14: Real Earth: dataset-backed planet** - USER-PRIORITISED NEXT: real elevation, bathymetry and colour baked into a cube-face tile pyramid and streamed through the existing LOD path
 - [x] **Phase 15: Atmosphere, lighting and post (photographic orbit look)** - USER-PRIORITISED: HDR pipeline with filmic tone mapping and bloom, physically based atmosphere (LUTs, aerial perspective, limb glow), sun and ocean shading, clouds, grading
 
-- [x] **Phase 16: GPU offload** - USER-PRIORITISED: profile first (G-01), compute framework and GPU culling behind `--gpu-cull` (G-02), GPU cell generation spike (G-03); the CPU function stays the truth for collision and gameplay, every GPU path is off by default until a benchmark shows a win (completed 2026-12-05)
+- [x] **Phase 16: GPU offload** - USER-PRIORITISED: profile first (G-01), compute framework and GPU culling behind `--gpu-cull` (G-02), GPU cell generation spike (G-03); the CPU function stays the truth for collision and gameplay, every GPU path is off by default until a benchmark shows a win
+ (completed 2026-12-05)
 
-### 🚧 v1.2 Planet Generator (In progress)
+<details>
+<summary>✅ v1.2 Planet Generator (Phases 18-21) — SHIPPED 2026-12-06</summary>
 
-**Milestone Goal:** Create a planet from a seed (size, mass, star, atmosphere, water settings) as one of three archetypes (rocky airless, desert, ice), reusing the Earth terrain, atmosphere and lighting pipeline with new palettes and a crater layer; all in the planetary extension, engine core untouched.
+Phases 18-21, 18 plans, 11/11 requirements: seeded planet profile, `--planet-seed` / `--archetype`, rocky airless, desert and ice archetypes. Full details: [milestones/v1.2-ROADMAP.md](milestones/v1.2-ROADMAP.md).
 
-- [x] **Phase 18: Seeded Planet Profile** - `PlanetProfile::from_seed`, archetype table and golden tests, no rendering, plus the ADR
-- [x] **Phase 19: Generated Planet Selection and Rocky Airless** - `--planet-seed` / `--archetype` flags, airless switches, first archetype and the offscreen review routine
-- [x] **Phase 20: Desert Archetype** - Mars-like palette, thin atmosphere, craters and dry basins
-- [x] **Phase 21: Ice Archetype** - Europa-like ice palette and specular, ridges, few craters
+</details>
 
 ## Phase Details
 

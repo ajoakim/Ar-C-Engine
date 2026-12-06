@@ -1,5 +1,35 @@
 # Milestones
 
+## v1.2 Planet Generator (Shipped: 2026-12-06)
+
+**Delivered:** `planetary_flight --planet-seed <n> [--archetype <name>]` now builds a planet deterministically from a seed as rocky airless, desert or ice, on the Earth terrain, atmosphere and lighting pipeline with new palettes, a crater layer and an ice ridge layer, all in the planetary extension.
+
+**Phases completed:** 4 phases (18-21), 18 plans, 11/11 requirements (GEN-01..04, DOC-01, CLI-01..02, ARCH-01..04)
+
+**Key accomplishments:**
+
+1. Seeded `PlanetProfile::from_seed` with independent parameter streams, a weighted archetype table and golden tests (ADR-0033).
+2. `--planet-seed` / `--archetype` flags with conflict errors; airless worlds switch atmosphere and clouds off; offscreen review routine.
+3. Rocky airless archetype with a crater layer; desert archetype with a thin dusty atmosphere, basins and craters.
+4. Ice archetype: ice palette, generic light specular, ridge-line layer, few craters.
+5. Engine core boundary held (`check-deps` OK for 22 packages); one small deviation: `DirectionalLight.specular` (default 0) in `crates/` for ice.
+
+**Stats:** 50 commits (2026-12-05, about 1 day), git range e9801be (`feat(18-01)`) to dc9ce76.
+
+**Known gaps / tech debt accepted at close (see milestones/v1.2-MILESTONE-AUDIT.md, status tech_debt, no blockers):**
+
+- Phase 18 VERIFICATION human_needed: profile goldens (GEN-02) run on Windows x86_64 only; Linux and macOS hosted CI run pending (ADR-0008 policy)
+- Image goldens are per-machine hardware-adapter output (WARP crashes on the planetary pipeline); the CPU hash golden is the portable guard
+- Visual notes: seed 2 steep-wall tone step; desert basin floors grey-beige under haze and faint orbit limb glow; ice near-surface pose is usually a plain and ridges read as colour bands from orbit
+- Ice not implemented: frozen-sea polygons, subsurface leads, plumes, thin-atmosphere variant
+- No *-VALIDATION.md for phases 18-21 (Nyquist missing); only phase 18 has a code review artifact
+
+Known deferred items at close: 18 (see STATE.md Deferred Items).
+
+**Archives:** [v1.2-ROADMAP.md](milestones/v1.2-ROADMAP.md), [v1.2-REQUIREMENTS.md](milestones/v1.2-REQUIREMENTS.md), [v1.2-MILESTONE-AUDIT.md](milestones/v1.2-MILESTONE-AUDIT.md)
+
+---
+
 ## v1.1 Visual Fidelity & Flight (Shipped: 2026-12-05)
 
 **Delivered:** The planetary reference app now flies a dataset-backed real Earth (GEBCO heights, Blue Marble colour, water classes) in free 6DOF flight, with relief normals, smoother LOD handover, a physical atmosphere with HDR post, and an opt-in GPU ray-tracing path.

@@ -2,32 +2,33 @@
 gsd_state_version: 1.0
 milestone: v1.2
 milestone_name: Planet Generator
-status: planning
-last_updated: "2026-12-05T22:31:22.568Z"
-last_activity: 2026-12-05
+status: verifying
+stopped_at: Completed 14-05b-PLAN.md; 11-06 re-flight still pending but Phase 14 is user-prioritised next
+last_updated: "2026-12-06T03:19:12.640Z"
+last_activity: 2026-12-06
 progress:
-  total_phases: 0
-  completed_phases: 0
-  total_plans: 0
-  completed_plans: 0
-  percent: 0
+  total_phases: 45
+  completed_phases: 12
+  total_plans: 83
+  completed_plans: 83
+  percent: 100
 ---
 
 # Project State
 
 ## Project Reference
 
-See: .planning/PROJECT.md (updated 2026-11-27)
+See: .planning/PROJECT.md (updated 2026-12-06)
 
 **Core value:** The engine core stays general-purpose and independent of any specialized capability (planetary, physics, scripting).
-**Current focus:** Phase 16 — gpu-offload
+**Current focus:** Planning next milestone (v1.3 candidate: backlog 999.2 multi-scale)
 
 ## Current Position
 
-Phase: 21 complete (ice archetype); all v1.2 phases (18-21) complete
+Phase: none active; milestone v1.2 shipped (phases 18-21)
 Plan: 5 of 5
-Status: Phase 21 verified; milestone v1.2 ready for completion (not run)
-Last activity: 2026-12-05 — Phase 21 executed and verified
+Status: v1.2 complete and archived; next step /gsd-new-milestone
+Last activity: 2026-12-06
 
 ## Performance Metrics
 
@@ -140,3 +141,13 @@ Items acknowledged and deferred at milestone close on 2026-12-05 (v1.1; see v1.1
 | verification_gaps | 11 | human_needed |
 | verification_gaps | 15 | human_needed |
 | verification_gaps | 16 | gaps_found |
+
+Items acknowledged and deferred at milestone close on 2026-12-06 (v1.2; see milestones/v1.2-MILESTONE-AUDIT.md). The 18 open quick tasks, todos and verification gaps reported by audit-open are carried over unchanged from the v1.1 table above plus the tech debt below:
+
+| Category | Item | Status |
+|----------|------|--------|
+| tech_debt | Phase 18 profile goldens verified on Windows x86_64 only; Linux/macOS hosted CI run pending (ADR-0008) | open |
+| tech_debt | Image goldens are per-machine hardware output (WARP crashes on the planetary pipeline); CPU hash golden is the portable guard | open |
+| tech_debt | Visual notes: seed 2 steep-wall tone step; desert basin floors grey-beige and faint limb glow; ice near-surface plain and ridges as colour bands | open |
+| tech_debt | Ice not implemented: frozen-sea polygons, subsurface leads, plumes, thin-atmosphere variant | open |
+| tech_debt | No VALIDATION.md (Nyquist) for phases 18-21; no code review for 19-21 | open |
