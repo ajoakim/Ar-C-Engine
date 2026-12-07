@@ -217,6 +217,8 @@ pub struct WgpuBackend {
     transparent_in: Option<(Vec<DrawCommand>, engine_render::OitSettings)>,
     /// Test switch: pretend compute is absent for the histogram exposure (the fallback path).
     hist_off: bool,
+    /// Pretend the adapter has no compute for the atmosphere and fog kernels (tests of the fallbacks).
+    cs_off: bool,
     /// Ray tracing state (ADR-0029); `Some` only when the device was opened with ray query.
     rt: Option<RtState>,
     layouts: BindGroupLayouts,
@@ -687,6 +689,7 @@ impl WgpuBackend {
             motion_in: Vec::new(),
             transparent_in: None,
             hist_off: false,
+            cs_off: false,
             rt: rt_token.map(|_| RtState {
                 scene: crate::rt::RtScene::default(),
                 trace: None,
@@ -1225,6 +1228,14 @@ impl WgpuBackend {
         let chain = self.post_chain.as_ref()?;
         let (t, m) = chain.table_textures();
         Some((self.read_rgba16f(t)?, self.read_rgba16f(m)?))
+    }
+
+    /// Read back the compute-built sky-view table (96x48 texels, rgb sky radiance per unit sun
+    /// irradiance), for tests. `None` until a frame with `compute_tables` ran on a device with
+    /// compute.
+    pub fn read_skyview_table(&self) -> Option<Vec<[f32; 4]>> {
+        let chain = self.post_chain.as_ref()?;
+        self.read_rgba16f(chain.skyview_texture()?)
     }
 
     /// Read back the sky irradiance table (32x32 texels, rgb per unit sun irradiance), for tests.
@@ -1776,6 +1787,7 @@ impl WgpuBackend {
                     depth: &depth.1,
                     out: post_out,
                     rt,
+                    compute: self.caps.compute && !self.cs_off,
                 };
                 chain.$method(&ctx, &mut encoder, &mut stamps);
             }};
@@ -2936,6 +2948,12 @@ impl WgpuBackend {
 
     /// Pretend the adapter cannot run compute shaders: clustered lighting then falls back to the
     /// loop over the light pool (tests of the fallback path).
+    /// Make the histogram exposure behave as on an adapter without compute (tests of the
+    /// fallback to the grid meter).
+    pub fn disable_atmosphere_compute(&mut self) {
+        self.cs_off = true;
+    }
+
     /// Make the histogram exposure behave as on an adapter without compute (tests of the
     /// fallback to the grid meter).
     pub fn disable_histogram_compute(&mut self) {

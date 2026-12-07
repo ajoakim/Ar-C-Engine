@@ -5,6 +5,7 @@
 //! No other crate may depend on wgpu.
 
 mod ao;
+mod atmo_compute;
 mod backend;
 mod caps;
 mod compute;

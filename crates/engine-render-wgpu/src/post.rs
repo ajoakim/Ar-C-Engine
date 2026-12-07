@@ -242,7 +242,8 @@ fn make_target(device: &wgpu::Device, label: &str, w: u32, h: u32) -> TexView {
         format: HDR_FORMAT,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT
             | wgpu::TextureUsages::TEXTURE_BINDING
-            | wgpu::TextureUsages::COPY_SRC,
+            | wgpu::TextureUsages::COPY_SRC
+            | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
     });
     let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
@@ -384,6 +385,8 @@ pub(crate) struct PostCtx<'a> {
     pub depth: &'a wgpu::TextureView,
     pub out: &'a wgpu::TextureView,
     pub rt: Option<(&'a crate::rt::RtTrace, &'a wgpu::Tlas)>,
+    /// The device runs compute kernels (negotiated capabilities, not `ARC_GPU_CAPS=none`).
+    pub compute: bool,
 }
 
 /// State fixed at the first post pass of a frame and shared by the passes after it.
@@ -413,6 +416,8 @@ pub(crate) struct PostChain {
     layout_u: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
     tables: AtmoTables,
+    /// Compute build of the tables and the sky-view table, built on first use (ADR-0042).
+    atmo_cs: Option<crate::atmo_compute::AtmoCompute>,
     sky: wgpu::RenderPipeline,
     clouds: wgpu::RenderPipeline,
     clouds_on: bool,
@@ -875,6 +880,7 @@ impl PostChain {
             layout_u,
             sampler,
             tables,
+            atmo_cs: None,
             sky,
             lut_trans,
             lut_ms,
@@ -936,6 +942,11 @@ impl PostChain {
     /// The cloud cover map (for tests).
     pub(crate) fn cloud_texture(&self) -> &wgpu::Texture {
         &self.tables.cloud.0
+    }
+
+    /// The compute-built sky-view table, once built (for tests).
+    pub(crate) fn skyview_texture(&self) -> Option<&wgpu::Texture> {
+        self.atmo_cs.as_ref().map(|c| &c.skyview_texture)
     }
 
     /// The sky irradiance table (for tests).
@@ -1065,31 +1076,46 @@ impl PostChain {
     fn ensure_tables(
         &mut self,
         device: &wgpu::Device,
+        queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
         a: &AtmosphereSettings,
+        compute: bool,
     ) {
         let key = a.table_key();
+        let use_cs = a.compute_tables && compute;
         if self.tables.key.as_ref() == Some(&key) {
+            if use_cs && let Some(cs) = self.atmo_cs.as_mut() {
+                // The sky-view table follows the camera radius and the sun (cheap, rarely rebuilt).
+                cs.ensure_skyview(queue, encoder, a, &key);
+            }
             return;
         }
         let ug = self.uniform_group(device);
         let clear = wgpu::LoadOp::Clear(wgpu::Color::BLACK);
-        Self::pass(
-            encoder,
-            "atmosphere-transmittance",
-            &self.tables.trans.1,
-            clear,
-            &self.lut_trans,
-            &[&ug],
-        );
-        Self::pass(
-            encoder,
-            "atmosphere-multiscatter",
-            &self.tables.ms.1,
-            clear,
-            &self.lut_ms,
-            &[&ug, &self.tables.group_ms],
-        );
+        if use_cs {
+            let cs = self
+                .atmo_cs
+                .get_or_insert_with(|| crate::atmo_compute::AtmoCompute::new(device));
+            cs.build_tables(queue, encoder, a, &self.tables.trans.0, &self.tables.ms.0);
+            cs.ensure_skyview(queue, encoder, a, &key);
+        } else {
+            Self::pass(
+                encoder,
+                "atmosphere-transmittance",
+                &self.tables.trans.1,
+                clear,
+                &self.lut_trans,
+                &[&ug],
+            );
+            Self::pass(
+                encoder,
+                "atmosphere-multiscatter",
+                &self.tables.ms.1,
+                clear,
+                &self.lut_ms,
+                &[&ug, &self.tables.group_ms],
+            );
+        }
         Self::pass(
             encoder,
             "atmosphere-irradiance",
@@ -1269,7 +1295,7 @@ impl PostChain {
         if let Some(t) = &ts {
             t.stamp_begin(encoder);
         }
-        self.ensure_tables(ctx.device, encoder, a);
+        self.ensure_tables(ctx.device, ctx.queue, encoder, a, ctx.compute);
         if let Some(c) = &a.clouds {
             self.ensure_clouds(ctx.device, ctx.queue, encoder, c);
         }
