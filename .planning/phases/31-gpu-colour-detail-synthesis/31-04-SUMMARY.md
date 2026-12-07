@@ -1,0 +1,8 @@
+---
+phase: 31
+plan: 04
+---
+
+# 31-04 Summary
+
+Viewed offscreen renders (COL-04). `planetary-app/tests/gpu_colour_review.rs` renders earthlike, rocky, desert and ice from orbit, limb and near surface (480x320, lit pipeline, same meshes, camera and sun) with the palette only, the CPU synthesis tile and the GPU kernel tile (kernel -> tile array -> `tile_array_texture`, no readback; adapter output StorageTexture on both the Arc B580 and WARP), plus difference images, to `target/phase31/` (60 PNGs). I viewed earthlike orbit and near, desert orbit and near, ice limb, rocky orbit and the difference images. Findings: GPU against CPU max channel difference 1 (2 on desert and ice orbit), 0 bad pixels; no seams between tiles (edge step 0 to 1 byte level on 25 to 76 patch meshes per view) and no cracks; mean colour shift against the palette image under 1 level except ice (3.7 to 4.7, the knee compressing bright snow, inside the 6 bound); the detail is subtle and zero mean (a few percent contrast; visible in the 4x palette difference image as fine grain on land); the only visible difference against the palette picture is along coastlines (earthlike orbit, up to 90 levels in a thin line) because the tile holds the per-vertex palette colour interpolated bilinearly while the palette path looks the colour up per fragment, so coasts are softer; no LOD or morph is involved (tiles do not touch geometry or morph). `planetary-dataset/tests/gpu_colour_parity.rs`: sidecar-fed (`VertexColour`) tiles on the fixture with an in-memory colour layer match the CPU twin exactly (max 0). No dataset render was made (the real colour pack is not in CI and the app's dataset planet uses the hex topology, which this phase does not tile).
