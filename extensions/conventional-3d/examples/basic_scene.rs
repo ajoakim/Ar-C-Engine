@@ -31,7 +31,7 @@ use engine_sdk::prelude::*;
 use engine_sdk::tracing;
 use engine_sdk::{Engine, EngineConfig, EntityId, NullBackend, Runtime, WindowConfig};
 
-const USAGE: &str = "usage: basic_scene [--model <path>] [--headless <frames>] [--instances <n>] [--gpu-instancing] [--hzb] [--shadows] [--contact-shadows] [--shadow-res <n>] [--shadow-distance <m>] [--lights <n>] [--cluster] [--local-shadows] [--ao] [--probes] [--taa] [--render-scale <0.5..1>] [--oit] [--tonemap <aces|reinhard|clamp|filmic|neutral>] [--vignette <0..1>] [--lut <file.cube>] [--auto-exposure-hist]";
+const USAGE: &str = "usage: basic_scene [--model <path>] [--headless <frames>] [--instances <n>] [--gpu-instancing] [--hzb] [--shadows] [--contact-shadows] [--shadow-res <n>] [--shadow-distance <m>] [--lights <n>] [--cluster] [--local-shadows] [--ao] [--probes] [--taa] [--render-scale <0.5..1>] [--oit] [--tonemap <aces|reinhard|clamp|filmic|neutral>] [--vignette <0..1>] [--lut <file.cube>] [--auto-exposure-hist] [--atmosphere] [--sun-elevation <deg>] [--aerial-scale <k>] [--compute-atmosphere]";
 
 struct BasicScene {
     loader: Option<ModelLoader>,
@@ -54,10 +54,53 @@ struct BasicScene {
     probes: bool,
     /// Image quality (Phase 27): the HDR chain is switched on when any of these is set.
     iq: ImageQuality,
+    /// Outdoor sky (Phase 28): the atmosphere with a time-of-day sun.
+    sky: SkyOptions,
     /// F3 toggles the overlay (feature `egui-overlay`).
     overlay_on: bool,
     #[cfg(feature = "egui-overlay")]
     report: Option<engine_sdk::DiagnosticsSnapshot>,
+}
+
+/// The Phase 28 command-line options: the atmosphere, its sun and the aerial perspective.
+#[derive(Clone, Copy)]
+struct SkyOptions {
+    on: bool,
+    elevation_deg: f32,
+    aerial_scale: f32,
+    compute: bool,
+}
+
+impl Default for SkyOptions {
+    fn default() -> Self {
+        Self {
+            on: false,
+            elevation_deg: 35.0,
+            aerial_scale: 1.0,
+            compute: false,
+        }
+    }
+}
+
+/// Height of the camera above the ground plane at `base` in metres.
+fn camera_height(scene: &SceneState, base: DVec3) -> f32 {
+    (scene.camera.position.local().y - base.y).max(0.0) as f32
+}
+
+impl SkyOptions {
+    /// The atmosphere for a camera `height` above the ground (the planet centre follows the
+    /// camera every frame).
+    fn atmosphere(&self, height: f32) -> engine_sdk::AtmosphereSettings {
+        engine_sdk::AtmosphereSettings {
+            aerial_distance_scale: self.aerial_scale,
+            compute_tables: self.compute,
+            ..engine_sdk::AtmosphereSettings::ground_scene(
+                self.elevation_deg.to_radians(),
+                0.9,
+                height,
+            )
+        }
+    }
 }
 
 /// The Phase 27 command-line options.
@@ -137,6 +180,7 @@ impl BasicScene {
             ao: false,
             probes: false,
             iq: ImageQuality::default(),
+            sky: SkyOptions::default(),
             overlay_on: false,
             #[cfg(feature = "egui-overlay")]
             report: None,
@@ -244,9 +288,28 @@ impl App for BasicScene {
         scene.clusters.enabled = self.cluster;
         scene.local_shadows.enabled = self.local_shadows;
         scene.ao.enabled = self.ao;
-        if self.iq.any() {
+        if self.iq.any() || self.sky.on {
             scene.post = Some(self.iq.post()?);
             scene.oit.enabled = self.iq.oit;
+        }
+        if self.sky.on {
+            // Sun colour and sky ambient from the atmosphere (transmittance to the top, the
+            // planet's shadow and the sky irradiance), so the lit scene agrees with the sky.
+            let height = 2.5;
+            let a = self.sky.atmosphere(height);
+            let tables = engine_sdk::AtmosphereTables::build(&a);
+            let sun = tables.sun_light(&a, height);
+            let s = a.sun_direction;
+            scene.light = DirectionalLight {
+                direction: -Vec3::from(s),
+                color: sun.color,
+                intensity: 1.0,
+                ambient: sun.ambient,
+                specular: 0.0,
+            };
+            if let Some(p) = scene.post.as_mut() {
+                p.atmosphere = Some(a);
+            }
         }
         if self.probes {
             // Every prop is a 1 m box; the sky is a two-tone gradient.
@@ -317,6 +380,10 @@ impl App for BasicScene {
         if let Err(e) = self.fly.update(dt, &mut scene.camera) {
             tracing::warn!(error = %e, "fly camera update failed");
         }
+        let height = camera_height(scene, self.base);
+        if let Some(a) = scene.post.as_mut().and_then(|p| p.atmosphere.as_mut()) {
+            a.planet_center = [0.0, -(a.planet_radius_m + height), 0.0];
+        }
         self.angle += dt as f32;
         if let (Some(builder), Some(spinner)) = (self.builder.as_mut(), self.spinner) {
             let t = Transform::new(
@@ -353,6 +420,7 @@ fn main() -> Result<(), SdkError> {
     let (mut lights, mut cluster, mut local_shadows, mut ao, mut probes) =
         (0usize, false, false, false, false);
     let mut iq = ImageQuality::default();
+    let mut sky = SkyOptions::default();
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -383,6 +451,22 @@ fn main() -> Result<(), SdkError> {
             "--local-shadows" => local_shadows = true,
             "--ao" => ao = true,
             "--probes" => probes = true,
+            "--atmosphere" => sky.on = true,
+            "--compute-atmosphere" => sky.compute = true,
+            "--sun-elevation" => {
+                sky.elevation_deg = args
+                    .next()
+                    .and_then(|v| v.parse().ok())
+                    .filter(|v: &f32| v.is_finite() && (-90.0..=90.0).contains(v))
+                    .ok_or_else(|| SdkError::App(USAGE.into()))?;
+            }
+            "--aerial-scale" => {
+                sky.aerial_scale = args
+                    .next()
+                    .and_then(|v| v.parse().ok())
+                    .filter(|v: &f32| v.is_finite() && (0.0..=1.0e4).contains(v))
+                    .ok_or_else(|| SdkError::App(USAGE.into()))?;
+            }
             "--taa" => iq.taa = true,
             "--oit" => iq.oit = true,
             "--auto-exposure-hist" => iq.hist = true,
@@ -447,6 +531,7 @@ fn main() -> Result<(), SdkError> {
     app.ao = ao;
     app.probes = probes;
     app.iq = iq;
+    app.sky = sky;
     if let Some(n) = headless {
         let mut rt = Runtime::new(Engine::new(EngineConfig::default()), NullBackend::new())?;
         rt.setup(&mut app)?;

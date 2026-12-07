@@ -83,6 +83,35 @@ fn compute_tables_match_the_cpu_reference_and_the_fragment_tables() {
     println!("compute vs CPU: sky-view {ws}");
     assert!(ws < 0.1, "{ws}");
 
+    // Multiple scattering lifts the sky: the same sky-view with the multiple-scattering table
+    // zeroed (single scattering only) is darker overall.
+    let zero_ms = vec![[0.0f32; 4]; cpu_ms.len()];
+    let single = skyview_table(&a, &cpu_t, &zero_ms, r_km, mu_s);
+    let mean = |t: &[[f32; 4]]| t.iter().map(|p| p[0] + p[1] + p[2]).sum::<f32>() / t.len() as f32;
+    println!(
+        "sky-view mean: single {} multi {}",
+        mean(&single),
+        mean(&cpu_sv)
+    );
+    assert!(mean(&cpu_sv) > 1.02 * mean(&single));
+    if let Ok(dir) = std::env::var("ARC_ATMO_PNG_DIR") {
+        // Two sky-view tables, single scattering above and with multiple scattering below
+        // (exposed and gamma encoded), 96 x 96.
+        let enc = |v: f32| ((1.0 - (-2.5 * v).exp()).powf(1.0 / 2.2) * 255.0) as u8;
+        let rgba: Vec<u8> = single
+            .iter()
+            .chain(&cpu_sv)
+            .flat_map(|p| [enc(p[0]), enc(p[1]), enc(p[2]), 255])
+            .collect();
+        std::fs::create_dir_all(&dir).expect("dir");
+        save_png(
+            &format!("{dir}/skyview_single_over_multi.png"),
+            96,
+            96,
+            &rgba,
+        );
+    }
+
     // Against the fragment-built tables (the sky pass default), which differ only by the
     // hardware sampler in the multiple-scattering integrator.
     let Some(mut f) = hardware(W, H) else {

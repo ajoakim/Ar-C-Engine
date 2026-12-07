@@ -361,7 +361,7 @@ fn apply_clouds_half(base: vec3<f32>, uv: vec2<f32>) -> vec3<f32> {
       let ndc = vec2<f32>(i.uv.x * 2.0 - 1.0, 1.0 - i.uv.y * 2.0);
       let wp = post.inv_view_proj * vec4<f32>(ndc, depth, 1.0);
       let pv = wp.xyz / wp.w;
-      let dist_km = length(pv) * 0.001;
+      let dist_km = length(pv) * 0.001 * post.a_ozone2.y;
       var surf = scene.rgb;
       let g = textureLoad(gbuf, ip, 0);
       g_pv = pv;

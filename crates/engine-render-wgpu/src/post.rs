@@ -201,7 +201,7 @@ impl PostUniform {
             o[2] * per_km,
             a.ozone_center_m * km,
         ];
-        self.a_ozone2 = [a.ozone_half_width_m * km, 0.0, 0.0, 0.0];
+        self.a_ozone2 = [a.ozone_half_width_m * km, a.aerial_distance_scale, 0.0, 0.0];
         let s = a.sun_direction;
         let l = (s[0] * s[0] + s[1] * s[1] + s[2] * s[2]).sqrt().max(1.0e-9);
         self.a_sun = [s[0] / l, s[1] / l, s[2] / l, 0.0];

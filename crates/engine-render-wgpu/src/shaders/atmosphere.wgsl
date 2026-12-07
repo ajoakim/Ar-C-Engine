@@ -19,7 +19,7 @@ struct Post {
   a_ray: vec4<f32>, // rgb Rayleigh scattering per km, w scale height km
   a_mie: vec4<f32>, // x scattering, y absorption per km, z scale height km, w asymmetry g
   a_ozone: vec4<f32>, // rgb absorption per km, w peak height km
-  a_ozone2: vec4<f32>, // x half width km
+  a_ozone2: vec4<f32>, // x half width km, y aerial perspective distance scale
   a_sun: vec4<f32>, // xyz unit vector towards the sun
   a_ground: vec4<f32>, // rgb ground albedo, w sea-surface wind speed (m/s)
   c0: vec4<f32>, // clouds: enabled, base km, top km, steps
