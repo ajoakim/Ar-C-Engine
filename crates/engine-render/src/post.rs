@@ -12,6 +12,7 @@ use glam::Mat4;
 
 use crate::atmosphere::AtmosphereSettings;
 use crate::error::RenderError;
+use crate::fog::FogSettings;
 use crate::grade::GradeSettings;
 use crate::taa::TaaSettings;
 
@@ -93,6 +94,9 @@ pub struct PostSettings {
     /// Camera-relative view-projection of the previous frame (filled by the runtime; apps leave
     /// it default). Reprojects the motion vectors of static geometry.
     pub prev_view_proj: Mat4,
+    /// Froxel volumetric fog (`None` = off, the default; Phase 28). Needs compute; without it
+    /// the fog is skipped.
+    pub fog: Option<FogSettings>,
 }
 
 /// Veiling glare of a bright point source (here the sun) as a sum of blur levels of the HDR scene.
@@ -390,6 +394,7 @@ impl Default for PostSettings {
             grade: GradeSettings::default(),
             taa: None,
             prev_view_proj: Mat4::IDENTITY,
+            fog: None,
         }
     }
 }

@@ -29,11 +29,15 @@ pub(crate) const AO: &str = "ao";
 pub(crate) const AO_DENOISE: &str = "ao-denoise";
 pub(crate) const AO_APPLY: &str = "ao-apply";
 pub(crate) const AS_BUILD: &str = "as-build";
+pub(crate) const FOG_INJECT: &str = "fog-inject";
+pub(crate) const FOG_LIGHT: &str = "fog-light";
+pub(crate) const FOG_INTEGRATE: &str = "fog-integrate";
 pub(crate) const LUTS: &str = "atmosphere-luts";
 pub(crate) const CLOUDS: &str = "clouds";
 pub(crate) const RT_TRACE: &str = "rt-trace";
 pub(crate) const DENOISE: &str = "denoise";
 pub(crate) const SKY: &str = "sky";
+pub(crate) const FOG_APPLY: &str = "fog-apply";
 pub(crate) const OIT_ACCUM: &str = "oit-accum";
 pub(crate) const OIT_RESOLVE: &str = "oit-resolve";
 pub(crate) const EXPOSURE_HIST: &str = "exposure-histogram";
@@ -47,7 +51,7 @@ pub(crate) const GRADE: &str = "grade";
 pub(crate) const OVERLAY: &str = "overlay";
 
 /// Every pass name the frame can run, in declaration (recording) order.
-const ALL: [&str; 32] = [
+const ALL: [&str; 36] = [
     CULL,
     INST_CULL,
     CLUSTER_CULL,
@@ -64,11 +68,15 @@ const ALL: [&str; 32] = [
     AO_DENOISE,
     AO_APPLY,
     AS_BUILD,
+    FOG_INJECT,
+    FOG_LIGHT,
+    FOG_INTEGRATE,
     LUTS,
     CLOUDS,
     RT_TRACE,
     DENOISE,
     SKY,
+    FOG_APPLY,
     OIT_ACCUM,
     OIT_RESOLVE,
     VELOCITY,
@@ -141,6 +149,8 @@ pub(crate) struct FrameFlags {
     pub finish: FinishPlan,
     /// Transparent draws are accumulated and resolved onto the composited image (Phase 27).
     pub oit: bool,
+    /// The froxel fog passes run (Phase 28): three compute kernels and the apply pass.
+    pub fog: bool,
 }
 
 /// Declare the frame for `flags`.
@@ -285,6 +295,24 @@ pub(crate) fn declare(flags: FrameFlags) -> RenderGraph {
             Lifetime::Persistent,
         ),
         ok_desc(
+            "fog-media",
+            SizeClass::Fixed(0, 0),
+            ResourceFormat::R32Float,
+            Lifetime::Persistent,
+        ),
+        ok_desc(
+            "fog-light",
+            SizeClass::Fixed(0, 0),
+            ResourceFormat::R32Float,
+            Lifetime::Persistent,
+        ),
+        ok_desc(
+            "fog-volume",
+            SizeClass::Fixed(0, 0),
+            ResourceFormat::R32Float,
+            Lifetime::Persistent,
+        ),
+        ok_desc(
             "draw-args",
             SizeClass::Fixed(0, 0),
             ResourceFormat::R32Float,
@@ -339,7 +367,7 @@ pub(crate) fn declare(flags: FrameFlags) -> RenderGraph {
     } else {
         &["ldr-a"]
     };
-    let passes: [(&str, &[&str], &[&str]); 32] = [
+    let passes: [(&str, &[&str], &[&str]); 36] = [
         (CULL, &[], &["draw-args"]),
         (INST_CULL, &[], &["inst-args"]),
         (CLUSTER_CULL, &[], &["cluster-lists"]),
@@ -369,6 +397,13 @@ pub(crate) fn declare(flags: FrameFlags) -> RenderGraph {
         (AO_DENOISE, &["ao-raw", "ao-lin"], &["ao-den"]),
         (AO_APPLY, &ao_apply_reads, contact_writes),
         (AS_BUILD, &[], &["tlas"]),
+        (FOG_INJECT, &[], &["fog-media"]),
+        (
+            FOG_LIGHT,
+            &["fog-media", "shadow-map", "cluster-lists"],
+            &["fog-light"],
+        ),
+        (FOG_INTEGRATE, &["fog-light"], &["fog-volume"]),
         (LUTS, &[], &["atmo-luts"]),
         (CLOUDS, &["scene-hdr", DEPTH, "atmo-luts"], &["bloom-0"]),
         (RT_TRACE, &[DEPTH, "gbuf", "tlas"], &["rt-vis"]),
@@ -382,6 +417,7 @@ pub(crate) fn declare(flags: FrameFlags) -> RenderGraph {
             &["scene-hdr", "bloom-0", DEPTH, "atmo-luts", "rt-vis"],
             &["hdr-b"],
         ),
+        (FOG_APPLY, &["fog-volume", DEPTH, "hdr-b"], &["hdr-b"]),
         (
             OIT_ACCUM,
             &[DEPTH, "shadow-map", "cluster-lists", "local-shadow-map"],
@@ -433,6 +469,10 @@ pub(crate) fn declare(flags: FrameFlags) -> RenderGraph {
         (RT_TRACE, on(p.rt)),
         (DENOISE, on(p.denoise)),
         (SKY, flags.hdr),
+        (FOG_INJECT, flags.fog),
+        (FOG_LIGHT, flags.fog),
+        (FOG_INTEGRATE, flags.fog),
+        (FOG_APPLY, flags.fog),
         (VELOCITY, on(flags.finish.taa)),
         (TAA, on(flags.finish.taa)),
         (OIT_ACCUM, on(flags.oit)),
@@ -491,6 +531,7 @@ pub(crate) fn glare_bloom_sharing(size: (u32, u32)) -> Vec<Option<usize>> {
         ao: false,
         finish: FinishPlan::default(),
         oit: false,
+        fog: false,
     };
     let Ok(compiled) = declare(flags).compile() else {
         return vec![None; glare_levels(size.0, size.1)];
@@ -562,6 +603,7 @@ mod tests {
             ao: false,
             finish: FinishPlan::default(),
             oit: false,
+            fog: false,
         }
     }
 
@@ -623,6 +665,25 @@ mod tests {
         assert!(at(COMPOSITE) < at(TAA) && at(TAA) < at(GRADE));
         f.hdr = false;
         assert!(!order(f).contains(&TAA), "no taa without the hdr chain");
+    }
+
+    #[test]
+    fn the_fog_passes_run_after_the_shadows_and_apply_after_the_sky_and_only_when_asked() {
+        let mut f = flags(true, false, false, all_post());
+        assert!(!order(f).contains(&FOG_INJECT) && !order(f).contains(&FOG_APPLY));
+        f.fog = true;
+        f.shadow = true;
+        let o = order(f);
+        let at = |n| o.iter().position(|p| *p == n).expect(n);
+        assert!(at(SHADOW) < at(FOG_LIGHT) && at(SCENE) < at(FOG_INJECT));
+        assert!(at(FOG_INJECT) < at(FOG_LIGHT) && at(FOG_LIGHT) < at(FOG_INTEGRATE));
+        assert!(at(FOG_INTEGRATE) < at(SKY) && at(SKY) < at(FOG_APPLY));
+        assert!(at(FOG_APPLY) < at(COMPOSITE));
+        f.hdr = false;
+        assert!(
+            !order(f).contains(&FOG_APPLY),
+            "no fog without the hdr chain"
+        );
     }
 
     #[test]

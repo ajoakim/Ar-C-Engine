@@ -211,6 +211,8 @@ pub struct WgpuBackend {
     finish: Option<crate::finish::FinishChain>,
     /// Weighted blended OIT targets and pipelines (Phase 27), built on first use.
     oit: Option<crate::oit::OitState>,
+    /// Froxel fog state, built on the first frame that asks for it (Phase 28).
+    fog: Option<crate::fog::FogState>,
     /// Draws that moved by themselves since the last frame (one-shot, Phase 27).
     motion_in: Vec<engine_render::DrawMotion>,
     /// Transparent draws for the next submit (one-shot).
@@ -686,6 +688,7 @@ impl WgpuBackend {
             post_chain: None,
             finish: None,
             oit: None,
+            fog: None,
             motion_in: Vec::new(),
             transparent_in: None,
             hist_off: false,
@@ -1244,6 +1247,46 @@ impl WgpuBackend {
         self.read_rgba16f(chain.irradiance_texture())
     }
 
+    /// Read back the integrated fog volume (scattering rgb and transmittance per froxel, grid
+    /// `[x, y, z]` and element `(z * y_count + y) * x_count + x`), for tests. `None` before a
+    /// frame with fog ran.
+    pub fn read_fog_volume(&self) -> Option<([u32; 3], Vec<[f32; 4]>)> {
+        let fog = self.fog.as_ref()?;
+        let grid = fog.grid();
+        let size = u64::from(grid[0]) * u64::from(grid[1]) * u64::from(grid[2]) * 16;
+        let staging = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("fog-readback"),
+            size,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("fog-readback"),
+            });
+        encoder.copy_buffer_to_buffer(fog.volume(), 0, &staging, 0, size);
+        self.queue.submit(Some(encoder.finish()));
+        let (tx, rx) = std::sync::mpsc::channel();
+        staging.slice(..).map_async(wgpu::MapMode::Read, move |r| {
+            let _ = tx.send(r);
+        });
+        self.device
+            .poll(wgpu::PollType::Wait {
+                submission_index: None,
+                timeout: Some(std::time::Duration::from_secs(10)),
+            })
+            .ok()?;
+        rx.recv().ok()?.ok()?;
+        let out: Vec<[f32; 4]> = {
+            let view = staging.slice(..).get_mapped_range().ok()?;
+            let floats: &[f32] = bytemuck::cast_slice(&view);
+            floats.as_chunks::<4>().0.to_vec()
+        };
+        staging.unmap();
+        Some((grid, out))
+    }
+
     /// Read back the cloud cover map (red = cover, green = convective, RGBA8), row 0 first, with
     /// its size, for tests. `None` until a frame with clouds has been rendered.
     pub fn read_cloud_map(&self) -> Option<(u32, u32, Vec<[u8; 4]>)> {
@@ -1678,7 +1721,32 @@ impl WgpuBackend {
             }
             _ => PostPlan::default(),
         };
+        // Froxel fog (Phase 28): needs the HDR chain and compute; otherwise it is skipped.
+        let fog_cfg: Option<engine_render::FogSettings> =
+            self.post.as_ref().and_then(|p| p.fog.clone()).filter(|f| {
+                let ok = f.validate().is_ok();
+                if !ok {
+                    tracing::warn!("fog settings out of range, fog skipped");
+                }
+                ok && hdr && self.caps.compute && !self.cs_off
+            });
+        match (&fog_cfg, self.fog.as_ref().map(crate::fog::FogState::grid)) {
+            (Some(f), Some(g)) if g != f.grid => self.fog = None,
+            (None, Some(_)) => {
+                if let Some(s) = self.fog.as_mut() {
+                    s.invalidate();
+                }
+            }
+            _ => {}
+        }
+        if let Some(f) = &fog_cfg
+            && self.fog.is_none()
+        {
+            self.fog = Some(crate::fog::FogState::new(&self.device, HDR_FORMAT, f.grid));
+        }
+        let fog_size = self.render_size();
         let flags = FrameFlags {
+            fog: fog_cfg.is_some(),
             size: self.render_size(),
             hdr,
             cull: self.culler.is_some() && self.cull_frame.is_some(),
@@ -2344,6 +2412,72 @@ impl WgpuBackend {
                             &self.device,
                             &mut encoder,
                             chain.composite_view(),
+                            ts,
+                        );
+                    }
+                }
+                frame_graph::FOG_INJECT => {
+                    if let (Some(fog), Some(cfg), Some(post)) =
+                        (self.fog.as_mut(), fog_cfg.as_ref(), self.post.as_ref())
+                    {
+                        fog.prepare(&self.queue, cfg, post, fog_size);
+                        let t = stamps.pass(frame_graph::FOG_INJECT);
+                        fog.record_inject(
+                            &mut encoder,
+                            t.as_ref().map(|t| (&t.set, t.begin, t.end)),
+                        );
+                    }
+                }
+                frame_graph::FOG_LIGHT => {
+                    if let Some(fog) = self.fog.as_ref() {
+                        let map = self.shadow.as_ref().and_then(|s| s.map.as_ref());
+                        let t = stamps.pass(frame_graph::FOG_LIGHT);
+                        fog.record_light(
+                            &self.device,
+                            &mut encoder,
+                            &crate::fog::LightInputs {
+                                frame: &self.frame_buffer,
+                                lights: &self.lights_buffer,
+                                shadow: &self.shadow_buffer,
+                                shadow_view: map.map_or(&self.shadow_dummy.1, |m| &m.array_view),
+                                cmp: &self.shadow_sampler,
+                                pool: &self.lighting_buffers.pool,
+                                cluster: &self.lighting_buffers.cluster,
+                                ext: &self.lighting_buffers.ext,
+                            },
+                            t.as_ref().map(|t| (&t.set, t.begin, t.end)),
+                        );
+                    }
+                }
+                frame_graph::FOG_INTEGRATE => {
+                    if let Some(fog) = self.fog.as_mut() {
+                        let t = stamps.pass(frame_graph::FOG_INTEGRATE);
+                        fog.record_integrate(
+                            &mut encoder,
+                            t.as_ref().map(|t| (&t.set, t.begin, t.end)),
+                        );
+                        fog.finish_frame();
+                    }
+                }
+                frame_graph::FOG_APPLY => {
+                    if let (Some(fog), Some(chain), Some(depth)) = (
+                        self.fog.as_ref(),
+                        self.post_chain.as_ref(),
+                        self.depth.as_ref(),
+                    ) {
+                        let pass_ts = stamps.pass(frame_graph::FOG_APPLY);
+                        let ts = pass_ts.as_ref().and_then(|t| t.writes(true, true)).map(
+                            |(set, b, e)| wgpu::RenderPassTimestampWrites {
+                                query_set: set,
+                                beginning_of_pass_write_index: b,
+                                end_of_pass_write_index: e,
+                            },
+                        );
+                        fog.record_apply(
+                            &self.device,
+                            &mut encoder,
+                            chain.composite_view(),
+                            &depth.1,
                             ts,
                         );
                     }

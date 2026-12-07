@@ -374,7 +374,7 @@ impl Default for PassTimeList {
 
 impl PassTimeList {
     /// Most passes and dispatches one frame can report.
-    pub const CAPACITY: usize = 32;
+    pub const CAPACITY: usize = 48;
 
     /// Append a pass time; passes beyond the capacity are dropped.
     pub fn push(&mut self, name: &'static str, ms: f64) {

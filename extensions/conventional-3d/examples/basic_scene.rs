@@ -31,7 +31,7 @@ use engine_sdk::prelude::*;
 use engine_sdk::tracing;
 use engine_sdk::{Engine, EngineConfig, EntityId, NullBackend, Runtime, WindowConfig};
 
-const USAGE: &str = "usage: basic_scene [--model <path>] [--headless <frames>] [--instances <n>] [--gpu-instancing] [--hzb] [--shadows] [--contact-shadows] [--shadow-res <n>] [--shadow-distance <m>] [--lights <n>] [--cluster] [--local-shadows] [--ao] [--probes] [--taa] [--render-scale <0.5..1>] [--oit] [--tonemap <aces|reinhard|clamp|filmic|neutral>] [--vignette <0..1>] [--lut <file.cube>] [--auto-exposure-hist] [--atmosphere] [--sun-elevation <deg>] [--aerial-scale <k>] [--compute-atmosphere]";
+const USAGE: &str = "usage: basic_scene [--model <path>] [--headless <frames>] [--instances <n>] [--gpu-instancing] [--hzb] [--shadows] [--contact-shadows] [--shadow-res <n>] [--shadow-distance <m>] [--lights <n>] [--cluster] [--local-shadows] [--ao] [--probes] [--taa] [--render-scale <0.5..1>] [--oit] [--tonemap <aces|reinhard|clamp|filmic|neutral>] [--vignette <0..1>] [--lut <file.cube>] [--auto-exposure-hist] [--atmosphere] [--sun-elevation <deg>] [--aerial-scale <k>] [--compute-atmosphere] [--fog <density>] [--fog-g <g>] [--fog-distance <m>]";
 
 struct BasicScene {
     loader: Option<ModelLoader>,
@@ -56,6 +56,8 @@ struct BasicScene {
     iq: ImageQuality,
     /// Outdoor sky (Phase 28): the atmosphere with a time-of-day sun.
     sky: SkyOptions,
+    /// Froxel volumetric fog (Phase 28), off unless `--fog` is given.
+    fog: Option<engine_sdk::FogSettings>,
     /// F3 toggles the overlay (feature `egui-overlay`).
     overlay_on: bool,
     #[cfg(feature = "egui-overlay")]
@@ -181,6 +183,7 @@ impl BasicScene {
             probes: false,
             iq: ImageQuality::default(),
             sky: SkyOptions::default(),
+            fog: None,
             overlay_on: false,
             #[cfg(feature = "egui-overlay")]
             report: None,
@@ -288,9 +291,12 @@ impl App for BasicScene {
         scene.clusters.enabled = self.cluster;
         scene.local_shadows.enabled = self.local_shadows;
         scene.ao.enabled = self.ao;
-        if self.iq.any() || self.sky.on {
+        if self.iq.any() || self.sky.on || self.fog.is_some() {
             scene.post = Some(self.iq.post()?);
             scene.oit.enabled = self.iq.oit;
+        }
+        if let (Some(f), Some(p)) = (&self.fog, scene.post.as_mut()) {
+            p.fog = Some(f.clone());
         }
         if self.sky.on {
             // Sun colour and sky ambient from the atmosphere (transmittance to the top, the
@@ -384,6 +390,9 @@ impl App for BasicScene {
         if let Some(a) = scene.post.as_mut().and_then(|p| p.atmosphere.as_mut()) {
             a.planet_center = [0.0, -(a.planet_radius_m + height), 0.0];
         }
+        if let Some(f) = scene.post.as_mut().and_then(|p| p.fog.as_mut()) {
+            f.camera_height_m = height;
+        }
         self.angle += dt as f32;
         if let (Some(builder), Some(spinner)) = (self.builder.as_mut(), self.spinner) {
             let t = Transform::new(
@@ -421,6 +430,7 @@ fn main() -> Result<(), SdkError> {
         (0usize, false, false, false, false);
     let mut iq = ImageQuality::default();
     let mut sky = SkyOptions::default();
+    let mut fog: Option<engine_sdk::FogSettings> = None;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -451,6 +461,33 @@ fn main() -> Result<(), SdkError> {
             "--local-shadows" => local_shadows = true,
             "--ao" => ao = true,
             "--probes" => probes = true,
+            "--fog" => {
+                let d: f32 = args
+                    .next()
+                    .and_then(|v| v.parse().ok())
+                    .filter(|v: &f32| v.is_finite() && (0.0..=10.0).contains(v))
+                    .ok_or_else(|| SdkError::App(USAGE.into()))?;
+                fog.get_or_insert_with(|| engine_sdk::FogSettings::uniform(d))
+                    .density = d;
+            }
+            "--fog-g" => {
+                let g: f32 = args
+                    .next()
+                    .and_then(|v| v.parse().ok())
+                    .filter(|v: &f32| v.is_finite() && v.abs() < 0.99)
+                    .ok_or_else(|| SdkError::App(USAGE.into()))?;
+                fog.get_or_insert_with(|| engine_sdk::FogSettings::uniform(0.02))
+                    .anisotropy = g;
+            }
+            "--fog-distance" => {
+                let d: f32 = args
+                    .next()
+                    .and_then(|v| v.parse().ok())
+                    .filter(|v: &f32| v.is_finite() && *v > 2.0)
+                    .ok_or_else(|| SdkError::App(USAGE.into()))?;
+                fog.get_or_insert_with(|| engine_sdk::FogSettings::uniform(0.02))
+                    .max_distance_m = d;
+            }
             "--atmosphere" => sky.on = true,
             "--compute-atmosphere" => sky.compute = true,
             "--sun-elevation" => {
@@ -532,6 +569,7 @@ fn main() -> Result<(), SdkError> {
     app.probes = probes;
     app.iq = iq;
     app.sky = sky;
+    app.fog = fog;
     if let Some(n) = headless {
         let mut rt = Runtime::new(Engine::new(EngineConfig::default()), NullBackend::new())?;
         rt.setup(&mut app)?;

@@ -145,6 +145,10 @@ pub(crate) enum Binding {
     DepthTexture,
     /// A write-only `r32float` storage texture.
     StorageTextureR32,
+    /// A `texture_depth_2d_array` (the cascade shadow map).
+    DepthArray,
+    /// A comparison sampler (`sampler_comparison`).
+    SamplerComparison,
 }
 
 /// One compute pipeline with its bind group layout: build once, bind buffers, dispatch directly
@@ -197,6 +201,14 @@ impl Kernel {
                         format: wgpu::TextureFormat::R32Float,
                         view_dimension: wgpu::TextureViewDimension::D2,
                     },
+                    Binding::DepthArray => wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Depth,
+                        view_dimension: wgpu::TextureViewDimension::D2Array,
+                        multisampled: false,
+                    },
+                    Binding::SamplerComparison => {
+                        wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison)
+                    }
                 },
                 count: None,
             })

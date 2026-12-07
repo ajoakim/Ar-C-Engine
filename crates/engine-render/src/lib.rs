@@ -11,6 +11,7 @@ mod camera;
 mod cluster;
 mod compute;
 mod error;
+mod fog;
 mod grade;
 mod graph;
 mod handles;
@@ -62,6 +63,10 @@ pub use compute::{
     compare_field, cull_all_cpu, cull_visible, run_with_fallback,
 };
 pub use error::RenderError;
+pub use fog::{
+    FogLayer, FogSample, FogSettings, MAX_FOG_LAYERS, fog_integrate_ray, fog_scatter,
+    henyey_greenstein,
+};
 pub use glam::{Mat3, Mat4, Quat};
 pub use grade::{
     ColorLut, GradeSettings, MAX_LUT_SIZE, MIN_LUT_SIZE, filmic_channel, linear_to_srgb,

@@ -37,11 +37,11 @@ pub use engine_render::{
 };
 pub use engine_render::{
     AtmosphereSettings, AtmosphereTables, AutoExposure, Camera, CloudMap, CloudQuality,
-    CloudSettings, DirectionalLight, DistanceFog, IndexBufferHandle, MAX_DRAWS_PER_FRAME,
-    MAX_TEXTURE_DIMENSION, Mat3, Mat4, Material, MaterialId, MaterialTable, MeshHandle,
-    MoonSettings, NullBackend, PostSettings, Quat, RayTracingSettings, RenderBackend, RenderError,
-    RenderItem, TextureId, Tonemap, VertexPosColor, VertexPosNormalUv, VertexPosNormalUvMorph,
-    VertexPosNormalUvMorphColor, fog_factor, pack_snorm16_normal,
+    CloudSettings, DirectionalLight, DistanceFog, FogLayer, FogSettings, IndexBufferHandle,
+    MAX_DRAWS_PER_FRAME, MAX_TEXTURE_DIMENSION, Mat3, Mat4, Material, MaterialId, MaterialTable,
+    MeshHandle, MoonSettings, NullBackend, PostSettings, Quat, RayTracingSettings, RenderBackend,
+    RenderError, RenderItem, TextureId, Tonemap, VertexPosColor, VertexPosNormalUv,
+    VertexPosNormalUvMorph, VertexPosNormalUvMorphColor, fog_factor, pack_snorm16_normal,
 };
 pub use engine_render::{
     BOUND_PAD_M, BackendTimings, CullBound, CullFrame, GpuCapabilities, GpuPassTimings,
