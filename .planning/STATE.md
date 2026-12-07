@@ -26,7 +26,7 @@ See: .planning/PROJECT.md (updated 2026-12-07 after v1.5 start)
 
 Phase: 29 complete (Phases 30-32 remain)
 Plan: —
-Status: Ready to discuss or plan Phase 30
+Status: Phase 30 executed (TER-02/03 partial, see ADR-0045); Phase 31 next
 Last activity: 2026-12-07 — Milestone v1.5 started
 
 ## Performance Metrics

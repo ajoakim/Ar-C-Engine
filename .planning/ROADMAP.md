@@ -63,7 +63,7 @@ Phases 25-28, 23 plans, 32/34 requirements satisfied and 2 partial (AO-01, VOL-0
 **Milestone Goal:** Cut streaming hitches and per-tile worker cost by moving data-parallel tile work (decode, detail and normals, colour synthesis) to compute on the v1.3 framework, asynchronously and never on the render path, with the CPU function staying the truth and every GPU path parity-tested against its CPU twin (promoted from backlog 999.5: GC8, GC9, GC10).
 
 - [x] **Phase 29: GPU-friendly tile decode and residency** - Versioned GPU-decodable tile payload, generic decode kernel and slot residency in the compute framework, per-dispatch timing
-- [ ] **Phase 30: GPU terrain detail and normals** - Generator detail layers and height-derived normals as a planetary-extension kernel, parity table, benchmark verdict, CPU fallback
+- [x] **Phase 30: GPU terrain detail and normals** - Generator detail layers and height-derived normals as a planetary-extension kernel, parity table, benchmark verdict, CPU fallback
 - [ ] **Phase 31: GPU colour-detail synthesis** - Colour sidecar detail and blending kernel with a single shared rule spec, per-adapter output format, reviewed images
 - [ ] **Phase 32: Async streaming integration, hitch measurement and parity gate** - Budgeted non-blocking batches, promotion on ready, hitch and latency measurements, flags, all-CPU fallback gate and ADR
 
