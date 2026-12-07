@@ -50,17 +50,17 @@ Scope rule for every requirement below: GPU-facing types stay in `engine-render-
 - [x] **GRADE-02**: Auto-exposure by luminance histogram runs as a compute pass with a CPU twin and a parity test, and replaces the fixed exposure only when enabled
 
 ### ATM: Atmosphere interface and scattering (Phase 28, backlog 999.10 B7)
-- [ ] **ATM-01**: A generic atmosphere description (planet radius, layer densities, scattering and absorption coefficients, sun) lives in `engine-render` with no planet topology, and the existing limb and LUT atmosphere is expressed through it with unchanged goldens
-- [ ] **ATM-02**: Transmittance, multi-scattering and sky-view LUTs are built by compute passes on the compute framework with a CPU reference, a parity test and graph-pass timings, rebuilt only when parameters change
-- [ ] **ATM-03**: Aerial perspective applies to scene geometry in the conventional scene (outdoor test scene with a time-of-day sun), and the sky is continuous from ground to space with no seam at the atmosphere top
-- [ ] **ATM-04**: The planetary extension supplies planet atmosphere parameters (radius, scale heights, Rayleigh and Mie, ozone) per archetype through the generic description, and ice or airless worlds still show a thin or absent atmosphere
-- [ ] **ATM-05**: The atmosphere is shadowed and lit consistently with the cascaded sun shadows (no sky-lit floor in the planet's shadow), and the sun colour at the horizon is physically plausible in a reviewed sunset set
+- [x] **ATM-01**: A generic atmosphere description (planet radius, layer densities, scattering and absorption coefficients, sun) lives in `engine-render` with no planet topology, and the existing limb and LUT atmosphere is expressed through it with unchanged goldens
+- [x] **ATM-02**: Transmittance, multi-scattering and sky-view LUTs are built by compute passes on the compute framework with a CPU reference, a parity test and graph-pass timings, rebuilt only when parameters change
+- [x] **ATM-03**: Aerial perspective applies to scene geometry in the conventional scene (outdoor test scene with a time-of-day sun), and the sky is continuous from ground to space with no seam at the atmosphere top
+- [x] **ATM-04**: The planetary extension supplies planet atmosphere parameters (radius, scale heights, Rayleigh and Mie, ozone) per archetype through the generic description, and ice or airless worlds still show a thin or absent atmosphere
+- [x] **ATM-05**: The atmosphere is shadowed and lit consistently with the cascaded sun shadows (no sky-lit floor in the planet's shadow), and the sun colour at the horizon is physically plausible in a reviewed sunset set
 
 ### VOL: Volumetric fog (Phase 28, backlog 999.10 B8)
-- [ ] **VOL-01**: A froxel volumetric fog with density, albedo and anisotropy settings is built in compute (inject, light with cascade shadows and clustered lights, integrate) as graph passes behind a flag, off by default
+- [x] **VOL-01**: A froxel volumetric fog with density, albedo and anisotropy settings is built in compute (inject, light with cascade shadows and clustered lights, integrate) as graph passes behind a flag, off by default
 - [ ] **VOL-02**: The fog composes with the atmosphere aerial perspective and with TAA through a temporally reprojected volume, and has a CPU reference check for the integration along a ray
-- [ ] **VOL-03**: A reviewed light-shaft image in the conventional scene shows the sun through the cascade shadows, and per-pass GPU timings for inject, light and integrate are published
-- [ ] **VOL-04**: Raymarched cloud layers reuse the volume interface (decision recorded in an ADR: keep the Phase 15 planet clouds in the planetary extension, expose only the generic layer interface in core)
+- [x] **VOL-03**: A reviewed light-shaft image in the conventional scene shows the sun through the cascade shadows, and per-pass GPU timings for inject, light and integrate are published
+- [x] **VOL-04**: Raymarched cloud layers reuse the volume interface (decision recorded in an ADR: keep the Phase 15 planet clouds in the planetary extension, expose only the generic layer interface in core)
 
 ## Future Requirements
 
@@ -94,7 +94,8 @@ Scope rule for every requirement below: GPU-facing types stay in `engine-render-
 | TAA-01 to TAA-04 | Phase 27 | Complete |
 | OIT-01, OIT-02 | Phase 27 | Complete |
 | GRADE-01, GRADE-02 | Phase 27 | Complete |
-| ATM-01 to ATM-05 | Phase 28 | Pending |
-| VOL-01 to VOL-04 | Phase 28 | Pending |
+| ATM-01 to ATM-05 | Phase 28 | Complete |
+| VOL-01, VOL-03, VOL-04 | Phase 28 | Complete |
+| VOL-02 | Phase 28 | Partial (TAA and CPU reference verified; fog plus atmosphere together not rendered) |
 
 **Coverage:** 34 requirements, all mapped to exactly one phase.

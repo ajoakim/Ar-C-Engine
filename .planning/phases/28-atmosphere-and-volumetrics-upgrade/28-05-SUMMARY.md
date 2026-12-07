@@ -1,0 +1,3 @@
+# 28-05 Summary: Light shafts, timings, planets, ADRs, docs
+
+VOL-03: `gpu_fog.rs` renders pillars against a low sun with cascade shadows; fog on vs clear differs by 125 grey levels, shadowed vs unshadowed fog by 19 and row contrast doubles (37 vs 19); the PNG was viewed and shows dark shadow shafts in the haze. GPU timings (fog-inject 0.05, fog-light 0.82, fog-integrate 0.10, fog-apply 0.07 ms at 640x360) are published and asserted. TAA test with a moving camera viewed: no ghosting. VOL-04: ADR-0043. Planet archetypes rendered and viewed (rocky and ice airless limbs sharp, desert thin haze near surface). ADR-0042/0043, sdk-usage and limitations updated.
