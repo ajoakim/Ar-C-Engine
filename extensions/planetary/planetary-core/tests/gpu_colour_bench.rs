@@ -91,7 +91,7 @@ fn adapter(software: bool) -> Option<WgpuBackend> {
         WgpuBackend::new_offscreen(64, 64).ok()?
     };
     let name = b.adapter_summary().to_lowercase();
-    if name.contains("paravirtual") || !b.capabilities().compute {
+    if name.contains("paravirtual") || !b.program_supported(4) {
         return None;
     }
     if !software && b.capabilities().software {

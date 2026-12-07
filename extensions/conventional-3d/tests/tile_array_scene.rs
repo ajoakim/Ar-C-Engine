@@ -129,7 +129,7 @@ fn a_synthesised_tile_array_layer_draws_like_the_uploaded_cpu_twin() {
         println!("SKIP tile_array_scene: no adapter");
         return;
     };
-    if !b.capabilities().compute || b.adapter_summary().to_lowercase().contains("paravirtual") {
+    if !b.program_supported(2) || b.adapter_summary().to_lowercase().contains("paravirtual") {
         return;
     }
     let desc = TileArrayDesc {

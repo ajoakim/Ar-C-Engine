@@ -501,8 +501,8 @@ Plans:
 | 27. Image quality: TAA, upscaling, OIT, grading | v1.4 | 6/6 | Complete | 2026-12-06 |
 | 28. Atmosphere and volumetrics upgrade | v1.4 | 5/5 | Complete (VOL-02 partial) | 2026-12-06 |
 | 29. GPU-friendly tile decode and residency | v1.5 | 5/5 | Complete | 2026-12-06 |
-| 30. GPU terrain detail and normals | v1.5 | 0/0 | Not started | - |
-| 31. GPU colour-detail synthesis | v1.5 | 0/0 | Not started | - |
+| 30. GPU terrain detail and normals | v1.5 | 5/5 | Complete (TER-02/03 partial) | 2026-12-06 |
+| 31. GPU colour-detail synthesis | v1.5 | 5/5 | Complete (COL-04 partial) | 2026-12-06 |
 | 32. Async streaming, hitch measurement and parity gate | v1.5 | 0/0 | Not started | - |
 
 ### Phase 16: GPU offload (USER-PRIORITISED)

@@ -161,7 +161,7 @@ fn adapter() -> Option<WgpuBackend> {
     } else {
         WgpuBackend::new_offscreen(64, 64).ok()?
     };
-    if b.adapter_summary().to_lowercase().contains("paravirtual") || !b.capabilities().compute {
+    if b.adapter_summary().to_lowercase().contains("paravirtual") || !b.program_supported(4) {
         return None;
     }
     Some(b)
@@ -248,4 +248,82 @@ fn storage_texture_output_equals_the_buffer_output_where_the_adapter_has_it() {
     }
     println!("storage texture against buffer output: max byte difference {worst}");
     assert!(worst <= 1, "texture and buffer outputs differ by {worst}");
+}
+
+/// CPU only: the detail does not jump between two mesh levels. A child patch's tile is compared
+/// with the bilinear read of its parent's tile at the same ground position; the mean difference
+/// with the detail on must stay within a small margin of the mean difference with the detail
+/// rules zeroed (which is only the change of the vertex colours between the levels).
+#[test]
+fn detail_does_not_jump_between_mesh_levels() {
+    use planetary_core::gpu_colour::{
+        R_HUE, R_K_ROCK, R_K_SAND, R_K_SNOW, R_K_VEG, R_WATER_K, rule_words,
+    };
+    let (pal, w) = palette();
+    let on = rule_words();
+    let mut off = rule_words();
+    for r in [R_K_SNOW, R_K_SAND, R_K_VEG, R_K_ROCK, R_WATER_K, R_HUE] {
+        off[r] = 0.0;
+    }
+    let size = TILE_SIZE as usize;
+    for (name, p) in [
+        ("earthlike", TerrainParams::demo_v3()),
+        ("rocky", TerrainParams::rocky_airless(1_737_000.0)),
+        ("desert", TerrainParams::desert(3_390_000.0)),
+    ] {
+        let t = PlanetTerrain::new(SEED, p, N).expect("terrain");
+        let model = LodModel::for_topology(&t, DEFAULT_KAPPA, CubeSphere::new(N).sample_angle0());
+        for level in [8u8, 13] {
+            let parent = PatchId::new(Face::PosY, level, 21, 34).expect("id");
+            let pm = build_patch(&t, &model, parent);
+            let ptile = ColourTile::procedural(&t, parent, &pm, &pal, w);
+            let kids = parent.children().expect("children");
+            let mut mean = [0f64; 2];
+            for (k, kid) in kids.iter().enumerate() {
+                let (cx, cy) = kid.xy();
+                let (px, py) = parent.xy();
+                let (a, b) = ((cx - 2 * px) as f32, (cy - 2 * py) as f32);
+                let cm = build_patch(&t, &model, *kid);
+                let ctile = ColourTile::procedural(&t, *kid, &cm, &pal, w);
+                for (v, rules) in [&on, &off].into_iter().enumerate() {
+                    let pbytes = synth_tile(rules, &ptile, TILE_SIZE);
+                    let cbytes = synth_tile(rules, &ctile, TILE_SIZE);
+                    let mut sum = 0f64;
+                    for ty in (0..size).step_by(3) {
+                        for tx in (0..size).step_by(3) {
+                            let fx = (a * 63.0 + tx as f32) / 2.0;
+                            let fy = (b * 63.0 + ty as f32) / 2.0;
+                            let (x0, y0) = (fx.floor() as usize, fy.floor() as usize);
+                            let (x1, y1) = ((x0 + 1).min(size - 1), (y0 + 1).min(size - 1));
+                            let (u, vv) = (fx - x0 as f32, fy - y0 as f32);
+                            for c in 0..3 {
+                                let at =
+                                    |x: usize, y: usize| f32::from(pbytes[(y * size + x) * 4 + c]);
+                                let top = at(x0, y0) + (at(x1, y0) - at(x0, y0)) * u;
+                                let bot = at(x0, y1) + (at(x1, y1) - at(x0, y1)) * u;
+                                let pv = top + (bot - top) * vv;
+                                sum += f64::from(
+                                    (pv - f32::from(cbytes[(ty * size + tx) * 4 + c])).abs(),
+                                );
+                            }
+                        }
+                    }
+                    mean[v] += sum / (22.0 * 22.0 * 3.0) / 4.0;
+                }
+                let _ = k;
+            }
+            println!(
+                "{name} level {level}->{}: mean level jump with detail {:.2}, without {:.2}",
+                level + 1,
+                mean[0],
+                mean[1]
+            );
+            assert!(
+                mean[0] <= mean[1] + 1.0,
+                "{name} {level}: detail jump {} vs {}",
+                mean[0],
+                mean[1]
+            );
+        }
+    }
 }

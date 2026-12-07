@@ -7,7 +7,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use engine_render::{RenderBackend, compare_field};
+use engine_render::compare_field;
 use engine_render_wgpu::WgpuBackend;
 use engine_sdk::DVec3;
 use planetary_core::gpu_colour::{
@@ -97,7 +97,7 @@ fn dataset_colour_tiles_match_the_cpu_twin_and_use_the_sidecar() {
         println!("SKIP dataset gpu_colour_parity: no adapter");
         return;
     };
-    if b.adapter_summary().to_lowercase().contains("paravirtual") || !b.capabilities().compute {
+    if b.adapter_summary().to_lowercase().contains("paravirtual") || !b.program_supported(4) {
         println!("SKIP dataset gpu_colour_parity: adapter not usable");
         return;
     }

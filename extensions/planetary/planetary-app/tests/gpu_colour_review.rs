@@ -6,7 +6,8 @@
 //! difference of GPU and CPU at 8x and of CPU and palette at 4x), and the numbers are asserted:
 //! GPU against CPU within the per-channel tolerance, the mean colour of the synthesised image
 //! close to the palette image (the detail is zero mean, nothing shifts), no step across the
-//! shared border of neighbouring tiles, and no jump of the detail between two mesh levels.
+//! shared border of neighbouring tiles. The level-to-level check is CPU only and lives in
+//! planetary-core `gpu_colour_parity::detail_does_not_jump_between_mesh_levels`.
 //!
 //! The GPU kernel fills a tile array through the output the adapter chooses; the tile becomes a
 //! draw texture on the GPU (no readback). GPU tests skip without an adapter; the hardware run also

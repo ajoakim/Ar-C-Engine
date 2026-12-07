@@ -129,7 +129,7 @@ fn gpu_sampling_matches_the_cpu_twin() {
         println!("SKIP tile_array_gpu: no adapter");
         return;
     };
-    if !b.capabilities().compute {
+    if !b.program_supported(4) {
         return;
     }
     let mut cpu = TileArray::new(desc(2)).expect("cpu array");
@@ -171,7 +171,7 @@ fn storage_texture_and_buffer_outputs_agree_and_the_choice_follows_the_adapter()
         return;
     };
     let caps = b.capabilities();
-    if !caps.compute {
+    if !b.program_supported(4) {
         return;
     }
     let tiles = 3u32;
