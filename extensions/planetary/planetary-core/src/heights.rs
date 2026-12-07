@@ -559,6 +559,32 @@ pub(crate) struct DatasetArm {
     min_m: f64,
 }
 
+/// What gates the invented detail at one point: `damp0 = altitude * character * cover` (before the
+/// district field) and the ridged share of the noise.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct DetailGate {
+    pub damp0: f64,
+    pub ridge: f64,
+}
+
+/// See [`DatasetArm::gpu_consts`].
+pub(crate) struct DatasetGpuConsts {
+    pub octave_seeds: [u64; DETAIL_OCTAVES as usize],
+    pub shape_seeds: [u64; 4],
+    pub kmax: u8,
+    pub cap: f64,
+    pub enabled: bool,
+    pub radius: f64,
+}
+
+/// A dataset sample before its invented detail.
+pub(crate) struct SampleParts {
+    pub height: f64,
+    pub mask: f64,
+    /// `Some` when detail applies at this level.
+    pub gate: Option<DetailGate>,
+}
+
 /// Surface class of one point (see `DatasetArm::classify`).
 struct Classed {
     water: bool,
@@ -633,6 +659,19 @@ impl DatasetArm {
 
     pub(crate) fn radius_m(&self) -> f64 {
         self.provider.radius_m()
+    }
+
+    /// Constants of the GPU detail kernel (`gpu_detail.rs`): octave and shape seeds, the finest
+    /// data level, the detail cap, whether detail is on and the planet radius.
+    pub(crate) fn gpu_consts(&self) -> DatasetGpuConsts {
+        DatasetGpuConsts {
+            octave_seeds: self.octave_seeds,
+            shape_seeds: self.shape_seeds,
+            kmax: self.kmax,
+            cap: self.detail.cap_m,
+            enabled: self.detail.enabled,
+            radius: self.provider.radius_m(),
+        }
     }
 
     /// Highest possible surface height above the sphere (relief applied, detail cap included).
@@ -848,15 +887,31 @@ impl DatasetArm {
 
     /// Height and tint at `d`, read at sample level `k`.
     pub(crate) fn sample(&self, d: DVec3, k: u8) -> TerrainSample {
+        let p = self.sample_parts(d, k);
+        let height = match p.gate {
+            Some(g) => p.height + self.detail_noise(d, k, g),
+            None => p.height,
+        };
+        TerrainSample {
+            height,
+            mask: p.mask,
+            raw: height,
+        }
+    }
+
+    /// [`DatasetArm::sample`] before the invented detail: the height without it, the tint and,
+    /// when detail applies at level `k`, the gate that scales it (the GPU kernel adds the noise,
+    /// `gpu_detail.rs`; the CPU adds [`DatasetArm::detail_noise`]).
+    pub(crate) fn sample_parts(&self, d: DVec3, k: u8) -> SampleParts {
         let raw = self.provider.height_at_dir(d, k).unwrap_or(0.0);
         let c = self.classify(d, k, raw);
         if c.water {
             // Water is flat: the sea at sea level, an inland body at its own level; the
             // bathymetry only feeds the colour tint.
-            return TerrainSample {
+            return SampleParts {
                 height: c.lake.map_or(0.0, |l| l * self.relief),
                 mask: c.tint,
-                raw: c.lake.map_or(0.0, |l| l * self.relief),
+                gate: None,
             };
         }
         // The drawn land never leaves the stored range of its tile's land nodes: the bound of
@@ -865,15 +920,15 @@ impl DatasetArm {
         let raw = c.land.map_or(raw, |(lo, hi)| raw.clamp(lo, hi));
         let wfrac = c.frac;
         let h = raw * self.relief;
-        let height = if self.detail.enabled && k > self.kmax {
-            h + self.detail_at(d, k, h, wfrac)
+        let gate = if self.detail.enabled && k > self.kmax {
+            Some(self.detail_gate(d, k, h, wfrac))
         } else {
-            h
+            None
         };
-        TerrainSample {
-            height,
+        SampleParts {
+            height: h,
             mask: 0.0,
-            raw: height,
+            gate,
         }
     }
 
@@ -887,10 +942,14 @@ impl DatasetArm {
     /// ridged noise (sharp crests, an erosion-like look). Octave `o` has wavelength
     /// `native / 2^o` and only appears on mesh levels that resolve it. The sum of the octave
     /// weights is below one, so the cap holds for any input.
-    fn detail_at(&self, d: DVec3, k: u8, h: f64, water_frac: f64) -> f64 {
+    /// The data-dependent part of [`DatasetArm::detail_at`]: amplitude gate and ridge share.
+    fn detail_gate(&self, d: DVec3, k: u8, h: f64, water_frac: f64) -> DetailGate {
         let cap = self.detail.cap_m;
         if cap <= 0.0 {
-            return 0.0;
+            return DetailGate {
+                damp0: 0.0,
+                ridge: 0.0,
+            };
         }
         // Land below sea level (a desert depression) carries full detail; land above it is
         // damped toward the coast so the surface never dips into the sea, and next to water
@@ -913,16 +972,28 @@ impl DatasetArm {
             None => 1.0,
         };
         let character = DETAIL_LAND_FLOOR + (1.0 - DETAIL_LAND_FLOOR) * rough;
+        DetailGate {
+            damp0: alt * character * cover,
+            ridge: sstep(0.4, 0.9, rough),
+        }
+    }
+
+    /// Invented detail from its gate: the noise part, the same on the CPU and in the GPU kernel.
+    pub(crate) fn detail_noise(&self, d: DVec3, k: u8, gate: DetailGate) -> f64 {
+        let cap = self.detail.cap_m;
+        if cap <= 0.0 {
+            return 0.0;
+        }
         // A smooth, non-repeating amplitude field (about 60 km across): districts differ.
         let radius = self.provider.radius_m();
         let fm = radius / DETAIL_MACRO_WAVE_M;
         let macro_field = fast_noise_3d(self.shape_seeds[0], d.x * fm, d.y * fm, d.z * fm);
         let district = DETAIL_MACRO_FLOOR + (1.0 - DETAIL_MACRO_FLOOR) * macro_field;
-        let damp = alt * character * cover * district;
+        let damp = gate.damp0 * district;
         if damp <= 0.0 {
             return 0.0;
         }
-        let ridge = sstep(0.4, 0.9, rough);
+        let ridge = gate.ridge;
         let mut sum = 0.0;
         let mut amp = 0.5;
         let mut freq = (1u64 << self.kmax) as f64 / FRAC_PI_2;

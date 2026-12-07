@@ -111,7 +111,7 @@ pub fn border_positions_f64(terrain: &PlanetTerrain, id: PatchId, edge: Edge) ->
         .collect()
 }
 
-fn vnormalize(x: f64, y: f64, z: f64) -> DVec3 {
+pub(crate) fn vnormalize(x: f64, y: f64, z: f64) -> DVec3 {
     let len = (x * x + y * y + z * z).sqrt();
     if len > 0.0 {
         DVec3::new(x / len, y / len, z / len)
@@ -120,7 +120,7 @@ fn vnormalize(x: f64, y: f64, z: f64) -> DVec3 {
     }
 }
 
-fn vcross(a: DVec3, b: DVec3) -> DVec3 {
+pub(crate) fn vcross(a: DVec3, b: DVec3) -> DVec3 {
     DVec3::new(
         a.y * b.z - a.z * b.y,
         a.z * b.x - a.x * b.z,
@@ -128,7 +128,7 @@ fn vcross(a: DVec3, b: DVec3) -> DVec3 {
     )
 }
 
-fn vsub(a: DVec3, b: DVec3) -> DVec3 {
+pub(crate) fn vsub(a: DVec3, b: DVec3) -> DVec3 {
     DVec3::new(a.x - b.x, a.y - b.y, a.z - b.z)
 }
 

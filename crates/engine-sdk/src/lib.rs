@@ -54,6 +54,9 @@ pub use engine_render::{
     bounding_sphere, light_irradiance,
 };
 pub use engine_render::{
+    ComputePath, ComputeWorkload, ParityReport, Tolerance, compare_field, run_with_fallback,
+};
+pub use engine_render::{
     ComputeProgram, ProgramBinding, ProgramBuffer, ProgramPass, ProgramRun, ProgramTiming,
     ResidentStats,
 };

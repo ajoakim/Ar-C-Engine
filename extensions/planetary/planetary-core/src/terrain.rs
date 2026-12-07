@@ -391,6 +391,15 @@ pub struct LayerSeeds {
     pub lineae: u64,
 }
 
+/// See [`PlanetTerrain::v3_parts`].
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct V3Parts {
+    pub c0: f64,
+    pub w_detail: f64,
+    pub w_hills: f64,
+    pub off: f64,
+}
+
 /// Height (meters above the reference radius) and mask at one direction.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TerrainSample {
@@ -1257,6 +1266,33 @@ impl PlanetTerrain {
             height,
             mask,
             raw: raw.unwrap_or(height),
+        }
+    }
+
+    /// Generator v3 sample split for the GPU detail kernel (`gpu_detail.rs`): everything except the
+    /// `detail` and `hills` fBm layers, which the kernel adds. `height = max(c0 + n_d * w_d +
+    /// n_h * w_h, sea_level) + off` reproduces [`PlanetTerrain::sample`] when `n_d` and `n_h`
+    /// are [`detail_at`] and [`hills_at`]; the field order mirrors `sample_base`.
+    pub(crate) fn v3_parts(&self, d: DVec3) -> V3Parts {
+        let p = &self.params;
+        let base = base_at(self.seeds.base, p, d);
+        let mask = mask_at(self.seeds.mask, p, d);
+        let ridge = ridge_at_v3(self.seeds.ridge, p, d);
+        let mtn = if mask <= p.range_gate_lo || continent_factor(p, base) <= 0.0 {
+            0.0
+        } else {
+            mountains_at_c(self.seeds.mountains, p, d, continent_pref(p, base))
+        };
+        let g = smoothstep(p.range_gate_lo, p.range_gate_hi, mask);
+        V3Parts {
+            c0: compose_v3_raw(p, base, 0.0, mask, ridge, 0.0, mtn),
+            w_detail: 0.25 + 0.75 * mask,
+            w_hills: p.relief_scale * (1.0 - 0.6 * g),
+            off: if p.surface.has_craters() {
+                self.surface_offset(d)
+            } else {
+                0.0
+            },
         }
     }
 
