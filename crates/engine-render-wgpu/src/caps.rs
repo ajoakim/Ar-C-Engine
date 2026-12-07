@@ -29,7 +29,9 @@ impl CapPolicy {
 const OPTIONAL: wgpu::Features = wgpu::Features::TIMESTAMP_QUERY
     .union(wgpu::Features::INDIRECT_FIRST_INSTANCE)
     .union(wgpu::Features::MULTI_DRAW_INDIRECT_COUNT)
-    .union(wgpu::Features::SUBGROUP);
+    .union(wgpu::Features::SUBGROUP)
+    .union(wgpu::Features::TEXTURE_COMPRESSION_BC)
+    .union(wgpu::Features::TEXTURE_COMPRESSION_ASTC);
 
 /// Optional features to request at device creation (the ray tracing set is added separately by
 /// the opt-in rt path).
@@ -112,6 +114,8 @@ pub(crate) fn negotiate(adapter: &wgpu::Adapter, device: &wgpu::Device) -> GpuCa
         multi_draw_indirect: features.contains(wgpu::Features::MULTI_DRAW_INDIRECT_COUNT),
         subgroups: features.contains(wgpu::Features::SUBGROUP),
         ray_query: features.contains(wgpu::Features::EXPERIMENTAL_RAY_QUERY),
+        texture_bc: features.contains(wgpu::Features::TEXTURE_COMPRESSION_BC),
+        texture_astc: features.contains(wgpu::Features::TEXTURE_COMPRESSION_ASTC),
         max_workgroup_size_x: limits.max_compute_workgroup_size_x,
         max_invocations_per_workgroup: limits.max_compute_invocations_per_workgroup,
         max_storage_buffer_binding: limits.max_storage_buffer_binding_size,

@@ -53,6 +53,10 @@ pub use engine_render::{
     MAX_INSTANCE_BATCHES, MAX_LIGHTS, MAX_POOL_LIGHTS, ShadowFrame, ShadowSettings, assign_lights,
     bounding_sphere, light_irradiance,
 };
+pub use engine_render::{
+    Quant, SlotConfig, SlotDenied, SlotId, SlotTable, TILE_PAYLOAD_VERSION, TileHeader, TileMode,
+    TilePayloadError, decode_tile_payload, encode_tile_payload, parse_tile_payload,
+};
 /// Generic asynchronous streaming (re-export of `engine-streaming`).
 pub use engine_streaming as streaming;
 pub use engine_world::{EntityId, Transform, World, WorldError, WorldTransform};

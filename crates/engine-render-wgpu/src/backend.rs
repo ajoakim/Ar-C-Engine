@@ -32,6 +32,7 @@ use crate::post::{HDR_FORMAT, PostChain, PostCtx, PostPlan};
 use crate::present::{PresentConfig, PresentInfo, resolve_present_mode};
 use crate::shadow::{CASCADE_STRIDE, CasterKind, ContactState, ContactUniform, ShadowState};
 use crate::target::Target;
+use crate::tile_decode::TileDecodeRun;
 
 fn glam_vec3(x: f32, y: f32) -> engine_render::Mat4 {
     // A translation helper without importing glam into this crate's public surface.
@@ -221,6 +222,13 @@ pub struct WgpuBackend {
     hist_off: bool,
     /// Pretend the adapter has no compute for the atmosphere and fog kernels (tests of the fallbacks).
     cs_off: bool,
+    /// Resident decoded tiles (Phase 29), created on request; `None` until then.
+    tile_store: Option<(
+        crate::tile_decode::TileStore,
+        crate::tile_decode::TileStoreConfig,
+    )>,
+    /// Whether the tile decode kernel may be used: off under `ARC_GPU_CAPS=none` and `ARC_GPU_DECODE=0`.
+    tile_decode_on: bool,
     /// Ray tracing state (ADR-0029); `Some` only when the device was opened with ray query.
     rt: Option<RtState>,
     layouts: BindGroupLayouts,
@@ -693,6 +701,9 @@ impl WgpuBackend {
             transparent_in: None,
             hist_off: false,
             cs_off: false,
+            tile_store: None,
+            tile_decode_on: policy != CapPolicy::None
+                && std::env::var("ARC_GPU_DECODE").map_or(true, |v| v != "0"),
             rt: rt_token.map(|_| RtState {
                 scene: crate::rt::RtScene::default(),
                 trace: None,
@@ -3080,12 +3091,171 @@ impl WgpuBackend {
         })
     }
 
+    /// Whether tile payloads are decoded on the GPU: the adapter can run the kernel and neither
+    /// `ARC_GPU_CAPS=none` nor `ARC_GPU_DECODE=0` asks for the CPU path.
+    #[must_use]
+    pub fn tile_decode_supported(&self) -> bool {
+        self.tile_decode_on && crate::tile_decode::TileStore::supported(&self.caps)
+    }
+
+    /// Decodes quantised tile payloads (`engine_render::encode_tile_payload`): the GPU kernel
+    /// when [`WgpuBackend::tile_decode_supported`], otherwise or after a failed run the CPU twin.
+    /// Blocks for the readback (tests, tools and benchmarks; the streaming path uses the store).
+    #[allow(clippy::ptr_arg)] // the workload input type is `Vec<Vec<u8>>`
+    pub fn decode_tiles(
+        &mut self,
+        payloads: &Vec<Vec<u8>>,
+    ) -> (
+        Vec<Result<Vec<f32>, engine_render::TilePayloadError>>,
+        engine_render::ComputePath,
+    ) {
+        let mut caps = self.caps.clone();
+        caps.compute &= self.tile_decode_on;
+        engine_render::run_with_fallback(&engine_render::TileDecodeWorkload, &caps, payloads, |i| {
+            self.decode_tiles_gpu(i).map(|r| r.tiles)
+        })
+    }
+
+    /// Runs only the GPU kernel on payloads of one size and reads the samples back with the
+    /// dispatch time (tests and the benchmark).
+    ///
+    /// # Errors
+    /// Fails when the adapter cannot run the kernel, a payload is invalid or sizes differ.
+    pub fn decode_tiles_gpu(&mut self, payloads: &[Vec<u8>]) -> Result<TileDecodeRun, RenderError> {
+        use crate::tile_decode::{TileStore, TileStoreConfig};
+        let started = std::time::Instant::now();
+        if !self.tile_decode_supported() {
+            return Err(RenderError::Backend(
+                "gpu tile decode is not supported here".into(),
+            ));
+        }
+        let Some(first) = payloads.first() else {
+            return Ok(TileDecodeRun::default());
+        };
+        let (h, _) = engine_render::parse_tile_payload(first)
+            .map_err(|e| backend_err(format!("tile payload: {e}")))?;
+        let cfg = TileStoreConfig {
+            nodes: h.nodes,
+            byte_budget: payloads.len() as u64 * u64::from(h.nodes) * u64::from(h.nodes) * 4,
+            uploads_per_frame: payloads.len() as u32,
+            max_array_slots: crate::tile_decode::DEFAULT_ARRAY_SLOTS,
+        };
+        let mut store = TileStore::new(&self.device, &mut self.kernels, cfg)?;
+        let items: Vec<(u64, &[u8])> = payloads
+            .iter()
+            .enumerate()
+            .map(|(i, p)| (i as u64, p.as_slice()))
+            .collect();
+        let timed = self.caps.timestamp_query;
+        let report = store.upload(&self.device, &self.queue, &mut self.pool, &items, timed);
+        if report.decoded as usize != payloads.len() {
+            return Err(backend_err("tile decode: a payload was rejected or denied"));
+        }
+        let _ = self.device.poll(wgpu::PollType::Wait {
+            submission_index: None,
+            timeout: Some(std::time::Duration::from_secs(10)),
+        });
+        let timing = store.poll_timing(&self.device, &self.queue);
+        let mut tiles = Vec::with_capacity(payloads.len());
+        for i in 0..payloads.len() {
+            let t = store
+                .read(&self.device, &self.queue, i as u64)?
+                .ok_or_else(|| backend_err("tile decode: slot missing"))?;
+            tiles.push(Ok(t));
+        }
+        Ok(TileDecodeRun {
+            tiles,
+            timing,
+            wall_ms: ms_since(started),
+        })
+    }
+
+    /// Creates (or replaces) the resident tile store: decoded samples of up to
+    /// `byte_budget / (nodes^2 * 4)` tiles in slots of several arrays.
+    ///
+    /// # Errors
+    /// Fails without compute support or for an invalid size.
+    pub fn tile_store_create(
+        &mut self,
+        cfg: crate::tile_decode::TileStoreConfig,
+    ) -> Result<(), RenderError> {
+        if !self.tile_decode_supported() {
+            return Err(RenderError::Backend(
+                "gpu tile decode is not supported here".into(),
+            ));
+        }
+        let store = crate::tile_decode::TileStore::new(&self.device, &mut self.kernels, cfg)?;
+        self.tile_store = Some((store, cfg));
+        Ok(())
+    }
+
+    /// Starts a frame of the tile store (resets the upload cap, frees last frame's slots for reuse).
+    pub fn tile_store_begin_frame(&mut self) {
+        if let Some((s, _)) = self.tile_store.as_mut() {
+            s.begin_frame();
+        }
+    }
+
+    /// Decodes the payloads not yet resident into slots. Never waits for the GPU; a tile is
+    /// usable once its submission ran (the caller promotes it a frame later). `None` without a store.
+    pub fn tile_store_upload(
+        &mut self,
+        items: &[(u64, &[u8])],
+    ) -> Option<crate::tile_decode::TileUploadReport> {
+        let timed = self.caps.timestamp_query;
+        let (s, _) = self.tile_store.as_mut()?;
+        Some(s.upload(&self.device, &self.queue, &mut self.pool, items, timed))
+    }
+
+    /// Marks a resident tile referenced (not evicted) or releases that mark.
+    pub fn tile_store_pin(&mut self, key: u64, pinned: bool) {
+        if let Some((s, _)) = self.tile_store.as_mut() {
+            if pinned {
+                s.pin(key);
+            } else {
+                s.unpin(key);
+            }
+        }
+    }
+
+    /// Residency numbers of the store.
+    #[must_use]
+    pub fn tile_store_stats(&self) -> Option<crate::tile_decode::TileStoreStats> {
+        self.tile_store
+            .as_ref()
+            .map(|(s, c)| s.stats(c.byte_budget))
+    }
+
+    /// Reads one resident tile back (blocks; tests and dumps only).
+    ///
+    /// # Errors
+    /// Fails when the readback does.
+    pub fn tile_store_read(&mut self, key: u64) -> Result<Option<Vec<f32>>, RenderError> {
+        match self.tile_store.as_mut() {
+            Some((s, _)) => s.read(&self.device, &self.queue, key),
+            None => Ok(None),
+        }
+    }
+
+    /// The newest `dispatch:tile_decode` time, collected without blocking: GPU timestamps, or
+    /// CPU encode time carrying the visible notice when timestamps are unsupported.
+    pub fn tile_decode_timing(&mut self) -> Option<crate::tile_decode::KernelTiming> {
+        let (s, _) = self.tile_store.as_mut()?;
+        s.poll_timing(&self.device, &self.queue)
+    }
+
     /// Pretend the adapter cannot run compute shaders: clustered lighting then falls back to the
     /// loop over the light pool (tests of the fallback path).
     /// Make the histogram exposure behave as on an adapter without compute (tests of the
     /// fallback to the grid meter).
     pub fn disable_atmosphere_compute(&mut self) {
         self.cs_off = true;
+    }
+
+    /// Make kernel timings behave as on an adapter without timestamp queries: CPU timers with
+    /// their visible notice (tests).
+    pub fn disable_kernel_timestamps(&mut self) {
+        self.caps.timestamp_query = false;
     }
 
     /// Make the histogram exposure behave as on an adapter without compute (tests of the

@@ -25,10 +25,12 @@ mod null;
 mod oit;
 mod post;
 mod probe;
+mod residency;
 mod resources;
 mod scene;
 mod shadow;
 mod taa;
+mod tile_payload;
 
 pub use ao::{
     AO_MAX_DENOISE, AO_SLICES, AO_STEPS, AoFrame, AoSettings, DepthImage, ao_factor,
@@ -113,6 +115,7 @@ pub use post::{
 pub use probe::{
     MAX_PROBES, Occluder, ProbeFrame, ProbeSettings, ProbeSh, ProbeVolume, bake_probe_volume,
 };
+pub use residency::{Granted, SlotConfig, SlotDenied, SlotId, SlotTable};
 pub use resources::{BufferInfo, ResourceTable, TextureInfo, validate_texture_data};
 pub use scene::{DrawItem, RenderItem, RenderScene, extract};
 pub use shadow::{
@@ -122,4 +125,9 @@ pub use shadow::{
 pub use taa::{
     DrawMotion, HistoryKey, HistoryTracker, MAX_JITTER_PHASES, MIN_RENDER_SCALE, TaaSettings,
     halton, jitter_clip, jitter_pixels, taa_resolve,
+};
+pub use tile_payload::{
+    Quant, TILE_DECODE_WORKGROUP, TILE_HEADER_BYTES, TILE_MAGIC, TILE_MAX_NODES, TILE_MIN_NODES,
+    TILE_PAYLOAD_VERSION, TileDecodeWorkload, TileHeader, TileMode, TilePayloadError, data_bytes,
+    decode_tile_payload, encode_tile_payload, parse_tile_payload, tile_decode_tolerance,
 };

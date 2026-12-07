@@ -31,6 +31,11 @@ pub struct GpuCapabilities {
     pub subgroups: bool,
     /// Hardware ray queries (experimental, opt-in with `ARC_RT=1`).
     pub ray_query: bool,
+    /// BC block-compressed textures can be created (desktop GPUs). Colour payloads may use them;
+    /// absent means the uncompressed path (DEC-05).
+    pub texture_bc: bool,
+    /// ASTC block-compressed textures can be created (mobile and Apple GPUs). Same fallback.
+    pub texture_astc: bool,
     /// Largest `workgroup_size.x` of a compute shader.
     pub max_workgroup_size_x: u32,
     /// Largest number of invocations of one workgroup.
@@ -46,7 +51,7 @@ impl GpuCapabilities {
     /// (CAP-02). The default render path needs none of them: compute and indirect execution are
     /// base wgpu features, not listed here.
     #[must_use]
-    pub fn fallbacks(&self) -> [(&'static str, bool, &'static str); 5] {
+    pub fn fallbacks(&self) -> [(&'static str, bool, &'static str); 7] {
         [
             (
                 "timestamp queries",
@@ -65,6 +70,16 @@ impl GpuCapabilities {
             ),
             ("subgroups", self.subgroups, "workgroup-shared reductions"),
             ("ray query", self.ray_query, "raster shadows and AO"),
+            (
+                "texture compression BC",
+                self.texture_bc,
+                "uncompressed textures",
+            ),
+            (
+                "texture compression ASTC",
+                self.texture_astc,
+                "uncompressed textures",
+            ),
         ]
     }
 
@@ -472,7 +487,7 @@ mod tests {
         assert!(lines[0].starts_with("adapter: unknown"));
         assert_eq!(
             lines.iter().filter(|l| l.starts_with("fallback:")).count(),
-            5
+            7
         );
         let all = GpuCapabilities {
             timestamp_query: true,
@@ -480,6 +495,8 @@ mod tests {
             multi_draw_indirect: true,
             subgroups: true,
             ray_query: true,
+            texture_bc: true,
+            texture_astc: true,
             ..GpuCapabilities::default()
         };
         assert!(

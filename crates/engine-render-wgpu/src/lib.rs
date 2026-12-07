@@ -27,6 +27,7 @@ pub mod rt;
 mod shadow;
 mod taa;
 mod target;
+mod tile_decode;
 
 pub use backend::WgpuBackend;
 pub use caps::CapPolicy;
@@ -38,4 +39,8 @@ pub use post::PostTimings;
 pub use present::{
     FrameLatency, PresentConfig, PresentInfo, PresentModeSetting, PresentParseError, Resolved,
     resolve_present_mode,
+};
+pub use tile_decode::{
+    CPU_TIMER_NOTICE, DEFAULT_ARRAY_SLOTS, KernelTiming, TILE_DECODE_DISPATCH, TileDecodeRun,
+    TileStoreConfig, TileStoreStats, TileUploadReport,
 };

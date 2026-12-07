@@ -37,7 +37,9 @@ fn all_off_set_requests_no_optional_feature_and_the_base_path_still_runs() {
             && !c.indirect_first_instance
             && !c.multi_draw_indirect
             && !c.subgroups
-            && !c.ray_query,
+            && !c.ray_query
+            && !c.texture_bc
+            && !c.texture_astc,
         "optional capability on in the all-off set: {c:?}"
     );
     assert_eq!(
@@ -45,7 +47,7 @@ fn all_off_set_requests_no_optional_feature_and_the_base_path_still_runs() {
             .iter()
             .filter(|l| l.starts_with("fallback:"))
             .count(),
-        5
+        7
     );
     assert!(!c.adapter.is_empty() && !c.backend.is_empty());
     if c.gpu_cull() {
@@ -66,6 +68,17 @@ fn default_set_reports_the_device_features() {
     };
     let c = b.capabilities();
     println!("negotiated: {:#?}", c.summary_lines());
+    // DEC-05: block compression is negotiated and shown, either on or with its fallback.
+    let text = c.summary_lines().join(
+        "
+",
+    );
+    assert!(text.contains("texture compression BC"), "{text}");
+    assert!(text.contains("texture compression ASTC"), "{text}");
+    assert_eq!(
+        c.texture_bc,
+        text.contains("optional on:") && !text.contains("fallback: texture compression BC")
+    );
     assert!(!c.adapter.is_empty());
     // The flag comes from the adapter's device type; a name heuristic only works one way
     // (WARP is named "Microsoft Basic Render Driver").
