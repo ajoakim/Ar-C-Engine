@@ -16,6 +16,16 @@ Shipped v1.0 (2026-11-27), v1.1 (2026-12-05), v1.2, v1.3 and v1.4 (all 2026-12-0
 
 The general renderer has a lighting and image-quality baseline: directional, point and spot lights, cascaded, contact and local shadows, clustered lights in compute, GTAO, a baked irradiance probe ambient, TAA with temporal upscaling, weighted blended OIT, tone-map, grade and auto-exposure, plus a generic atmosphere description with compute-built tables, aerial perspective and froxel volumetric fog; planet atmosphere parameters and sun and shadow ranges come only from the planetary extension. 32 of 34 requirements are satisfied; AO-01 (AO composited after the lit passes) and VOL-02 (fog over an atmosphere sky never rendered together) are partial. Accepted tech debt (sky-view table unconsumed, HDR and compute GPU tests run only on the local hardware GPU, synthetic-edge TAA review, planetary app uses neither AO, probes nor fog): `.planning/milestones/v1.4-MILESTONE-AUDIT.md`. Previous: v1.3 Renderer foundations (`.planning/milestones/v1.3-MILESTONE-AUDIT.md`) and v1.2 Planet Generator. Deferred generator work (gas giants, rings, lava and ocean worlds, RON profile file, star systems) and backlog 999.2 and 999.34 remain future candidates. Design source: `.planning/research/advanced-engine-roadmap.md`.
 
+## Current Milestone: v1.5 GPU generation and streaming
+
+**Goal:** Cut streaming hitches and per-tile worker cost by moving data-parallel tile work (decode, detail and normals, colour synthesis) to compute, with the CPU function staying the truth and every GPU path parity-tested against its CPU twin, off the render path and behind a fallback.
+
+**Target features:**
+- GPU-friendly tile format and compute decode, plus a generic residency helper in the compute framework (backlog 999.5: GC10)
+- GPU terrain detail layers and normals for the planetary generator, camera-relative f32 (GC8)
+- GPU colour-detail synthesis from the colour sidecar (GC9)
+- Asynchronous streaming integration with hitch measurement, per-dispatch timings (PROF-01 for the new kernels) and an all-CPU fallback
+
 ## Requirements
 
 ### Validated
@@ -44,7 +54,7 @@ The general renderer has a lighting and image-quality baseline: directional, poi
 
 ### Active
 
-Next milestone to be defined (`/gsd-new-milestone`). Candidates: close AO-01 (lit shader reads AO, needs a depth pre-pass), VOL-02 (render fog with an atmosphere sky) and the unconsumed sky-view table, GRAPH-02 and PROF-01, planetary use of AO, probes and fog, GPU culling for planet patches, virtual shadow maps and dynamic GI (out of v1.4 by ADR-0039), backlog 999.x.
+Defined for v1.5 in `.planning/REQUIREMENTS.md` (DEC, RES, TER, COL, STRM, PAR). Carried candidates not in v1.5: AO-01, VOL-02, sky-view table, GRAPH-02, planetary use of AO, probes and fog, GPU culling for planet patches, virtual shadow maps and dynamic GI, backlog 999.x.
 
 ### Out of Scope (P0)
 
@@ -110,4 +120,4 @@ This document evolves at phase transitions and milestone boundaries.
 4. Update Context with current state
 
 ---
-*Last updated: 2026-12-06 after v1.4 milestone*
+*Last updated: 2026-12-07 after v1.5 milestone start*

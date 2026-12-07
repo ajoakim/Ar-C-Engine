@@ -1,33 +1,33 @@
 ---
 gsd_state_version: 1.0
-milestone: v1.4
-milestone_name: Lighting and atmosphere
-status: milestone complete
-last_updated: "2026-12-06T23:00:00.000Z"
-last_activity: 2026-12-06
+milestone: v1.5
+milestone_name: GPU generation and streaming
+status: planning
+last_updated: "2026-12-07T04:24:24.218Z"
+last_activity: 2026-12-07
 progress:
   total_phases: 4
-  completed_phases: 4
-  total_plans: 23
-  completed_plans: 23
-  percent: 100
+  completed_phases: 0
+  total_plans: 0
+  completed_plans: 0
+  percent: 0
 ---
 
 # Project State
 
 ## Project Reference
 
-See: .planning/PROJECT.md (updated 2026-12-06 after v1.4)
+See: .planning/PROJECT.md (updated 2026-12-07 after v1.5 start)
 
 **Core value:** The engine core stays general-purpose and independent of any specialized capability (planetary, physics, scripting).
-**Current focus:** Planning next milestone (v1.4 Lighting and atmosphere shipped 2026-12-06)
+**Current focus:** v1.5 GPU generation and streaming, Phases 29-32 (roadmap created, ready to discuss Phase 29)
 
 ## Current Position
 
-Phase: 28 complete (milestone v1.4 shipped)
+Phase: 29 not started (roadmap created, Phases 29-32)
 Plan: —
-Status: Planning next milestone
-Last activity: 2026-12-06 — Milestone v1.4 completed
+Status: Ready to discuss or plan Phase 29
+Last activity: 2026-12-07 — Milestone v1.5 started
 
 ## Performance Metrics
 
