@@ -67,6 +67,43 @@
 
 ---
 
+## Milestone: v1.4 - Lighting and atmosphere
+
+**Shipped:** 2026-12-06
+**Phases:** 4 | **Plans:** 23
+
+### What Was Built
+- Light model, cascaded and contact shadows, planetary sun and shadow feed (ADR-0037)
+- Clustered lights in compute, shadowed local lights, GTAO and baked probe ambient (ADR-0038, ADR-0039)
+- TAA with upscaling, weighted blended OIT, tone-map, LUT grade and auto-exposure (ADR-0040, ADR-0041)
+- Generic atmosphere with compute tables, aerial perspective and froxel fog (ADR-0042, ADR-0043)
+
+### What Worked
+- Every pass flagged, timed and off by default, with a CPU twin or reference; existing goldens stayed unchanged through four phases
+- Executors rendered and viewed PNGs before closing requirements
+- Two requirements were marked partial in the verification instead of being ticked
+
+### What Was Inefficient
+- The new HDR and compute GPU tests skip on CI software and paravirtual adapters, so only the local GPU runs them
+- Review was on synthetic scenes (edges, pillars, one AO scene); the sky-view table was built but never consumed; fog and atmosphere never rendered together
+- Still no VALIDATION.md, code review or SUMMARY frontmatter for phases 25-28 (same gap as v1.3); the CI-skip fixes for the instancing test were bolted on mid-milestone
+- `gsd-sdk query milestone.complete` produced wrong counts and accomplishments again and had to be rewritten by hand
+
+### Patterns Established
+- Pass chain per feature: CPU reference, compute or shader twin, parity test on the software adapter, flag, per-pass timing, ADR
+- Verification table names limits next to each requirement so the audit can mark partial honestly
+
+### Key Lessons
+1. Add a CI hardware lane or a software-adapter variant before adding GPU tests that skip there; otherwise the gate is local only.
+2. Do not build a table nobody reads; wire a consumer or leave it out until one exists.
+3. Render the combined case (fog over sky, AO with lit pass) once before ticking the composition requirement.
+4. Write SUMMARY frontmatter at execution time; two milestones in a row lack it.
+
+### Cost Observations
+- Not recorded for this milestone.
+
+---
+
 ## Cross-Milestone Trends
 
 ### Process Evolution
@@ -75,6 +112,7 @@
 |-----------|----------|--------|------------|
 | v1.2 | n/a | 4 | Offscreen image review per archetype |
 | v1.3 | n/a | 3 | Bit-exact baselines before each migration; partial requirements marked partial |
+| v1.4 | n/a | 4 | CPU reference plus flag plus timing plus ADR per pass; limits stated in the verification table |
 
 ### Top Lessons (Verified Across Milestones)
 

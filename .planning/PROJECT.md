@@ -10,23 +10,11 @@ The engine core must remain general-purpose and independent of any specialized c
 
 ## Current State
 
-Shipped v1.0 (2026-11-27), v1.1 (2026-12-05), v1.2 (2026-12-06) and v1.3 (2026-12-06). v1.0: about 55,300 lines of Rust across a tiered Cargo workspace (core, platform, render, world/spatial/assets, jobs/streaming/procedural, SDK, debug-ui, planetary extension), two SDK-only reference apps (conventional-3d, planetary-app) and ADRs 0001-0019. All 45 v1 requirements are complete; milestone accepted with tech debt (see `.planning/v1.0-MILESTONE-AUDIT.md`). The planetary reference runs on an H3-inspired hex topology with the cube-sphere kept as oracle.
+Shipped v1.0 (2026-11-27), v1.1 (2026-12-05), v1.2, v1.3 and v1.4 (all 2026-12-06). v1.0: about 55,300 lines of Rust across a tiered Cargo workspace (core, platform, render, world/spatial/assets, jobs/streaming/procedural, SDK, debug-ui, planetary extension), two SDK-only reference apps (conventional-3d, planetary-app) and ADRs 0001-0019. All 45 v1 requirements are complete; milestone accepted with tech debt (see `.planning/v1.0-MILESTONE-AUDIT.md`). The planetary reference runs on an H3-inspired hex topology with the cube-sphere kept as oracle.
 
-## Latest Milestone: v1.3 Renderer foundations (shipped 2026-12-06)
+## Latest Milestone: v1.4 Lighting and atmosphere (shipped 2026-12-06)
 
-The frame is scheduled through a declared render graph with per-pass flags and GPU timing, optional GPU capabilities are negotiated in one place with CPU fallbacks, a compute framework and CPU/GPU parity harness exist, and 100k instances render through GPU culling to indirect draws (HZB occlusion and multi-draw available, off by default). Accepted tech debt (GRAPH-02 and PROF-01 partial, one-machine goldens, windowed instancing example not run): `.planning/milestones/v1.3-MILESTONE-AUDIT.md`. Previous: v1.2 Planet Generator (`.planning/milestones/v1.2-MILESTONE-AUDIT.md`). Deferred generator work (gas giants, rings, lava and ocean worlds, RON profile file, star systems) and backlog 999.2 and 999.34 remain future candidates. Design source: `.planning/research/advanced-engine-roadmap.md`.
-
-## Current Milestone: v1.4 Lighting and atmosphere
-
-**Goal:** Give the general renderer a real lighting and image-quality baseline (shadows, many lights, ambient occlusion, TAA, OIT) and upgrade the atmosphere to a generic scattering interface with volumetrics, built on the v1.3 frame graph, capability negotiation, compute framework and GPU timing. Promoted from backlog 999.9 and 999.10.
-
-**Target features:**
-- Light model and cascaded shadow maps, then contact shadows (Phase 25)
-- Clustered light culling in compute, GTAO and staged GI step one (Phase 26)
-- TAA with temporal upscaling, weighted blended OIT, colour grading (Phase 27)
-- Generic atmosphere interface with multi-scattering LUTs, aerial perspective and froxel fog; planet parameters stay in the planetary extension (Phase 28)
-
-Scope rules: GPU types stay in `engine-render-wgpu`, graph and settings types stay GPU-type-free in `engine-render`, general lighting lives in the core renderer, planet-specific atmosphere parameters live only in the planetary extension, every new pass is a graph pass with a flag and GPU timing, and each feature has a CPU or reference check on the headless software adapter. Requirements: `.planning/REQUIREMENTS.md`.
+The general renderer has a lighting and image-quality baseline: directional, point and spot lights, cascaded, contact and local shadows, clustered lights in compute, GTAO, a baked irradiance probe ambient, TAA with temporal upscaling, weighted blended OIT, tone-map, grade and auto-exposure, plus a generic atmosphere description with compute-built tables, aerial perspective and froxel volumetric fog; planet atmosphere parameters and sun and shadow ranges come only from the planetary extension. 32 of 34 requirements are satisfied; AO-01 (AO composited after the lit passes) and VOL-02 (fog over an atmosphere sky never rendered together) are partial. Accepted tech debt (sky-view table unconsumed, HDR and compute GPU tests run only on the local hardware GPU, synthetic-edge TAA review, planetary app uses neither AO, probes nor fog): `.planning/milestones/v1.4-MILESTONE-AUDIT.md`. Previous: v1.3 Renderer foundations (`.planning/milestones/v1.3-MILESTONE-AUDIT.md`) and v1.2 Planet Generator. Deferred generator work (gas giants, rings, lava and ocean worlds, RON profile file, star systems) and backlog 999.2 and 999.34 remain future candidates. Design source: `.planning/research/advanced-engine-roadmap.md`.
 
 ## Requirements
 
@@ -49,10 +37,14 @@ Scope rules: GPU types stay in `engine-render-wgpu`, graph and settings types st
 - ✓ Render graph carries the real frame: declared passes, lifetimes, per-pass flags and timing — v1.3 (GRAPH-02 transient pooling partial: glare and bloom only)
 - ✓ Capability negotiation, compute framework, CPU/GPU parity harness, timestamp profiler with CPU fallback — v1.3 (PROF-01 partial: RT/denoise internals)
 - ✓ GPU-driven rendering: instancing, GPU cull to indirect draws, optional multi-draw, HZB occlusion, 100k instances — v1.3
+- ✓ Light model (directional, point, spot), cascaded and contact shadows, planetary sun and shadow feed — v1.4 (SHAD-02 sweeps not proptest; SHAD-04 tested to an 80 m wall)
+- ✓ Clustered lights in compute with CPU twin and fallback, shadowed local lights (4 lights, 24 tiles), GTAO, baked probe ambient (GI stage one, ADR-0039) — v1.4 (AO-01 partial: composited after the lit passes)
+- ✓ TAA with temporal upscaling, weighted blended OIT, tone-map set, 3D LUT grade, histogram auto-exposure — v1.4 (reviewed on synthetic scenes)
+- ✓ Generic atmosphere description with compute tables, aerial perspective, per-archetype planet parameters, froxel volumetric fog — v1.4 (VOL-02 partial; sky-view table unconsumed)
 
 ### Active
 
-v1.4 Lighting and atmosphere: see `.planning/REQUIREMENTS.md` (LIGHT, SHAD, CLUS, AO, GI, TAA, OIT, GRADE, ATM, VOL). Other candidates: close GRAPH-02 and PROF-01, GPU culling for planet patches, backlog 999.x.
+Next milestone to be defined (`/gsd-new-milestone`). Candidates: close AO-01 (lit shader reads AO, needs a depth pre-pass), VOL-02 (render fog with an atmosphere sky) and the unconsumed sky-view table, GRAPH-02 and PROF-01, planetary use of AO, probes and fog, GPU culling for planet patches, virtual shadow maps and dynamic GI (out of v1.4 by ADR-0039), backlog 999.x.
 
 ### Out of Scope (P0)
 
@@ -97,6 +89,7 @@ This project starts from a single source document: `HLD.md` (v2.0, ~2,257 lines)
 | Atmosphere as limb-ring mesh, not shader pass (ADR-0019) | Cheapest minimal atmosphere meeting PLAN-08; user override accepted | ⚠️ Revisit if a true scattering pass is wanted |
 | Seeded planet profile from independent streams, three archetypes in the planetary extension only (ADR-0033) | Same seed gives the same planet on every platform; changing one parameter never reshuffles others; core untouched | ✓ Good (v1.2; Linux/macOS golden run pending) |
 | Render graph, compute framework and GPU-driven draw live in the generic render crates; every GPU path off by default with a CPU twin (ADR-0034, 0035, 0036) | Features compose without hand-ordered passes; parity harness and image goldens keep CPU the truth; multi-draw benchmarked and left unused | ✓ Good (v1.3; GRAPH-02 and PROF-01 partial) |
+| Lighting, shadows, AO, TAA, OIT and atmosphere live in the generic render crates as flagged graph passes, off by default with a CPU reference; planet parameters only in the planetary extension (ADR-0037 to ADR-0043) | Features compose through the frame graph; GI staged (probes first, ADR-0039); AO is a post composite because there is no depth pre-pass (ADR-0038); fog is froxel compute with cloud layers left in the planetary extension (ADR-0043) | ✓ Good (v1.4; AO-01 and VOL-02 partial) |
 | egui debug overlay confined to debug-ui and an optional SDK feature (ADR-0018) | Diagnostics without egui leaking into core | ✓ Good (v1.0) |
 
 ## Evolution
@@ -117,4 +110,4 @@ This document evolves at phase transitions and milestone boundaries.
 4. Update Context with current state
 
 ---
-*Last updated: 2026-12-06 after starting milestone v1.4 Lighting and atmosphere*
+*Last updated: 2026-12-06 after v1.4 milestone*

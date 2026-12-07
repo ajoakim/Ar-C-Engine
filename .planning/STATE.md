@@ -2,32 +2,32 @@
 gsd_state_version: 1.0
 milestone: v1.4
 milestone_name: Lighting and atmosphere
-status: planning
-last_updated: "2026-12-06T18:50:37.938Z"
+status: milestone complete
+last_updated: "2026-12-06T23:00:00.000Z"
 last_activity: 2026-12-06
 progress:
-  total_phases: 0
-  completed_phases: 0
-  total_plans: 0
-  completed_plans: 0
-  percent: 0
+  total_phases: 4
+  completed_phases: 4
+  total_plans: 23
+  completed_plans: 23
+  percent: 100
 ---
 
 # Project State
 
 ## Project Reference
 
-See: .planning/PROJECT.md (updated 2026-12-06)
+See: .planning/PROJECT.md (updated 2026-12-06 after v1.4)
 
 **Core value:** The engine core stays general-purpose and independent of any specialized capability (planetary, physics, scripting).
-**Current focus:** v1.4 Lighting and atmosphere (Phases 25-28); Phases 25 to 27 executed; next: Phase 28
+**Current focus:** Planning next milestone (v1.4 Lighting and atmosphere shipped 2026-12-06)
 
 ## Current Position
 
-Phase: 27 complete (Phase 28 remains)
+Phase: 28 complete (milestone v1.4 shipped)
 Plan: —
-Status: Ready to discuss Phase 28
-Last activity: 2026-12-06 — Milestone v1.4 started
+Status: Planning next milestone
+Last activity: 2026-12-06 — Milestone v1.4 completed
 
 ## Performance Metrics
 
@@ -161,3 +161,18 @@ Items acknowledged and deferred at milestone close on 2026-12-06 (v1.3; see mile
 | tech_debt | basic_scene instancing flags run only headless; no test for a device without vertex-stage storage buffers; 6.4 MB per-frame instance upload at 100k | open |
 | tech_debt | No VALIDATION.md or code review for phases 22-24; SUMMARY files lack requirements-completed frontmatter | open |
 | backlog | 999.34 per-archetype crater layouts (changes v1.2 goldens) | open |
+
+Items acknowledged and deferred at milestone close on 2026-12-06 (v1.4; see milestones/v1.4-MILESTONE-AUDIT.md). The 22 open quick tasks, todos and verification gaps reported by audit-open are carried over unchanged from the tables above plus the tech debt below:
+
+| Category | Item | Status |
+|----------|------|--------|
+| tech_debt | AO-01 partial: AO composited after the lit passes, not read by the lit shader, no depth pre-pass (ADR-0038) | open |
+| tech_debt | VOL-02 partial: fog over an atmosphere sky holds only by pass order, never rendered together | open |
+| tech_debt | Sky-view table built and tested but consumed by nothing | open |
+| tech_debt | SHAD-02 sweeps not proptest; SHAD-04 tested only to an 80 m wall; only the sun casts shadows in the base path; local shadows capped at 4 lights and 24 tiles | open |
+| tech_debt | Probe GI is sky visibility only; planetary app uses neither AO, probes nor fog | open |
+| tech_debt | New HDR and compute GPU tests skip on CI software and paravirtual adapters (hardware GPU only); WARP crashes on the colour-morph lit pipeline | open |
+| tech_debt | instancing_gpu pacing fix is time-based (30 ms per frame); macOS paravirtual skip may hide a real issue (undetermined) | open |
+| tech_debt | TAA and upscaler judged on synthetic edges only; OIT covers lit textured meshes only; fog needs HDR and compute, no local-light shadows, no planet clouds | open |
+| tech_debt | No VALIDATION.md or code review for phases 25-28; SUMMARY files have no frontmatter | open |
+| tech_debt | GRAPH-02 and PROF-01 (v1.3) and backlog 999.34 remain open | open |

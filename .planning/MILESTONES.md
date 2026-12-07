@@ -1,5 +1,42 @@
 # Milestones
 
+## v1.4 Lighting and atmosphere (Shipped: 2026-12-06)
+
+**Delivered:** The general renderer now has a lighting and image-quality baseline (directional, point and spot lights, cascaded, contact and local shadows, clustered lights, ambient occlusion, baked probe ambient, TAA with temporal upscaling, order-independent transparency, tone-map, grade and auto-exposure) and a generic atmosphere interface with compute-built scattering tables, aerial perspective and froxel volumetric fog, with planet atmosphere parameters supplied from the planetary extension only.
+
+**Phases completed:** 4 phases (25-28), 23 plans (6, 6, 6, 5), 32/34 requirements satisfied and 2 partial (AO-01, VOL-02)
+
+**Key accomplishments:**
+
+1. Light model and cascaded shadows: lights declared in the scene and carried through extraction without GPU types, a depth-only cascade pass with PCF and bias, contact shadows, and the planetary extension feeding sun and shadow ranges (ADR-0037).
+2. Clustered lights in compute with a CPU twin and a loop fallback (1000 lights), shadowed local lights from a depth-array atlas, GTAO with denoise, and a baked L1 irradiance probe volume replacing the constant ambient (ADR-0038, ADR-0039).
+3. Image quality: Halton-jittered TAA with motion vectors and history rejection, a temporal upscaler (render scale 0.5 to 1.0), weighted blended OIT, tone-map operator set, 3D LUT grade, vignette and histogram auto-exposure (ADR-0040, ADR-0041).
+4. Generic atmosphere description in `engine-render` with compute-built transmittance, multi-scattering and sky-view tables checked against CPU references, aerial perspective with a time-of-day sun, and per-archetype planet parameters (ADR-0042).
+5. Froxel volumetric fog (inject, light with cascade shadows and clustered lights, integrate, temporal reprojection) with a reviewed light-shaft image; cloud-layer decision recorded (ADR-0043).
+6. Engine core boundary held (`check-deps` OK); every new pass is a graph pass with a flag and GPU timing, off by default, with a CPU reference or fallback.
+
+**Stats:** 33 commits (2026-12-06, one day), git range 6b49844 (`docs: start milestone v1.4`) to 62eb19b; 113 non-planning files changed, +16984/-108 lines.
+
+**Known gaps / tech debt accepted at close (see milestones/v1.4-MILESTONE-AUDIT.md, status tech_debt, no blockers):**
+
+- AO-01 partial: AO multiplies the finished lit colour after the lit passes; the lit shader does not read it and there is no depth pre-pass (ADR-0038)
+- VOL-02 partial: fog over an atmosphere sky holds only by pass order; the two were never rendered together
+- The sky-view table is built and tested but nothing consumes it
+- SHAD-02 uses deterministic sweeps, not proptest; SHAD-04 was tested only up to an 80 m by 200 m wall
+- Only the sun casts shadows in the base path; local shadows are capped at 4 lights and 24 tiles
+- Probe GI holds sky visibility only; the planetary app uses neither AO, probes nor fog
+- The new HDR and compute GPU tests skip on CI software and paravirtual adapters, so only the local hardware GPU exercises them; WARP crashes compiling the colour-morph lit pipeline (pre-existing)
+- The instancing_gpu pacing fix is time-based (30 ms per frame) and the macOS paravirtual skip may hide a real issue (undetermined)
+- TAA and the upscaler were judged on synthetic edges only; OIT covers lit textured meshes only; fog needs HDR and compute, has no local-light shadows and no planet clouds
+- No *-VALIDATION.md (Nyquist) and no code review for phases 25-28; SUMMARY files have no frontmatter, so no requirements-completed
+- Carry-overs: GRAPH-02 and PROF-01 (v1.3), backlog 999.34 (per-archetype crater layouts), v1.2 items
+
+Known deferred items at close: 22 (see STATE.md Deferred Items).
+
+**Archives:** [v1.4-ROADMAP.md](milestones/v1.4-ROADMAP.md), [v1.4-REQUIREMENTS.md](milestones/v1.4-REQUIREMENTS.md), [v1.4-MILESTONE-AUDIT.md](milestones/v1.4-MILESTONE-AUDIT.md)
+
+---
+
 ## v1.3 Renderer foundations (Shipped: 2026-12-06)
 
 **Delivered:** The renderer now schedules the whole frame through a declared render graph, negotiates optional GPU capabilities in one place with CPU fallbacks and timing per pass, and can draw 100k instances of a mesh in one GPU-culled indirect draw, all in the generic render crates with no planetary dependency.
