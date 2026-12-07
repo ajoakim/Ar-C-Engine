@@ -455,7 +455,8 @@ fn frame(mesh: &PatchMesh, n: u32) -> Frame {
     }
     let a = mesh.vertices[0].position;
     let b = mesh.vertices[n as usize].position;
-    let d = ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2) + (b[2] - a[2]).powi(2)).sqrt();
+    let (dx, dy, dz) = (b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+    let d = (dx * dx + dy * dy + dz * dz).sqrt();
     Frame {
         positions_noise,
         slopes,
@@ -805,7 +806,9 @@ mod tests {
         // octave wavelengths are powers of two that divide the lattice
         for k in 0..6 {
             let w = RULE_VALUES[R_WAVE0 + k];
-            assert!(w >= 1.0 && (LATTICE_M as f32 / w).fract() == 0.0 && w.log2().fract() == 0.0);
+            assert!(
+                w >= 1.0 && (LATTICE_M as f32 / w).fract() == 0.0 && (w as u32).is_power_of_two()
+            );
         }
     }
 
