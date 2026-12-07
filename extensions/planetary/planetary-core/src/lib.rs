@@ -19,6 +19,7 @@ pub use mapping::{
 pub mod basins;
 pub mod cell_payload;
 pub mod craters;
+pub mod gpu_colour;
 pub mod gpu_detail;
 pub mod hex;
 pub mod lineae;
