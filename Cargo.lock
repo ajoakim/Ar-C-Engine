@@ -2114,9 +2114,12 @@ dependencies = [
 name = "planetary-dataset"
 version = "0.1.0"
 dependencies = [
+ "engine-render",
+ "engine-render-wgpu",
  "engine-sdk",
  "lz4_flex",
  "planetary-core",
+ "png",
  "thiserror 2.0.21",
 ]
 

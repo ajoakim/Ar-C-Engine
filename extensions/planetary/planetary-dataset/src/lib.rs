@@ -23,6 +23,7 @@ pub mod colour;
 pub mod error;
 pub mod index;
 pub mod interp;
+pub mod quant;
 pub mod reader;
 pub mod sparse;
 pub mod tile;
@@ -37,6 +38,7 @@ pub use colour::{
 };
 pub use error::DatasetError;
 pub use index::{Index, IndexEntry, IndexHeader};
+pub use quant::{decode_quant_tile, encode_quant_tile, quant_payloads};
 pub use reader::{ByteSource, Dataset, DatasetStats, HeightProvider};
 pub use tile::{DEFAULT_TILE_INTERVALS, Tile};
 pub use water::{WATER_INDEX_FILE, WATER_PACK_FILE, WaterLayer};

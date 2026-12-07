@@ -13,6 +13,12 @@ planetary-core = { path = "../planetary-core" }
 lz4_flex.workspace = true
 thiserror.workspace = true
 
+[dev-dependencies]
+# Benchmark test of the quantised payload (tests/tile_decode_bench.rs) and PNG dumps.
+engine-render = { workspace = true }
+engine-render-wgpu = { workspace = true }
+png = { workspace = true }
+
 [lints]
 workspace = true
 
