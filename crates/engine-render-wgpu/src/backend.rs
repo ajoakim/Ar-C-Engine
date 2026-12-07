@@ -233,6 +233,7 @@ pub struct WgpuBackend {
     programs: crate::program::ProgramState,
     /// Whether programs may run: off under `ARC_GPU_CAPS=none`.
     programs_on: bool,
+    tile_arrays: crate::tile_array::TileArrays,
     /// Ray tracing state (ADR-0029); `Some` only when the device was opened with ray query.
     rt: Option<RtState>,
     layouts: BindGroupLayouts,
@@ -659,7 +660,10 @@ impl WgpuBackend {
             &[255, 255, 255, 255],
         );
         let frame_ts = TsRing::new(&device, &queue, "frame", 2 * MAX_TIMED_PASSES as u32);
-        let caps = negotiate(&adapter, &device);
+        let mut caps = negotiate(&adapter, &device);
+        if policy == CapPolicy::None {
+            caps.storage_rgba8 = false;
+        }
         tracing::info!(capabilities = ?caps.summary_lines(), "gpu capabilities negotiated");
         let mut kernels = KernelCache::default();
         let mut pool = BufferPool::default();
@@ -710,6 +714,7 @@ impl WgpuBackend {
                 && std::env::var("ARC_GPU_DECODE").map_or(true, |v| v != "0"),
             programs: crate::program::ProgramState::default(),
             programs_on: policy != CapPolicy::None,
+            tile_arrays: crate::tile_array::TileArrays::default(),
             rt: rt_token.map(|_| RtState {
                 scene: crate::rt::RtScene::default(),
                 trace: None,
@@ -3354,6 +3359,167 @@ impl WgpuBackend {
         index: usize,
     ) -> Result<Option<Vec<u8>>, RenderError> {
         self.programs.read(&self.device, &self.queue, key, index)
+    }
+
+    /// Creates (or replaces) a tile array of `RGBA8` tiles under `key` (Phase 31, ADR-0046).
+    ///
+    /// # Errors
+    /// Fails for an invalid shape or one over the device texture limits.
+    pub fn tile_array_create(
+        &mut self,
+        key: u64,
+        desc: engine_render::TileArrayDesc,
+    ) -> Result<(), RenderError> {
+        self.tile_arrays
+            .create(&self.device, self.caps.storage_rgba8, key, desc)
+    }
+
+    /// Frees a tile array; true when it existed.
+    pub fn tile_array_release(&mut self, key: u64) -> bool {
+        self.tile_arrays.release(key)
+    }
+
+    /// The shape of a tile array.
+    #[must_use]
+    pub fn tile_array_desc(&self, key: u64) -> Option<engine_render::TileArrayDesc> {
+        self.tile_arrays.desc(key)
+    }
+
+    /// Uploads one tile of RGBA8 bytes (the CPU fallback and the generic upload path).
+    ///
+    /// # Errors
+    /// Fails for a missing array, a bad layer or a wrong byte count.
+    pub fn tile_array_upload(
+        &mut self,
+        key: u64,
+        layer: u32,
+        rgba8: &[u8],
+    ) -> Result<(), RenderError> {
+        self.tile_arrays.upload(&self.queue, key, layer, rgba8)
+    }
+
+    /// Blocking readback of one tile (tests, dumps and tools).
+    ///
+    /// # Errors
+    /// Fails for a missing array or layer or when the readback does.
+    pub fn tile_array_read(&mut self, key: u64, layer: u32) -> Result<Vec<u8>, RenderError> {
+        self.tile_arrays.read(&self.device, &self.queue, key, layer)
+    }
+
+    /// Copies `count` tiles of packed RGBA8 words from output buffer `index` of the resident
+    /// program set `resident_key` into layers `first..first + count`, on the GPU: the buffer
+    /// output path of a synthesising kernel.
+    ///
+    /// # Errors
+    /// Fails when the array or the kept buffer is missing or the range is out of bounds.
+    pub fn tile_array_copy_from_resident(
+        &mut self,
+        key: u64,
+        first: u32,
+        count: u32,
+        resident_key: u64,
+        index: usize,
+    ) -> Result<(), RenderError> {
+        let Some(src) = self.programs.buffer(resident_key, index) else {
+            return Err(RenderError::Backend(
+                "no kept program buffer under this key".into(),
+            ));
+        };
+        self.tile_arrays
+            .copy_from_buffer(&self.device, &self.queue, key, first, count, src)
+    }
+
+    /// Runs `program` with read-only `inputs` and writes the array as a storage texture (the
+    /// `TileOutput::StorageTexture` path); see `engine_render::choose_tile_output`.
+    ///
+    /// # Errors
+    /// Fails when storage texture output is not supported here (`capabilities().storage_rgba8`
+    /// and compute) or the program does not match the inputs.
+    pub fn tile_array_run_texture_program(
+        &mut self,
+        key: u64,
+        program: &'static engine_render::ComputeProgram,
+        inputs: &[&[u8]],
+        groups: [u32; 3],
+    ) -> Result<(), RenderError> {
+        if !self.programs_on || !self.caps.compute || !self.caps.storage_rgba8 {
+            return Err(RenderError::Backend(
+                "storage texture output is not supported here".into(),
+            ));
+        }
+        self.tile_arrays
+            .dispatch_into(&self.device, &self.queue, key, program, inputs, groups)
+    }
+
+    /// Bilinear samples `(layer, u, v)` of a tile array through the generic WGSL sampling kernel
+    /// (blocking), channels in `0..=255` units. Matches `engine_render::TileArray::sample`.
+    ///
+    /// # Errors
+    /// Fails when compute is unsupported here or the array is missing.
+    pub fn tile_array_sample(
+        &mut self,
+        key: u64,
+        queries: &[[f32; 3]],
+    ) -> Result<Vec<[f32; 4]>, RenderError> {
+        if !self.programs_on || !self.caps.compute {
+            return Err(RenderError::Backend(
+                "compute programs are not supported here".into(),
+            ));
+        }
+        self.tile_arrays
+            .sample(&self.device, &self.queue, key, queries)
+    }
+
+    /// Makes one tile a draw texture (`TextureDesc::label` `label`) without a readback: the tile
+    /// bytes are reinterpreted as sRGB like every engine texture. Destroy it with
+    /// `destroy_texture`.
+    ///
+    /// # Errors
+    /// Fails for a missing array or layer.
+    pub fn tile_array_texture(
+        &mut self,
+        key: u64,
+        layer: u32,
+        label: &'static str,
+    ) -> Result<TextureId, RenderError> {
+        let desc = self
+            .tile_arrays
+            .desc(key)
+            .ok_or_else(|| RenderError::Backend("no tile array under this key".into()))?;
+        let tex =
+            self.tile_arrays
+                .copy_layer_to_texture(&self.device, &self.queue, key, layer, label)?;
+        let td = TextureDesc {
+            label,
+            width: desc.size,
+            height: desc.size,
+        };
+        let id = self
+            .table
+            .alloc_texture(&td, &vec![0u8; desc.layer_bytes()])?;
+        let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
+        let bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some(label),
+            layout: &self.layouts.texture,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(&self.sampler),
+                },
+            ],
+        });
+        self.textures.insert(
+            id,
+            GpuTexture {
+                texture: tex,
+                bind_group,
+            },
+        );
+        Ok(id)
     }
 
     /// The newest program time of the resident path, collected without waiting: GPU timestamps,

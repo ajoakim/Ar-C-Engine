@@ -15,6 +15,7 @@ thiserror.workspace = true
 
 # GPU test only (tests/gpu_instancing.rs); `[dependencies]` stays SDK-only (tests/sdk_only.rs).
 [dev-dependencies]
+engine-render.workspace = true
 engine-render-wgpu.workspace = true
 png.workspace = true
 

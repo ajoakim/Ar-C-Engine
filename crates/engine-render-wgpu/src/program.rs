@@ -20,7 +20,7 @@ use crate::tile_decode::CPU_TIMER_NOTICE;
 /// Default byte budget of kept program outputs.
 pub const DEFAULT_RESIDENT_BUDGET: u64 = 256 * 1024 * 1024;
 
-fn err(e: impl std::fmt::Display) -> RenderError {
+pub(crate) fn err(e: impl std::fmt::Display) -> RenderError {
     RenderError::Backend(e.to_string())
 }
 
@@ -222,7 +222,7 @@ fn submit(
     })
 }
 
-fn map_wait(device: &wgpu::Device, buf: &wgpu::Buffer) -> Result<Vec<u8>, RenderError> {
+pub(crate) fn map_wait(device: &wgpu::Device, buf: &wgpu::Buffer) -> Result<Vec<u8>, RenderError> {
     let (tx, rx) = std::sync::mpsc::channel();
     buf.slice(..).map_async(wgpu::MapMode::Read, move |r| {
         let _ = tx.send(r);
@@ -455,6 +455,16 @@ impl ProgramState {
             }
         }
         self.last.clone()
+    }
+
+    /// A kept buffer (for GPU-side copies).
+    pub(crate) fn buffer(&self, key: u64, index: usize) -> Option<&wgpu::Buffer> {
+        self.sets
+            .get(&key)?
+            .buffers
+            .iter()
+            .find(|(i, _)| *i == index)
+            .map(|(_, b)| b)
     }
 
     /// Blocking readback of a kept buffer (tests, dumps and benchmarks only).

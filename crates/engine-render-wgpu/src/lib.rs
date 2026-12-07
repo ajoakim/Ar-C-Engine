@@ -28,6 +28,7 @@ pub mod rt;
 mod shadow;
 mod taa;
 mod target;
+mod tile_array;
 mod tile_decode;
 
 pub use backend::WgpuBackend;

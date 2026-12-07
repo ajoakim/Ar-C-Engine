@@ -116,6 +116,10 @@ pub(crate) fn negotiate(adapter: &wgpu::Adapter, device: &wgpu::Device) -> GpuCa
         ray_query: features.contains(wgpu::Features::EXPERIMENTAL_RAY_QUERY),
         texture_bc: features.contains(wgpu::Features::TEXTURE_COMPRESSION_BC),
         texture_astc: features.contains(wgpu::Features::TEXTURE_COMPRESSION_ASTC),
+        storage_rgba8: adapter
+            .get_texture_format_features(wgpu::TextureFormat::Rgba8Unorm)
+            .allowed_usages
+            .contains(wgpu::TextureUsages::STORAGE_BINDING),
         max_workgroup_size_x: limits.max_compute_workgroup_size_x,
         max_invocations_per_workgroup: limits.max_compute_invocations_per_workgroup,
         max_storage_buffer_binding: limits.max_storage_buffer_binding_size,

@@ -64,6 +64,9 @@ pub use engine_render::{
     Quant, SlotConfig, SlotDenied, SlotId, SlotTable, TILE_PAYLOAD_VERSION, TileHeader, TileMode,
     TilePayloadError, decode_tile_payload, encode_tile_payload, parse_tile_payload,
 };
+pub use engine_render::{
+    TILE_SIZE_NOTE, TileArray, TileArrayDesc, TileOutput, choose_tile_output, edge_aligned_uv,
+};
 /// Generic asynchronous streaming (re-export of `engine-streaming`).
 pub use engine_streaming as streaming;
 pub use engine_world::{EntityId, Transform, World, WorldError, WorldTransform};

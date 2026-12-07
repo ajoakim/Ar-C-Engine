@@ -36,6 +36,9 @@ pub struct GpuCapabilities {
     pub texture_bc: bool,
     /// ASTC block-compressed textures can be created (mobile and Apple GPUs). Same fallback.
     pub texture_astc: bool,
+    /// `Rgba8Unorm` can be written as a storage texture from compute (the tile array texture
+    /// output; otherwise kernels write a buffer, see `choose_tile_output`).
+    pub storage_rgba8: bool,
     /// Largest `workgroup_size.x` of a compute shader.
     pub max_workgroup_size_x: u32,
     /// Largest number of invocations of one workgroup.

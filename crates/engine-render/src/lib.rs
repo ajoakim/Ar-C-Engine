@@ -31,6 +31,7 @@ mod resources;
 mod scene;
 mod shadow;
 mod taa;
+mod tile_array;
 mod tile_payload;
 
 pub use ao::{
@@ -130,6 +131,9 @@ pub use shadow::{
 pub use taa::{
     DrawMotion, HistoryKey, HistoryTracker, MAX_JITTER_PHASES, MIN_RENDER_SCALE, TaaSettings,
     halton, jitter_clip, jitter_pixels, taa_resolve,
+};
+pub use tile_array::{
+    TILE_SIZE_NOTE, TileArray, TileArrayDesc, TileOutput, choose_tile_output, edge_aligned_uv,
 };
 pub use tile_payload::{
     Quant, TILE_DECODE_WORKGROUP, TILE_HEADER_BYTES, TILE_MAGIC, TILE_MAX_NODES, TILE_MIN_NODES,
