@@ -1,0 +1,3 @@
+# 29-01 Summary: Versioned quantised tile payload and CPU twin
+
+`engine-render::tile_payload` (header `ATQT`, version 1, absolute and row-delta8 layouts, parse/encode/decode, `tile_decode_tolerance`, `TileDecodeWorkload`), re-exported through `engine-sdk`. Seeded property test (600 cases) round trips within scale/2 and picks the delta layout for smooth fields at a coarse step; whole-metre data with scale 1 is lossless; truncated, bad-magic, wrong-version and non-finite inputs are refused. Finding: with `Quant::Auto` (65535 levels) steps rarely fit 8 bits, so delta needs a coarse or unit scale.

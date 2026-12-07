@@ -62,7 +62,7 @@ Phases 25-28, 23 plans, 32/34 requirements satisfied and 2 partial (AO-01, VOL-0
 
 **Milestone Goal:** Cut streaming hitches and per-tile worker cost by moving data-parallel tile work (decode, detail and normals, colour synthesis) to compute on the v1.3 framework, asynchronously and never on the render path, with the CPU function staying the truth and every GPU path parity-tested against its CPU twin (promoted from backlog 999.5: GC8, GC9, GC10).
 
-- [ ] **Phase 29: GPU-friendly tile decode and residency** - Versioned GPU-decodable tile payload, generic decode kernel and slot residency in the compute framework, per-dispatch timing
+- [x] **Phase 29: GPU-friendly tile decode and residency** - Versioned GPU-decodable tile payload, generic decode kernel and slot residency in the compute framework, per-dispatch timing
 - [ ] **Phase 30: GPU terrain detail and normals** - Generator detail layers and height-derived normals as a planetary-extension kernel, parity table, benchmark verdict, CPU fallback
 - [ ] **Phase 31: GPU colour-detail synthesis** - Colour sidecar detail and blending kernel with a single shared rule spec, per-adapter output format, reviewed images
 - [ ] **Phase 32: Async streaming integration, hitch measurement and parity gate** - Budgeted non-blocking batches, promotion on ready, hitch and latency measurements, flags, all-CPU fallback gate and ADR
@@ -425,7 +425,14 @@ Plans:
   3. Residency never exceeds its byte budget or reuses a referenced slot, spans multiple arrays past the layer limit, and is covered by pure CPU tests
   4. A benchmark records bytes and CPU versus GPU decode time per tile against the current codec
   5. `dispatch:tile_decode` has its own GPU timing, or CPU timers with a visible notice, and `ARC_GPU_CAPS=none` runs the CPU decode
-**Plans**: TBD
+**Plans**: 5 plans
+
+Plans:
+- [x] 29-01-PLAN.md - Versioned quantised tile payload and CPU twin (DEC-01, DEC-03)
+- [x] 29-02-PLAN.md - Pure slot residency (RES-01..03)
+- [x] 29-03-PLAN.md - Decode kernel, GPU tile store, per-dispatch timing (DEC-02, DEC-03, RES-01, RES-02, RES-04)
+- [x] 29-04-PLAN.md - Dataset arm, benchmark, viewed dumps (DEC-04)
+- [x] 29-05-PLAN.md - Capabilities, ADR-0044, docs, gate (DEC-05, DEC-01)
 
 ### Phase 30: GPU terrain detail and normals
 **Goal**: The planetary generator's local detail layers and height-derived normals run in compute, camera-relative f32, behind a flag with the CPU generator as truth and fallback (promoted from backlog 999.5: GC8).
@@ -486,7 +493,7 @@ Plans:
 | 26. Clustered lights, AO and GI staging | v1.4 | 6/6 | Complete (AO-01 partial) | 2026-12-06 |
 | 27. Image quality: TAA, upscaling, OIT, grading | v1.4 | 6/6 | Complete | 2026-12-06 |
 | 28. Atmosphere and volumetrics upgrade | v1.4 | 5/5 | Complete (VOL-02 partial) | 2026-12-06 |
-| 29. GPU-friendly tile decode and residency | v1.5 | 0/0 | Not started | - |
+| 29. GPU-friendly tile decode and residency | v1.5 | 5/5 | Complete | 2026-12-06 |
 | 30. GPU terrain detail and normals | v1.5 | 0/0 | Not started | - |
 | 31. GPU colour-detail synthesis | v1.5 | 0/0 | Not started | - |
 | 32. Async streaming, hitch measurement and parity gate | v1.5 | 0/0 | Not started | - |

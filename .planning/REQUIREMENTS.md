@@ -9,17 +9,17 @@ Scope rule for every requirement below: the CPU function stays the single source
 ## v1.5 Requirements
 
 ### DEC: GPU-friendly tile decode (Phase 29, backlog 999.5 GC10)
-- [ ] **DEC-01**: An ADR defines a versioned, GPU-decodable tile payload (quantised heights with per-tile base and scale, optional delta coding, fixed block layout) as a new codec version beside the existing one, and old packs and caches still load unchanged
-- [ ] **DEC-02**: A generic compute decode kernel (quantised and delta height blocks to an `R32Float` or `R16Float` array layer or storage buffer) lives in the core compute framework with no planet types, with a CPU twin
-- [ ] **DEC-03**: The decode kernel matches its CPU twin within a stated tolerance table on the software adapter and on hardware (headless parity test), and encode then CPU-decode round trips within the quantisation step by a property test
-- [ ] **DEC-04**: The planetary dataset arm can write the new payload from existing baked tiles without changing the existing payload or its goldens, and a benchmark records tile bytes, CPU decode time and GPU decode time per tile versus the current codec
-- [ ] **DEC-05**: Where `TEXTURE_COMPRESSION_BC` or `_ASTC` is requested for colour payloads it is optional, negotiated in `caps`, and absent means the uncompressed path, shown in the capability lines
+- [x] **DEC-01**: An ADR defines a versioned, GPU-decodable tile payload (quantised heights with per-tile base and scale, optional delta coding, fixed block layout) as a new codec version beside the existing one, and old packs and caches still load unchanged
+- [x] **DEC-02**: A generic compute decode kernel (quantised and delta height blocks to an `R32Float` or `R16Float` array layer or storage buffer) lives in the core compute framework with no planet types, with a CPU twin
+- [x] **DEC-03**: The decode kernel matches its CPU twin within a stated tolerance table on the software adapter and on hardware (headless parity test), and encode then CPU-decode round trips within the quantisation step by a property test
+- [x] **DEC-04**: The planetary dataset arm can write the new payload from existing baked tiles without changing the existing payload or its goldens, and a benchmark records tile bytes, CPU decode time and GPU decode time per tile versus the current codec
+- [x] **DEC-05**: Where `TEXTURE_COMPRESSION_BC` or `_ASTC` is requested for colour payloads it is optional, negotiated in `caps`, and absent means the uncompressed path, shown in the capability lines
 
 ### RES: Generic residency and upload (Phase 29)
-- [ ] **RES-01**: A generic GPU residency helper in `engine-render-wgpu::compute` manages tile slots (texture-array layers or buffer ranges) with LRU eviction, an explicit byte budget and a per-frame upload cap, with no planet types
-- [ ] **RES-02**: Residency honours device limits (256 array layers per texture, storage buffer binding size) by spanning several arrays, and a test covers an over-limit request
-- [ ] **RES-03**: Slot lookup, eviction and budget logic are pure CPU code covered by unit and property tests (no slot reused while referenced, budget never exceeded)
-- [ ] **RES-04**: Each new kernel family gets its own timestamp pair by name (`dispatch:tile_decode` and the later kernels), with CPU timers and a visible notice when timestamps are unsupported (closes PROF-01 for kernels added in v1.5; RT-internal dispatches stay out of scope)
+- [x] **RES-01**: A generic GPU residency helper in `engine-render-wgpu::compute` manages tile slots (texture-array layers or buffer ranges) with LRU eviction, an explicit byte budget and a per-frame upload cap, with no planet types
+- [x] **RES-02**: Residency honours device limits (256 array layers per texture, storage buffer binding size) by spanning several arrays, and a test covers an over-limit request
+- [x] **RES-03**: Slot lookup, eviction and budget logic are pure CPU code covered by unit and property tests (no slot reused while referenced, budget never exceeded)
+- [x] **RES-04**: Each new kernel family gets its own timestamp pair by name (`dispatch:tile_decode` and the later kernels), with CPU timers and a visible notice when timestamps are unsupported (closes PROF-01 for kernels added in v1.5; RT-internal dispatches stay out of scope)
 
 ### TER: GPU terrain detail and normals (Phase 30, GC8)
 - [ ] **TER-01**: The planetary generator's local detail layers (the generator v3 relief and detail noise) are ported to a WGSL kernel in the planetary extension using the same integer hash and layer ids, evaluated in camera-relative f32
@@ -76,8 +76,8 @@ Scope rule for every requirement below: the CPU function stays the single source
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| DEC-01 to DEC-05 | Phase 29 | Pending |
-| RES-01 to RES-04 | Phase 29 | Pending |
+| DEC-01 to DEC-05 | Phase 29 | Complete (DEC-05 negotiation only) |
+| RES-01 to RES-04 | Phase 29 | Complete |
 | TER-01 to TER-06 | Phase 30 | Pending |
 | COL-01 to COL-05 | Phase 31 | Pending |
 | STRM-01 to STRM-06 | Phase 32 | Pending |
