@@ -168,7 +168,13 @@ fn buffer_ty(ty: wgpu::BufferBindingType) -> wgpu::BindingType {
 }
 
 impl Kernel {
-    fn new(device: &wgpu::Device, name: &'static str, wgsl: &str, bindings: &[Binding]) -> Self {
+    fn new(
+        device: &wgpu::Device,
+        name: &'static str,
+        wgsl: &str,
+        entry: &str,
+        bindings: &[Binding],
+    ) -> Self {
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some(name),
             source: wgpu::ShaderSource::Wgsl(wgsl.into()),
@@ -226,7 +232,7 @@ impl Kernel {
             label: Some(name),
             layout: Some(&pl),
             module: &module,
-            entry_point: Some("main"),
+            entry_point: Some(entry),
             compilation_options: wgpu::PipelineCompilationOptions::default(),
             cache: None,
         });
@@ -337,9 +343,22 @@ impl KernelCache {
         wgsl: &str,
         bindings: &[Binding],
     ) -> Arc<Kernel> {
+        self.get_entry(device, name, wgsl, "main", bindings)
+    }
+
+    /// Like [`KernelCache::get`] for a module whose entry point is not `main` (programs supplied
+    /// by extensions, `program.rs`).
+    pub(crate) fn get_entry(
+        &mut self,
+        device: &wgpu::Device,
+        name: &'static str,
+        wgsl: &str,
+        entry: &str,
+        bindings: &[Binding],
+    ) -> Arc<Kernel> {
         self.kernels
             .entry(name)
-            .or_insert_with(|| Arc::new(Kernel::new(device, name, wgsl, bindings)))
+            .or_insert_with(|| Arc::new(Kernel::new(device, name, wgsl, entry, bindings)))
             .clone()
     }
 }

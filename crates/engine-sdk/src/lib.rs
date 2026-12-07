@@ -54,6 +54,10 @@ pub use engine_render::{
     bounding_sphere, light_irradiance,
 };
 pub use engine_render::{
+    ComputeProgram, ProgramBinding, ProgramBuffer, ProgramPass, ProgramRun, ProgramTiming,
+    ResidentStats,
+};
+pub use engine_render::{
     Quant, SlotConfig, SlotDenied, SlotId, SlotTable, TILE_PAYLOAD_VERSION, TileHeader, TileMode,
     TilePayloadError, decode_tile_payload, encode_tile_payload, parse_tile_payload,
 };

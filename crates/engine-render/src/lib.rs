@@ -25,6 +25,7 @@ mod null;
 mod oit;
 mod post;
 mod probe;
+mod program;
 mod residency;
 mod resources;
 mod scene;
@@ -114,6 +115,10 @@ pub use post::{
 };
 pub use probe::{
     MAX_PROBES, Occluder, ProbeFrame, ProbeSettings, ProbeSh, ProbeVolume, bake_probe_volume,
+};
+pub use program::{
+    ComputeProgram, ProgramBinding, ProgramBuffer, ProgramPass, ProgramRun, ProgramTiming,
+    ResidentStats,
 };
 pub use residency::{Granted, SlotConfig, SlotDenied, SlotId, SlotTable};
 pub use resources::{BufferInfo, ResourceTable, TextureInfo, validate_texture_data};

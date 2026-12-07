@@ -229,6 +229,10 @@ pub struct WgpuBackend {
     )>,
     /// Whether the tile decode kernel may be used: off under `ARC_GPU_CAPS=none` and `ARC_GPU_DECODE=0`.
     tile_decode_on: bool,
+    /// Kept outputs and timing of extension-supplied compute programs (Phase 30).
+    programs: crate::program::ProgramState,
+    /// Whether programs may run: off under `ARC_GPU_CAPS=none`.
+    programs_on: bool,
     /// Ray tracing state (ADR-0029); `Some` only when the device was opened with ray query.
     rt: Option<RtState>,
     layouts: BindGroupLayouts,
@@ -704,6 +708,8 @@ impl WgpuBackend {
             tile_store: None,
             tile_decode_on: policy != CapPolicy::None
                 && std::env::var("ARC_GPU_DECODE").map_or(true, |v| v != "0"),
+            programs: crate::program::ProgramState::default(),
+            programs_on: policy != CapPolicy::None,
             rt: rt_token.map(|_| RtState {
                 scene: crate::rt::RtScene::default(),
                 trace: None,
@@ -3242,6 +3248,118 @@ impl WgpuBackend {
     pub fn tile_decode_timing(&mut self) -> Option<crate::tile_decode::KernelTiming> {
         let (s, _) = self.tile_store.as_mut()?;
         s.poll_timing(&self.device, &self.queue)
+    }
+
+    /// Whether extension-supplied compute programs with up to `storage_buffers` storage bindings
+    /// can run: compute is available and `ARC_GPU_CAPS=none` did not switch compute off.
+    #[must_use]
+    pub fn program_supported(&self, storage_buffers: u32) -> bool {
+        self.programs_on && crate::program::supported(&self.caps, storage_buffers)
+    }
+
+    /// Runs the passes of compute programs and returns the buffers listed in `read` (blocking:
+    /// tests, tools, benchmarks and the parity gate; the resident path never waits).
+    ///
+    /// # Errors
+    /// Fails when programs are unsupported here, a buffer or pass is invalid or the device errors.
+    pub fn run_program(
+        &mut self,
+        bufs: &[engine_render::ProgramBuffer<'_>],
+        passes: &[engine_render::ProgramPass],
+        read: &[usize],
+    ) -> Result<engine_render::ProgramRun, RenderError> {
+        let need = passes
+            .iter()
+            .map(|p| p.buffers.len() as u32)
+            .max()
+            .unwrap_or(0);
+        if !self.program_supported(need) {
+            return Err(RenderError::Backend(
+                "compute programs are not supported here".into(),
+            ));
+        }
+        let timed = self.caps.timestamp_query;
+        crate::program::run(
+            &self.device,
+            &self.queue,
+            &mut self.pool,
+            &mut self.kernels,
+            timed,
+            bufs,
+            passes,
+            read,
+        )
+    }
+
+    /// Runs the passes without waiting and keeps the buffers listed in `keep` on the GPU under
+    /// `key` (replacing an older set of that key), within the program residency budget. No
+    /// readback happens; later GPU work may bind the buffers once this submission ran.
+    ///
+    /// # Errors
+    /// Fails when programs are unsupported here, over the budget or invalid.
+    pub fn submit_program_resident(
+        &mut self,
+        key: u64,
+        bufs: &[engine_render::ProgramBuffer<'_>],
+        passes: &[engine_render::ProgramPass],
+        keep: &[usize],
+    ) -> Result<(), RenderError> {
+        let need = passes
+            .iter()
+            .map(|p| p.buffers.len() as u32)
+            .max()
+            .unwrap_or(0);
+        if !self.program_supported(need) {
+            return Err(RenderError::Backend(
+                "compute programs are not supported here".into(),
+            ));
+        }
+        let timed = self.caps.timestamp_query;
+        self.programs.run_resident(
+            &self.device,
+            &self.queue,
+            &mut self.pool,
+            &mut self.kernels,
+            timed,
+            key,
+            bufs,
+            passes,
+            keep,
+        )
+    }
+
+    /// Frees the kept outputs of `key`; true when there were any.
+    pub fn program_resident_release(&mut self, key: u64) -> bool {
+        self.programs.release(key)
+    }
+
+    /// Sets the byte budget of kept program outputs.
+    pub fn set_program_resident_budget(&mut self, bytes: u64) {
+        self.programs.set_budget(bytes);
+    }
+
+    /// Residency numbers of kept program outputs.
+    #[must_use]
+    pub fn program_resident_stats(&self) -> engine_render::ResidentStats {
+        self.programs.stats()
+    }
+
+    /// Reads a kept buffer back (blocks; tests, dumps and benchmarks only).
+    ///
+    /// # Errors
+    /// Fails when the readback does.
+    pub fn program_resident_read(
+        &mut self,
+        key: u64,
+        index: usize,
+    ) -> Result<Option<Vec<u8>>, RenderError> {
+        self.programs.read(&self.device, &self.queue, key, index)
+    }
+
+    /// The newest program time of the resident path, collected without waiting: GPU timestamps,
+    /// or CPU encode time carrying the visible notice when timestamps are unsupported.
+    pub fn program_timing(&mut self) -> Option<engine_render::ProgramTiming> {
+        self.programs.poll_timing(&self.device, &self.queue)
     }
 
     /// Pretend the adapter cannot run compute shaders: clustered lighting then falls back to the
