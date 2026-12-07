@@ -1604,17 +1604,14 @@ impl PlanetaryApp {
     fn atmosphere_settings(&self) -> engine_sdk::AtmosphereSettings {
         let pos = self.camera.position();
         let d = self.light.direction;
-        let base = self
-            .generated_desert
-            .map_or_else(engine_sdk::AtmosphereSettings::earth_like, |g| {
-                desert_atmosphere(&g, self.nominal_radius)
-            });
+        let base = archetype_atmosphere(
+            self.generated_desert.as_ref(),
+            self.generated_airless,
+            self.nominal_radius,
+        )
+        .unwrap_or_else(engine_sdk::AtmosphereSettings::earth_like);
         engine_sdk::AtmosphereSettings {
-            planet_radius_m: if self.generated_desert.is_some() {
-                base.planet_radius_m
-            } else {
-                self.nominal_radius as f32
-            },
+            planet_radius_m: base.planet_radius_m,
             sun_direction: [-d.x, -d.y, -d.z],
             planet_center: [-pos.x as f32, -pos.y as f32, -pos.z as f32],
             moon: self.moon_settings(pos),
@@ -1733,6 +1730,26 @@ pub fn shadow_settings_for_altitude(
 const ICE_SPECULAR: f32 = 0.9;
 /// Exposure added on ice worlds (EV).
 const ICE_EXPOSURE_EV: f32 = 0.9;
+
+/// The atmosphere parameters of a world, supplied by the planetary extension through the generic
+/// `AtmosphereSettings` (ADR-0042): the desert archetype is thin and warm, airless worlds (the
+/// rocky and ice archetypes) have none, every other world is earth-like at its nominal radius.
+fn archetype_atmosphere(
+    desert: Option<&PlanetProfile>,
+    airless: bool,
+    nominal_radius_m: f64,
+) -> Option<engine_sdk::AtmosphereSettings> {
+    if airless {
+        return None;
+    }
+    Some(match desert {
+        Some(g) => desert_atmosphere(g, nominal_radius_m),
+        None => engine_sdk::AtmosphereSettings {
+            planet_radius_m: nominal_radius_m as f32,
+            ..engine_sdk::AtmosphereSettings::earth_like()
+        },
+    })
+}
 
 /// Thin butterscotch atmosphere of a desert world from its profile (starting values, tuned in the
 /// plan 20-04 render pass). Rayleigh follows the profile colour at about a third of Earth's
@@ -2061,6 +2078,25 @@ mod look_tests {
         assert_eq!(e.rayleigh_scattering, earth.rayleigh_scattering);
         assert_eq!(e.atmosphere_height_m, earth.atmosphere_height_m);
         assert_eq!(e.ozone_absorption, earth.ozone_absorption);
+    }
+
+    #[test]
+    fn archetype_atmospheres_are_thin_or_absent_and_valid() {
+        let earth = engine_sdk::AtmosphereSettings::earth_like();
+        let rocky = PlanetProfile::from_seed(1, Some(Archetype::RockyAirless));
+        let ice = PlanetProfile::from_seed(3, Some(Archetype::Ice));
+        let desert = PlanetProfile::from_seed(2, Some(Archetype::Desert));
+        // Airless worlds (rocky, ice) have no atmosphere at all.
+        assert_eq!(rocky.atmosphere, AtmosphereLevel::None);
+        assert_eq!(ice.atmosphere, AtmosphereLevel::None);
+        assert!(archetype_atmosphere(None, true, 1.0e6).is_none());
+        let d = archetype_atmosphere(Some(&desert), false, 3.39e6).expect("desert has one");
+        d.validate().expect("valid");
+        assert!(d.atmosphere_height_m < earth.atmosphere_height_m);
+        assert!(d.rayleigh_scattering[0] < earth.rayleigh_scattering[2] * 0.6);
+        let e = archetype_atmosphere(None, false, 6.371e6).expect("earth-like");
+        assert_eq!(e.rayleigh_scattering, earth.rayleigh_scattering);
+        assert_eq!(e.planet_radius_m, 6.371e6_f32);
     }
 
     #[test]

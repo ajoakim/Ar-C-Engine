@@ -183,6 +183,13 @@ pub struct AtmosphereSettings {
     /// Greenwich sidereal angle in radians: the star field turns with it, so the stars agree with
     /// the sun and the moon over time. 0 keeps the stars fixed in world axes.
     pub sidereal_angle: f32,
+    /// Multiplier on the camera-to-surface distance of scene geometry when the aerial perspective
+    /// is applied (1 = physical). A stylisation for scenes a few hundred metres across; the sky
+    /// itself is never scaled.
+    pub aerial_distance_scale: f32,
+    /// Build the transmittance and multiple-scattering tables with compute kernels when the
+    /// device supports them (ADR-0042); the fragment-built tables are used otherwise.
+    pub compute_tables: bool,
 }
 
 /// The moon for one frame: a disc at infinity (the parallax across the camera positions of one
@@ -226,6 +233,8 @@ impl AtmosphereSettings {
             clouds: None,
             moon: None,
             sidereal_angle: 0.0,
+            aerial_distance_scale: 1.0,
+            compute_tables: false,
         }
     }
 
@@ -257,6 +266,8 @@ impl AtmosphereSettings {
             && nonneg(self.ocean_wind_mps)
             && self.ocean_wind_mps <= 60.0
             && self.sidereal_angle.is_finite()
+            && self.aerial_distance_scale.is_finite()
+            && (0.0..=1.0e4).contains(&self.aerial_distance_scale)
             && self.moon.is_none_or(|m| {
                 m.direction.iter().all(|v| v.is_finite())
                     && (m.direction.iter().map(|v| v * v).sum::<f32>() - 1.0).abs() < 0.01
@@ -290,6 +301,7 @@ impl AtmosphereSettings {
         k.extend_from_slice(&self.rayleigh_scattering);
         k.extend_from_slice(&self.ozone_absorption);
         k.extend_from_slice(&self.ground_albedo);
+        k.push(f32::from(u8::from(self.compute_tables)));
         k
     }
 }

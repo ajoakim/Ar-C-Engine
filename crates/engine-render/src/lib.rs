@@ -5,6 +5,7 @@
 
 mod ao;
 mod atmosphere;
+mod atmosphere_ref;
 mod backend;
 mod camera;
 mod cluster;
@@ -36,6 +37,11 @@ pub use atmosphere::{
     AtmosphereSettings, CloudMap, CloudQuality, CloudSettings, MULTISCATTER_SIZE, MoonSettings,
     TRANSMITTANCE_SIZE, distance_to_top, medium, transmittance_params, transmittance_to_top,
     transmittance_uv,
+};
+pub use atmosphere_ref::{
+    AtmosphereTables, IRR_STEPS, MS_DIRS, MS_STEPS, SKYVIEW_SIZE, SKYVIEW_STEPS, SunLight,
+    TRANS_STEPS, distance_to_ground, ms_lookup, multiscatter_table, sky_irradiance, skyview_mu,
+    skyview_table, sun_visibility, transmittance_lookup, transmittance_table,
 };
 pub use backend::{
     BackendTimings, BufferDesc, BufferUsage, DrawCommand, FramePacket, GpuPassTimings,
