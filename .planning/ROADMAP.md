@@ -64,7 +64,7 @@ Phases 25-28, 23 plans, 32/34 requirements satisfied and 2 partial (AO-01, VOL-0
 
 - [x] **Phase 29: GPU-friendly tile decode and residency** - Versioned GPU-decodable tile payload, generic decode kernel and slot residency in the compute framework, per-dispatch timing
 - [x] **Phase 30: GPU terrain detail and normals** - Generator detail layers and height-derived normals as a planetary-extension kernel, parity table, benchmark verdict, CPU fallback
-- [ ] **Phase 31: GPU colour-detail synthesis** - Colour sidecar detail and blending kernel with a single shared rule spec, per-adapter output format, reviewed images
+- [x] **Phase 31: GPU colour-detail synthesis** - Colour sidecar detail and blending kernel with a single shared rule spec, per-adapter output format, reviewed images
 - [ ] **Phase 32: Async streaming integration, hitch measurement and parity gate** - Budgeted non-blocking batches, promotion on ready, hitch and latency measurements, flags, all-CPU fallback gate and ADR
 
 ## Phase Details
@@ -455,7 +455,14 @@ Plans:
   2. Storage output format is picked per adapter through the capability layer with a tested buffer fallback
   3. Offscreen images with GPU and CPU colour were viewed by the executor and show no tile-border seams or detail-transition regression
   4. The conventional scene can use the generic tile-array upload and sampling path through a documented core API, with colour rules staying in the planetary extension
-**Plans**: TBD
+**Plans**: 5 plans
+
+Plans:
+- [x] 31-01-PLAN.md - Generic tile array and per-adapter output choice (COL-03, COL-05)
+- [x] 31-02-PLAN.md - Shared rule spec, CPU twin and WGSL kernel (COL-01)
+- [x] 31-03-PLAN.md - Parity, fallback, flag and benchmark (COL-02, COL-03)
+- [x] 31-04-PLAN.md - Viewed offscreen renders (COL-04, partial)
+- [x] 31-05-PLAN.md - ADR-0046, docs and gate
 
 ### Phase 32: Async streaming integration, hitch measurement and parity gate
 **Goal**: The GPU paths are wired into streaming as budgeted, non-blocking batches that are promoted only when ready, the hitch effect is measured, and the milestone is gated on a parity table and an all-CPU fallback (promoted from backlog 999.5; HLD 12.8, AC3, AC9).
