@@ -154,6 +154,26 @@ pub struct FrameSample {
     pub gf_scope_ms: [f64; 4],
     /// Dataset tile caches (all zero on a procedural planet).
     pub dataset: planetary_core::DatasetStats,
+    /// The GPU generation stage of the terrain (Phase 32): mode, promotions, fallbacks and the
+    /// kept-output residency. All zero with `--gpu-gen` off.
+    pub gpu: planetary_terrain::StageReport,
+}
+
+/// Frames over twice the median frame time (STRM-03). Pure: the frame times come from the caller
+/// (telemetry samples or the simulated clock), so the count is reproducible.
+#[must_use]
+pub fn hitch_count(frame_ms: &[f64]) -> usize {
+    if frame_ms.is_empty() {
+        return 0;
+    }
+    let mut v = frame_ms.to_vec();
+    v.sort_by(f64::total_cmp);
+    let median = if v.len() % 2 == 1 {
+        v[v.len() / 2]
+    } else {
+        (v[v.len() / 2 - 1] + v[v.len() / 2]) / 2.0
+    };
+    frame_ms.iter().filter(|&&m| m > 2.0 * median).count()
 }
 
 /// Aggregate frame-time statistics.
@@ -206,7 +226,7 @@ pub fn band_of(altitude_m: f64) -> usize {
         .unwrap_or(ALTITUDE_BANDS.len() - 1)
 }
 
-const COLUMNS: [&str; 91] = [
+const COLUMNS: [&str; 100] = [
     "frame",
     "sim_time_s",
     "frame_ms",
@@ -298,12 +318,21 @@ const COLUMNS: [&str; 91] = [
     "gpu_rt_ms",
     "gpu_as_build_ms",
     "gpu_denoise_ms",
+    "gpu_decode_ms",
+    "gpu_detail_ms",
+    "gpu_colour_ms",
+    "gpu_stage_resident_bytes",
+    "gpu_stage_peak_bytes",
+    "gpu_promoted",
+    "gpu_colour_tiles",
+    "gpu_fallbacks",
+    "gpu_submitted",
 ];
 
 /// CSV header line (no newline).
 #[must_use]
 pub fn csv_header() -> &'static str {
-    "frame,sim_time_s,frame_ms,prepare_ms,gpu_frame_ms,prep_select_ms,prep_closure_ms,prep_score_ms,prep_cull_ms,prep_setbuild_ms,prep_requests_ms,reselect_skipped,prep_lookups,altitude_m,nominal_altitude_m,center_distance_m,nodes_visited,leaves,wanted_leaves,drawn_leaves,held_meshes,pending,in_flight,awaiting_upload,started,completions,uploads,uploaded_bytes,evicted,cancelled,destroyed,upload_rejects,pending_requests,draw_items,culled_draws,tau_eff,forced_splits,trimmed_splits,culled_horizon,culled_frustum,node_budget_hit,leaf_budget_hit,level_changes,drawn_appeared,drawn_disappeared,cull_toggles,overlap_pairs,flipflops,flipflops_unexplained,morph_min,morph_mean,morph_first_frame_defects,handover_gap_max,multi_level_handovers,rt_update_ms,rt_tick_ms,rt_gpu_frame_ms,rt_extract_ms,rt_packet_ms,rt_submit_ms,be_hdr_compile_ms,be_uniforms_ms,be_scene_encode_ms,be_post_encode_ms,be_queue_submit_ms,be_acquire_present_ms,gpu_scene_ms,gpu_sky_ms,gpu_bloom_ms,gpu_composite_ms,gpu_clouds_ms,gpu_total_ms,gf_upload_ms,gf_effective_ms,gf_draws_ms,gf_bookkeeping_ms,gpu_cull_ms,cull_total,cull_visible,ds_height_hits,ds_height_misses,ds_colour_hits,ds_colour_misses,ds_water_hits,ds_water_misses,ds_resident_bytes,ds_missing_lookups,gpu_glare_ms,gpu_rt_ms,gpu_as_build_ms,gpu_denoise_ms"
+    "frame,sim_time_s,frame_ms,prepare_ms,gpu_frame_ms,prep_select_ms,prep_closure_ms,prep_score_ms,prep_cull_ms,prep_setbuild_ms,prep_requests_ms,reselect_skipped,prep_lookups,altitude_m,nominal_altitude_m,center_distance_m,nodes_visited,leaves,wanted_leaves,drawn_leaves,held_meshes,pending,in_flight,awaiting_upload,started,completions,uploads,uploaded_bytes,evicted,cancelled,destroyed,upload_rejects,pending_requests,draw_items,culled_draws,tau_eff,forced_splits,trimmed_splits,culled_horizon,culled_frustum,node_budget_hit,leaf_budget_hit,level_changes,drawn_appeared,drawn_disappeared,cull_toggles,overlap_pairs,flipflops,flipflops_unexplained,morph_min,morph_mean,morph_first_frame_defects,handover_gap_max,multi_level_handovers,rt_update_ms,rt_tick_ms,rt_gpu_frame_ms,rt_extract_ms,rt_packet_ms,rt_submit_ms,be_hdr_compile_ms,be_uniforms_ms,be_scene_encode_ms,be_post_encode_ms,be_queue_submit_ms,be_acquire_present_ms,gpu_scene_ms,gpu_sky_ms,gpu_bloom_ms,gpu_composite_ms,gpu_clouds_ms,gpu_total_ms,gf_upload_ms,gf_effective_ms,gf_draws_ms,gf_bookkeeping_ms,gpu_cull_ms,cull_total,cull_visible,ds_height_hits,ds_height_misses,ds_colour_hits,ds_colour_misses,ds_water_hits,ds_water_misses,ds_resident_bytes,ds_missing_lookups,gpu_glare_ms,gpu_rt_ms,gpu_as_build_ms,gpu_denoise_ms,gpu_decode_ms,gpu_detail_ms,gpu_colour_ms,gpu_stage_resident_bytes,gpu_stage_peak_bytes,gpu_promoted,gpu_colour_tiles,gpu_fallbacks,gpu_submitted"
 }
 
 /// One CSV row (no newline).
@@ -392,6 +421,19 @@ pub fn csv_row(s: &FrameSample) -> String {
     row.push_str(&format!(
         ",{:.3},{:.3},{:.3},{:.3}",
         g.glare_ms, g.rt_ms, g.as_build_ms, g.denoise_ms
+    ));
+    let k = &b.kernels;
+    row.push_str(&format!(
+        ",{:.3},{:.3},{:.3},{},{},{},{},{},{}",
+        k.ms("dispatch:tile_decode"),
+        k.ms("dispatch:terrain_detail"),
+        k.ms("dispatch:gpu_colour"),
+        s.gpu.resident_bytes,
+        s.gpu.peak_resident_bytes,
+        s.gpu.promoted,
+        s.gpu.colour_tiles,
+        s.gpu.fallbacks,
+        s.gpu.submitted
     ));
     row
 }

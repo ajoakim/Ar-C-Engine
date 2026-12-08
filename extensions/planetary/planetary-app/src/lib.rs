@@ -2046,6 +2046,7 @@ impl App for PlanetaryApp {
             prep_lookups: r.range_lookups,
             prev: scene.timings,
             dataset: self.dataset.as_ref().map(|d| d.stats()).unwrap_or_default(),
+            gpu: r.gpu.clone(),
             ..FrameSample::default()
         };
         self.telemetry.record(sample);

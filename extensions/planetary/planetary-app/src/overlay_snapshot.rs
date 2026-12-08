@@ -4,7 +4,7 @@
 //! histograms.
 
 use engine_sdk::{DiagnosticsSnapshot, GpuCapabilities, PassClock};
-use planetary_terrain::StreamBudget;
+use planetary_terrain::{StageMode, StreamBudget};
 
 use crate::telemetry::FrameSample;
 
@@ -74,6 +74,26 @@ pub fn build(
         for (pass, ms) in sample.prev.backend.cpu_passes.as_slice() {
             s = s.pass_time(*pass, *ms);
         }
+    }
+    // Per-dispatch kernel times (decode, detail, colour) from the same readbacks, then the GPU
+    // generation stage: its mode (with the reason when the CPU runs), promotions and residency.
+    for (name, ms) in sample.prev.backend.kernels.as_slice() {
+        s = s.pass_time(*name, *ms);
+    }
+    if let Some(n) = sample.prev.backend.kernel_notice {
+        s = s.note(n);
+    }
+    match &sample.gpu.mode {
+        StageMode::Off => {}
+        StageMode::Active => {
+            s = s
+                .gauge("gpu tiles promoted", sample.gpu.promoted as f64)
+                .gauge("gpu colour tiles", sample.gpu.colour_tiles as f64)
+                .gauge("gpu fallbacks", sample.gpu.fallbacks as f64)
+                .gauge("gpu resident bytes", sample.gpu.resident_bytes as f64)
+                .gauge("gpu resident peak", sample.gpu.peak_resident_bytes as f64);
+        }
+        StageMode::Fallback(why) => s = s.note(why.clone()),
     }
     s.frame_ms = sample.frame_ms;
     s.prepare_ms = sample.prepare_ms;
@@ -192,5 +212,37 @@ mod tests {
         assert!(b.used <= b.cap);
         assert_eq!(b.fraction(), 1.0);
         assert!(s.budgets.iter().all(|b| b.label != "detail patches"));
+    }
+
+    #[test]
+    fn gpu_stage_lines_show_only_when_a_path_is_requested() {
+        let (mut sample, budget) = inputs();
+        let none =
+            |s: &FrameSample| build(s, &[1], &[1], budget, 1500, &GpuCapabilities::default());
+        let off = none(&sample);
+        assert!(!off.gauges.iter().any(|(l, _)| l.starts_with("gpu ")));
+        sample.gpu.mode = StageMode::Active;
+        sample.gpu.promoted = 12;
+        sample.gpu.peak_resident_bytes = 4096;
+        sample
+            .prev
+            .backend
+            .kernels
+            .push("dispatch:terrain_detail", 0.25);
+        sample
+            .prev
+            .backend
+            .kernels
+            .push("dispatch:tile_decode", 0.0625);
+        let on = none(&sample);
+        let g = |name: &str| on.gauges.iter().find(|(l, _)| l == name).map(|(_, v)| *v);
+        assert_eq!(g("gpu tiles promoted"), Some(12.0));
+        assert_eq!(g("gpu resident peak"), Some(4096.0));
+        let times: Vec<_> = on.pass_ms.iter().map(|p| p.0.as_str()).collect();
+        assert!(times.contains(&"dispatch:terrain_detail"), "{times:?}");
+        assert!(times.contains(&"dispatch:tile_decode"), "{times:?}");
+        sample.gpu.mode = StageMode::Fallback("gpu terrain: CPU (device lost)".into());
+        let fb = none(&sample);
+        assert!(fb.notes.iter().any(|n| n.contains("device lost")));
     }
 }

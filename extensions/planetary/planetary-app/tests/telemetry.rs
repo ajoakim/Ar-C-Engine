@@ -61,7 +61,10 @@ fn csv_columns_match_header() {
     assert!(csv_header().starts_with("frame,sim_time_s,frame_ms"));
     // Every master column keeps its position; new columns are only appended.
     assert!(csv_header().starts_with(MASTER_HEADER));
-    assert!(csv_header().ends_with(",gpu_glare_ms,gpu_rt_ms,gpu_as_build_ms,gpu_denoise_ms"));
+    assert!(
+        csv_header()
+            .contains(",gpu_glare_ms,gpu_rt_ms,gpu_as_build_ms,gpu_denoise_ms,gpu_decode_ms")
+    );
     assert!(csv_header().contains("gpu_frame_ms,prep_select_ms,prep_closure_ms,prep_score_ms,prep_cull_ms,prep_setbuild_ms,prep_requests_ms,reselect_skipped,prep_lookups,altitude_m"));
     let churn = [
         "level_changes",
@@ -212,4 +215,37 @@ fn scope_columns_are_fed_in_scope_order_and_deterministic() {
     let a = strip(run());
     assert!(a.iter().skip(2).all(|f| f.prep_scope_ms[0] > 0.0));
     assert_eq!(a, strip(run()));
+}
+
+/// STRM-03: a hitch is a frame over twice the median; the count is a pure function.
+#[test]
+fn hitch_count_is_frames_over_twice_the_median() {
+    use planetary_app::telemetry::hitch_count;
+    assert_eq!(hitch_count(&[]), 0);
+    assert_eq!(hitch_count(&[10.0; 20]), 0);
+    let mut v = vec![10.0; 20];
+    v[3] = 25.0; // above 20 ms
+    v[7] = 20.0; // exactly twice: not a hitch
+    v[11] = 100.0;
+    assert_eq!(hitch_count(&v), 2);
+    // Even length: the median is the mean of the two middle values.
+    assert_eq!(hitch_count(&[10.0, 10.0, 10.0, 31.0]), 1);
+}
+
+/// Phase 32: the GPU stage columns are appended, in order, at the end of the header and the row.
+#[test]
+fn gpu_stage_columns_are_appended() {
+    let h = csv_header();
+    assert!(h.ends_with(
+        "gpu_decode_ms,gpu_detail_ms,gpu_colour_ms,gpu_stage_resident_bytes,gpu_stage_peak_bytes,gpu_promoted,gpu_colour_tiles,gpu_fallbacks,gpu_submitted"
+    ));
+    let mut s = FrameSample::default();
+    s.gpu.promoted = 7;
+    s.gpu.resident_bytes = 1234;
+    let row = csv_row(&s);
+    assert_eq!(row.split(',').count(), h.split(',').count());
+    let cols: Vec<&str> = row.split(',').collect();
+    let n = cols.len();
+    assert_eq!(cols[n - 4], "7", "gpu_promoted");
+    assert_eq!(cols[n - 6], "1234", "gpu_stage_resident_bytes");
 }
