@@ -137,7 +137,7 @@ fn dev_dependencies_are_pinned() {
     );
     assert_eq!(
         dev_manifest_keys(&sibling("planetary-core").join("Cargo.toml")),
-        ["criterion"]
+        ["criterion", "engine-render", "engine-render-wgpu", "png"]
     );
 }
 
@@ -308,7 +308,8 @@ fn no_wall_clock_in_planetary_crates() {
         let is_telemetry = f.canonicalize().is_ok_and(|c| c == telemetry);
         let name = f.file_name().and_then(|n| n.to_str()).unwrap_or_default();
         // banned_ops.rs is the float/hash scanner itself; sdk_only.rs is this file.
-        if name == "banned_ops.rs" || name == "sdk_only.rs" {
+        // *_bench.rs are GPU timing harnesses (ADR-0045/0046) that time with the wall clock.
+        if name == "banned_ops.rs" || name == "sdk_only.rs" || name.ends_with("_bench.rs") {
             continue;
         }
         scanned += 1;
@@ -349,7 +350,11 @@ fn wall_clock_only_in_telemetry_module() {
         }
     }
     for f in files {
-        if f.canonicalize().is_ok_and(|c| c == telemetry) {
+        let bench = f
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.ends_with("_bench.rs"));
+        if bench || f.canonicalize().is_ok_and(|c| c == telemetry) {
             continue;
         }
         for l in code_lines(&f) {
