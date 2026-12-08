@@ -48,6 +48,10 @@ pub use engine_render::{
     PassTimeList, cull_visible,
 };
 pub use engine_render::{
+    BufferId, ComputeHost, DEFAULT_BATCH, DEFAULT_SUBMIT_BYTES, FenceId, FenceState,
+    PromotionQueue, PromotionStats, ScatterSpec, StageBudget,
+};
+pub use engine_render::{
     ClusterFrame, ClusterSettings, ContactShadowSettings, ExtractedLight, InstanceBatch,
     InstanceSettings, InstanceTransform, Light, LightKind, LocalShadowSettings, MAX_CASCADES,
     MAX_INSTANCE_BATCHES, MAX_LIGHTS, MAX_POOL_LIGHTS, ShadowFrame, ShadowSettings, assign_lights,

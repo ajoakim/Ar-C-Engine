@@ -137,6 +137,10 @@ impl Topology for CubeSphere {
         }]
     }
 
+    fn gpu_patch(&self, c: PatchId) -> Option<PatchId> {
+        Some(c)
+    }
+
     fn build_mesh(
         &self,
         c: PatchId,

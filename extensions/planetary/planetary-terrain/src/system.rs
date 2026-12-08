@@ -214,6 +214,11 @@ pub struct TerrainConfig {
     /// the kernel (`SceneState::caps`); the CPU test is skipped then. Off by default: it must
     /// first win its benchmark. Without compute support the CPU path runs unchanged.
     pub gpu_cull: bool,
+    /// GPU generation paths requested (`--gpu-gen`, ADR-0047). Default none: all-CPU. Only the
+    /// cube-sphere topology has a GPU kernel; any other topology stays on the CPU.
+    pub gpu_gen: crate::gpu_stage::GpuGen,
+    /// Batch size, in-flight depth, submit bytes per frame and resident bytes of the GPU stage.
+    pub gpu_budget: engine_sdk::StageBudget,
     /// Lookahead (predicted view, see [`TerrainSystem::set_lookahead`]): most requests issued
     /// per frame for predicted-only cells.
     pub predict_max_requests: u32,
@@ -462,6 +467,8 @@ impl Default for TerrainConfig {
             always_reselect: false,
             upload_bytes_per_frame: 0,
             gpu_cull: false,
+            gpu_gen: crate::gpu_stage::GpuGen::NONE,
+            gpu_budget: engine_sdk::StageBudget::default(),
             predict_max_requests: 4,
             predict_max_pending: 24,
             predict_grace_frames: 8,
@@ -546,6 +553,8 @@ pub struct TerrainReport {
     pub pred_cancelled: u32,
     /// Finished cells left for a later frame by the upload byte cap this frame.
     pub upload_deferred: u32,
+    /// The GPU stage (Phase 32): mode, promotions, fallbacks, residency.
+    pub gpu: crate::gpu_stage::StageReport,
 }
 
 /// Streams, uploads and draws the terrain of any [`Topology`].
@@ -616,6 +625,8 @@ pub struct TerrainSystem<T: Topology> {
     /// Requested cells still at the low predicted priority, with frames since the prediction last
     /// needed them.
     pred_requested: BTreeMap<T::Cell, u32>,
+    /// GPU generation stage (off unless `TerrainConfig::gpu_gen` asks for a path).
+    stage: crate::gpu_stage::GpuStage<T>,
 }
 
 /// A selection that a later frame may reuse instead of running `select_cells` again.
@@ -782,7 +793,9 @@ impl<T: Topology> TerrainSystem<T> {
         manager.set_deterministic(cfg.settle_each_frame);
         let jobs = JobSystem::builder().workers(cfg.workers).build()?;
         let budget = StreamBudget::base(&cfg);
+        let stage = crate::gpu_stage::GpuStage::new(cfg.gpu_gen, cfg.gpu_budget, &terrain, model);
         Ok(Self {
+            stage,
             budget,
             frame_cost_ms: None,
             churn: ChurnTracker::default(),
@@ -929,6 +942,7 @@ impl<T: Topology> TerrainSystem<T> {
     /// Propagates backend destroy errors (the first one; all destroys are attempted).
     pub fn teardown(&mut self, resources: &mut Resources<'_>) -> Result<(), SdkError> {
         let mut first: Option<SdkError> = None;
+        self.stage.shutdown();
         self.held_version += 1;
         for (_, h) in std::mem::take(&mut self.held) {
             if let Err(e) = resources.destroy_mesh(h.mesh) {
@@ -1729,8 +1743,24 @@ impl<T: Topology> TerrainSystem<T> {
         self.report.culled_draws = culled;
         self.report.closure_cells = self.closure.len();
         self.report.closure_resident = closure_resident;
+        // The GPU stage runs last: the CPU meshes of this frame are already drawn, a ready GPU
+        // result only rewrites vertex data on the GPU and nothing here waits (ADR-0047).
+        self.stage.frame(
+            resources.compute_host(),
+            &*self.topo,
+            &self.held,
+            &self.drawn,
+            self.frame,
+        );
+        self.report.gpu = self.stage.report().clone();
         probe.end(Scope::Bookkeeping);
         Ok(())
+    }
+
+    /// The GPU generation stage (counters, latencies of promoted tiles).
+    #[must_use]
+    pub fn gpu_stage(&self) -> &crate::gpu_stage::GpuStage<T> {
+        &self.stage
     }
 
     #[must_use]
@@ -1814,7 +1844,8 @@ impl<T: Topology> TerrainSystem<T> {
     }
 
     /// Stops the worker pool.
-    pub fn shutdown(self) {
+    pub fn shutdown(mut self) {
+        self.stage.shutdown();
         self.jobs.shutdown();
     }
 }

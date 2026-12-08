@@ -105,6 +105,12 @@ pub trait Topology: Send + Sync + 'static {
     fn pieces(&self, split: &BTreeSet<Self::Cell>, out: &mut Vec<Piece<Self::Cell>>);
     /// The shared index buffers, indexed by [`Piece::variant`].
     fn index_variants(&self) -> Vec<IndexVariant>;
+    /// The cube-sphere patch whose grid the GPU terrain kernel computes for `c`, when the cell
+    /// is one (Phase 32). Topologies without a GPU path keep the default `None`: their cells
+    /// are built and drawn on the CPU only.
+    fn gpu_patch(&self, _c: Self::Cell) -> Option<crate::PatchId> {
+        None
+    }
     /// Builds the mesh of `c`, or `None` when `cancelled` returned true while building.
     ///
     /// With `debug_cells`, `uv[1]` becomes a per-cell, per-level palette row selector

@@ -131,7 +131,7 @@ use planetary_app::{
 /// Default `--upload-kb` of a flight: about six cells of the default hex planet.
 const DEFAULT_UPLOAD_KB: u64 = 384;
 
-const USAGE: &str = "usage: planetary_flight [--topology <hex|cube>] [--debug-cells] [--headless <frames>] [--descent] [--ascent] [--frames <n>] [--perf-log <file.csv>] [--record-path <file>] [--replay-path <file>] [--replay-step <s>] [--dump-frames <dir>] [--dump-every <n>] [--no-console] [--bench-descent] [--budget-ms <ms>] [--strict] [--bench-stream] [--fast] [--settle] [--no-adaptive] [--frame-ms <ms>] [--out <file.csv>] [--diagnostics] [--retain-frames <n>] [--present-mode <fifo|mailbox|immediate|auto>] [--frame-latency <1|2|3>] [--no-haze] [--no-atmosphere] [--always-reselect] [--generator <1|2|3>] [--relief <scale>] [--bathymetry-scale <scale>] [--lookahead <seconds>] [--upload-kb <kib>] [--workers <n>] [--dataset <dir>] [--dataset-detail <metres>] [--planet-seed <n>] [--archetype <rocky-airless|desert|ice>] [--target <lat,lon>] [--no-post] [--no-clouds] [--cloud-quality <low|medium|high>] [--cloud-map <file.pgm>] [--exposure <ev>] [--no-auto-exposure] [--sun-glare <scale>] [--sun-size <scale>] [--sun-streaks] [--gpu-cull] [--rt <shadows|ao|reflections|all>] [--rt-casters] [--no-orbit-detail] [--shadows] [--shadow-altitude <m>] [--sun <auto|utc|follow|fixed:x,y,z|subsolar:lat,lon|cycle[:minutes]>] [--utc <YYYY-MM-DDThh:mm:ssZ>] [--time-scale <x>]";
+const USAGE: &str = "usage: planetary_flight [--topology <hex|cube>] [--debug-cells] [--headless <frames>] [--descent] [--ascent] [--frames <n>] [--perf-log <file.csv>] [--record-path <file>] [--replay-path <file>] [--replay-step <s>] [--dump-frames <dir>] [--dump-every <n>] [--no-console] [--bench-descent] [--budget-ms <ms>] [--strict] [--bench-stream] [--fast] [--settle] [--no-adaptive] [--frame-ms <ms>] [--out <file.csv>] [--diagnostics] [--retain-frames <n>] [--present-mode <fifo|mailbox|immediate|auto>] [--frame-latency <1|2|3>] [--no-haze] [--no-atmosphere] [--always-reselect] [--generator <1|2|3>] [--relief <scale>] [--bathymetry-scale <scale>] [--lookahead <seconds>] [--upload-kb <kib>] [--workers <n>] [--dataset <dir>] [--dataset-detail <metres>] [--planet-seed <n>] [--archetype <rocky-airless|desert|ice>] [--target <lat,lon>] [--no-post] [--no-clouds] [--cloud-quality <low|medium|high>] [--cloud-map <file.pgm>] [--exposure <ev>] [--no-auto-exposure] [--sun-glare <scale>] [--sun-size <scale>] [--sun-streaks] [--gpu-cull] [--gpu-gen <decode,detail,colour|all|none>] [--gpu-batch <tiles>] [--gpu-upload-kb <kib>] [--rt <shadows|ao|reflections|all>] [--rt-casters] [--no-orbit-detail] [--shadows] [--shadow-altitude <m>] [--sun <auto|utc|follow|fixed:x,y,z|subsolar:lat,lon|cycle[:minutes]>] [--utc <YYYY-MM-DDThh:mm:ssZ>] [--time-scale <x>]";
 
 #[derive(Default, Clone, Copy)]
 struct BandMax {
@@ -369,6 +369,9 @@ fn main() -> Result<(), SdkError> {
     let mut always_reselect = false;
     let mut lookahead: Option<f64> = None;
     let mut upload_kb: Option<u64> = None;
+    let mut gpu_gen_flag: Option<String> = None;
+    let mut gpu_batch: Option<u32> = None;
+    let mut gpu_upload_kb: Option<u64> = None;
     let mut workers: Option<usize> = None;
     let mut diagnostics = false;
     let mut retain_frames: Option<u32> = None;
@@ -572,6 +575,23 @@ fn main() -> Result<(), SdkError> {
                 upload_kb = Some(
                     args.next()
                         .and_then(|v| v.parse::<u64>().ok())
+                        .ok_or_else(usage)?,
+                );
+            }
+            "--gpu-gen" => gpu_gen_flag = Some(args.next().ok_or_else(usage)?),
+            "--gpu-batch" => {
+                gpu_batch = Some(
+                    args.next()
+                        .and_then(|v| v.parse::<u32>().ok())
+                        .filter(|n| *n >= 1)
+                        .ok_or_else(usage)?,
+                );
+            }
+            "--gpu-upload-kb" => {
+                gpu_upload_kb = Some(
+                    args.next()
+                        .and_then(|v| v.parse::<u64>().ok())
+                        .filter(|n| *n >= 1)
                         .ok_or_else(usage)?,
                 );
             }
@@ -825,6 +845,43 @@ fn main() -> Result<(), SdkError> {
     };
     settings.terrain.always_reselect = always_reselect;
     settings.terrain.gpu_cull = gpu_cull;
+    // GPU generation paths (Phase 32): flag, then ARC_GPU_GEN, then the per-path variables of
+    // Phases 30 and 31; `ARC_GPU_CAPS=none` beats all. Default: none (all-CPU).
+    let caps_none = std::env::var("ARC_GPU_CAPS").is_ok_and(|v| v == "none");
+    let env_gen = std::env::var("ARC_GPU_GEN").ok();
+    match planetary_terrain::GpuGen::resolve(
+        gpu_gen_flag.as_deref(),
+        env_gen.as_deref(),
+        planetary_terrain::GpuGen::legacy_env(),
+        caps_none,
+    ) {
+        Ok(g) => {
+            settings.terrain.gpu_gen = g;
+            if g.any() {
+                println!("gpu-gen: {}", g.label());
+                if settings.topology != TopologyKind::Cube {
+                    println!(
+                        "gpu-gen: the hex topology has no GPU kernel (use --topology cube); the CPU path runs"
+                    );
+                }
+                if g.decode {
+                    println!(
+                        "gpu-gen: decode has no consumer in the cell path (quantised tiles are streamed by the dataset bench); nothing changes for decode"
+                    );
+                }
+            }
+        }
+        Err(e) => {
+            eprintln!("{e}");
+            return Err(usage());
+        }
+    }
+    if let Some(n) = gpu_batch {
+        settings.terrain.gpu_budget.batch = n;
+    }
+    if let Some(kb) = gpu_upload_kb {
+        settings.terrain.gpu_budget.submit_bytes_per_frame = kb * 1024;
+    }
     // Lookahead is on for flights (windowed and --bench-stream); the descent gate and the headless
     // smoke run keep the plain behaviour unless `--lookahead` is given. 0 turns it off.
     let horizon = lookahead.unwrap_or(if bench_descent || headless.is_some() {
@@ -1000,6 +1057,9 @@ mod tests {
             "--shadows",
             "--shadow-altitude",
             "--gpu-cull",
+            "--gpu-gen",
+            "--gpu-batch",
+            "--gpu-upload-kb",
             "--sun",
             "--utc",
             "--time-scale",

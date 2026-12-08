@@ -751,6 +751,9 @@ impl AnyTerrain {
     ) -> Result<(), SdkError> {
         each!(self, t => t.gpu_frame_with(r, s, probe))
     }
+    fn gpu_latencies(&self) -> Vec<u32> {
+        each!(self, t => t.gpu_stage().latencies().to_vec())
+    }
     fn held(&self) -> usize {
         each!(self, t => t.held_mesh_count())
     }
@@ -1361,6 +1364,13 @@ impl PlanetaryApp {
     #[must_use]
     pub fn report(&self) -> &TerrainReport {
         self.terrain.report()
+    }
+
+    /// Frames from a cell being drawn from its CPU mesh to its GPU result being applied, per
+    /// promoted tile (empty without `--gpu-gen detail`).
+    #[must_use]
+    pub fn gpu_latencies(&self) -> Vec<u32> {
+        self.terrain.gpu_latencies()
     }
 
     /// Simulated seconds accumulated by `update`.

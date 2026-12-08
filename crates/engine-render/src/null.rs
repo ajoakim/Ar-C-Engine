@@ -21,6 +21,21 @@ pub struct NullBackend {
     transparent: Vec<crate::backend::DrawCommand>,
     motion: Vec<crate::taa::DrawMotion>,
     size: (u32, u32),
+    host: HostSlot,
+}
+
+/// The optional fake compute host (no `Debug` on the trait object).
+#[derive(Default)]
+struct HostSlot(Option<Box<dyn crate::promotion::ComputeHost>>);
+
+impl std::fmt::Debug for HostSlot {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(if self.0.is_some() {
+            "HostSlot(host)"
+        } else {
+            "HostSlot(none)"
+        })
+    }
 }
 
 impl NullBackend {
@@ -45,7 +60,14 @@ impl NullBackend {
             transparent: Vec::new(),
             motion: Vec::new(),
             size: (w, h),
+            host: HostSlot(None),
         }
+    }
+
+    /// Installs a compute host (a fake in tests of streaming stages); without one the null
+    /// backend has no compute, like `ARC_GPU_CAPS=none`.
+    pub fn set_compute_host(&mut self, host: Box<dyn crate::promotion::ComputeHost>) {
+        self.host = HostSlot(Some(host));
     }
 
     /// Retained frames, oldest first.
@@ -116,6 +138,13 @@ impl Default for NullBackend {
 }
 
 impl RenderBackend for NullBackend {
+    fn compute_host(&mut self) -> Option<&mut dyn crate::promotion::ComputeHost> {
+        match self.host.0.as_mut() {
+            Some(h) => Some(&mut **h),
+            None => None,
+        }
+    }
+
     fn create_buffer(&mut self, desc: &BufferDesc, data: &[u8]) -> Result<BufferId, RenderError> {
         self.table.alloc_buffer(desc, data)
     }

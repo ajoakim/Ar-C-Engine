@@ -401,6 +401,12 @@ impl Resources<'_> {
         Ok(self.backend.destroy_buffer(ib.buffer)?)
     }
 
+    /// The kept-output compute surface of the backend (streaming stages), or `None` when the
+    /// backend has no compute (the null backend, `ARC_GPU_CAPS=none`): the CPU path stays.
+    pub fn compute_host(&mut self) -> Option<&mut dyn engine_render::ComputeHost> {
+        self.backend.compute_host()
+    }
+
     /// Destroy the vertex buffer and, if present and not shared, the index buffer of `mesh`.
     /// Shared index buffers are owned by the app (see [`Resources::destroy_index_buffer`]).
     /// Both destroys are attempted; the first error is returned.
