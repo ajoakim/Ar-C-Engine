@@ -113,6 +113,9 @@ pub trait ComputeHost {
     fn set_budget(&mut self, bytes: u64);
     /// Kept output bytes and sets.
     fn resident(&self) -> ResidentStats;
+    /// Compiles the pipelines of `programs` (and the scatter kernel) now, so the first batch does
+    /// not stall a frame on shader compilation. Call while loading; the default does nothing.
+    fn prepare(&mut self, _programs: &[&'static crate::program::ComputeProgram]) {}
     /// Waits for the GPU that the host had to perform since creation (must stay 0 on the render
     /// path; blocking tool APIs count here).
     fn blocking_waits(&self) -> u64;

@@ -345,6 +345,23 @@ impl<T: Topology> GpuStage<T> {
         self.gen_
     }
 
+    /// Compiles the kernels the requested paths will dispatch, while the app loads, so no frame
+    /// pays for shader compilation when the first batch is submitted.
+    pub fn prepare(&self, host: Option<&mut dyn ComputeHost>) {
+        let (Some(h), true) = (host, self.mode == StageMode::Active) else {
+            return;
+        };
+        let mut programs: Vec<&'static engine_sdk::ComputeProgram> = Vec::new();
+        if self.gen_.detail {
+            programs.push(&gpu_detail::HEIGHTS_PROGRAM);
+            programs.push(&gpu_detail::NORMALS_PROGRAM);
+        }
+        if self.gen_.colour {
+            programs.push(gpu_colour::program_buf());
+        }
+        h.prepare(&programs);
+    }
+
     /// Stops the prep worker (joins it).
     pub fn shutdown(&mut self) {
         if let Some(w) = self.worker.as_mut() {

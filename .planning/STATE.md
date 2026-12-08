@@ -24,9 +24,9 @@ See: .planning/PROJECT.md (updated 2026-12-07 after v1.5 start)
 
 ## Current Position
 
-Phase: 31 complete (Phase 32 remains)
+Phase: 32 complete (milestone v1.5 done)
 Plan: —
-Status: Phase 31 executed (COL-04 partial, see ADR-0046); Phase 32 next (not started)
+Status: Phase 32 executed (all GPU paths default off; see ADR-0047 and 32-VERIFICATION.md)
 Last activity: 2026-12-07 — Milestone v1.5 started
 
 ## Performance Metrics

@@ -105,6 +105,12 @@ fn compare(name: &str, world: Option<Archetype>) {
         ..GpuGen::NONE
     };
     let gpu = run(world, gpu_set, size, &capture).expect("gpu run");
+    if gpu.promoted == 0 && std::env::var("ARC_GPU_CAPS").is_ok_and(|v| v == "none") {
+        println!(
+            "SKIP gpu_stage_render {name}: ARC_GPU_CAPS=none (the CPU path ran, which is the point)"
+        );
+        return;
+    }
     assert_eq!(cpu.promoted, 0);
     assert!(
         gpu.promoted > 0,

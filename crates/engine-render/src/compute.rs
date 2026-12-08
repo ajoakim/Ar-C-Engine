@@ -566,3 +566,59 @@ mod tests {
         assert!(!c.gpu_cull());
     }
 }
+
+/// One row of the milestone parity table (Phase 32, ADR-0047): a GPU kernel, its CPU twin, the
+/// tolerance per field and the adapters it was measured on. Kept next to [`CULL_PARITY`]; the
+/// planetary kernels list themselves in the extension (`planetary_core::gpu_parity`) with the
+/// same row type.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KernelParityRow {
+    /// Kernel name as in its timing label.
+    pub kernel: &'static str,
+    /// Shader file, relative to the repository root.
+    pub shader: &'static str,
+    /// The CPU twin (the source of truth) the kernel is compared with.
+    pub cpu_twin: &'static str,
+    /// Tolerance per field, in words, with the constant that holds it.
+    pub tolerance: &'static str,
+    /// Adapters the parity test ran on and what was measured.
+    pub adapters: &'static str,
+    /// The parity test file, relative to the repository root.
+    pub test: &'static str,
+}
+
+/// Parity rows of the kernels the engine core owns (no planet types).
+pub const CORE_KERNEL_PARITY: [KernelParityRow; 4] = [
+    KernelParityRow {
+        kernel: "cull",
+        shader: "crates/engine-render-wgpu/src/shaders/cull.wgsl",
+        cpu_twin: "cull_visible",
+        tolerance: "CULL_PARITY: every indirect argument exact except instance_count (0.1 percent at the decision threshold)",
+        adapters: "WARP (DX12 Basic Render Driver) and Intel Arc B580 (Vulkan): 0 of 3000 outside",
+        test: "crates/engine-render-wgpu/tests/compute_parity.rs",
+    },
+    KernelParityRow {
+        kernel: "tile_decode",
+        shader: "crates/engine-render-wgpu/src/shaders/tile_decode.wgsl",
+        cpu_twin: "decode_tile_payload",
+        tolerance: "tile_decode_tolerance: tile_sample abs 2^-22 * max|h|, no bad fraction",
+        adapters: "WARP: 0 difference; Intel Arc B580 (Vulkan): 0.00049 m at 8000 m (one ulp)",
+        test: "crates/engine-render-wgpu/tests/tile_decode_gpu.rs",
+    },
+    KernelParityRow {
+        kernel: "tile_array_sample",
+        shader: "crates/engine-render-wgpu/src/shaders/tile_array_sample.wgsl",
+        cpu_twin: "TileArray::sample",
+        tolerance: "0.01 of 255 per channel",
+        adapters: "WARP and Intel Arc B580 (Vulkan)",
+        test: "crates/engine-render-wgpu/tests/tile_array_gpu.rs",
+    },
+    KernelParityRow {
+        kernel: "vertex_scatter",
+        shader: "crates/engine-render-wgpu/src/shaders/vertex_scatter.wgsl",
+        cpu_twin: "a plain copy of f32 words (the test computes the expected vertex buffer)",
+        tolerance: "exact: bit identical words, untouched words unchanged",
+        adapters: "WARP and Intel Arc B580 (Vulkan)",
+        test: "crates/engine-render-wgpu/tests/stage_gpu.rs",
+    },
+];

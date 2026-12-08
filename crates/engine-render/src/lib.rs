@@ -63,9 +63,9 @@ pub use cluster::{
     cluster_bounds, cluster_cell_of, cluster_slice, sphere_touches,
 };
 pub use compute::{
-    BOUND_PAD_M, CULL_PARITY, CULL_WORKGROUP, ComputePath, ComputeWorkload, CullBound, CullFrame,
-    CullInput, CullWorkload, GpuCapabilities, HORIZON_SLACK, ParityReport, Tolerance,
-    compare_field, cull_all_cpu, cull_visible, run_with_fallback,
+    BOUND_PAD_M, CORE_KERNEL_PARITY, CULL_PARITY, CULL_WORKGROUP, ComputePath, ComputeWorkload,
+    CullBound, CullFrame, CullInput, CullWorkload, GpuCapabilities, HORIZON_SLACK, KernelParityRow,
+    ParityReport, Tolerance, compare_field, cull_all_cpu, cull_visible, run_with_fallback,
 };
 pub use error::RenderError;
 pub use fog::{

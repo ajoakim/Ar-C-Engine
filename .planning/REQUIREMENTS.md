@@ -37,18 +37,18 @@ Scope rule for every requirement below: the CPU function stays the single source
 - [x] **COL-05**: The generic part (a tile-array upload and sampling path for synthesised colour) is usable by the conventional scene through a documented core API, while the colour rules stay in the planetary extension
 
 ### STRM: Asynchronous integration and hitches (Phase 32)
-- [ ] **STRM-01**: GPU tile work is submitted from the streaming scheduler as budgeted batches that never block the frame: results are polled non-blocking, a tile is promoted to drawable only when its GPU result is ready, and the CPU tile or coarser LOD is shown until then
-- [ ] **STRM-02**: A frame-time guard test proves no code path on the render thread waits on a GPU result (no blocking poll or map-and-wait outside tests), and cancellation or a lost device falls back to CPU tiles without a stall
-- [ ] **STRM-03**: The scripted descent and replay harness reports hitch count (frames over 2x the median frame time) and tiles-to-detail latency for CPU-only, GPU decode, and GPU decode plus generation, cold cache and warm cache, recorded in a research note with the measured verdict on which paths ship on by default
-- [ ] **STRM-04**: Streaming memory stays within the declared residency budget during the descent (peak resident bytes reported), with eviction under pressure and no allocation spike on the render thread
-- [ ] **STRM-05**: Per-dispatch GPU timings for decode, detail and colour kernels appear in the diagnostics snapshot and the planetary overlay, and the upload cap and batch size are runtime settings with the defaults recorded
-- [ ] **STRM-06**: A flight example flag set (for example `--gpu-gen=decode,detail,colour`) enables each GPU path independently and the default invocation stays all-CPU unless STRM-03 shows a win
+- [x] **STRM-01**: GPU tile work is submitted from the streaming scheduler as budgeted batches that never block the frame: results are polled non-blocking, a tile is promoted to drawable only when its GPU result is ready, and the CPU tile or coarser LOD is shown until then
+- [x] **STRM-02**: A frame-time guard test proves no code path on the render thread waits on a GPU result (no blocking poll or map-and-wait outside tests), and cancellation or a lost device falls back to CPU tiles without a stall
+- [x] **STRM-03**: The scripted descent and replay harness reports hitch count (frames over 2x the median frame time) and tiles-to-detail latency for CPU-only, GPU decode, and GPU decode plus generation, cold cache and warm cache, recorded in a research note with the measured verdict on which paths ship on by default
+- [x] **STRM-04**: Streaming memory stays within the declared residency budget during the descent (peak resident bytes reported), with eviction under pressure and no allocation spike on the render thread
+- [x] **STRM-05**: Per-dispatch GPU timings for decode, detail and colour kernels appear in the diagnostics snapshot and the planetary overlay, and the upload cap and batch size are runtime settings with the defaults recorded
+- [x] **STRM-06**: A flight example flag set (for example `--gpu-gen=decode,detail,colour`) enables each GPU path independently and the default invocation stays all-CPU unless STRM-03 shows a win
 
 ### PAR: Parity, fallback and gate (Phase 32)
-- [ ] **PAR-01**: One parity table lists every GPU kernel of the milestone with its CPU twin, tolerance per field and the adapters it ran on, kept next to `CULL_PARITY` and linked from the ADR
-- [ ] **PAR-02**: With `ARC_GPU_CAPS=none`, no compute or no timestamps, the example starts, flies the scripted descent and matches the all-CPU image-diff goldens
-- [ ] **PAR-03**: GPU tests skip with a clear message on CI software and paravirtual adapters and run on hardware; the CI configuration is checked so a skipped GPU test is never counted as a pass of the parity requirement (the hardware run is recorded in the phase verification)
-- [ ] **PAR-04**: An ADR records the milestone decisions: tile payload version, residency design, f32 camera-relative rule, tolerance policy, promotion-on-ready rule and what stays CPU-only (selection, set building, collision)
+- [x] **PAR-01**: One parity table lists every GPU kernel of the milestone with its CPU twin, tolerance per field and the adapters it ran on, kept next to `CULL_PARITY` and linked from the ADR
+- [x] **PAR-02**: With `ARC_GPU_CAPS=none`, no compute or no timestamps, the example starts, flies the scripted descent and matches the all-CPU image-diff goldens
+- [x] **PAR-03**: GPU tests skip with a clear message on CI software and paravirtual adapters and run on hardware; the CI configuration is checked so a skipped GPU test is never counted as a pass of the parity requirement (the hardware run is recorded in the phase verification)
+- [x] **PAR-04**: An ADR records the milestone decisions: tile payload version, residency design, f32 camera-relative rule, tolerance policy, promotion-on-ready rule and what stays CPU-only (selection, set building, collision)
 
 ## Future Requirements
 
@@ -79,10 +79,10 @@ Scope rule for every requirement below: the CPU function stays the single source
 | DEC-01 to DEC-05 | Phase 29 | Complete (DEC-05 negotiation only) |
 | RES-01 to RES-04 | Phase 29 | Complete |
 | TER-01, TER-04, TER-05, TER-06 | Phase 30 | Complete |
-| TER-02, TER-03 | Phase 30 | Partial (see ADR-0045) |
+| TER-02, TER-03 | Phase 30, 32 | TER-02 complete for positions and normals; TER-03 partial (morph targets and uv stay CPU; see ADR-0047) |
 | COL-01, COL-02, COL-03, COL-05 | Phase 31 | Complete |
 | COL-04 | Phase 31 | Partial (see ADR-0046) |
-| STRM-01 to STRM-06 | Phase 32 | Pending |
-| PAR-01 to PAR-04 | Phase 32 | Pending |
+| STRM-01 to STRM-06 | Phase 32 | Complete |
+| PAR-01 to PAR-04 | Phase 32 | Complete |
 
 **Coverage:** 30 requirements, all mapped to exactly one phase.

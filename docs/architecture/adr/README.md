@@ -46,5 +46,6 @@ To add an ADR, copy `0000-template.md` to the next free number (4-digit zero-pad
 | [0044](0044-gpu-decodable-tile-payload-and-slot-residency.md) | GPU-decodable tile payload, decode kernel and slot residency | accepted |
 | [0045](0045-gpu-terrain-detail-and-normals-kernel.md) | GPU terrain detail and normals kernel | accepted |
 | [0046](0046-gpu-colour-detail-synthesis-and-tile-arrays.md) | GPU colour-detail synthesis, shared rule spec and generic tile arrays | accepted |
+| [0047](0047-async-gpu-streaming-integration-and-parity-gate.md) | Async GPU streaming integration, hitch measurement and parity gate | accepted |
 
 The LOD transition technique (WS-05) is the combination of [ADR-0010](0010-terrain-lod-skirts-and-shared-border-sampling.md) (skirts, shared-border sampling) and [ADR-0014](0014-vertex-morph-attribute-geomorphing.md) (geomorphing), extended by [ADR-0031](0031-appearance-morph.md) (appearance morph).

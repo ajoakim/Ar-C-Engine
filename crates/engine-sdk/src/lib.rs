@@ -48,8 +48,8 @@ pub use engine_render::{
     PassTimeList, cull_visible,
 };
 pub use engine_render::{
-    BufferId, ComputeHost, DEFAULT_BATCH, DEFAULT_SUBMIT_BYTES, FenceId, FenceState,
-    PromotionQueue, PromotionStats, ScatterSpec, StageBudget,
+    BufferId, CORE_KERNEL_PARITY, ComputeHost, DEFAULT_BATCH, DEFAULT_SUBMIT_BYTES, FenceId,
+    FenceState, KernelParityRow, PromotionQueue, PromotionStats, ScatterSpec, StageBudget,
 };
 pub use engine_render::{
     ClusterFrame, ClusterSettings, ContactShadowSettings, ExtractedLight, InstanceBatch,

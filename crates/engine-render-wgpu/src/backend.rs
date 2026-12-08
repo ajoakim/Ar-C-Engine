@@ -3280,6 +3280,25 @@ impl WgpuBackend {
         }
     }
 
+    /// Blocking waits made by tool APIs since the process started (see
+    /// `BackendTimings::blocking_waits`).
+    #[must_use]
+    pub fn timings_blocking_waits(&self) -> u64 {
+        crate::program::blocking_waits()
+    }
+
+    /// A fence signalled when everything submitted so far has finished on the GPU (for work
+    /// submitted through APIs without a fence of their own, such as the tile store). Poll it
+    /// with [`WgpuBackend::fence_state`]; nothing waits.
+    pub fn queue_fence(&mut self) -> engine_render::FenceId {
+        self.stage.fence(&self.queue)
+    }
+
+    /// Completion of a fence, polled without waiting.
+    pub fn fence_state(&mut self, id: engine_render::FenceId) -> engine_render::FenceState {
+        self.stage.state(&self.device, id)
+    }
+
     /// Reads a vertex buffer back (blocks; tests and dumps only). Needs a device with compute.
     ///
     /// # Errors
@@ -4044,6 +4063,13 @@ impl engine_render::ComputeHost for WgpuBackend {
 
     fn fence(&mut self, id: engine_render::FenceId) -> engine_render::FenceState {
         self.stage.state(&self.device, id)
+    }
+
+    fn prepare(&mut self, programs: &[&'static engine_render::ComputeProgram]) {
+        if !self.programs_on || !self.caps.compute {
+            return;
+        }
+        crate::stage::prewarm(&self.device, &mut self.kernels, programs);
     }
 
     fn scatter(

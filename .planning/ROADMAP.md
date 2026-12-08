@@ -65,7 +65,7 @@ Phases 25-28, 23 plans, 32/34 requirements satisfied and 2 partial (AO-01, VOL-0
 - [x] **Phase 29: GPU-friendly tile decode and residency** - Versioned GPU-decodable tile payload, generic decode kernel and slot residency in the compute framework, per-dispatch timing
 - [x] **Phase 30: GPU terrain detail and normals** - Generator detail layers and height-derived normals as a planetary-extension kernel, parity table, benchmark verdict, CPU fallback
 - [x] **Phase 31: GPU colour-detail synthesis** - Colour sidecar detail and blending kernel with a single shared rule spec, per-adapter output format, reviewed images
-- [ ] **Phase 32: Async streaming integration, hitch measurement and parity gate** - Budgeted non-blocking batches, promotion on ready, hitch and latency measurements, flags, all-CPU fallback gate and ADR
+- [x] **Phase 32: Async streaming integration, hitch measurement and parity gate** - Budgeted non-blocking batches, promotion on ready, hitch and latency measurements, flags, all-CPU fallback gate and ADR
 
 ## Phase Details
 
@@ -503,7 +503,7 @@ Plans:
 | 29. GPU-friendly tile decode and residency | v1.5 | 5/5 | Complete | 2026-12-06 |
 | 30. GPU terrain detail and normals | v1.5 | 5/5 | Complete (TER-02/03 partial) | 2026-12-06 |
 | 31. GPU colour-detail synthesis | v1.5 | 5/5 | Complete (COL-04 partial) | 2026-12-06 |
-| 32. Async streaming, hitch measurement and parity gate | v1.5 | 0/0 | Not started | - |
+| 32. Async streaming, hitch measurement and parity gate | v1.5 | 5/5 | Complete | 2026-12-07 |
 
 ### Phase 16: GPU offload (USER-PRIORITISED)
 **Goal**: Move CPU work to the GPU where measurement says it pays, behind a capability negotiation with a CPU fallback, with the CPU function remaining the single source of truth for collision and gameplay (roadmap pillar GC).

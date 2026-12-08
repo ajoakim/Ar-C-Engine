@@ -60,6 +60,35 @@ impl StageState {
     }
 }
 
+/// Compiles the pipelines of `programs` and the scatter kernel without dispatching anything.
+pub(crate) fn prewarm(
+    device: &wgpu::Device,
+    kernels: &mut KernelCache,
+    programs: &[&'static engine_render::ComputeProgram],
+) {
+    for p in programs {
+        let bindings: Vec<Binding> = p
+            .bindings
+            .iter()
+            .map(|b| match b {
+                engine_render::ProgramBinding::ReadOnly => Binding::StorageRead,
+                engine_render::ProgramBinding::ReadWrite => Binding::StorageReadWrite,
+            })
+            .collect();
+        kernels.get_entry(device, p.name, p.wgsl, p.entry, &bindings);
+    }
+    kernels.get(
+        device,
+        SCATTER_NAME,
+        SHADER,
+        &[
+            Binding::StorageRead,
+            Binding::StorageRead,
+            Binding::StorageReadWrite,
+        ],
+    );
+}
+
 /// Records and submits one scatter dispatch from `src` into `dst`. Never waits.
 pub(crate) fn scatter(
     device: &wgpu::Device,

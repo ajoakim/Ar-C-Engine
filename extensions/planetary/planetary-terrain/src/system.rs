@@ -932,6 +932,8 @@ impl<T: Topology> TerrainSystem<T> {
             base_color: [1.0; 4],
             base_color_texture: Some(tex),
         })?;
+        // Compile the GPU kernels now (loading), not on the first batch of a frame.
+        self.stage.prepare(resources.compute_host());
         Ok(())
     }
 
