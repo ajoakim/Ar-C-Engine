@@ -478,6 +478,15 @@ pub struct BackendTimings {
     /// CPU time spent recording each render-graph pass of the last frame, in execution order. The
     /// profiler falls back to these when the device has no timestamp queries.
     pub cpu_passes: PassTimeList,
+    /// Dispatch time of each compute kernel family (`dispatch:tile_decode` and the programs of the
+    /// streaming stage by name), newest finished, collected without waiting (Phase 32).
+    pub kernels: PassTimeList,
+    /// Set when `kernels` holds CPU timers because timestamp queries are unsupported.
+    pub kernel_notice: Option<&'static str>,
+    /// Bytes of kept compute outputs now (the residency of the streaming stage).
+    pub kernel_resident_bytes: u64,
+    /// Blocking GPU waits the backend performed (tool APIs only; 0 on the render path).
+    pub blocking_waits: u64,
 }
 
 /// Backend-agnostic rendering interface over engine-owned handles.
@@ -509,6 +518,11 @@ pub trait RenderBackend {
     /// without blocking. Backends that do not measure return the zero default.
     fn timings(&mut self) -> BackendTimings {
         BackendTimings::default()
+    }
+    /// The kept-output compute surface for streaming stages (Phase 32). `None` when the backend
+    /// has no compute (the null backend, `ARC_GPU_CAPS=none`): callers stay on the CPU path.
+    fn compute_host(&mut self) -> Option<&mut dyn crate::promotion::ComputeHost> {
+        None
     }
     /// What the adapter and device can do. The default reports nothing (no compute).
     fn capabilities(&self) -> crate::compute::GpuCapabilities {

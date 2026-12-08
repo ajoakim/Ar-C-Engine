@@ -26,6 +26,7 @@ mod present;
 mod program;
 pub mod rt;
 mod shadow;
+mod stage;
 mod taa;
 mod target;
 mod tile_array;

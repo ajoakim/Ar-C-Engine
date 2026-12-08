@@ -26,6 +26,7 @@ mod oit;
 mod post;
 mod probe;
 mod program;
+mod promotion;
 mod residency;
 mod resources;
 mod scene;
@@ -120,6 +121,10 @@ pub use probe::{
 pub use program::{
     ComputeProgram, ProgramBinding, ProgramBuffer, ProgramPass, ProgramRun, ProgramTiming,
     ResidentStats,
+};
+pub use promotion::{
+    ComputeHost, DEFAULT_BATCH, DEFAULT_SUBMIT_BYTES, FenceId, FenceState, Polled, PromotionQueue,
+    PromotionStats, ScatterSpec, StageBudget, Take,
 };
 pub use residency::{Granted, SlotConfig, SlotDenied, SlotId, SlotTable};
 pub use resources::{BufferInfo, ResourceTable, TextureInfo, validate_texture_data};

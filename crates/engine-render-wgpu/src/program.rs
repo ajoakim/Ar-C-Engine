@@ -40,7 +40,11 @@ struct Resident {
 pub(crate) struct ProgramState {
     budget: u64,
     sets: HashMap<u64, Resident>,
-    pending: Option<Pending>,
+    /// One timestamp readback in flight per program name (Phase 32).
+    pending: HashMap<&'static str, Pending>,
+    /// Newest finished timing per program name.
+    by_name: HashMap<&'static str, ProgramTiming>,
+    /// Newest finished timing of any name.
     last: Option<ProgramTiming>,
 }
 
@@ -49,7 +53,8 @@ impl Default for ProgramState {
         Self {
             budget: DEFAULT_RESIDENT_BUDGET,
             sets: HashMap::new(),
-            pending: None,
+            pending: HashMap::new(),
+            by_name: HashMap::new(),
             last: None,
         }
     }
@@ -222,7 +227,17 @@ fn submit(
     })
 }
 
+/// Blocking GPU waits made by tool and test APIs since the process started. The streaming
+/// stage never calls them; a test asserts the count does not move across flown frames.
+static BLOCKING_WAITS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// See [`BLOCKING_WAITS`].
+pub(crate) fn blocking_waits() -> u64 {
+    BLOCKING_WAITS.load(Ordering::Relaxed)
+}
+
 pub(crate) fn map_wait(device: &wgpu::Device, buf: &wgpu::Buffer) -> Result<Vec<u8>, RenderError> {
+    BLOCKING_WAITS.fetch_add(1, Ordering::Relaxed);
     let (tx, rx) = std::sync::mpsc::channel();
     buf.slice(..).map_async(wgpu::MapMode::Read, move |r| {
         let _ = tx.send(r);
@@ -239,7 +254,7 @@ pub(crate) fn map_wait(device: &wgpu::Device, buf: &wgpu::Buffer) -> Result<Vec<
     Ok(out)
 }
 
-fn copy_out(
+pub(crate) fn copy_out(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     src: &wgpu::Buffer,
@@ -343,6 +358,7 @@ impl ProgramState {
         pool: &mut BufferPool,
         kernels: &mut KernelCache,
         timed: bool,
+        name: &'static str,
         key: u64,
         bufs: &[ProgramBuffer<'_>],
         passes: &[ProgramPass],
@@ -382,40 +398,62 @@ impl ProgramState {
             pool.release(b);
         }
         match sub.ts {
-            Some((rd, passes)) if self.pending.is_none() => {
+            Some((rd, passes)) if !self.pending.contains_key(name) => {
                 let state = Arc::new(AtomicU8::new(0));
                 let s = state.clone();
                 rd.slice(..).map_async(wgpu::MapMode::Read, move |r| {
                     s.store(if r.is_ok() { 2 } else { 3 }, Ordering::Release);
                 });
-                self.pending = Some(Pending {
-                    read: rd,
-                    state,
-                    passes,
-                    cpu_ms: sub.cpu_ms,
-                });
+                self.pending.insert(
+                    name,
+                    Pending {
+                        read: rd,
+                        state,
+                        passes,
+                        cpu_ms: sub.cpu_ms,
+                    },
+                );
             }
             Some(_) => {}
             None => {
-                self.last = Some(ProgramTiming {
+                let t = ProgramTiming {
                     ms: sub.cpu_ms,
                     gpu: false,
                     notice: Some(CPU_TIMER_NOTICE),
-                });
+                };
+                self.by_name.insert(name, t.clone());
+                self.last = Some(t);
             }
         }
         Ok(())
     }
 
-    /// The newest finished timing, collected without waiting.
+    /// The newest finished timing of any program, collected without waiting.
     pub(crate) fn poll_timing(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
     ) -> Option<ProgramTiming> {
-        if let Some(p) = &self.pending {
+        self.poll_all(device, queue);
+        self.last.clone()
+    }
+
+    /// Collects every finished timestamp readback without waiting and returns the newest timing
+    /// of each program name.
+    pub(crate) fn poll_all(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+    ) -> Vec<(&'static str, ProgramTiming)> {
+        if !self.pending.is_empty() {
             let _ = device.poll(wgpu::PollType::Poll);
-            match p.state.load(Ordering::Acquire) {
+        }
+        let names: Vec<&'static str> = self.pending.keys().copied().collect();
+        for name in names {
+            let Some(p) = self.pending.get(name) else {
+                continue;
+            };
+            let t = match p.state.load(Ordering::Acquire) {
                 2 => {
                     let ticks: Vec<u64> = p
                         .read
@@ -435,26 +473,24 @@ impl ProgramState {
                         .filter(|k| ticks.len() > k * 2 + 1)
                         .map(|k| ticks_ms(&ticks, k * 2, k * 2 + 1, period))
                         .sum();
-                    self.last = Some(ProgramTiming {
+                    ProgramTiming {
                         ms,
                         gpu: true,
                         notice: None,
-                    });
-                    self.pending = None;
+                    }
                 }
-                3 => {
-                    let ms = p.cpu_ms;
-                    self.last = Some(ProgramTiming {
-                        ms,
-                        gpu: false,
-                        notice: Some(CPU_TIMER_NOTICE),
-                    });
-                    self.pending = None;
-                }
-                _ => {}
-            }
+                3 => ProgramTiming {
+                    ms: p.cpu_ms,
+                    gpu: false,
+                    notice: Some(CPU_TIMER_NOTICE),
+                },
+                _ => continue,
+            };
+            self.pending.remove(name);
+            self.by_name.insert(name, t.clone());
+            self.last = Some(t);
         }
-        self.last.clone()
+        self.by_name.iter().map(|(n, t)| (*n, t.clone())).collect()
     }
 
     /// A kept buffer (for GPU-side copies).

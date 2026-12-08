@@ -233,6 +233,8 @@ pub struct WgpuBackend {
     programs: crate::program::ProgramState,
     /// Whether programs may run: off under `ARC_GPU_CAPS=none`.
     programs_on: bool,
+    /// Fences of the streaming stage (Phase 32).
+    stage: crate::stage::StageState,
     tile_arrays: crate::tile_array::TileArrays,
     /// Ray tracing state (ADR-0029); `Some` only when the device was opened with ray query.
     rt: Option<RtState>,
@@ -580,7 +582,10 @@ impl WgpuBackend {
             store_error(&slot, RenderError::Backend(format!("gpu error: {e}")));
         }));
         let slot = gpu_error.clone();
+        let stage = crate::stage::StageState::default();
+        let lost_flag = stage.lost_flag();
         device.set_device_lost_callback(move |reason, msg| {
+            lost_flag.store(1, std::sync::atomic::Ordering::Release);
             store_error(&slot, RenderError::DeviceLost(format!("{reason:?}: {msg}")));
         });
         if u64::from(device.limits().min_uniform_buffer_offset_alignment) > DRAW_UNIFORM_STRIDE {
@@ -714,6 +719,7 @@ impl WgpuBackend {
                 && std::env::var("ARC_GPU_DECODE").map_or(true, |v| v != "0"),
             programs: crate::program::ProgramState::default(),
             programs_on: policy != CapPolicy::None,
+            stage,
             tile_arrays: crate::tile_array::TileArrays::default(),
             rt: rt_token.map(|_| RtState {
                 scene: crate::rt::RtScene::default(),
@@ -2612,6 +2618,14 @@ impl WgpuBackend {
 impl RenderBackend for WgpuBackend {
     fn create_buffer(&mut self, desc: &BufferDesc, data: &[u8]) -> Result<BufferId, RenderError> {
         let usage = match desc.usage {
+            // STORAGE and COPY_DST let the streaming stage scatter GPU results into the vertices
+            // of a mesh (Phase 32); only when the device runs compute.
+            BufferUsage::Vertex if self.caps.compute && self.programs_on => {
+                wgpu::BufferUsages::VERTEX
+                    | wgpu::BufferUsages::STORAGE
+                    | wgpu::BufferUsages::COPY_DST
+                    | wgpu::BufferUsages::COPY_SRC
+            }
             BufferUsage::Vertex => wgpu::BufferUsages::VERTEX,
             BufferUsage::Index => wgpu::BufferUsages::INDEX,
             #[allow(unreachable_patterns)]
@@ -2786,6 +2800,11 @@ impl RenderBackend for WgpuBackend {
         }
     }
 
+    fn compute_host(&mut self) -> Option<&mut dyn engine_render::ComputeHost> {
+        (self.programs_on && self.caps.compute)
+            .then_some(self as &mut dyn engine_render::ComputeHost)
+    }
+
     fn timings(&mut self) -> BackendTimings {
         // Collect finished timestamp readbacks without waiting.
         let _ = self.device.poll(wgpu::PollType::Poll);
@@ -2812,6 +2831,19 @@ impl RenderBackend for WgpuBackend {
             out.instances_visible = self.inst.drawn;
         }
         out.cull_total = self.cull_stats.0;
+        // Per-kernel dispatch times of the streaming stage and the decode kernel (Phase 32).
+        if self.programs_on {
+            for (name, t) in self.programs.poll_all(&self.device, &self.queue) {
+                out.kernels.push(name, t.ms);
+                out.kernel_notice = out.kernel_notice.or(t.notice);
+            }
+            if let Some(t) = self.tile_decode_timing() {
+                out.kernels.push(t.name, t.ms);
+                out.kernel_notice = out.kernel_notice.or(t.notice);
+            }
+            out.kernel_resident_bytes = self.programs.stats().bytes;
+        }
+        out.blocking_waits = crate::program::blocking_waits();
         out.cull_visible = self.cull_stats.1;
         out.gpu = self.frame_ts.as_mut().and_then(|t| {
             let (r, period) = t.collect()?;
@@ -3248,6 +3280,23 @@ impl WgpuBackend {
         }
     }
 
+    /// Reads a vertex buffer back (blocks; tests and dumps only). Needs a device with compute.
+    ///
+    /// # Errors
+    /// Fails for an unknown buffer, one created without compute, or when the readback does.
+    pub fn vertex_buffer_read(
+        &mut self,
+        id: engine_render::BufferId,
+    ) -> Result<Vec<u8>, RenderError> {
+        let Some(buf) = self.buffers.get(&id) else {
+            return Err(backend_err("unknown buffer"));
+        };
+        if !buf.usage().contains(wgpu::BufferUsages::COPY_SRC) {
+            return Err(backend_err("buffer was created without compute"));
+        }
+        crate::program::copy_out(&self.device, &self.queue, buf)
+    }
+
     /// The newest `dispatch:tile_decode` time, collected without blocking: GPU timestamps, or
     /// CPU encode time carrying the visible notice when timestamps are unsupported.
     pub fn tile_decode_timing(&mut self) -> Option<crate::tile_decode::KernelTiming> {
@@ -3326,6 +3375,7 @@ impl WgpuBackend {
             &mut self.pool,
             &mut self.kernels,
             timed,
+            "program",
             key,
             bufs,
             passes,
@@ -3950,6 +4000,99 @@ impl WgpuBackend {
                 Err(RenderError::Backend("surface validation error".into()))
             }
         }
+    }
+}
+
+impl engine_render::ComputeHost for WgpuBackend {
+    fn supports(&self, storage_buffers: u32) -> bool {
+        self.program_supported(storage_buffers)
+    }
+
+    fn submit(
+        &mut self,
+        key: u64,
+        name: &'static str,
+        bufs: &[engine_render::ProgramBuffer<'_>],
+        passes: &[engine_render::ProgramPass],
+        keep: &[usize],
+    ) -> Result<engine_render::FenceId, RenderError> {
+        let need = passes
+            .iter()
+            .map(|p| p.buffers.len() as u32)
+            .max()
+            .unwrap_or(0);
+        if !self.program_supported(need) {
+            return Err(RenderError::Backend(
+                "compute programs are not supported here".into(),
+            ));
+        }
+        let timed = self.caps.timestamp_query;
+        self.programs.run_resident(
+            &self.device,
+            &self.queue,
+            &mut self.pool,
+            &mut self.kernels,
+            timed,
+            name,
+            key,
+            bufs,
+            passes,
+            keep,
+        )?;
+        Ok(self.stage.fence(&self.queue))
+    }
+
+    fn fence(&mut self, id: engine_render::FenceId) -> engine_render::FenceState {
+        self.stage.state(&self.device, id)
+    }
+
+    fn scatter(
+        &mut self,
+        key: u64,
+        index: usize,
+        dst: engine_render::BufferId,
+        spec: engine_render::ScatterSpec,
+    ) -> Result<(), RenderError> {
+        let Some(src) = self.programs.buffer(key, index) else {
+            return Err(RenderError::Backend(
+                "no kept program buffer under this key".into(),
+            ));
+        };
+        let Some(dst) = self.buffers.get(&dst) else {
+            return Err(RenderError::Backend(
+                "scatter: unknown vertex buffer".into(),
+            ));
+        };
+        if !dst.usage().contains(wgpu::BufferUsages::STORAGE) {
+            return Err(RenderError::Backend(
+                "scatter: vertex buffer was created without compute".into(),
+            ));
+        }
+        crate::stage::scatter(
+            &self.device,
+            &self.queue,
+            &mut self.pool,
+            &mut self.kernels,
+            src,
+            dst,
+            spec,
+        )
+    }
+
+    fn release(&mut self, key: u64) -> bool {
+        self.programs.release(key)
+    }
+
+    fn set_budget(&mut self, bytes: u64) {
+        self.programs.set_budget(bytes);
+    }
+
+    fn resident(&self) -> engine_render::ResidentStats {
+        self.programs.stats()
+    }
+
+    fn blocking_waits(&self) -> u64 {
+        crate::program::blocking_waits()
     }
 }
 
