@@ -10,21 +10,15 @@ The engine core must remain general-purpose and independent of any specialized c
 
 ## Current State
 
-Shipped v1.0 (2026-11-27), v1.1 (2026-12-05), v1.2, v1.3 and v1.4 (all 2026-12-06). v1.0: about 55,300 lines of Rust across a tiered Cargo workspace (core, platform, render, world/spatial/assets, jobs/streaming/procedural, SDK, debug-ui, planetary extension), two SDK-only reference apps (conventional-3d, planetary-app) and ADRs 0001-0019. All 45 v1 requirements are complete; milestone accepted with tech debt (see `.planning/v1.0-MILESTONE-AUDIT.md`). The planetary reference runs on an H3-inspired hex topology with the cube-sphere kept as oracle.
+Shipped v1.0 (2026-11-27), v1.1 (2026-12-05), v1.2, v1.3 and v1.4 (all 2026-12-06) and v1.5 (2026-12-08). v1.0: about 55,300 lines of Rust across a tiered Cargo workspace (core, platform, render, world/spatial/assets, jobs/streaming/procedural, SDK, debug-ui, planetary extension), two SDK-only reference apps (conventional-3d, planetary-app) and ADRs 0001-0019. All 45 v1 requirements are complete; milestone accepted with tech debt (see `.planning/v1.0-MILESTONE-AUDIT.md`). The planetary reference runs on an H3-inspired hex topology with the cube-sphere kept as oracle.
 
-## Latest Milestone: v1.4 Lighting and atmosphere (shipped 2026-12-06)
+## Latest Milestone: v1.5 GPU generation and streaming (shipped 2026-12-08)
 
-The general renderer has a lighting and image-quality baseline: directional, point and spot lights, cascaded, contact and local shadows, clustered lights in compute, GTAO, a baked irradiance probe ambient, TAA with temporal upscaling, weighted blended OIT, tone-map, grade and auto-exposure, plus a generic atmosphere description with compute-built tables, aerial perspective and froxel volumetric fog; planet atmosphere parameters and sun and shadow ranges come only from the planetary extension. 32 of 34 requirements are satisfied; AO-01 (AO composited after the lit passes) and VOL-02 (fog over an atmosphere sky never rendered together) are partial. Accepted tech debt (sky-view table unconsumed, HDR and compute GPU tests run only on the local hardware GPU, synthetic-edge TAA review, planetary app uses neither AO, probes nor fog): `.planning/milestones/v1.4-MILESTONE-AUDIT.md`. Previous: v1.3 Renderer foundations (`.planning/milestones/v1.3-MILESTONE-AUDIT.md`) and v1.2 Planet Generator. Deferred generator work (gas giants, rings, lava and ocean worlds, RON profile file, star systems) and backlog 999.2 and 999.34 remain future candidates. Design source: `.planning/research/advanced-engine-roadmap.md`.
+Data-parallel tile work now runs on compute behind flags: a versioned GPU-decodable tile payload with a decode kernel and slot residency (generic, no planet types), a terrain detail and normals kernel, a colour synthesis kernel from one shared rule table, and a non-blocking streaming stage that promotes a tile only when its GPU result is ready. The CPU stays the truth for collision, goldens and caches, and `ARC_GPU_CAPS=none` flies the descent against the all-CPU goldens. 28 of 30 requirements are satisfied; TER-03 (morph targets and uv stay CPU) and COL-04 (colour tiles viewed but not drawn, no mesh-level pair comparison) are partial. The measured verdict is no end-to-end win (no hitches in any mode, equal or slightly higher render-thread work, 2 to 5 frames of latency), so every `--gpu-gen` path defaults off. Accepted tech debt (decode and colour have no consumer, hex has no kernel, WARP skips detail parity, no Phase 30 VERIFICATION.md): `.planning/milestones/v1.5-MILESTONE-AUDIT.md`, backlog 999.35. Previous: v1.4 Lighting and atmosphere (`.planning/milestones/v1.4-MILESTONE-AUDIT.md`), v1.3 Renderer foundations and v1.2 Planet Generator. Deferred generator work (gas giants, rings, lava and ocean worlds, RON profile file, star systems) and backlog 999.2 and 999.34 remain future candidates. Design source: `.planning/research/advanced-engine-roadmap.md`.
 
-## Current Milestone: v1.5 GPU generation and streaming
+## Next Milestone Goals
 
-**Goal:** Cut streaming hitches and per-tile worker cost by moving data-parallel tile work (decode, detail and normals, colour synthesis) to compute, with the CPU function staying the truth and every GPU path parity-tested against its CPU twin, off the render path and behind a fallback.
-
-**Target features:**
-- GPU-friendly tile format and compute decode, plus a generic residency helper in the compute framework (backlog 999.5: GC10)
-- GPU terrain detail layers and normals for the planetary generator, camera-relative f32 (GC8)
-- GPU colour-detail synthesis from the colour sidecar (GC9)
-- Asynchronous streaming integration with hitch measurement, per-dispatch timings (PROF-01 for the new kernels) and an all-CPU fallback
+Not yet chosen. Candidates: close the v1.5 consumers (GPU-built cells with morph targets and uv, colour draw path, decode in the cell path; 999.35), v1.3 and v1.4 debt (GRAPH-02, AO-01, VOL-02, sky-view table), virtual texturing, surface meshes and animation (999.x).
 
 ## Requirements
 
@@ -52,9 +46,11 @@ The general renderer has a lighting and image-quality baseline: directional, poi
 - ✓ TAA with temporal upscaling, weighted blended OIT, tone-map set, 3D LUT grade, histogram auto-exposure — v1.4 (reviewed on synthetic scenes)
 - ✓ Generic atmosphere description with compute tables, aerial perspective, per-archetype planet parameters, froxel volumetric fog — v1.4 (VOL-02 partial; sky-view table unconsumed)
 
+- ✓ GPU-decodable tile payload, generic decode kernel and slot residency; GPU terrain detail and normals kernel; GPU colour synthesis with per-adapter output; non-blocking promotion-on-ready streaming stage, hitch harness and parity table, all default off — v1.5 (TER-03 partial: morph targets and uv CPU-only; COL-04 partial: colour tiles not drawn; no end-to-end speedup measured)
+
 ### Active
 
-Defined for v1.5 in `.planning/REQUIREMENTS.md` (DEC, RES, TER, COL, STRM, PAR). Carried candidates not in v1.5: AO-01, VOL-02, sky-view table, GRAPH-02, planetary use of AO, probes and fog, GPU culling for planet patches, virtual shadow maps and dynamic GI, backlog 999.x.
+None defined. Carried candidates: GPU-built cells and consumers for synthesised colour and decoded tiles (backlog 999.35), AO-01, VOL-02, sky-view table, GRAPH-02, planetary use of AO, probes and fog, GPU culling for planet patches, virtual shadow maps and dynamic GI, backlog 999.x.
 
 ### Out of Scope (P0)
 
@@ -100,6 +96,7 @@ This project starts from a single source document: `HLD.md` (v2.0, ~2,257 lines)
 | Seeded planet profile from independent streams, three archetypes in the planetary extension only (ADR-0033) | Same seed gives the same planet on every platform; changing one parameter never reshuffles others; core untouched | ✓ Good (v1.2; Linux/macOS golden run pending) |
 | Render graph, compute framework and GPU-driven draw live in the generic render crates; every GPU path off by default with a CPU twin (ADR-0034, 0035, 0036) | Features compose without hand-ordered passes; parity harness and image goldens keep CPU the truth; multi-draw benchmarked and left unused | ✓ Good (v1.3; GRAPH-02 and PROF-01 partial) |
 | Lighting, shadows, AO, TAA, OIT and atmosphere live in the generic render crates as flagged graph passes, off by default with a CPU reference; planet parameters only in the planetary extension (ADR-0037 to ADR-0043) | Features compose through the frame graph; GI staged (probes first, ADR-0039); AO is a post composite because there is no depth pre-pass (ADR-0038); fog is froxel compute with cloud layers left in the planetary extension (ADR-0043) | ✓ Good (v1.4; AO-01 and VOL-02 partial) |
+| GPU tile work is cosmetic, asynchronous and parity-tested against its CPU twin; a path defaults on only if a recorded benchmark shows a win (ADR-0044 to ADR-0047) | CPU stays the truth for collision, goldens and caches; render never waits on a GPU result (fences polled, promote on ready); kernels and residency generic in `engine-render-wgpu`, planet rules only in the planetary extension; all paths shipped default off because no end-to-end win was measured | ⚠️ Revisit when GPU-built cells (morph targets, uv) remove the CPU mesh build; TER-03 and COL-04 partial |
 | egui debug overlay confined to debug-ui and an optional SDK feature (ADR-0018) | Diagnostics without egui leaking into core | ✓ Good (v1.0) |
 
 ## Evolution
@@ -120,4 +117,4 @@ This document evolves at phase transitions and milestone boundaries.
 4. Update Context with current state
 
 ---
-*Last updated: 2026-12-07 after v1.5 milestone start*
+*Last updated: 2026-12-08 after v1.5 milestone close*

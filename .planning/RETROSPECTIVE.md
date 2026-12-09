@@ -104,6 +104,46 @@
 
 ---
 
+## Milestone: v1.5 - GPU generation and streaming
+
+**Shipped:** 2026-12-08
+**Phases:** 4 | **Plans:** 20
+
+### What Was Built
+- Versioned GPU-decodable tile payload, decode kernel and slot residency in the compute framework (ADR-0044)
+- GPU terrain detail and normals kernel with a parity table and a recorded benchmark verdict (ADR-0045)
+- GPU colour synthesis from one shared rule table, per-adapter output format, generic tile-array API (ADR-0046)
+- Non-blocking promotion-on-ready streaming stage, hitch and latency harness, flags and parity gate (ADR-0047)
+
+### What Worked
+- CPU stays the truth: goldens, caches and collision were unchanged across all four phases
+- Measuring before defaulting: the benchmark and hitch harness gave an honest "no win" and all paths stayed off
+- A pinned wait-count guard and fake-host tests proved the no-blocking rule without needing a GPU
+- Parity table with SKIP-path checking kept skipped tests from reading as passes
+
+### What Was Inefficient
+- The milestone goal (fewer hitches, lower worker cost) was not met: the CPU still builds every cell, so the GPU only rewrites vertices after a fence
+- Three consumers were left unbuilt: decode in the cell path, colour in the draw path, morph targets and uv on the GPU; kernels exist with nothing reading them (same lesson as the v1.4 sky-view table)
+- Phase 30 closed with one-line SUMMARY files and no VERIFICATION.md; still no VALIDATION.md, code review or SUMMARY frontmatter
+- WARP skips detail parity and CI cannot run the hardware tests, so the parity evidence is a local run
+- `gsd-sdk query milestone.complete` gives wrong stats, so this entry was written by hand again
+
+### Patterns Established
+- Kernel family template: CPU twin, per-field tolerance table, parity test with a SKIP path, named dispatch timing, row in the parity table
+- Non-blocking GPU work: submit a budgeted batch, poll the fence each frame, promote only when ready, fall back to CPU on loss
+- Flag defaults decided by a recorded verdict, not by feasibility
+
+### Key Lessons
+1. Plan the consumer with the producer; a kernel with no reader cannot win an end-to-end benchmark.
+2. Check that the CPU work a GPU path replaces is actually removed, or the best case is parity.
+3. Write a VERIFICATION.md for every phase, including ones whose evidence lives in an ADR.
+4. Put a hardware lane in CI before relying on hardware-only parity tests.
+
+### Cost Observations
+- Not recorded for this milestone.
+
+---
+
 ## Cross-Milestone Trends
 
 ### Process Evolution
@@ -113,6 +153,7 @@
 | v1.2 | n/a | 4 | Offscreen image review per archetype |
 | v1.3 | n/a | 3 | Bit-exact baselines before each migration; partial requirements marked partial |
 | v1.4 | n/a | 4 | CPU reference plus flag plus timing plus ADR per pass; limits stated in the verification table |
+| v1.5 | n/a | 4 | Recorded verdict decides each GPU default; non-blocking promotion-on-ready; parity table with SKIP checks |
 
 ### Top Lessons (Verified Across Milestones)
 

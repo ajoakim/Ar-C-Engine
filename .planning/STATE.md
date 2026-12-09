@@ -2,32 +2,32 @@
 gsd_state_version: 1.0
 milestone: v1.5
 milestone_name: GPU generation and streaming
-status: planning
-last_updated: "2026-12-07T04:24:24.218Z"
-last_activity: 2026-12-07
+status: milestone_complete
+last_updated: "2026-12-08T00:00:00.000Z"
+last_activity: 2026-12-08
 progress:
   total_phases: 4
-  completed_phases: 3
-  total_plans: 5
-  completed_plans: 5
-  percent: 75
+  completed_phases: 4
+  total_plans: 20
+  completed_plans: 20
+  percent: 100
 ---
 
 # Project State
 
 ## Project Reference
 
-See: .planning/PROJECT.md (updated 2026-12-07 after v1.5 start)
+See: .planning/PROJECT.md (updated 2026-12-08 after v1.5 close)
 
 **Core value:** The engine core stays general-purpose and independent of any specialized capability (planetary, physics, scripting).
-**Current focus:** v1.5 GPU generation and streaming, Phases 29-32 (roadmap created, ready to discuss Phase 29)
+**Current focus:** v1.5 shipped (tagged v1.5 locally); next milestone not yet chosen
 
 ## Current Position
 
-Phase: 32 complete (milestone v1.5 done)
+Phase: 32 complete (milestone v1.5 shipped)
 Plan: —
-Status: Phase 32 executed (all GPU paths default off; see ADR-0047 and 32-VERIFICATION.md)
-Last activity: 2026-12-07 — Milestone v1.5 started
+Status: Milestone v1.5 closed (28/30 satisfied, 2 partial; all GPU paths default off; see ADR-0047 and milestones/v1.5-MILESTONE-AUDIT.md)
+Last activity: 2026-12-08 — Milestone v1.5 completed
 
 ## Performance Metrics
 
@@ -176,3 +176,17 @@ Items acknowledged and deferred at milestone close on 2026-12-06 (v1.4; see mile
 | tech_debt | TAA and upscaler judged on synthetic edges only; OIT covers lit textured meshes only; fog needs HDR and compute, no local-light shadows, no planet clouds | open |
 | tech_debt | No VALIDATION.md or code review for phases 25-28; SUMMARY files have no frontmatter | open |
 | tech_debt | GRAPH-02 and PROF-01 (v1.3) and backlog 999.34 remain open | open |
+
+Items acknowledged and deferred at milestone close on 2026-12-08 (v1.5; see milestones/v1.5-MILESTONE-AUDIT.md). The 22 open quick tasks, todos and verification gaps reported by audit-open are carried over unchanged from the tables above plus the tech debt below:
+
+| Category | Item | Status |
+|----------|------|--------|
+| tech_debt | TER-03 partial: morph targets and uv are not produced by the GPU, so the CPU mesh build is not removed | open |
+| tech_debt | COL-04 partial: colour tiles viewed but not sampled by the draw path, no mesh-level pair comparison | open |
+| tech_debt | Decode kernel and quantised payload have no cell-path consumer; payload larger than the LZ4 codec | open |
+| tech_debt | Hex topology has no GPU kernel (flag prints a notice) | open |
+| tech_debt | No end-to-end speedup; all `--gpu-gen` paths default none | open |
+| tech_debt | WARP skips detail parity; GPU tests skip on CI software and paravirtual adapters (hardware run is local only) | open |
+| tech_debt | No 30-VERIFICATION.md; no VALIDATION.md or code review for phases 29-32; SUMMARY files lack requirements-completed frontmatter | open |
+| tech_debt | appearance_handover, appearance_series not run in v1.5 gates | open |
+| backlog | 999.35 GPU streaming carry-over; GRAPH-02, AO-01, VOL-02, sky-view table and 999.34 remain open | open |

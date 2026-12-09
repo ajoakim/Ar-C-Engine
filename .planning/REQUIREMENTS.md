@@ -1,7 +1,7 @@
 # Requirements: General-Purpose 3D Engine
 
 **Defined:** 2026-12-07
-**Milestone:** v1.5 GPU generation and streaming
+**Milestone:** v1.5 GPU generation and streaming (SHIPPED 2026-12-08, archive: milestones/v1.5-REQUIREMENTS.md)
 **Core Value:** The engine core must remain general-purpose and independent of any specialized capability (planetary rendering, physics, scripting, etc.); specialized implementations are validated through demanding reference applications but never become assumptions embedded in the core.
 
 Scope rule for every requirement below: the CPU function stays the single source of truth for collision, gameplay, goldens and cache contents, and existing CPU goldens stay unchanged; a GPU result is cosmetic and must match its CPU twin inside a stated per-field tolerance (`Tolerance`/`compare_field`, ADR-0035), never entering a golden hash; generation and streaming stay asynchronous and render never waits on them (HLD 12.8), so GPU results are consumed a frame or more late by design and the CPU tile (or the coarser LOD) is shown until they arrive; GPU-facing types stay in `engine-render-wgpu` and `engine-render` stays GPU-type-free; planet-specific generation (detail layers, colour rules, tile layout, cube-sphere or hex lattice) lives only in the planetary extension crates, while generic helpers (tile decode, buffer and texture residency) enter the core compute framework only when they have no planet types; positions are reduced to camera-relative f32 on the CPU before dispatch (no f64 in WGSL); every GPU path is off by default until a recorded benchmark shows a win, has a CPU fallback (`ARC_GPU_CAPS=none` and missing compute give the all-CPU path) and every GPU test skips on software and paravirtual adapters instead of failing.
@@ -23,7 +23,7 @@ Scope rule for every requirement below: the CPU function stays the single source
 
 ### TER: GPU terrain detail and normals (Phase 30, GC8)
 - [x] **TER-01**: The planetary generator's local detail layers (the generator v3 relief and detail noise) are ported to a WGSL kernel in the planetary extension using the same integer hash and layer ids, evaluated in camera-relative f32
-- [ ] **TER-02** (partial: resident outputs exist; Phase 31 added the colour/uv side (tile uv, tile array to draw texture) but binding the position/normal buffers into the draw vertex is Phase 32): The kernel writes detail-added heights and height-derived normals (ADR-0020) for a batch of tiles into resident buffers that the existing terrain draw path can bind, with no readback on the render path
+- [x] **TER-02** (positions and normals only; see ADR-0047): The kernel writes detail-added heights and height-derived normals (ADR-0020) for a batch of tiles into resident buffers that the existing terrain draw path can bind, with no readback on the render path
 - [ ] **TER-03** (partial: morph targets and uv not produced by the GPU): A parity test compares the kernel to the existing CPU generator on the software adapter and on hardware with a per-field tolerance table (height metres, normal components, morph targets) documented next to the code
 - [x] **TER-04**: Collision, `surface_radius_at`, cache contents and golden hashes keep using the CPU height function and are byte-identical before and after the phase (existing goldens unchanged)
 - [x] **TER-05**: A benchmark records CPU versus GPU per-tile time for the procedural and dataset arms at the batch sizes in use, with a verdict recorded; the GPU generator is off by default unless the verdict is a win
@@ -79,10 +79,11 @@ Scope rule for every requirement below: the CPU function stays the single source
 | DEC-01 to DEC-05 | Phase 29 | Complete (DEC-05 negotiation only) |
 | RES-01 to RES-04 | Phase 29 | Complete |
 | TER-01, TER-04, TER-05, TER-06 | Phase 30 | Complete |
-| TER-02, TER-03 | Phase 30, 32 | TER-02 complete for positions and normals; TER-03 partial (morph targets and uv stay CPU; see ADR-0047) |
+| TER-02 | Phase 30, 32 | Complete for positions and normals (scattered into the drawn vertex buffers in Phase 32) |
+| TER-03 | Phase 30, 32 | Partial (morph targets and uv stay CPU-produced; see ADR-0047) |
 | COL-01, COL-02, COL-03, COL-05 | Phase 31 | Complete |
-| COL-04 | Phase 31 | Partial (see ADR-0046) |
+| COL-04 | Phase 31 | Partial (viewed images only, no mesh-level pair comparison; see ADR-0046) |
 | STRM-01 to STRM-06 | Phase 32 | Complete |
 | PAR-01 to PAR-04 | Phase 32 | Complete |
 
-**Coverage:** 30 requirements, all mapped to exactly one phase.
+**Coverage:** 30 requirements, all mapped to exactly one phase. Shipped 2026-12-08: 28 satisfied, 2 partial (TER-03, COL-04); see milestones/v1.5-MILESTONE-AUDIT.md.

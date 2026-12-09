@@ -1,5 +1,40 @@
 # Milestones
 
+## v1.5 GPU generation and streaming (Shipped: 2026-12-08)
+
+**Delivered:** The renderer and planetary extension can decode, hold, detail and colour terrain tiles on the GPU through budgeted, non-blocking, parity-tested compute paths with a CPU fallback, and the hitch and latency effect is measured. Every GPU path stays off by default because the measurements show no end-to-end win.
+
+**Phases completed:** 4 phases (29-32), 20 plans (5, 5, 5, 5), 28/30 requirements satisfied and 2 partial (TER-03, COL-04)
+
+**Key accomplishments:**
+
+1. A versioned GPU-decodable quantised tile payload beside the existing codec, a generic decode kernel with a CPU twin, and a slot residency store (byte budget, LRU, upload cap, spans several arrays), all without planet types (ADR-0044).
+2. Generator v3 detail layers and height-derived normals in a WGSL kernel (camera-relative f32), parity table on WARP and Intel Arc B580, CPU heights, collision and goldens untouched; kernel 0.036 ms per tile but 1.2x to 1.5x end to end at batch 32, so default off (ADR-0045).
+3. Colour synthesis from one shared rule table read by the CPU twin and WGSL, per-adapter storage format choice with a buffer fallback, and a generic tile-array API usable by the conventional scene (ADR-0046).
+4. Budgeted non-blocking streaming: a promotion queue polled each frame, tiles drawn from the CPU until the GPU result is ready, a no-wait guard test, lost-device fallback, per-kernel timings in the overlay and CSV, and `--gpu-gen`, `--gpu-batch`, `--gpu-upload-kb` flags (ADR-0047).
+5. Hitch and latency harness (CPU only, GPU detail, detail plus colour, cold and warm): no hitches in any mode, zero blocking waits, peak resident 8.85 MB of 64 MiB; one parity table lists every kernel, tolerance and adapter.
+6. Engine core boundary held (`check-deps` OK); `ARC_GPU_CAPS=none` flies the scripted descent against the all-CPU goldens.
+
+**Stats:** 26 commits (2026-12-06 to 2026-12-07), git range 2d9d3c1 (`docs: start milestone v1.5`) to 535fcc4; 80 non-planning files changed, +12853/-38 lines.
+
+**Known gaps / tech debt accepted at close (see milestones/v1.5-MILESTONE-AUDIT.md, status tech_debt, no blockers):**
+
+- TER-03 partial: morph targets and uv are not produced by the GPU, so the CPU mesh build is not removed
+- COL-04 partial: colour tiles viewed (60 PNGs) but not sampled by the draw path and no mesh-level pair comparison
+- No end-to-end speedup: GPU rows show equal or slightly higher render-thread work and 2 to 5 frames of latency; all `--gpu-gen` paths default none
+- The decode kernel and quantised payload have no consumer in the cell path; the payload is larger than the LZ4 codec (132 KB vs 86 KB)
+- Hex topology has no GPU kernel (the flag prints a notice)
+- WARP skips detail parity; GPU tests skip on CI software and paravirtual adapters, so only the local hardware GPU records a parity pass
+- Phase 30 has no VERIFICATION.md; no VALIDATION.md or code review for 29-32; SUMMARY files have no requirements-completed frontmatter
+- appearance_handover and appearance_series not run in this milestone's gates
+- Carry-overs: GRAPH-02, AO-01, VOL-02, sky-view table, backlog 999.34; new backlog 999.35
+
+Known deferred items at close: 22 (see STATE.md Deferred Items).
+
+**Archives:** [v1.5-ROADMAP.md](milestones/v1.5-ROADMAP.md), [v1.5-REQUIREMENTS.md](milestones/v1.5-REQUIREMENTS.md), [v1.5-MILESTONE-AUDIT.md](milestones/v1.5-MILESTONE-AUDIT.md)
+
+---
+
 ## v1.4 Lighting and atmosphere (Shipped: 2026-12-06)
 
 **Delivered:** The general renderer now has a lighting and image-quality baseline (directional, point and spot lights, cascaded, contact and local shadows, clustered lights, ambient occlusion, baked probe ambient, TAA with temporal upscaling, order-independent transparency, tone-map, grade and auto-exposure) and a generic atmosphere interface with compute-built scattering tables, aerial perspective and froxel volumetric fog, with planet atmosphere parameters supplied from the planetary extension only.

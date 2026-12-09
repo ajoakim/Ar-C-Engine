@@ -7,7 +7,7 @@
 - ✅ **v1.2 Planet Generator** — Phases 18-21 (shipped 2026-12-06, tech debt accepted) — [archive](milestones/v1.2-ROADMAP.md)
 - ✅ **v1.3 Renderer foundations** — Phases 22-24 (shipped 2026-12-06, tech debt accepted) — [archive](milestones/v1.3-ROADMAP.md)
 - ✅ **v1.4 Lighting and atmosphere** — Phases 25-28 (shipped 2026-12-06, tech debt accepted) — [archive](milestones/v1.4-ROADMAP.md)
-- 🚧 **v1.5 GPU generation and streaming** — Phases 29-32 (started 2026-12-07)
+- ✅ **v1.5 GPU generation and streaming** — Phases 29-32 (shipped 2026-12-08, tech debt accepted) — [archive](milestones/v1.5-ROADMAP.md)
 - ⭐ **Phase 14 Real Earth: dataset-backed planet** — user-prioritised next (decided 2026-11-28); see below
 - ⭐ **Phase 15 Atmosphere, lighting and post (photographic orbit look)** - user-prioritised (decided 2026-11-28, after the user could not see a credible orbit view); see below
 - ⭐ **Phase 16 GPU offload (profile, compute framework, GPU-driven draw, GPU tile generation spike)** - user-prioritised (decided 2026-11-29: "focus on offloading work to the GPU from the CPU"); see below
@@ -58,14 +58,12 @@ Phases 25-28, 23 plans, 32/34 requirements satisfied and 2 partial (AO-01, VOL-0
 </details>
 
 
-### 🚧 v1.5 GPU generation and streaming (Phases 29-32, started 2026-12-07)
+<details>
+<summary>✅ v1.5 GPU generation and streaming (Phases 29-32) — SHIPPED 2026-12-08</summary>
 
-**Milestone Goal:** Cut streaming hitches and per-tile worker cost by moving data-parallel tile work (decode, detail and normals, colour synthesis) to compute on the v1.3 framework, asynchronously and never on the render path, with the CPU function staying the truth and every GPU path parity-tested against its CPU twin (promoted from backlog 999.5: GC8, GC9, GC10).
+Phases 29-32, 20 plans, 28/30 requirements satisfied and 2 partial (TER-03, COL-04): GPU-decodable tile payload and slot residency, GPU terrain detail and normals, GPU colour synthesis, budgeted non-blocking streaming integration with a parity table; every GPU path stays default off (no end-to-end win measured). Full details: [milestones/v1.5-ROADMAP.md](milestones/v1.5-ROADMAP.md).
 
-- [x] **Phase 29: GPU-friendly tile decode and residency** - Versioned GPU-decodable tile payload, generic decode kernel and slot residency in the compute framework, per-dispatch timing
-- [x] **Phase 30: GPU terrain detail and normals** - Generator detail layers and height-derived normals as a planetary-extension kernel, parity table, benchmark verdict, CPU fallback
-- [x] **Phase 31: GPU colour-detail synthesis** - Colour sidecar detail and blending kernel with a single shared rule spec, per-adapter output format, reviewed images
-- [x] **Phase 32: Async streaming integration, hitch measurement and parity gate** - Budgeted non-blocking batches, promotion on ready, hitch and latency measurements, flags, all-CPU fallback gate and ADR
+</details>
 
 ## Phase Details
 
@@ -415,67 +413,6 @@ Plans:
   5. An ADR records the cloud-layer decision, and sunset images were viewed and corrected by the executor
 **Plans**: 5 plans
 
-### Phase 29: GPU-friendly tile decode and residency
-**Goal**: Streamed tiles can be decoded and held on the GPU through generic compute-framework helpers: a versioned quantised or delta payload next to the existing codec, a decode kernel with a CPU twin, and tile-slot residency with a byte budget (promoted from backlog 999.5: GC10; the generic parts have no planet types).
-**Depends on**: Phase 23 (compute framework, capabilities, profiler), Phase 14 (tile pack and cache)
-**Requirements**: DEC-01, DEC-02, DEC-03, DEC-04, DEC-05, RES-01, RES-02, RES-03, RES-04
-**Success Criteria** (what must be TRUE):
-  1. An ADR defines the new payload version, and existing packs, caches and goldens load and hash unchanged
-  2. The decode kernel matches its CPU twin within the documented tolerance on hardware and the software adapter, and encode then decode round trips within the quantisation step by property test
-  3. Residency never exceeds its byte budget or reuses a referenced slot, spans multiple arrays past the layer limit, and is covered by pure CPU tests
-  4. A benchmark records bytes and CPU versus GPU decode time per tile against the current codec
-  5. `dispatch:tile_decode` has its own GPU timing, or CPU timers with a visible notice, and `ARC_GPU_CAPS=none` runs the CPU decode
-**Plans**: 5 plans
-
-Plans:
-- [x] 29-01-PLAN.md - Versioned quantised tile payload and CPU twin (DEC-01, DEC-03)
-- [x] 29-02-PLAN.md - Pure slot residency (RES-01..03)
-- [x] 29-03-PLAN.md - Decode kernel, GPU tile store, per-dispatch timing (DEC-02, DEC-03, RES-01, RES-02, RES-04)
-- [x] 29-04-PLAN.md - Dataset arm, benchmark, viewed dumps (DEC-04)
-- [x] 29-05-PLAN.md - Capabilities, ADR-0044, docs, gate (DEC-05, DEC-01)
-
-### Phase 30: GPU terrain detail and normals
-**Goal**: The planetary generator's local detail layers and height-derived normals run in compute, camera-relative f32, behind a flag with the CPU generator as truth and fallback (promoted from backlog 999.5: GC8).
-**Depends on**: Phase 29 (residency, decode, timing), Phase 11 (generator v3 and normals)
-**Requirements**: TER-01, TER-02, TER-03, TER-04, TER-05, TER-06
-**Success Criteria** (what must be TRUE):
-  1. The kernel reproduces the CPU detail layers and normals within a per-field tolerance table on hardware and the software adapter, and the table is documented next to the code
-  2. Output lands in resident buffers the terrain draw path binds, with no readback on the render path
-  3. Collision, `surface_radius_at`, caches and CPU goldens are byte-identical to before the phase
-  4. A benchmark verdict (procedural and dataset arms, batch sizes in use) is recorded, and the flag defaults to off unless it is a win
-  5. Without compute, with the flag off or after a dispatch failure, tiles come from the CPU path unchanged with a diagnostics notice
-**Plans**: TBD
-
-### Phase 31: GPU colour-detail synthesis
-**Goal**: Colour detail (noise and splat or biome blending over the colour sidecar) is synthesised in compute from one shared rule spec, with CPU parity and an adapter-aware output format (promoted from backlog 999.5: GC9).
-**Depends on**: Phase 30 (batched kernel plumbing), Phase 14 (ADR-0021 colour sidecar), Phase 12 (detail transition)
-**Requirements**: COL-01, COL-02, COL-03, COL-04, COL-05
-**Success Criteria** (what must be TRUE):
-  1. The colour kernel matches the CPU colour path per channel within tolerance, and CPU colour output and sidecar bytes are unchanged
-  2. Storage output format is picked per adapter through the capability layer with a tested buffer fallback
-  3. Offscreen images with GPU and CPU colour were viewed by the executor and show no tile-border seams or detail-transition regression
-  4. The conventional scene can use the generic tile-array upload and sampling path through a documented core API, with colour rules staying in the planetary extension
-**Plans**: 5 plans
-
-Plans:
-- [x] 31-01-PLAN.md - Generic tile array and per-adapter output choice (COL-03, COL-05)
-- [x] 31-02-PLAN.md - Shared rule spec, CPU twin and WGSL kernel (COL-01)
-- [x] 31-03-PLAN.md - Parity, fallback, flag and benchmark (COL-02, COL-03)
-- [x] 31-04-PLAN.md - Viewed offscreen renders (COL-04, partial)
-- [x] 31-05-PLAN.md - ADR-0046, docs and gate
-
-### Phase 32: Async streaming integration, hitch measurement and parity gate
-**Goal**: The GPU paths are wired into streaming as budgeted, non-blocking batches that are promoted only when ready, the hitch effect is measured, and the milestone is gated on a parity table and an all-CPU fallback (promoted from backlog 999.5; HLD 12.8, AC3, AC9).
-**Depends on**: Phase 29, Phase 30, Phase 31
-**Requirements**: STRM-01, STRM-02, STRM-03, STRM-04, STRM-05, STRM-06, PAR-01, PAR-02, PAR-03, PAR-04
-**Success Criteria** (what must be TRUE):
-  1. No render-thread path waits on a GPU result: results are polled non-blocking, tiles promote when ready, and a lost device or cancellation falls back to CPU tiles without a stall
-  2. The scripted descent reports hitch count and tiles-to-detail latency for CPU-only, GPU decode and GPU decode plus generation, cold and warm cache, with a recorded verdict that decides each flag's default
-  3. Peak resident bytes stay within the declared budget during the descent, and per-dispatch timings for decode, detail and colour show in the snapshot and overlay
-  4. `ARC_GPU_CAPS=none` flies the scripted descent and matches the all-CPU image-diff goldens
-  5. A single parity table lists every kernel, CPU twin, tolerance and adapters run, GPU tests skip on software and paravirtual adapters, and an ADR records the milestone decisions
-**Plans**: TBD
-
 ## Progress
 
 | Phase | Milestone | Plans Complete | Status | Completed |
@@ -501,7 +438,7 @@ Plans:
 | 27. Image quality: TAA, upscaling, OIT, grading | v1.4 | 6/6 | Complete | 2026-12-06 |
 | 28. Atmosphere and volumetrics upgrade | v1.4 | 5/5 | Complete (VOL-02 partial) | 2026-12-06 |
 | 29. GPU-friendly tile decode and residency | v1.5 | 5/5 | Complete | 2026-12-06 |
-| 30. GPU terrain detail and normals | v1.5 | 5/5 | Complete (TER-02/03 partial) | 2026-12-06 |
+| 30. GPU terrain detail and normals | v1.5 | 5/5 | Complete (TER-03 partial) | 2026-12-06 |
 | 31. GPU colour-detail synthesis | v1.5 | 5/5 | Complete (COL-04 partial) | 2026-12-06 |
 | 32. Async streaming, hitch measurement and parity gate | v1.5 | 5/5 | Complete | 2026-12-07 |
 
@@ -755,3 +692,10 @@ Detail: `.planning/research/engine-architecture-review.md` (section 5.3)
 **Requirements:** TBD
 **Plans:** 0 plans
 Note: changes the rocky airless, desert and ice image and CPU-hash goldens (captured in Phases 19 to 21), so re-capture them as part of the phase and re-run the review routine (`docs/planet-review-routine.md`); refresh the README gallery seeds afterwards.
+
+### Phase 999.35: GPU streaming carry-over from v1.5 (BACKLOG)
+
+**Goal:** Close the v1.5 gaps so a GPU path can earn default-on: GPU-built cells (morph targets and uv on the GPU, removing the CPU mesh build, TER-03), a draw-path consumer for synthesised colour tiles (COL-04, mesh-level pair comparison), a cell-path consumer for the decode kernel and the quantised payload, a hex-topology detail kernel, and an end-to-end win in the hitch and latency harness.
+**Requirements:** TBD
+**Plans:** 0 plans
+Note: also open from v1.5: WARP skips detail parity (limitations.md), no 30-VERIFICATION.md, no VALIDATION.md or code review for phases 29-32, SUMMARY files for 30 carry only phase and plan frontmatter, appearance_handover and dataset_descent_gate not run in the phase gates. Detail: `.planning/milestones/v1.5-MILESTONE-AUDIT.md`, `.planning/research/gpu-streaming-hitch.md`.
