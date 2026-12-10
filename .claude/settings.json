@@ -1,11 +1,11 @@
 {
   "hooks": {
     "PostToolUse": [
-      { "matcher": "Edit|Write", "hooks": [{ "type": "command", "command": "python .claude/hooks/fmt_rs.py", "timeout": 30 }] }
+      { "matcher": "Edit|Write", "hooks": [{ "type": "command", "command": "python \"$CLAUDE_PROJECT_DIR/.claude/hooks/fmt_rs.py\"", "timeout": 30 }] }
     ],
     "PreToolUse": [
-      { "matcher": "Edit|Write", "hooks": [{ "type": "command", "command": "python .claude/hooks/guard_edit.py", "timeout": 10 }] },
-      { "matcher": "Bash", "hooks": [{ "type": "command", "command": "python .claude/hooks/pre_push.py", "timeout": 1200 }] }
+      { "matcher": "Edit|Write", "hooks": [{ "type": "command", "command": "python \"$CLAUDE_PROJECT_DIR/.claude/hooks/guard_edit.py\"", "timeout": 10 }] },
+      { "matcher": "Bash", "hooks": [{ "type": "command", "command": "python \"$CLAUDE_PROJECT_DIR/.claude/hooks/pre_push.py\"", "timeout": 1200 }] }
     ]
   }
 }
