@@ -1,7 +1,7 @@
 # Requirements: General-Purpose 3D Engine
 
 **Defined:** 2026-12-09
-**Milestone:** v1.6 GPU cell completion and debt cleanup (v1.5 archive: milestones/v1.5-REQUIREMENTS.md)
+**Milestone:** v1.6 GPU cell completion and debt cleanup (SHIPPED 2026-12-10, archive: milestones/v1.6-REQUIREMENTS.md)
 **Core Value:** The engine core must remain general-purpose and independent of any specialized capability (planetary rendering, physics, scripting, etc.); specialized implementations are validated through demanding reference applications but never become assumptions embedded in the core.
 
 Scope rule for every requirement below (unchanged from v1.5): the CPU function stays the single source of truth for collision, gameplay, goldens and cache contents, and existing CPU goldens stay unchanged; a GPU result is cosmetic and must match its CPU twin inside a stated per-field tolerance (`Tolerance`/`compare_field`, ADR-0035), never entering a golden hash; generation and streaming stay asynchronous and render never waits on them (HLD 12.8); GPU-facing types stay in `engine-render-wgpu` and `engine-render` stays GPU-type-free; planet-specific rules live only in the planetary extension crates, generic helpers enter the core compute framework only when they have no planet types; positions are reduced to camera-relative f32 on the CPU before dispatch; every GPU path is off by default until a recorded benchmark shows a win, has a CPU fallback (`ARC_GPU_CAPS=none` gives the all-CPU path) and every GPU test skips on software and paravirtual adapters instead of failing.
@@ -26,9 +26,9 @@ Scope note: v1.6 closes the v1.5 carry-over (audit `milestones/v1.5-MILESTONE-AU
 - [ ] **CELL-04** (partial: recorded reason, no consumer, see ADR-0049): A decode consumer: the dataset arm's quantised tile payload decoded by the Phase 29 kernel feeds the height input of the GPU cell build for dataset cells (or a recorded reason that it cannot), with the CPU decode as truth and the fallback on any failure
 
 ### E2E: Honest measurement (Phase 35)
-- [ ] **E2E-01**: The hitch and latency harness runs the scripted descent with CPU-only, GPU stage (Phase 32) and GPU-built cells, cold and warm, on cube and on a dataset, with render-thread CPU time per frame, worker CPU time and tiles-to-detail latency reported in `.planning/research/`, and the verdict states which flags (if any) become default
-- [ ] **E2E-02**: `appearance_handover*` and `dataset_descent_gate` run (release where slow) against both the CPU and GPU-built paths, or are reported not run with the reason
-- [ ] **E2E-03**: v1.6 closes with an audit; every v1.6 requirement is verified or recorded partial with its reason; ADRs for the milestone are accepted
+- [x] **E2E-01**: The hitch and latency harness runs the scripted descent with CPU-only, GPU stage (Phase 32) and GPU-built cells, cold and warm, on cube and on a dataset, with render-thread CPU time per frame, worker CPU time and tiles-to-detail latency reported in `.planning/research/`, and the verdict states which flags (if any) become default
+- [x] **E2E-02**: `appearance_handover*` and `dataset_descent_gate` run (release where slow) against both the CPU and GPU-built paths, or are reported not run with the reason
+- [x] **E2E-03**: v1.6 closes with an audit; every v1.6 requirement is verified or recorded partial with its reason; ADRs for the milestone are accepted
 
 ## Future Requirements
 
@@ -59,6 +59,6 @@ Scope note: v1.6 closes the v1.5 carry-over (audit `milestones/v1.5-MILESTONE-AU
 | CELL-01, CELL-02 | Phase 34 | Complete |
 | CELL-03 | Phase 34 | Partial (GPU-built vertex buffer verified word by word; the worker still builds the CPU mesh and the CPU draws first) |
 | CELL-04 | Phase 34 | Partial (no decode consumer; reason recorded from source in ADR-0049) |
-| E2E-01 to E2E-03 | Phase 35 | Pending |
+| E2E-01 to E2E-03 | Phase 35 | Complete (verdict: every --gpu-gen path stays default off, ADR-0050) |
 
-**Coverage:** 12 requirements, all mapped to exactly one phase.
+**Coverage:** 12 requirements, all mapped to exactly one phase. Shipped 2026-12-10: 10 satisfied, 2 partial (CELL-03, CELL-04); see milestones/v1.6-MILESTONE-AUDIT.md.

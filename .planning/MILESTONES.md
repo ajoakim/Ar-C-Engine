@@ -1,5 +1,37 @@
 # Milestones
 
+## v1.6 GPU cell completion and debt cleanup (Shipped: 2026-12-10)
+
+**Delivered:** Synthesised colour now reaches the drawn vertex buffer (vertex rate) with a mesh-level pair comparison, the uv and geomorph target of cube cells are produced by a kernel and the whole GPU-built vertex buffer is verified word by word against the CPU mesh, the Phase 30 process debt is closed, and one honest cold and warm end-to-end measurement plus the slow suites settled the defaults: no GPU path wins, so all stay off.
+
+**Phases completed:** 3 phases (33-35), 11 plans (4, 4, 3), 10/12 requirements satisfied and 2 partial (CELL-03, CELL-04)
+
+**Key accomplishments:**
+
+1. A generic pack-scatter kernel and stage promotion write GPU colour tiles into the land colour of drawn dataset cells; mesh-level comparison on the Arc B580 and WARP, reviewed renders, vertex-rate limit recorded (ADR-0048).
+2. A cell kernel (uv by the shared rule table, geomorph target in an origin-relative f32 formulation) with CPU twins that equal the CPU morph exactly, tolerances measured on both adapters, and a whole-vertex-buffer ledger (ADR-0049).
+3. Phase 30 got its VERIFICATION.md and real SUMMARYs.
+4. The stream bench now covers cpu, detail, colour, cell and all on the cube and the real dataset, cold and warm, with process CPU and peak working set; no row hitched or waited, none lowered render-thread or total CPU time, dataset `all` cost +23 % CPU (ADR-0050).
+5. The slow suites ran in release on the hardware adapter (terrain_stream, gpu parity, appearance_handover*, dataset_descent_gate with the real pack, the whole planetary-app crate) with no failure and no changed golden.
+
+**Stats:** 13 commits (2026-12-09 to 2026-12-10), git range 4dfe2b1 (`docs: start milestone v1.6`) to the close commit; 37 non-planning files changed, +2872/-93 lines.
+
+**Known gaps / tech debt accepted at close (see milestones/v1.6-MILESTONE-AUDIT.md, status tech_debt, no blockers):**
+
+- CELL-03 partial: the worker still builds the CPU mesh and the CPU draws first
+- CELL-04 partial: no decode consumer (pack stores no quantised payload, dataset height read is a CPU cross-tile bicubic); reason in ADR-0049
+- No end-to-end win; all `--gpu-gen` paths default none (ADR-0050)
+- Colour at vertex rate only; desert, ice, airless, hex and `--debug-cells` stay CPU cells
+- Worker CPU time derived from process CPU time; handover suites run on the null backend (CPU data)
+- No VALIDATION.md or code review for 33-35; WARP skips detail parity; hardware parity evidence is local
+- Carry-overs: GRAPH-02, PROF-01, AO-01, VOL-02, sky-view table, hex kernels, backlog 999.34, 999.35, new 999.36
+
+Known deferred items at close: 22 (see STATE.md Deferred Items).
+
+**Archives:** [v1.6-ROADMAP.md](milestones/v1.6-ROADMAP.md), [v1.6-REQUIREMENTS.md](milestones/v1.6-REQUIREMENTS.md), [v1.6-MILESTONE-AUDIT.md](milestones/v1.6-MILESTONE-AUDIT.md)
+
+---
+
 ## v1.5 GPU generation and streaming (Shipped: 2026-12-08)
 
 **Delivered:** The renderer and planetary extension can decode, hold, detail and colour terrain tiles on the GPU through budgeted, non-blocking, parity-tested compute paths with a CPU fallback, and the hitch and latency effect is measured. Every GPU path stays off by default because the measurements show no end-to-end win.

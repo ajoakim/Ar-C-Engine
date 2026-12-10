@@ -8,7 +8,7 @@
 - ✅ **v1.3 Renderer foundations** — Phases 22-24 (shipped 2026-12-06, tech debt accepted) — [archive](milestones/v1.3-ROADMAP.md)
 - ✅ **v1.4 Lighting and atmosphere** — Phases 25-28 (shipped 2026-12-06, tech debt accepted) — [archive](milestones/v1.4-ROADMAP.md)
 - ✅ **v1.5 GPU generation and streaming** — Phases 29-32 (shipped 2026-12-08, tech debt accepted) — [archive](milestones/v1.5-ROADMAP.md)
-- 🚧 **v1.6 GPU cell completion and debt cleanup** — Phases 33-35 (started 2026-12-09)
+- ✅ **v1.6 GPU cell completion and debt cleanup** — Phases 33-35 (shipped 2026-12-10, tech debt accepted) — [archive](milestones/v1.6-ROADMAP.md)
 - ⭐ **Phase 14 Real Earth: dataset-backed planet** — user-prioritised next (decided 2026-11-28); see below
 - ⭐ **Phase 15 Atmosphere, lighting and post (photographic orbit look)** - user-prioritised (decided 2026-11-28, after the user could not see a credible orbit view); see below
 - ⭐ **Phase 16 GPU offload (profile, compute framework, GPU-driven draw, GPU tile generation spike)** - user-prioritised (decided 2026-11-29: "focus on offloading work to the GPU from the CPU"); see below
@@ -66,13 +66,12 @@ Phases 29-32, 20 plans, 28/30 requirements satisfied and 2 partial (TER-03, COL-
 
 </details>
 
-### 🚧 v1.6 GPU cell completion and debt cleanup (Started 2026-12-09)
+<details>
+<summary>✅ v1.6 GPU cell completion and debt cleanup (Phases 33-35) — SHIPPED 2026-12-10</summary>
 
-**Milestone Goal:** Close the v1.5 carry-over so a GPU path can earn default-on: synthesised colour reaches the draw path with a mesh-level pair comparison, GPU-built cells carry morph targets and uv, the decode kernel has a consumer, the missing Phase 30 verification exists, and one honest end-to-end measurement settles the defaults. Hex GPU kernels stay out (cube only).
+Phases 33-35, 11 plans, 10/12 requirements satisfied and 2 partial (CELL-03, CELL-04): colour tiles reach the draw path at vertex rate with a mesh-level pair comparison, GPU-built cell attributes (uv and morph targets) verified word by word against the CPU mesh, the Phase 30 verification debt closed, and one honest end-to-end measurement and slow-suite run showing no win, so every `--gpu-gen` path stays default off (ADR-0050). Full details: [milestones/v1.6-ROADMAP.md](milestones/v1.6-ROADMAP.md).
 
-- [x] **Phase 33: Colour tiles reach the draw path and Phase 30 process debt** - pack-scatter kernel (generic), colour promotion into the drawn vertex buffer, mesh-level CPU/GPU pair comparison, reviewed renders, Phase 30 VERIFICATION and SUMMARYs (COL-04 closed)
-- [x] **Phase 34: GPU-built cells** - morph target and uv kernels with CPU twins, whole-vertex-buffer pair comparison (CELL-03 and CELL-04 partial: the CPU mesh is still built; no decode consumer, reason recorded in ADR-0049)
-- [ ] **Phase 35: Honest end-to-end measurement and milestone close** - cold and warm descent on CPU, stage and GPU-built cells, slow suites run, verdict on defaults, audit
+</details>
 
 ## Phase Details
 
@@ -422,38 +421,6 @@ Plans:
   5. An ADR records the cloud-layer decision, and sunset images were viewed and corrected by the executor
 **Plans**: 5 plans
 
-### Phase 33: Colour tiles reach the draw path and Phase 30 process debt
-**Goal**: A synthesised GPU colour tile is consumed by the draw path (at vertex rate, promoted only when ready, CPU colours otherwise), with a mesh-level CPU/GPU pair comparison and reviewed renders; Phase 30 gets its VERIFICATION.md and real SUMMARYs.
-**Depends on**: Phase 31 (colour kernel), Phase 32 (promotion stage, vertex scatter)
-**Requirements**: DRAW-01, DRAW-02, DRAW-03, DRAW-04, PROC-01
-**Success Criteria** (what must be TRUE):
-  1. A generic pack-scatter kernel writes tile rgb bytes into one Unorm8x4 vertex attribute and leaves alpha and every other word untouched (test with exact expected words)
-  2. A ready colour tile appears in the drawn dataset cell's land colour; a cell without the colour layout, a replaced buffer, a failed fence or `ARC_GPU_CAPS=none` keeps the CPU colour, and nothing waits on the GPU
-  3. A mesh-level test compares every grid vertex colour read back from the vertex buffer with the CPU twin within the tolerance, and skips on software, paravirtual and WARP adapters
-  4. CPU-colour and GPU-colour renders of the same views were viewed by the executor (no seams, no handover regression); the vertex-rate limit is in the ADR and limitations
-  5. `30-VERIFICATION.md` exists and the five Phase 30 SUMMARY files describe what was built
-**Plans**: 4 plans (33-01 to 33-04)
-
-### Phase 34: GPU-built cells
-**Goal**: Morph targets and the surface attribute of a cube-sphere cell are produced on the GPU with CPU twins, so a drawn cell's grid vertices can come entirely from the GPU, and decoded dataset tiles feed the cell build (closes TER-03).
-**Depends on**: Phase 33
-**Requirements**: CELL-01, CELL-02, CELL-03, CELL-04
-**Success Criteria** (what must be TRUE):
-  1. A morph kernel and a surface-attribute kernel match their CPU twins per field on software and hardware adapters
-  2. The whole GPU-built vertex buffer matches the CPU `CellMesh` grid vertices within the table; skirts and indices stay CPU
-  3. Decode feeds the dataset cell build, or the reason it cannot is recorded; failures fall back to CPU cells
-**Plans**: 4 plans (34-01 to 34-04)
-
-### Phase 35: Honest end-to-end measurement and milestone close
-**Goal**: One cold and warm descent comparison of CPU, the Phase 32 stage and GPU-built cells, with the slow suites run, a verdict on the defaults and a milestone audit.
-**Depends on**: Phase 34
-**Requirements**: E2E-01, E2E-02, E2E-03
-**Success Criteria** (what must be TRUE):
-  1. Render-thread CPU, worker CPU, hitches and tiles-to-detail latency are tabulated for every mode in `.planning/research/`
-  2. `appearance_handover*` and `dataset_descent_gate` are run or reported not run with the reason
-  3. The audit lists every v1.6 requirement as satisfied or partial with reasons
-**Plans**: TBD
-
 ## Progress
 
 | Phase | Milestone | Plans Complete | Status | Completed |
@@ -484,7 +451,7 @@ Plans:
 | 32. Async streaming, hitch measurement and parity gate | v1.5 | 5/5 | Complete | 2026-12-07 |
 | 33. Colour tiles reach the draw path, Phase 30 debt | v1.6 | 4/4 | Complete | 2026-12-09 |
 | 34. GPU-built cells | v1.6 | 4/4 | Complete (CELL-03, CELL-04 partial) | 2026-12-09 |
-| 35. End-to-end measurement and close | v1.6 | 0/0 | Not started | - |
+| 35. End-to-end measurement and close | v1.6 | 3/3 | Complete | 2026-12-10 |
 
 ### Phase 16: GPU offload (USER-PRIORITISED)
 **Goal**: Move CPU work to the GPU where measurement says it pays, behind a capability negotiation with a CPU fallback, with the CPU function remaining the single source of truth for collision and gameplay (roadmap pillar GC).
@@ -737,6 +704,13 @@ Detail: `.planning/research/engine-architecture-review.md` (section 5.3)
 **Plans:** 0 plans
 Note: changes the rocky airless, desert and ice image and CPU-hash goldens (captured in Phases 19 to 21), so re-capture them as part of the phase and re-run the review routine (`docs/planet-review-routine.md`); refresh the README gallery seeds afterwards.
 
-### Phase 999.35: GPU streaming carry-over from v1.5 (PROMOTED)
+### Phase 999.35: GPU streaming carry-over from v1.5 (PROMOTED, partly done in v1.6)
 
-Promoted to milestone v1.6 (Phases 33-35) on 2026-12-09. Still backlog: hex-topology detail kernel, WARP detail parity, VALIDATION.md and code review for phases 29-32.
+Promoted to milestone v1.6 (Phases 33-35) on 2026-12-09. Still backlog: hex-topology detail kernel, WARP detail parity, VALIDATION.md and code review for phases 29-35.
+
+### Phase 999.36: GPU cells that remove CPU work (BACKLOG)
+
+**Goal:** Make a GPU path earn default-on (ADR-0050): drop the CPU mesh build and parent-vertex sampling for promoted cells (parent lattice from the detail output), a decode consumer (pack that stores the quantised payload plus a cross-tile bicubic and water-gate kernel, CELL-04), per-fragment colour tile sampling, higher promotion budgets during descent (only 36 to 41 dataset cells were promoted), a hardware handover run with `--gpu-gen all`, a per-thread worker timer for measurements.
+**Requirements:** TBD
+**Plans:** 0 plans
+Note: CELL-03 and CELL-04 partial from v1.6. Detail: `.planning/milestones/v1.6-MILESTONE-AUDIT.md`, `.planning/research/gpu-e2e-measurement.md`.

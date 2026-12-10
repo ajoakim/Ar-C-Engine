@@ -144,6 +144,43 @@
 
 ---
 
+## Milestone: v1.6 - GPU cell completion and debt cleanup
+
+**Shipped:** 2026-12-10
+**Phases:** 3 | **Plans:** 11
+
+### What Was Built
+- Pack-scatter kernel and colour promotion into the drawn vertex buffer, mesh-level pair comparison, reviewed renders (ADR-0048)
+- Cell kernel for uv and geomorph targets with exact CPU twins and a whole-vertex-buffer ledger (ADR-0049)
+- Phase 30 VERIFICATION.md and SUMMARYs; row-selectable end-to-end bench; slow suites run in release; verdict ADR-0050
+
+### What Worked
+- Consumers planned with producers: colour now has a draw consumer and a pair test, which v1.5 lacked
+- Word-by-word vertex buffer comparison made "GPU-built" a checkable claim
+- Measuring one process per row gave CPU time and working set without new timers; two passes agreed within noise
+- Running the slow suites in release (one crate at a time, `target/release` deleted afterwards) was cheap and found no failure
+
+### What Was Inefficient
+- The core promise (remove CPU work) was not met again: the worker still builds the CPU mesh, so GPU rows are equal or slower; this was known after Phase 34 and Phase 35 only confirmed it
+- CELL-03 and CELL-04 stayed partial; decode still has no consumer because the pack does not store the payload
+- No per-thread worker timer, so worker CPU time is a difference of process times
+- Handover suites use the null backend, so they say nothing about the GPU data
+- `gsd-sdk query milestone.complete` was again not used; entry written by hand
+
+### Patterns Established
+- Row-per-process measurement with a driver script for CPU time and peak working set
+- A verdict ADR that records numbers, the default decision and what a win would need
+
+### Key Lessons
+1. A GPU path that only rewrites data after the CPU already built it cannot beat the CPU path; the next milestone must delete CPU work, not add kernels.
+2. Put a per-thread timer in the harness before measuring worker cost.
+3. Make the handover and golden suites runnable against the GPU path on hardware, or state that they are CPU-only.
+
+### Cost Observations
+- Not recorded for this milestone.
+
+---
+
 ## Cross-Milestone Trends
 
 ### Process Evolution
@@ -154,6 +191,7 @@
 | v1.3 | n/a | 3 | Bit-exact baselines before each migration; partial requirements marked partial |
 | v1.4 | n/a | 4 | CPU reference plus flag plus timing plus ADR per pass; limits stated in the verification table |
 | v1.5 | n/a | 4 | Recorded verdict decides each GPU default; non-blocking promotion-on-ready; parity table with SKIP checks |
+| v1.6 | n/a | 3 | Consumer planned with producer; whole-buffer word comparison; one-process-per-row measurement and a verdict ADR |
 
 ### Top Lessons (Verified Across Milestones)
 

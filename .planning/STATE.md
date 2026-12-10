@@ -2,32 +2,32 @@
 gsd_state_version: 1.0
 milestone: v1.6
 milestone_name: GPU cell completion and debt cleanup
-status: executing
-last_updated: "2026-12-09T00:00:00.000Z"
-last_activity: 2026-12-09
+status: completed
+last_updated: "2026-12-10T00:00:00.000Z"
+last_activity: 2026-12-10
 progress:
   total_phases: 3
-  completed_phases: 2
-  total_plans: 8
-  completed_plans: 8
-  percent: 67
+  completed_phases: 3
+  total_plans: 11
+  completed_plans: 11
+  percent: 100
 ---
 
 # Project State
 
 ## Project Reference
 
-See: .planning/PROJECT.md (updated 2026-12-09 after v1.6 start)
+See: .planning/PROJECT.md (updated 2026-12-10 after v1.6 close)
 
 **Core value:** The engine core stays general-purpose and independent of any specialized capability (planetary, physics, scripting).
-**Current focus:** v1.6 Phase 34 done (CELL-03 and CELL-04 partial); next Phase 35 (honest end-to-end measurement and milestone close)
+**Current focus:** v1.6 shipped (10/12 requirements, CELL-03 and CELL-04 partial); next milestone not yet chosen
 
 ## Current Position
 
-Phase: 34 complete (GPU-built cells: uv and geomorph-target kernels, whole-vertex-buffer ledger); Phase 35 not yet planned
+Phase: 35 complete; milestone v1.6 shipped and tagged locally (v1.6)
 Plan: -
-Status: Milestone v1.6 in progress (Phases 33 and 34 of 33-35 done; ADR-0048, ADR-0049)
-Last activity: 2026-12-09 - Phase 34 executed
+Status: Milestone v1.6 complete (ADR-0048, ADR-0049, ADR-0050)
+Last activity: 2026-12-10 - Phase 35 executed, milestone v1.6 closed
 
 ## Performance Metrics
 
@@ -60,7 +60,8 @@ Last activity: 2026-12-09 - Phase 34 executed
 
 ### Decisions
 
-- 34: GPU-built cells (ADR-0049). `--gpu-gen cell` writes uv and the geomorph target of cube cells from a kernel (own module, WARP-safe, origin-relative formulation, tolerances measured on Arc B580 and WARP: uv 4e-7, morph position 1.5e-7 of the cell extent, morph normal one snorm step); twins equal the CPU morph exactly; whole-vertex-buffer ledger test passes. Partial: the worker still builds the CPU mesh (inputs), so no cell is built without the CPU; CELL-04 has no consumer (the pack stores no quantised payload and the dataset height read is a CPU cross-tile bicubic), reason recorded. Phase 35 measures.
+- 35: End-to-end verdict (ADR-0050). Measured on the Arc B580, cube and real dataset, cold and warm, two passes: no GPU path lowers render-thread time or process CPU, dataset `all` +23 % CPU and 45 frames latency, nothing hitches or waits; every `--gpu-gen` path stays default off. Slow suites passed in release.
+- 34: GPU-built cells (ADR-0049). `--gpu-gen cell` writes uv and the geomorph target of cube cells from a kernel (own module, WARP-safe, origin-relative formulation, tolerances measured on Arc B580 and WARP: uv 4e-7, morph position 1.5e-7 of the cell extent, morph normal one snorm step); twins equal the CPU morph exactly; whole-vertex-buffer ledger test passes. Partial: the worker still builds the CPU mesh (inputs), so no cell is built without the CPU; CELL-04 has no consumer (the pack stores no quantised payload and the dataset height read is a CPU cross-tile bicubic), reason recorded. Phase 35 measured (ADR-0050).
 - Open decisions (rendering API, ECS, spatial backend, LOD transition) to be settled via prototype/benchmark ADRs; WS-05 closes in Phase 8 but ADRs are written as each spike lands.
 - Crate layout conflict (separate `engine-render-backend` vs folded into `engine-render`): decide in Phase 1.
 - 07.1-25: generator v2 (`generator_version`, ridge layer) is the app default; rock-slope thresholds calibrated to measured slopes (LO 1e-5, HI 1e-4); v2 costs about +23 % worker time (hex stream +23 %, descent p95 hex 13.7-15.4 ms), flagged for plan 26+.
@@ -100,6 +101,18 @@ None yet.
 
 - Local rustc is 1.69; the stack needs Rust >= 1.95 (blocks Phase 1).
 - Research flags: Phase 3 (wgpu 30 API, software-adapter CI), Phase 6 (scheduler, determinism level), Phase 7 (LOD crack spike, precision), Phase 8 (egui/wgpu alignment).
+
+Items acknowledged and deferred at milestone close on 2026-12-10 (v1.6; see milestones/v1.6-MILESTONE-AUDIT.md). The 22 open quick tasks, todos and verification gaps reported by audit-open are carried over unchanged from the tables above plus the tech debt below:
+
+| Category | Item | Status |
+|----------|------|--------|
+| tech_debt | CELL-03 partial: the worker still builds the CPU mesh and the CPU draws first | open |
+| tech_debt | CELL-04 partial: no decode consumer (pack stores no quantised payload; dataset height read is a CPU cross-tile bicubic) | open |
+| tech_debt | No end-to-end win; all `--gpu-gen` paths default none (ADR-0050) | open |
+| tech_debt | Colour at vertex rate only; desert, ice, airless, hex and `--debug-cells` stay CPU cells | open |
+| tech_debt | Worker CPU time derived from process CPU; handover suites run on the null backend only | open |
+| tech_debt | No VALIDATION.md or code review for phases 33-35; WARP skips detail parity | open |
+| backlog | 999.36 GPU cells that remove CPU work; 999.35 remainder, GRAPH-02, AO-01, VOL-02, sky-view table and 999.34 remain open | open |
 
 ## Session Continuity
 
