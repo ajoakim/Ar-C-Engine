@@ -22,6 +22,8 @@ struct Row {
     period_ms: Vec<f64>,
     promoted: u64,
     colour_tiles: u64,
+    cells: u64,
+    cell_skipped: u64,
     fallbacks: u64,
     peak: u64,
     latency_frames: Vec<u32>,
@@ -30,12 +32,18 @@ struct Row {
     waits: u64,
 }
 
-fn settings(topology: TopologyKind, gpu: GpuGen) -> AppSettings {
+fn settings(topology: TopologyKind, gpu: GpuGen, dataset: bool) -> AppSettings {
     let mut s = match topology {
         TopologyKind::Hex => AppSettings::default(),
         TopologyKind::Cube => AppSettings::cube_default(),
     };
     assert!(s.set_generator(3));
+    if dataset {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../target/earth/gebco-l6s");
+        s.set_dataset(&dir, planetary_core::DetailConfig::default())
+            .expect("dataset target/earth/gebco-l6s");
+    }
     s.terrain.gpu_gen = gpu;
     s.terrain.workers = 4;
     s.viewport_width = 640;
@@ -44,8 +52,8 @@ fn settings(topology: TopologyKind, gpu: GpuGen) -> AppSettings {
     s
 }
 
-fn run(rt: &mut Runtime<WgpuBackend>, topology: TopologyKind, gpu: GpuGen) -> Row {
-    let mut app = PlanetaryApp::new(settings(topology, gpu)).expect("app");
+fn run(rt: &mut Runtime<WgpuBackend>, topology: TopologyKind, gpu: GpuGen, dataset: bool) -> Row {
+    let mut app = PlanetaryApp::new(settings(topology, gpu, dataset)).expect("app");
     rt.setup(&mut app).expect("setup");
     let waits0 = rt.backend().timings_blocking_waits();
     let (mut work, mut period) = (Vec::new(), Vec::new());
@@ -71,6 +79,8 @@ fn run(rt: &mut Runtime<WgpuBackend>, topology: TopologyKind, gpu: GpuGen) -> Ro
         period_ms: period,
         promoted: g.promoted,
         colour_tiles: g.colour_tiles,
+        cells: g.cell_promoted,
+        cell_skipped: g.cell_skipped,
         fallbacks: g.fallbacks,
         peak: g.peak_resident_bytes,
         latency_frames,
@@ -94,7 +104,7 @@ fn show(label: &str, r: &Row) {
         )
     };
     println!(
-        "{label:<26} hitches paced {:>2} work {:>2}  work avg {:>6.2} p95 {:>6.2} max {:>7.2} ms  promoted {:>4} colour {:>4} fallbacks {:>3}  peak resident {:>8} B  latency {lat}  kernel detail {:.3} ms colour {:.3} ms  waits {}",
+        "{label:<26} hitches paced {:>2} work {:>2}  work avg {:>6.2} p95 {:>6.2} max {:>7.2} ms  promoted {:>4} colour {:>4} cells {:>4} (skipped {:>4}) fallbacks {:>3}  peak resident {:>8} B  latency {lat}  kernel detail {:.3} ms colour {:.3} ms  waits {}",
         hitch_count(&r.period_ms),
         hitch_count(&r.work_ms),
         w.avg_ms,
@@ -102,6 +112,8 @@ fn show(label: &str, r: &Row) {
         w.max_ms,
         r.promoted,
         r.colour_tiles,
+        r.cells,
+        r.cell_skipped,
         r.fallbacks,
         r.peak,
         r.detail_ms,
@@ -124,26 +136,34 @@ fn descent_hitches_and_latency() {
         return;
     }
     drop(first);
-    let detail = GpuGen {
-        detail: true,
-        ..GpuGen::NONE
-    };
-    let both = GpuGen {
-        colour: true,
-        ..detail
-    };
     println!("adapter {name}");
-    for (label, topo, gpu) in [
-        ("cube cpu", TopologyKind::Cube, GpuGen::NONE),
-        ("cube gpu detail", TopologyKind::Cube, detail),
-        ("cube gpu detail+colour", TopologyKind::Cube, both),
-        ("hex gpu detail (no kernel)", TopologyKind::Hex, detail),
-    ] {
+    // Rows come from GPU_BENCH_ROWS ("cube:cpu,dataset:all"; topology cube|hex, optional dataset
+    // prefix, gen = --gpu-gen list or cpu) so one row runs per process and the driver can read
+    // process CPU time and peak working set (the worker thread time is not otherwise reported).
+    let rows = std::env::var("GPU_BENCH_ROWS").unwrap_or_else(|_| {
+        "cube:cpu,cube:detail,cube:detail+colour,cube:cell,cube:all,hex:detail".into()
+    });
+    for spec in rows.split(',') {
+        let (topo_s, gen_s) = spec.split_once(':').expect("row topo:gen");
+        let (topo, dataset) = match topo_s {
+            "cube" => (TopologyKind::Cube, false),
+            "hex" => (TopologyKind::Hex, false),
+            "dataset" => (TopologyKind::Cube, true),
+            "dataset-hex" => (TopologyKind::Hex, true),
+            other => panic!("topology {other}"),
+        };
+        let gpu = if gen_s == "cpu" {
+            GpuGen::NONE
+        } else {
+            GpuGen::parse(&gen_s.replace('+', ",")).expect("gen list")
+        };
         let backend = WgpuBackend::new_offscreen(640, 360).expect("backend");
         let mut rt = Runtime::new(Engine::new(EngineConfig::default()), backend).expect("rt");
-        let cold = run(&mut rt, topo, gpu);
-        show(&format!("{label} (cold)"), &cold);
-        let warm = run(&mut rt, topo, gpu);
-        show(&format!("{label} (warm)"), &warm);
+        let cold = run(&mut rt, topo, gpu, dataset);
+        show(&format!("{spec} (cold)"), &cold);
+        if std::env::var("GPU_BENCH_COLD_ONLY").is_err() {
+            let warm = run(&mut rt, topo, gpu, dataset);
+            show(&format!("{spec} (warm)"), &warm);
+        }
     }
 }

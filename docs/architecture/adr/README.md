@@ -49,5 +49,6 @@ To add an ADR, copy `0000-template.md` to the next free number (4-digit zero-pad
 | [0047](0047-async-gpu-streaming-integration-and-parity-gate.md) | Async GPU streaming integration, hitch measurement and parity gate | accepted |
 | [0048](0048-gpu-colour-tiles-reach-the-draw-path.md) | GPU colour tiles reach the draw path at vertex rate | accepted |
 | [0049](0049-gpu-built-cells.md) | GPU-built cells: surface attribute and geomorph target kernels | accepted |
+| [0050](0050-end-to-end-gpu-generation-verdict.md) | End-to-end GPU generation verdict and defaults (all paths stay off) | accepted |
 
 The LOD transition technique (WS-05) is the combination of [ADR-0010](0010-terrain-lod-skirts-and-shared-border-sampling.md) (skirts, shared-border sampling) and [ADR-0014](0014-vertex-morph-attribute-geomorphing.md) (geomorphing), extended by [ADR-0031](0031-appearance-morph.md) (appearance morph).
