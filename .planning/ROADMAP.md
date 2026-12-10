@@ -71,7 +71,7 @@ Phases 29-32, 20 plans, 28/30 requirements satisfied and 2 partial (TER-03, COL-
 **Milestone Goal:** Close the v1.5 carry-over so a GPU path can earn default-on: synthesised colour reaches the draw path with a mesh-level pair comparison, GPU-built cells carry morph targets and uv, the decode kernel has a consumer, the missing Phase 30 verification exists, and one honest end-to-end measurement settles the defaults. Hex GPU kernels stay out (cube only).
 
 - [x] **Phase 33: Colour tiles reach the draw path and Phase 30 process debt** - pack-scatter kernel (generic), colour promotion into the drawn vertex buffer, mesh-level CPU/GPU pair comparison, reviewed renders, Phase 30 VERIFICATION and SUMMARYs (COL-04 closed)
-- [ ] **Phase 34: GPU-built cells** - morph target and uv kernels with CPU twins, whole-vertex-buffer pair comparison, decode consumer for dataset cells (TER-03 closed)
+- [x] **Phase 34: GPU-built cells** - morph target and uv kernels with CPU twins, whole-vertex-buffer pair comparison (CELL-03 and CELL-04 partial: the CPU mesh is still built; no decode consumer, reason recorded in ADR-0049)
 - [ ] **Phase 35: Honest end-to-end measurement and milestone close** - cold and warm descent on CPU, stage and GPU-built cells, slow suites run, verdict on defaults, audit
 
 ## Phase Details
@@ -442,7 +442,7 @@ Plans:
   1. A morph kernel and a surface-attribute kernel match their CPU twins per field on software and hardware adapters
   2. The whole GPU-built vertex buffer matches the CPU `CellMesh` grid vertices within the table; skirts and indices stay CPU
   3. Decode feeds the dataset cell build, or the reason it cannot is recorded; failures fall back to CPU cells
-**Plans**: TBD (planned when the phase starts)
+**Plans**: 4 plans (34-01 to 34-04)
 
 ### Phase 35: Honest end-to-end measurement and milestone close
 **Goal**: One cold and warm descent comparison of CPU, the Phase 32 stage and GPU-built cells, with the slow suites run, a verdict on the defaults and a milestone audit.
@@ -483,7 +483,7 @@ Plans:
 | 31. GPU colour-detail synthesis | v1.5 | 5/5 | Complete (COL-04 partial) | 2026-12-06 |
 | 32. Async streaming, hitch measurement and parity gate | v1.5 | 5/5 | Complete | 2026-12-07 |
 | 33. Colour tiles reach the draw path, Phase 30 debt | v1.6 | 4/4 | Complete | 2026-12-09 |
-| 34. GPU-built cells | v1.6 | 0/0 | Not started | - |
+| 34. GPU-built cells | v1.6 | 4/4 | Complete (CELL-03, CELL-04 partial) | 2026-12-09 |
 | 35. End-to-end measurement and close | v1.6 | 0/0 | Not started | - |
 
 ### Phase 16: GPU offload (USER-PRIORITISED)

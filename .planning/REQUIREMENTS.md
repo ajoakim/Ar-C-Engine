@@ -20,10 +20,10 @@ Scope note: v1.6 closes the v1.5 carry-over (audit `milestones/v1.5-MILESTONE-AU
 - [x] **PROC-01**: Phase 30 has a `30-VERIFICATION.md` (requirement table with evidence from ADR-0045, tests and later gates, partials named) and its five SUMMARY files carry real content (what was built, files, numbers, deviations) with `requirements-completed` frontmatter
 
 ### CELL: GPU-built cells (Phase 34, closes TER-03)
-- [ ] **CELL-01**: Morph targets (position and normal at the parent level) of a cube-sphere cell are produced by a GPU kernel from the same inputs as the CPU `morph` module, with a CPU twin and a per-field tolerance table, a parity test on software and hardware adapters, and the CPU morph output unchanged
-- [ ] **CELL-02**: The surface attribute (`uv`, the v1/v2/v3 climate and ramp rule) of grid vertices is produced by a GPU kernel from one shared rule table, with a CPU twin, tolerance and parity test
-- [ ] **CELL-03**: With morph, uv, position, normal (and colour from Phase 33) all GPU-produced, a cell can be drawn from a GPU-built vertex buffer without the CPU mesh build for its grid vertices; a mesh-level pair comparison of the whole vertex buffer (every field) against the CPU `CellMesh` passes within the table; skirts and indices stay CPU
-- [ ] **CELL-04**: A decode consumer: the dataset arm's quantised tile payload decoded by the Phase 29 kernel feeds the height input of the GPU cell build for dataset cells (or a recorded reason that it cannot), with the CPU decode as truth and the fallback on any failure
+- [x] **CELL-01**: Morph targets (position and normal at the parent level) of a cube-sphere cell are produced by a GPU kernel from the same inputs as the CPU `morph` module, with a CPU twin and a per-field tolerance table, a parity test on software and hardware adapters, and the CPU morph output unchanged
+- [x] **CELL-02**: The surface attribute (`uv`, the v1/v2/v3 climate and ramp rule) of grid vertices is produced by a GPU kernel from one shared rule table, with a CPU twin, tolerance and parity test
+- [ ] **CELL-03** (partial, see ADR-0049: the whole-buffer comparison and the GPU-built buffer are done, the CPU mesh build is not skipped): With morph, uv, position, normal (and colour from Phase 33) all GPU-produced, a cell can be drawn from a GPU-built vertex buffer without the CPU mesh build for its grid vertices; a mesh-level pair comparison of the whole vertex buffer (every field) against the CPU `CellMesh` passes within the table; skirts and indices stay CPU
+- [ ] **CELL-04** (partial: recorded reason, no consumer, see ADR-0049): A decode consumer: the dataset arm's quantised tile payload decoded by the Phase 29 kernel feeds the height input of the GPU cell build for dataset cells (or a recorded reason that it cannot), with the CPU decode as truth and the fallback on any failure
 
 ### E2E: Honest measurement (Phase 35)
 - [ ] **E2E-01**: The hitch and latency harness runs the scripted descent with CPU-only, GPU stage (Phase 32) and GPU-built cells, cold and warm, on cube and on a dataset, with render-thread CPU time per frame, worker CPU time and tiles-to-detail latency reported in `.planning/research/`, and the verdict states which flags (if any) become default
@@ -56,7 +56,9 @@ Scope note: v1.6 closes the v1.5 carry-over (audit `milestones/v1.5-MILESTONE-AU
 |-------------|-------|--------|
 | DRAW-01 to DRAW-04 | Phase 33 | Complete (DRAW-04 at vertex rate; per-fragment sampling deferred) |
 | PROC-01 | Phase 33 | Complete |
-| CELL-01 to CELL-04 | Phase 34 | Pending |
+| CELL-01, CELL-02 | Phase 34 | Complete |
+| CELL-03 | Phase 34 | Partial (GPU-built vertex buffer verified word by word; the worker still builds the CPU mesh and the CPU draws first) |
+| CELL-04 | Phase 34 | Partial (no decode consumer; reason recorded from source in ADR-0049) |
 | E2E-01 to E2E-03 | Phase 35 | Pending |
 
 **Coverage:** 12 requirements, all mapped to exactly one phase.

@@ -1,0 +1,19 @@
+# Phase 34 verification
+
+| Requirement | Status | Evidence |
+|---|---|---|
+| CELL-01 | complete | `gpu_cell.wgsl` morph part; twin `gpu_cell::morph_from_lattice` equals `cube_morph_targets` exactly (`planetary-core/tests/gpu_cell_parity.rs`: levels 0 to 20 on six faces, worst position difference 0; `planetary-dataset/tests/gpu_cell_parity.rs`: fixture dataset cells, positions bit-equal; `MorphStats` identity and extrapolated 0); kernel against the CPU `CellMesh.morph` on the Intel Arc B580 and WARP: position within 1.5e-7 of the cell extent (0.25 m on level 1, 8e-3 m on level 6, below 1e-5 m from level 16), uv 4e-7, normal 1.6e-5; CPU morph output unchanged (planetary-core seam, morph, appearance_targets, surface and golden tests pass) |
+| CELL-02 | complete | rule constants hoisted into `mesh.rs` consts and written into the shader by `wgsl_prelude`; uv within 2.4e-7 of `uv_v2` on procedural cells (5780 values) and dataset cells (5184 values), both adapters; desert, ice, airless and generator below 3 unsupported (counted as skipped) |
+| CELL-03 | partial | a GPU-built vertex buffer is verified word by word: `planetary-app/tests/gpu_cell_vertex_buffer.rs` (palette layout: on the Arc B580 all 15 words of every grid vertex written by kernels within their rows, position 0.125 m worst, normal 7e-7, uv 6e-8, morph normal exact; skirts and every other word bit-identical; colour layout on the dataset fixture: uv, morph position, morph uv, morph normal GPU, colour words CPU); stage promotion with the fake host (`planetary-terrain/tests/gpu_stage.rs`) and on the real backend (`gpu_stage_render.rs`: 235 cells promoted on the earth-like descent with 0 fallbacks, 0 channel levels against the CPU renders; detail plus cell 112 cells, at most 1 level; desert counted 231 skipped, picture identical). Not done: the literal "without the CPU mesh build": the worker still builds the CPU patch data and samples the parent vertices as kernel inputs and the CPU mesh is drawn first |
+| CELL-04 | partial (recorded reason) | ADR-0049 from source: `planetary-dataset/src/quant.rs:46-60` (the quantised payload is produced from CPU-decoded tiles, the pack does not store it), `interp.rs` and `reader.rs:506` (cross-tile Catmull-Rom), `heights.rs:905` `sample_parts` (the CPU height and gate feeding the detail kernel); no decode consumer built, so no fallback to test |
+
+Partial or not done:
+
+- No end-to-end win is claimed or measured; Phase 35 measures. The CPU still builds and draws every cell first.
+- The renders of `gpu_stage_render.rs` differ from the CPU renders by at most 1 channel level and the cell-only pictures are pixel-identical: the check shows the path does no harm and is in use, it does not show fine detail (the descent views are mostly flat, as in Phase 32). The two rocky pixels with a difference of 86 in the detail-only test belong to the Phase 32 path, not this phase.
+- Canonical chord ordering (bit-exact borders between cells) stays CPU-only; GPU targets are within the tolerance, not bitwise.
+- The chained position and normal part of the ledger needs a hardware adapter (the detail kernel does not compile on WARP); CI software adapters run the cell part with position and normal as CPU words. The colour layout ledger leaves the colour words CPU (the land colour is compared by `gpu_colour_draw`).
+- Desert, ice, airless, generator below 3, `--debug-cells`, hex: CPU cells.
+- No `34-VALIDATION.md`, no code review.
+
+Gate: see the final report of the phase (fmt, clippy, check-deps and the targeted tests, exit codes checked). Not run: `appearance_handover*`, `appearance_series`, `dataset_descent_gate` and the rest of the planetary-app debug suite (slow; Phase 35 runs them). Hardware: Intel Arc B580 (Vulkan) and WARP. The disk filled once during the gate (target/debug/incremental removed, no code effect).

@@ -7,10 +7,10 @@ last_updated: "2026-12-09T00:00:00.000Z"
 last_activity: 2026-12-09
 progress:
   total_phases: 3
-  completed_phases: 1
-  total_plans: 4
-  completed_plans: 4
-  percent: 33
+  completed_phases: 2
+  total_plans: 8
+  completed_plans: 8
+  percent: 67
 ---
 
 # Project State
@@ -20,14 +20,14 @@ progress:
 See: .planning/PROJECT.md (updated 2026-12-09 after v1.6 start)
 
 **Core value:** The engine core stays general-purpose and independent of any specialized capability (planetary, physics, scripting).
-**Current focus:** v1.6 Phase 33 done; next Phase 34 (GPU-built cells: morph targets and uv)
+**Current focus:** v1.6 Phase 34 done (CELL-03 and CELL-04 partial); next Phase 35 (honest end-to-end measurement and milestone close)
 
 ## Current Position
 
-Phase: 33 complete (vertex-rate colour consumer, Phase 30 debt closed); Phase 34 not yet planned
+Phase: 34 complete (GPU-built cells: uv and geomorph-target kernels, whole-vertex-buffer ledger); Phase 35 not yet planned
 Plan: -
-Status: Milestone v1.6 in progress (Phase 33 of 33-35 done; ADR-0048)
-Last activity: 2026-12-09 - Phase 33 executed
+Status: Milestone v1.6 in progress (Phases 33 and 34 of 33-35 done; ADR-0048, ADR-0049)
+Last activity: 2026-12-09 - Phase 34 executed
 
 ## Performance Metrics
 
@@ -60,6 +60,7 @@ Last activity: 2026-12-09 - Phase 33 executed
 
 ### Decisions
 
+- 34: GPU-built cells (ADR-0049). `--gpu-gen cell` writes uv and the geomorph target of cube cells from a kernel (own module, WARP-safe, origin-relative formulation, tolerances measured on Arc B580 and WARP: uv 4e-7, morph position 1.5e-7 of the cell extent, morph normal one snorm step); twins equal the CPU morph exactly; whole-vertex-buffer ledger test passes. Partial: the worker still builds the CPU mesh (inputs), so no cell is built without the CPU; CELL-04 has no consumer (the pack stores no quantised payload and the dataset height read is a CPU cross-tile bicubic), reason recorded. Phase 35 measures.
 - Open decisions (rendering API, ECS, spatial backend, LOD transition) to be settled via prototype/benchmark ADRs; WS-05 closes in Phase 8 but ADRs are written as each spike lands.
 - Crate layout conflict (separate `engine-render-backend` vs folded into `engine-render`): decide in Phase 1.
 - 07.1-25: generator v2 (`generator_version`, ridge layer) is the app default; rock-slope thresholds calibrated to measured slopes (LO 1e-5, HI 1e-4); v2 costs about +23 % worker time (hex stream +23 %, descent p95 hex 13.7-15.4 ms), flagged for plan 26+.
