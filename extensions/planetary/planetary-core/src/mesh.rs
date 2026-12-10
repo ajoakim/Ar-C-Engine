@@ -286,6 +286,10 @@ pub const ROCK_SLOPE_LO: f64 = 1.0e-5;
 pub const ROCK_SLOPE_HI: f64 = 1.0e-4;
 /// Rows of the v2 palette (the ramp texel rows).
 pub const RAMP_ROWS: f64 = 8.0;
+/// Weights of the dry (`1 - mask`) and rock terms of the ramp value `q`.
+pub const RAMP_DRY_W: f64 = 0.4;
+/// See [`RAMP_DRY_W`].
+pub const RAMP_ROCK_W: f64 = 0.6;
 
 /// Surface attribute v2 ramp value `q = 0.4 * (1 - mask) + 0.6 * rock_t` in `[0, 1]`.
 ///
@@ -298,7 +302,7 @@ pub fn ramp_value(mask: f64, normal: DVec3, dir: DVec3) -> f64 {
     let t = (slope - ROCK_SLOPE_LO) / (ROCK_SLOPE_HI - ROCK_SLOPE_LO);
     let rock_t = t.clamp(0.0, 1.0);
     let m = mask.clamp(0.0, 1.0);
-    0.4 * (1.0 - m) + 0.6 * rock_t
+    RAMP_DRY_W * (1.0 - m) + RAMP_ROCK_W * rock_t
 }
 
 /// Airless palette column of normalised height 0 and its span (`uv_v2` and its inverse in `v1_uv`).
@@ -378,7 +382,7 @@ pub fn ramp_value_v3(mask: f64, normal: DVec3, dir: DVec3) -> f64 {
     let t = (slope - ROCK_SLOPE_LO_V3) / (ROCK_SLOPE_HI_V3 - ROCK_SLOPE_LO_V3);
     let rock_t = t.clamp(0.0, 1.0);
     let m = mask.clamp(0.0, 1.0);
-    0.4 * (1.0 - m) + 0.6 * rock_t
+    RAMP_DRY_W * (1.0 - m) + RAMP_ROCK_W * rock_t
 }
 
 /// Texel-centre row coordinate of ramp value `q`: `(0.5 + 7 q) / 8`.
@@ -472,10 +476,25 @@ fn uv_dataset(
 #[must_use]
 pub fn earth_moisture(dir: DVec3) -> f64 {
     let s = polar_sin(dir).abs();
-    let belt = (1.0 - (s - 0.42).abs() / 0.20).clamp(0.0, 1.0);
-    let wet = (1.0 - s / 0.17).clamp(0.0, 1.0);
-    (0.62 - 0.62 * belt + 0.30 * wet).clamp(0.0, 1.0)
+    let belt = (1.0 - (s - EARTH_BELT_C).abs() / EARTH_BELT_W).clamp(0.0, 1.0);
+    let wet = (1.0 - s / EARTH_WET_S).clamp(0.0, 1.0);
+    (EARTH_BASE - EARTH_BELT_K * belt + EARTH_WET_K * wet).clamp(0.0, 1.0)
 }
+
+/// Constants of [`earth_moisture`] (shared with the GPU surface kernel through
+/// `gpu_cell::wgsl_prelude`): belt centre and half width in `sin(lat)`, the equatorial wet
+/// band, the base moisture and the belt and wet weights.
+pub const EARTH_BELT_C: f64 = 0.42;
+/// See [`EARTH_BELT_C`].
+pub const EARTH_BELT_W: f64 = 0.20;
+/// See [`EARTH_BELT_C`].
+pub const EARTH_WET_S: f64 = 0.17;
+/// See [`EARTH_BELT_C`].
+pub const EARTH_BASE: f64 = 0.62;
+/// See [`EARTH_BELT_C`].
+pub const EARTH_BELT_K: f64 = 0.62;
+/// See [`EARTH_BELT_C`].
+pub const EARTH_WET_K: f64 = 0.30;
 
 /// Height (m) above sea level over which the slope-driven rock fades in at the coast.
 pub const COAST_ROCK_FADE_M: f64 = 80.0;
@@ -492,11 +511,26 @@ fn polar_sin(dir: DVec3) -> f64 {
 pub fn climate_moisture(mask: f64, dir: DVec3) -> f64 {
     let s = polar_sin(dir).abs();
     // Subtropical dry belt centred at sin(lat) = 0.47 (28 degrees), half-width 0.25.
-    let belt = (1.0 - (s - 0.47).abs() / 0.25).clamp(0.0, 1.0);
+    let belt = (1.0 - (s - CLIM_BELT_C).abs() / CLIM_BELT_W).clamp(0.0, 1.0);
     // Equatorial wet bonus within sin(lat) < 0.2.
-    let wet = (1.0 - s / 0.2).clamp(0.0, 1.0);
-    (0.58 + 2.2 * (mask - 0.5) - 0.3 * belt + 0.12 * wet).clamp(0.0, 1.0)
+    let wet = (1.0 - s / CLIM_WET_S).clamp(0.0, 1.0);
+    (CLIM_BASE + CLIM_MASK_K * (mask - 0.5) - CLIM_BELT_K * belt + CLIM_WET_K * wet).clamp(0.0, 1.0)
 }
+
+/// Constants of [`climate_moisture`] (shared with the GPU surface kernel).
+pub const CLIM_BELT_C: f64 = 0.47;
+/// See [`CLIM_BELT_C`].
+pub const CLIM_BELT_W: f64 = 0.25;
+/// See [`CLIM_BELT_C`].
+pub const CLIM_WET_S: f64 = 0.2;
+/// See [`CLIM_BELT_C`].
+pub const CLIM_BASE: f64 = 0.58;
+/// See [`CLIM_BELT_C`].
+pub const CLIM_MASK_K: f64 = 2.2;
+/// See [`CLIM_BELT_C`].
+pub const CLIM_BELT_K: f64 = 0.3;
+/// See [`CLIM_BELT_C`].
+pub const CLIM_WET_K: f64 = 0.12;
 
 /// Metres added to the altitude per unit of `sin(lat)^6`: effective altitude
 /// `h + COLD_M sin^6(lat)`, so the snow line falls from about 5 km at the equator to sea level
@@ -625,7 +659,7 @@ fn climate_height_norm(x: f64, p: &crate::terrain::TerrainParams, dir: DVec3) ->
 /// `uv` whose `uv.x` is the normalised height (`built` false) or, for generator v3, the built
 /// climate column of [`climate_column`] (`built` true). Needs only the 3-octave mask, not a full
 /// terrain sample.
-fn v1_uv(terrain: &PlanetTerrain, uv: [f32; 2], built: bool, dir: DVec3) -> [f32; 2] {
+pub(crate) fn v1_uv(terrain: &PlanetTerrain, uv: [f32; 2], built: bool, dir: DVec3) -> [f32; 2] {
     let p = terrain.params();
     if terrain.is_dataset() {
         if !built {
@@ -731,6 +765,9 @@ pub(crate) struct PatchData {
     pub dirs: Vec<DVec3>,
     pub pos: Vec<DVec3>,
     pub uvs: Vec<[f32; 2]>,
+    /// The v1 attribute of every grid vertex before the v2 ramp was applied (`uvs` is the built
+    /// attribute): the input of the surface rule, also run by the GPU cell kernel.
+    pub v1: Vec<[f32; 2]>,
 }
 
 pub(crate) fn build_patch_data(
@@ -828,6 +865,7 @@ pub(crate) fn build_patch_data(
             return None;
         }
     }
+    let v1 = uvs.clone();
     apply_surface_v2(terrain, &mut uvs, &normals, &dirs);
 
     let mut vertices = Vec::with_capacity(vertex_count(n));
@@ -872,5 +910,6 @@ pub(crate) fn build_patch_data(
         dirs,
         pos,
         uvs,
+        v1,
     })
 }

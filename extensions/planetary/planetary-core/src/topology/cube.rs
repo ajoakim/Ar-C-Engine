@@ -7,11 +7,12 @@ use engine_sdk::DVec3;
 
 use crate::adjacency::neighbor;
 use crate::face::{Edge, Face};
+use crate::gpu_cell::LatticeVertex;
 use crate::lod::{Footprint, LodModel, leaves_of, patch_footprint};
 use crate::mapping::{locate, vertex_dir};
 use crate::mesh::{
     PatchData, border_normal_at, build_patch_data, grid_indices, mesh_colours, stencil_normal,
-    uv_at_level, uv_sampled, uv_with_normal,
+    uv_at_level, uv_of, uv_sampled, uv_with_normal, v1_uv,
 };
 use crate::morph::{
     EDGE_SNAP_M, Ext, MorphHit, MorphStats, MorphTargets, blend_ext, blend_uv, chord_target_ext,
@@ -349,6 +350,65 @@ fn parent_vertex(
         uv_sampled(terrain, smp, p.level(), d, FRAC_PI_2 / f64::from(n)),
         ext,
     )
+}
+
+/// The parent-level lattice that the morph targets of cube cell `c` read: the `(n / 2 + 1)^2`
+/// vertices of the parent grid under the cell, row-major, with the inputs of the surface rule that
+/// gave each its uv (`gpu_cell`). `uv` is what the CPU morph used (the truth the GPU recomputes).
+/// Mirrors [`parent_vertex`] and [`parent_level_uv`] branch for branch.
+pub(crate) fn cube_morph_lattice(
+    terrain: &PlanetTerrain,
+    c: PatchId,
+    data: &PatchData,
+) -> Vec<LatticeVertex> {
+    let n = terrain.cells_per_edge();
+    let half = n / 2;
+    let wu = n as usize + 1;
+    let angle0 = FRAC_PI_2 / f64::from(n);
+    let (x, y) = c.xy();
+    let (ox, oy) = (x & 1, y & 1);
+    let mut cache: Vec<Option<Ext>> = vec![None; wu * wu];
+    let mut out = Vec::with_capacity(((half + 1) * (half + 1)) as usize);
+    for qj in 0..=half {
+        for qi in 0..=half {
+            let (pi, pj) = (ox * half + qi, oy * half + qj);
+            let ext = parent_ext(terrain, c, data, (pi, pj), &mut cache);
+            let v = if let Some((k, (ci, cj))) = own_index(terrain, c, pi, pj) {
+                let dir = data.dirs[k];
+                let parent_interior = (1..n).contains(&pi) && (1..n).contains(&pj);
+                let own_stencil = (2..=n.saturating_sub(2)).contains(&ci)
+                    && (2..=n.saturating_sub(2)).contains(&cj);
+                let nrm_uv = if parent_interior && own_stencil {
+                    stencil_normal(&data.pos, wu, k, 2)
+                } else {
+                    border_normal_at(terrain, c.level().saturating_sub(1), dir, angle0)
+                };
+                LatticeVertex {
+                    pos: data.pos[k],
+                    v1: v1_uv(terrain, data.uvs[k], true, dir),
+                    dir,
+                    nrm_uv,
+                    ext,
+                    uv: parent_level_uv(terrain, c, data, (ci, cj), (pi, pj)),
+                }
+            } else {
+                let p = c.parent().unwrap_or(c);
+                let d = vertex_dir(p, n, pi, pj);
+                let smp = terrain.sample_lv(d, p.level(), angle0);
+                let r = terrain.params().radius + smp.height;
+                LatticeVertex {
+                    pos: DVec3::new(d.x * r, d.y * r, d.z * r),
+                    v1: v1_uv(terrain, uv_of(terrain, smp), false, d),
+                    dir: d,
+                    nrm_uv: border_normal_at(terrain, p.level(), d, angle0),
+                    ext,
+                    uv: uv_sampled(terrain, smp, p.level(), d, angle0),
+                }
+            };
+            out.push(v);
+        }
+    }
+    out
 }
 
 /// Morph targets (f64, planet space) of every vertex of cube cell `c`, parallel to its mesh
