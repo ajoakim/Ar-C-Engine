@@ -588,7 +588,7 @@ pub struct KernelParityRow {
 }
 
 /// Parity rows of the kernels the engine core owns (no planet types).
-pub const CORE_KERNEL_PARITY: [KernelParityRow; 4] = [
+pub const CORE_KERNEL_PARITY: [KernelParityRow; 5] = [
     KernelParityRow {
         kernel: "cull",
         shader: "crates/engine-render-wgpu/src/shaders/cull.wgsl",
@@ -619,6 +619,14 @@ pub const CORE_KERNEL_PARITY: [KernelParityRow; 4] = [
         cpu_twin: "a plain copy of f32 words (the test computes the expected vertex buffer)",
         tolerance: "exact: bit identical words, untouched words unchanged",
         adapters: "WARP and Intel Arc B580 (Vulkan)",
+        test: "crates/engine-render-wgpu/tests/stage_gpu.rs",
+    },
+    KernelParityRow {
+        kernel: "vertex_pack_scatter",
+        shader: "crates/engine-render-wgpu/src/shaders/vertex_pack_scatter.wgsl",
+        cpu_twin: "pack_scatter_cpu",
+        tolerance: "exact: bit identical words (integer nearest-texel map), alpha bytes and other words unchanged",
+        adapters: "see 33-VERIFICATION.md (hardware run); skips on software and paravirtual adapters",
         test: "crates/engine-render-wgpu/tests/stage_gpu.rs",
     },
 ];

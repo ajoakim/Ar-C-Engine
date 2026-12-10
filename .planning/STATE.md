@@ -1,16 +1,16 @@
 ---
 gsd_state_version: 1.0
-milestone: v1.5
-milestone_name: GPU generation and streaming
-status: milestone_complete
-last_updated: "2026-12-08T00:00:00.000Z"
-last_activity: 2026-12-08
+milestone: v1.6
+milestone_name: GPU cell completion and debt cleanup
+status: executing
+last_updated: "2026-12-09T00:00:00.000Z"
+last_activity: 2026-12-09
 progress:
-  total_phases: 4
-  completed_phases: 4
-  total_plans: 20
-  completed_plans: 20
-  percent: 100
+  total_phases: 3
+  completed_phases: 1
+  total_plans: 4
+  completed_plans: 4
+  percent: 33
 ---
 
 # Project State
@@ -20,14 +20,14 @@ progress:
 See: .planning/PROJECT.md (updated 2026-12-09 after v1.6 start)
 
 **Core value:** The engine core stays general-purpose and independent of any specialized capability (planetary, physics, scripting).
-**Current focus:** v1.6 Phase 33 (colour tiles reach the draw path, Phase 30 process debt)
+**Current focus:** v1.6 Phase 33 done; next Phase 34 (GPU-built cells: morph targets and uv)
 
 ## Current Position
 
-Phase: 33 (planned, executing)
-Plan: 33-01
-Status: Milestone v1.6 started; v1.5 closed 28/30 (TER-03, COL-04 partial)
-Last activity: 2026-12-09 - Milestone v1.6 started
+Phase: 33 complete (vertex-rate colour consumer, Phase 30 debt closed); Phase 34 not yet planned
+Plan: -
+Status: Milestone v1.6 in progress (Phase 33 of 33-35 done; ADR-0048)
+Last activity: 2026-12-09 - Phase 33 executed
 
 ## Performance Metrics
 

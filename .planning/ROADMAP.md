@@ -70,7 +70,7 @@ Phases 29-32, 20 plans, 28/30 requirements satisfied and 2 partial (TER-03, COL-
 
 **Milestone Goal:** Close the v1.5 carry-over so a GPU path can earn default-on: synthesised colour reaches the draw path with a mesh-level pair comparison, GPU-built cells carry morph targets and uv, the decode kernel has a consumer, the missing Phase 30 verification exists, and one honest end-to-end measurement settles the defaults. Hex GPU kernels stay out (cube only).
 
-- [ ] **Phase 33: Colour tiles reach the draw path and Phase 30 process debt** - pack-scatter kernel (generic), colour promotion into the drawn vertex buffer, mesh-level CPU/GPU pair comparison, reviewed renders, Phase 30 VERIFICATION and SUMMARYs (COL-04 closed)
+- [x] **Phase 33: Colour tiles reach the draw path and Phase 30 process debt** - pack-scatter kernel (generic), colour promotion into the drawn vertex buffer, mesh-level CPU/GPU pair comparison, reviewed renders, Phase 30 VERIFICATION and SUMMARYs (COL-04 closed)
 - [ ] **Phase 34: GPU-built cells** - morph target and uv kernels with CPU twins, whole-vertex-buffer pair comparison, decode consumer for dataset cells (TER-03 closed)
 - [ ] **Phase 35: Honest end-to-end measurement and milestone close** - cold and warm descent on CPU, stage and GPU-built cells, slow suites run, verdict on defaults, audit
 
@@ -482,7 +482,7 @@ Plans:
 | 30. GPU terrain detail and normals | v1.5 | 5/5 | Complete (TER-03 partial) | 2026-12-06 |
 | 31. GPU colour-detail synthesis | v1.5 | 5/5 | Complete (COL-04 partial) | 2026-12-06 |
 | 32. Async streaming, hitch measurement and parity gate | v1.5 | 5/5 | Complete | 2026-12-07 |
-| 33. Colour tiles reach the draw path, Phase 30 debt | v1.6 | 0/4 | In progress | - |
+| 33. Colour tiles reach the draw path, Phase 30 debt | v1.6 | 4/4 | Complete | 2026-12-09 |
 | 34. GPU-built cells | v1.6 | 0/0 | Not started | - |
 | 35. End-to-end measurement and close | v1.6 | 0/0 | Not started | - |
 

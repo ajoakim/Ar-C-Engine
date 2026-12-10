@@ -11,13 +11,13 @@ Scope note: v1.6 closes the v1.5 carry-over (audit `milestones/v1.5-MILESTONE-AU
 ## v1.6 Requirements
 
 ### DRAW: Synthesised colour reaches the draw path (Phase 33, closes COL-04)
-- [ ] **DRAW-01**: A generic compute kernel in `engine-render-wgpu` (no planet types) samples a kept packed-RGBA8 tile output at the grid vertices of a drawn mesh and writes the rgb bytes into one `Unorm8x4` vertex attribute on the GPU, leaving the alpha byte and every other word of the vertex untouched, behind a `ComputeHost` method with a default that refuses (fakes and the null backend are unaffected)
-- [ ] **DRAW-02**: The planetary GPU stage promotes a ready colour tile into the land-colour attribute of the drawn cell's vertex buffer when the mesh has the colour layout (dataset cells), after its fence signalled and never on a replaced buffer; meshes without that layout keep the CPU colour and count as skipped; nothing waits on the GPU
-- [ ] **DRAW-03**: A mesh-level pair comparison builds a real cell, runs the GPU colour tile and the pack-scatter, reads the vertex buffer back in a test, and compares every grid vertex colour with the CPU twin (`synth_tile` sampled at the same texel) within the stated tolerance; alpha (shoreline field) and all non-colour words are unchanged; the test skips on software, paravirtual and WARP-crashing adapters
-- [ ] **DRAW-04**: A reviewed offscreen render of the same views with CPU vertex colours and GPU-scattered colours is viewed by the executor and shows no seams and no LOD handover regression; the limitation that colour is consumed at vertex rate (not per fragment) is recorded in an ADR and `docs/limitations.md`; `ARC_GPU_CAPS=none` and the flag off give the unchanged CPU colours
+- [x] **DRAW-01**: A generic compute kernel in `engine-render-wgpu` (no planet types) samples a kept packed-RGBA8 tile output at the grid vertices of a drawn mesh and writes the rgb bytes into one `Unorm8x4` vertex attribute on the GPU, leaving the alpha byte and every other word of the vertex untouched, behind a `ComputeHost` method with a default that refuses (fakes and the null backend are unaffected)
+- [x] **DRAW-02**: The planetary GPU stage promotes a ready colour tile into the land-colour attribute of the drawn cell's vertex buffer when the mesh has the colour layout (dataset cells), after its fence signalled and never on a replaced buffer; meshes without that layout keep the CPU colour and count as skipped; nothing waits on the GPU
+- [x] **DRAW-03**: A mesh-level pair comparison builds a real cell, runs the GPU colour tile and the pack-scatter, reads the vertex buffer back in a test, and compares every grid vertex colour with the CPU twin (`synth_tile` sampled at the same texel) within the stated tolerance; alpha (shoreline field) and all non-colour words are unchanged; the test skips on software, paravirtual and WARP-crashing adapters
+- [x] **DRAW-04** (vertex rate; see ADR-0048): A reviewed offscreen render of the same views with CPU vertex colours and GPU-scattered colours is viewed by the executor and shows no seams and no LOD handover regression; the limitation that colour is consumed at vertex rate (not per fragment) is recorded in an ADR and `docs/limitations.md`; `ARC_GPU_CAPS=none` and the flag off give the unchanged CPU colours
 
 ### PROC: Process debt of v1.5 (Phase 33)
-- [ ] **PROC-01**: Phase 30 has a `30-VERIFICATION.md` (requirement table with evidence from ADR-0045, tests and later gates, partials named) and its five SUMMARY files carry real content (what was built, files, numbers, deviations) with `requirements-completed` frontmatter
+- [x] **PROC-01**: Phase 30 has a `30-VERIFICATION.md` (requirement table with evidence from ADR-0045, tests and later gates, partials named) and its five SUMMARY files carry real content (what was built, files, numbers, deviations) with `requirements-completed` frontmatter
 
 ### CELL: GPU-built cells (Phase 34, closes TER-03)
 - [ ] **CELL-01**: Morph targets (position and normal at the parent level) of a cube-sphere cell are produced by a GPU kernel from the same inputs as the CPU `morph` module, with a CPU twin and a per-field tolerance table, a parity test on software and hardware adapters, and the CPU morph output unchanged
@@ -54,8 +54,8 @@ Scope note: v1.6 closes the v1.5 carry-over (audit `milestones/v1.5-MILESTONE-AU
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| DRAW-01 to DRAW-04 | Phase 33 | Pending |
-| PROC-01 | Phase 33 | Pending |
+| DRAW-01 to DRAW-04 | Phase 33 | Complete (DRAW-04 at vertex rate; per-fragment sampling deferred) |
+| PROC-01 | Phase 33 | Complete |
 | CELL-01 to CELL-04 | Phase 34 | Pending |
 | E2E-01 to E2E-03 | Phase 35 | Pending |
 

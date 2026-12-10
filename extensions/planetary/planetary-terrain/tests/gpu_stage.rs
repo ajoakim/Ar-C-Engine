@@ -354,8 +354,15 @@ fn colour_tiles_are_submitted_and_counted() {
             .iter()
             .any(|(_, n, _)| *n == "dispatch:terrain_detail")
     );
+    assert!(
+        l.scatters.iter().all(|(_, i, _)| *i != 3),
+        "no pack scatter on procedural meshes"
+    );
     drop(l);
     assert!(r.report.colour_tiles > 0 && r.report.promoted > 0);
+    // Procedural cells have no per-vertex land colour: the tiles are counted, not consumed.
+    assert_eq!(r.report.colour_promoted, 0);
+    assert!(r.report.colour_skipped > 0);
 }
 
 #[test]

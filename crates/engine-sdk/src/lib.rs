@@ -40,7 +40,7 @@ pub use engine_render::{
     CloudSettings, DirectionalLight, DistanceFog, FogLayer, FogSettings, IndexBufferHandle,
     MAX_DRAWS_PER_FRAME, MAX_TEXTURE_DIMENSION, Mat3, Mat4, Material, MaterialId, MaterialTable,
     MeshHandle, MoonSettings, NullBackend, PostSettings, Quat, RayTracingSettings, RenderBackend,
-    RenderError, RenderItem, TextureId, Tonemap, VertexPosColor, VertexPosNormalUv,
+    RenderError, RenderItem, TextureId, Tonemap, VertexLayout, VertexPosColor, VertexPosNormalUv,
     VertexPosNormalUvMorph, VertexPosNormalUvMorphColor, fog_factor, pack_snorm16_normal,
 };
 pub use engine_render::{
@@ -49,7 +49,8 @@ pub use engine_render::{
 };
 pub use engine_render::{
     BufferId, CORE_KERNEL_PARITY, ComputeHost, DEFAULT_BATCH, DEFAULT_SUBMIT_BYTES, FenceId,
-    FenceState, KernelParityRow, PromotionQueue, PromotionStats, ScatterSpec, StageBudget,
+    FenceState, KernelParityRow, PackScatterSpec, PromotionQueue, PromotionStats, ScatterSpec,
+    StageBudget, pack_scatter_cpu,
 };
 pub use engine_render::{
     ClusterFrame, ClusterSettings, ContactShadowSettings, ExtractedLight, InstanceBatch,

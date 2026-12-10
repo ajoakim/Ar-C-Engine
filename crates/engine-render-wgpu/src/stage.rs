@@ -7,12 +7,15 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
 
-use engine_render::{FenceId, FenceState, RenderError, ScatterSpec};
+use engine_render::{FenceId, FenceState, PackScatterSpec, RenderError, ScatterSpec};
 
 use crate::compute::{Binding, BufferPool, KernelCache};
 use crate::program::err;
 
 const SHADER: &str = include_str!("shaders/vertex_scatter.wgsl");
+const PACK_SHADER: &str = include_str!("shaders/vertex_pack_scatter.wgsl");
+/// Timing and kernel name of the pack-scatter dispatch.
+pub(crate) const PACK_NAME: &str = "vertex_pack_scatter";
 /// Timing and kernel name of the scatter dispatch.
 pub(crate) const SCATTER_NAME: &str = "vertex_scatter";
 
@@ -87,6 +90,60 @@ pub(crate) fn prewarm(
             Binding::StorageReadWrite,
         ],
     );
+    kernels.get(device, PACK_NAME, PACK_SHADER, &SCATTER_BINDINGS);
+}
+
+const SCATTER_BINDINGS: [Binding; 3] = [
+    Binding::StorageRead,
+    Binding::StorageRead,
+    Binding::StorageReadWrite,
+];
+
+/// Records and submits one pack-scatter dispatch from the packed tile `src` into `dst`. Never
+/// waits.
+pub(crate) fn scatter_pack(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    pool: &mut BufferPool,
+    kernels: &mut KernelCache,
+    src: &wgpu::Buffer,
+    dst: &wgpu::Buffer,
+    spec: PackScatterSpec,
+) -> Result<(), RenderError> {
+    if spec.cells == 0 || spec.tile < 2 {
+        return Err(err(
+            "pack scatter needs cells and a tile of at least 2 texels",
+        ));
+    }
+    let n1 = u64::from(spec.cells) + 1;
+    let dst_end = ((n1 * n1 - 1) * u64::from(spec.dst_stride) + u64::from(spec.dst_offset) + 1) * 4;
+    let src_end = (u64::from(spec.src_offset) + u64::from(spec.tile) * u64::from(spec.tile)) * 4;
+    if dst_end > dst.size() || src_end > src.size() {
+        return Err(err("pack scatter range exceeds a buffer"));
+    }
+    let kernel = kernels.get(device, PACK_NAME, PACK_SHADER, &SCATTER_BINDINGS);
+    let params = pool.acquire(
+        device,
+        "pack-scatter-params",
+        20,
+        wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+    );
+    let p = [
+        spec.cells,
+        spec.tile,
+        spec.src_offset,
+        spec.dst_stride,
+        spec.dst_offset,
+    ];
+    queue.write_buffer(&params, 0, bytemuck::cast_slice(&p));
+    let group = kernel.bind(device, &[&params, src, dst]);
+    let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+        label: Some("pack-scatter"),
+    });
+    kernel.dispatch(&mut enc, &group, [spec.count().div_ceil(64), 1, 1], None);
+    queue.submit(Some(enc.finish()));
+    pool.release(params);
+    Ok(())
 }
 
 /// Records and submits one scatter dispatch from `src` into `dst`. Never waits.

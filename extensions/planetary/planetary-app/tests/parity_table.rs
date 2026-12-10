@@ -36,12 +36,13 @@ fn every_row_names_existing_files_and_all_fields() {
     }
 }
 
-/// The v1.5 compute shaders (Phases 29 to 32). A new compute shader of the milestone must be
+/// The v1.5 compute shaders (Phases 29 to 32) and the v1.6 ones (Phase 33 pack scatter). A new compute shader of the milestone must be
 /// added here and to a table.
-const MILESTONE_SHADERS: [&str; 6] = [
+const MILESTONE_SHADERS: [&str; 7] = [
     "crates/engine-render-wgpu/src/shaders/tile_decode.wgsl",
     "crates/engine-render-wgpu/src/shaders/tile_array_sample.wgsl",
     "crates/engine-render-wgpu/src/shaders/vertex_scatter.wgsl",
+    "crates/engine-render-wgpu/src/shaders/vertex_pack_scatter.wgsl",
     "extensions/planetary/planetary-core/src/gpu_detail.wgsl",
     "extensions/planetary/planetary-core/src/gpu_colour.wgsl",
     "crates/engine-render-wgpu/src/shaders/cull.wgsl",

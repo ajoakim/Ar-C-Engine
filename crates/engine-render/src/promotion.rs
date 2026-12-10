@@ -76,6 +76,62 @@ pub struct ScatterSpec {
     pub src_offset: u32,
 }
 
+/// Where the texels of a kept packed-RGBA8 tile go inside an interleaved vertex buffer: the
+/// `(cells + 1)^2` vertices of a row-major grid each take the rgb bytes of the nearest texel of a
+/// `tile`-texel square tile, and keep their own alpha byte (Phase 33, ADR-0048).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PackScatterSpec {
+    /// Cells per grid edge; the grid has `(cells + 1)^2` vertices.
+    pub cells: u32,
+    /// Texels per tile edge (at least 2).
+    pub tile: u32,
+    /// Word offset of the tile in the kept stream (one RGBA8 word per texel).
+    pub src_offset: u32,
+    /// Destination stride in 32-bit words.
+    pub dst_stride: u32,
+    /// Destination offset in words of the `Unorm8x4` attribute that receives the rgb bytes.
+    pub dst_offset: u32,
+}
+
+impl PackScatterSpec {
+    /// Vertices written.
+    #[must_use]
+    pub fn count(&self) -> u32 {
+        (self.cells + 1) * (self.cells + 1)
+    }
+}
+
+/// The CPU twin of the pack-scatter kernel: writes the rgb bytes of the nearest tile texel of
+/// each grid vertex into `dst` (words of the interleaved vertex buffer), keeping the high byte
+/// of each destination word. Integer arithmetic only, so the GPU result is bit identical.
+///
+/// # Errors
+/// When the spec is degenerate or a range does not fit.
+pub fn pack_scatter_cpu(
+    tile: &[u32],
+    dst: &mut [u32],
+    spec: PackScatterSpec,
+) -> Result<(), &'static str> {
+    if spec.cells == 0 || spec.tile < 2 {
+        return Err("pack scatter needs cells and a tile of at least 2 texels");
+    }
+    let n1 = spec.cells + 1;
+    let last_dst = u64::from(n1 * n1 - 1) * u64::from(spec.dst_stride) + u64::from(spec.dst_offset);
+    let last_src = u64::from(spec.src_offset) + u64::from(spec.tile) * u64::from(spec.tile);
+    if last_dst >= dst.len() as u64 || last_src > tile.len() as u64 {
+        return Err("pack scatter range exceeds a buffer");
+    }
+    for v in 0..n1 * n1 {
+        let (i, j) = (v % n1, v / n1);
+        let tx = (2 * i * (spec.tile - 1) + spec.cells) / (2 * spec.cells);
+        let ty = (2 * j * (spec.tile - 1) + spec.cells) / (2 * spec.cells);
+        let s = tile[(spec.src_offset + ty * spec.tile + tx) as usize];
+        let d = &mut dst[(spec.dst_offset + v * spec.dst_stride) as usize];
+        *d = (*d & 0xFF00_0000) | (s & 0x00FF_FFFF);
+    }
+    Ok(())
+}
+
 /// The kept-output compute surface a backend offers to a streaming stage. Every method returns
 /// without waiting for the GPU.
 pub trait ComputeHost {
@@ -107,6 +163,24 @@ pub trait ComputeHost {
         dst: BufferId,
         spec: ScatterSpec,
     ) -> Result<(), RenderError>;
+    /// Writes the rgb bytes of kept packed-RGBA8 tile `index` of `key` into the `Unorm8x4`
+    /// attribute of the grid vertices of `dst` on the GPU, keeping each alpha byte. The default
+    /// refuses, so a host without the kernel leaves the CPU colours on screen.
+    ///
+    /// # Errors
+    /// Fails when unsupported, the kept buffer or the destination is missing or a range does not
+    /// fit.
+    fn scatter_pack(
+        &mut self,
+        _key: u64,
+        _index: usize,
+        _dst: BufferId,
+        _spec: PackScatterSpec,
+    ) -> Result<(), RenderError> {
+        Err(RenderError::Backend(
+            "this compute host has no pack scatter".into(),
+        ))
+    }
     /// Frees the kept outputs of `key`.
     fn release(&mut self, key: u64) -> bool;
     /// Sets the byte budget of kept outputs.
@@ -465,6 +539,59 @@ impl<K: Copy + Ord> PromotionQueue<K> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn pack_spec(cells: u32, tile: u32) -> PackScatterSpec {
+        PackScatterSpec {
+            cells,
+            tile,
+            src_offset: 3,
+            dst_stride: 5,
+            dst_offset: 2,
+        }
+    }
+
+    #[test]
+    fn pack_scatter_keeps_alpha_and_other_words() {
+        let spec = pack_spec(4, 9);
+        let tile: Vec<u32> = (0..3 + 81).map(|i| 0xAB00_0000 | (i * 0x0101)).collect();
+        let mut dst = vec![0x7700_0000u32 | 0x00AA_BBCC; 25 * 5];
+        let before = dst.clone();
+        pack_scatter_cpu(&tile, &mut dst, spec).expect("fits");
+        for v in 0..25u32 {
+            let (i, j) = (v % 5, v / 5);
+            // 4 cells over 9 texels: texel = 2 per cell, exact.
+            let s = tile[(3 + (j * 2) * 9 + i * 2) as usize];
+            let d = dst[(2 + v * 5) as usize];
+            assert_eq!(d >> 24, 0x77, "alpha byte kept");
+            assert_eq!(d & 0x00FF_FFFF, s & 0x00FF_FFFF, "rgb from the tile");
+        }
+        for (k, (a, b)) in before.iter().zip(&dst).enumerate() {
+            if k % 5 != 2 {
+                assert_eq!(a, b, "word {k} untouched");
+            }
+        }
+    }
+
+    #[test]
+    fn pack_scatter_rounds_to_the_nearest_texel_and_checks_ranges() {
+        // 3 cells over 8 texels: vertex 1 sits at 7/3 = 2.33 -> texel 2, vertex 2 at 4.67 -> 5.
+        let tile: Vec<u32> = (0..64).collect();
+        let mut dst = vec![0u32; 16];
+        let spec = PackScatterSpec {
+            cells: 3,
+            tile: 8,
+            src_offset: 0,
+            dst_stride: 1,
+            dst_offset: 0,
+        };
+        pack_scatter_cpu(&tile, &mut dst, spec).expect("fits");
+        assert_eq!(&dst[0..4], &[0, 2, 5, 7]);
+        assert_eq!(dst[15], 63);
+        assert!(pack_scatter_cpu(&tile, &mut dst[..8], spec).is_err());
+        assert!(pack_scatter_cpu(&tile[..10], &mut dst, spec).is_err());
+        assert!(pack_scatter_cpu(&tile, &mut dst, PackScatterSpec { cells: 0, ..spec }).is_err());
+        assert!(pack_scatter_cpu(&tile, &mut dst, PackScatterSpec { tile: 1, ..spec }).is_err());
+    }
 
     fn budget() -> StageBudget {
         StageBudget {

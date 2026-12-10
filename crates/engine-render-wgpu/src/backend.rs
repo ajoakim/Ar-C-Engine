@@ -4105,6 +4105,39 @@ impl engine_render::ComputeHost for WgpuBackend {
         )
     }
 
+    fn scatter_pack(
+        &mut self,
+        key: u64,
+        index: usize,
+        dst: engine_render::BufferId,
+        spec: engine_render::PackScatterSpec,
+    ) -> Result<(), RenderError> {
+        let Some(src) = self.programs.buffer(key, index) else {
+            return Err(RenderError::Backend(
+                "no kept program buffer under this key".into(),
+            ));
+        };
+        let Some(dst) = self.buffers.get(&dst) else {
+            return Err(RenderError::Backend(
+                "pack scatter: unknown vertex buffer".into(),
+            ));
+        };
+        if !dst.usage().contains(wgpu::BufferUsages::STORAGE) {
+            return Err(RenderError::Backend(
+                "pack scatter: vertex buffer was created without compute".into(),
+            ));
+        }
+        crate::stage::scatter_pack(
+            &self.device,
+            &self.queue,
+            &mut self.pool,
+            &mut self.kernels,
+            src,
+            dst,
+            spec,
+        )
+    }
+
     fn release(&mut self, key: u64) -> bool {
         self.programs.release(key)
     }

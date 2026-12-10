@@ -123,8 +123,8 @@ pub use program::{
     ResidentStats,
 };
 pub use promotion::{
-    ComputeHost, DEFAULT_BATCH, DEFAULT_SUBMIT_BYTES, FenceId, FenceState, Polled, PromotionQueue,
-    PromotionStats, ScatterSpec, StageBudget, Take,
+    ComputeHost, DEFAULT_BATCH, DEFAULT_SUBMIT_BYTES, FenceId, FenceState, PackScatterSpec, Polled,
+    PromotionQueue, PromotionStats, ScatterSpec, StageBudget, Take, pack_scatter_cpu,
 };
 pub use residency::{Granted, SlotConfig, SlotDenied, SlotId, SlotTable};
 pub use resources::{BufferInfo, ResourceTable, TextureInfo, validate_texture_data};

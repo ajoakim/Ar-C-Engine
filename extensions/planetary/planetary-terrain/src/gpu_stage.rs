@@ -16,7 +16,10 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread::JoinHandle;
 
-use engine_sdk::{BufferId, ComputeHost, FenceId, PromotionQueue, ScatterSpec, StageBudget};
+use engine_sdk::{
+    BufferId, ComputeHost, FenceId, PackScatterSpec, PromotionQueue, ScatterSpec, StageBudget,
+    VertexLayout,
+};
 use planetary_core::gpu_colour::{self, ColourBatch, ColourTile};
 use planetary_core::gpu_detail::{self, BUF_NORMAL, BUF_POS, PatchBatch};
 use planetary_core::lod::LodModel;
@@ -128,6 +131,22 @@ impl GpuGen {
     }
 }
 
+/// Where tile `k` of a colour batch goes in a mesh of `layout` with `cells` cells per edge: the
+/// land colour (`ca`, attribute 5) of the colour layout; `None` for layouts without one.
+#[must_use]
+pub fn colour_pack_spec(layout: VertexLayout, cells: u32, k: u32) -> Option<PackScatterSpec> {
+    if layout != VertexLayout::PosNormalUvMorphColor {
+        return None;
+    }
+    Some(PackScatterSpec {
+        cells,
+        tile: gpu_colour::TILE_SIZE,
+        src_offset: k * gpu_colour::TILE_SIZE * gpu_colour::TILE_SIZE,
+        dst_stride: (layout.stride() / 4) as u32,
+        dst_offset: (layout.attribute_offsets()[5] / 4) as u32,
+    })
+}
+
 /// What the stage is doing.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StageMode {
@@ -148,6 +167,10 @@ pub struct StageReport {
     pub promoted: u64,
     /// Colour tiles produced.
     pub colour_tiles: u64,
+    /// Colour tiles written into the land colour of a drawn mesh (ADR-0048).
+    pub colour_promoted: u64,
+    /// Colour tiles not consumed because the drawn mesh has no colour layout.
+    pub colour_skipped: u64,
     /// Tiles that stayed on the CPU after a failure, a refused submission or device loss.
     pub fallbacks: u64,
     /// Batches waiting for a submission slot.
@@ -168,6 +191,8 @@ impl Default for StageReport {
             mode: StageMode::Off,
             promoted: 0,
             colour_tiles: 0,
+            colour_promoted: 0,
+            colour_skipped: 0,
             fallbacks: 0,
             queued: 0,
             in_flight: 0,
@@ -563,6 +588,26 @@ impl<T: Topology> GpuStage<T> {
         };
         if info.colour {
             self.report.colour_tiles += info.tiles.len() as u64;
+            for (k, t) in info.tiles.iter().enumerate() {
+                let Some(c) = held.get(&t.cell) else {
+                    continue;
+                };
+                if c.mesh.vertex_buffer != t.buffer || c.mesh.vertex_count < nv {
+                    continue; // the mesh was replaced: its own CPU colours stay
+                }
+                let Some(spec) = colour_pack_spec(c.mesh.layout, n, k as u32) else {
+                    self.report.colour_skipped += 1;
+                    continue; // procedural cells carry no per-vertex land colour
+                };
+                if h.scatter_pack(id, 3, t.buffer, spec).is_ok() {
+                    self.report.colour_promoted += 1;
+                    self.latencies.push(
+                        u32::try_from(frame.saturating_sub(info.sent_frame)).unwrap_or(u32::MAX),
+                    );
+                } else {
+                    self.report.fallbacks += 1;
+                }
+            }
             return;
         }
         for (k, t) in info.tiles.iter().enumerate() {
@@ -683,6 +728,18 @@ impl<T: Topology> Drop for GpuStage<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn colour_goes_to_the_land_colour_of_the_colour_layout_only() {
+        let s = colour_pack_spec(VertexLayout::PosNormalUvMorphColor, 8, 2).expect("colour layout");
+        assert_eq!(s.cells, 8);
+        assert_eq!(s.tile, gpu_colour::TILE_SIZE);
+        assert_eq!(s.src_offset, 2 * 64 * 64);
+        assert_eq!(s.dst_offset, 13, "ca is at byte 52");
+        assert_eq!(s.dst_stride * 4, 96, "stride of the colour layout");
+        assert!(colour_pack_spec(VertexLayout::PosNormalUvMorph, 8, 0).is_none());
+        assert!(colour_pack_spec(VertexLayout::PosNormalUv, 8, 0).is_none());
+    }
 
     #[test]
     fn parse_lists_and_precedence() {

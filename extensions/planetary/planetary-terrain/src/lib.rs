@@ -29,7 +29,7 @@ pub use palette::{
 pub mod source;
 pub use source::{CellSource, cell_payload_estimate};
 pub mod gpu_stage;
-pub use gpu_stage::{GpuGen, GpuStage, StageMode, StageReport};
+pub use gpu_stage::{GpuGen, GpuStage, StageMode, StageReport, colour_pack_spec};
 pub mod uploader;
 pub use uploader::{GpuUploader, HeldCell};
 pub mod system;
