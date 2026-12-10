@@ -7,9 +7,11 @@
 //! scattered into the first `(n + 1)^2` vertices of the cell's vertex buffer on the GPU. Until
 //! then, and after any failure, cancellation or device loss, the CPU mesh stays as it is.
 //!
-//! Colour tiles (`gpu-gen colour`) are produced and timed in the same way, kept resident under
-//! the budget and not sampled by the draw path yet (Phase 31 deferral, ADR-0047). `decode` has no
-//! consumer for cube or hex cells and only selects the tile-decode stream measured elsewhere.
+//! Colour tiles (`gpu-gen colour`) are produced the same way and their texel at each grid vertex
+//! replaces the land colour of dataset cells (ADR-0048). The cell kernel (`gpu-gen cell`, Phase 34,
+//! ADR-0049) produces the surface attribute and the geomorph target of the grid vertices and
+//! writes them into the drawn vertex buffer. `decode` has no consumer for cube or hex cells and
+//! only selects the tile-decode stream measured elsewhere.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -20,6 +22,7 @@ use engine_sdk::{
     BufferId, ComputeHost, FenceId, PackScatterSpec, PromotionQueue, ScatterSpec, StageBudget,
     VertexLayout,
 };
+use planetary_core::gpu_cell::{self, CellBatch};
 use planetary_core::gpu_colour::{self, ColourBatch, ColourTile};
 use planetary_core::gpu_detail::{self, BUF_NORMAL, BUF_POS, PatchBatch};
 use planetary_core::lod::LodModel;
@@ -35,8 +38,10 @@ pub struct GpuGen {
     pub decode: bool,
     /// GPU terrain detail and normals, scattered into the drawn meshes.
     pub detail: bool,
-    /// GPU colour tiles (produced and timed; not sampled by the draw path yet).
+    /// GPU colour tiles, written into the land colour of dataset cells (vertex rate, ADR-0048).
     pub colour: bool,
+    /// GPU surface attribute and geomorph target of the grid vertices (Phase 34, ADR-0049).
+    pub cell: bool,
 }
 
 impl GpuGen {
@@ -45,15 +50,17 @@ impl GpuGen {
         decode: false,
         detail: false,
         colour: false,
+        cell: false,
     };
     /// Every path.
     pub const ALL: Self = Self {
         decode: true,
         detail: true,
         colour: true,
+        cell: true,
     };
 
-    /// Parses `decode,detail,colour` (any subset, any order), `all` or `none`.
+    /// Parses `decode,detail,colour,cell` (any subset, any order), `all` or `none`.
     ///
     /// # Errors
     /// Names the unknown word.
@@ -66,6 +73,7 @@ impl GpuGen {
                 "decode" => out.decode = true,
                 "detail" => out.detail = true,
                 "colour" | "color" => out.colour = true,
+                "cell" => out.cell = true,
                 other => return Err(format!("unknown gpu-gen path `{other}`")),
             }
         }
@@ -101,13 +109,14 @@ impl GpuGen {
             decode: false,
             detail: gpu_detail::enabled(),
             colour: gpu_colour::enabled(),
+            cell: false,
         }
     }
 
     /// Whether any path is requested.
     #[must_use]
     pub fn any(self) -> bool {
-        self.decode || self.detail || self.colour
+        self.decode || self.detail || self.colour || self.cell
     }
 
     /// `decode,detail` style label (`none` when empty).
@@ -122,6 +131,9 @@ impl GpuGen {
         }
         if self.colour {
             v.push("colour");
+        }
+        if self.cell {
+            v.push("cell");
         }
         if v.is_empty() {
             "none".into()
@@ -145,6 +157,38 @@ pub fn colour_pack_spec(layout: VertexLayout, cells: u32, k: u32) -> Option<Pack
         dst_stride: (layout.stride() / 4) as u32,
         dst_offset: (layout.attribute_offsets()[5] / 4) as u32,
     })
+}
+
+/// The six scatters that write kernel output of tile `k` (record words per vertex
+/// `gpu_cell::OUT_WORDS`) into a mesh of `layout` with `cells` cells per edge: own uv, morph
+/// position, morph uv and the packed morph normal. Offsets come from the layout; `None` for a
+/// layout without morph attributes.
+#[must_use]
+pub fn cell_scatter_specs(layout: VertexLayout, cells: u32, k: u32) -> Option<[ScatterSpec; 4]> {
+    let (mnrm, ok) = match layout {
+        VertexLayout::PosNormalUvMorph => (5, true),
+        VertexLayout::PosNormalUvMorphColor => (11, true),
+        _ => (0, false),
+    };
+    if !ok {
+        return None;
+    }
+    let nv = (cells + 1) * (cells + 1);
+    let off = layout.attribute_offsets();
+    let spec = |comps: u32, attr: usize, src: u32| ScatterSpec {
+        count: nv,
+        comps,
+        dst_stride: (layout.stride() / 4) as u32,
+        dst_offset: (off[attr] / 4) as u32,
+        src_stride: gpu_cell::OUT_WORDS as u32,
+        src_offset: k * nv * gpu_cell::OUT_WORDS as u32 + src,
+    };
+    Some([
+        spec(2, 2, gpu_cell::OUT_UV),
+        spec(3, 3, gpu_cell::OUT_MPOS),
+        spec(2, 4, gpu_cell::OUT_MUV),
+        spec(2, mnrm, gpu_cell::OUT_MNRM),
+    ])
 }
 
 /// What the stage is doing.
@@ -171,6 +215,12 @@ pub struct StageReport {
     pub colour_promoted: u64,
     /// Colour tiles not consumed because the drawn mesh has no colour layout.
     pub colour_skipped: u64,
+    /// Cell batches (uv and morph) whose output was produced.
+    pub cell_tiles: u64,
+    /// Cells whose surface attribute and morph target were written into a drawn mesh (ADR-0049).
+    pub cell_promoted: u64,
+    /// Cells not consumed: unsupported terrain, a layout without morph attributes, debug cells.
+    pub cell_skipped: u64,
     /// Tiles that stayed on the CPU after a failure, a refused submission or device loss.
     pub fallbacks: u64,
     /// Batches waiting for a submission slot.
@@ -193,6 +243,9 @@ impl Default for StageReport {
             colour_tiles: 0,
             colour_promoted: 0,
             colour_skipped: 0,
+            cell_tiles: 0,
+            cell_promoted: 0,
+            cell_skipped: 0,
             fallbacks: 0,
             queued: 0,
             in_flight: 0,
@@ -206,12 +259,20 @@ impl Default for StageReport {
 enum Prepared {
     Detail(u64, PatchBatch),
     Colour(u64, ColourBatch),
+    Cell(u64, CellBatch),
     Failed(u64, String),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Detail,
+    Colour,
+    Cell,
 }
 
 struct Job {
     id: u64,
-    colour: bool,
+    kind: Kind,
     ids: Vec<PatchId>,
 }
 
@@ -230,7 +291,12 @@ impl Worker {
             .spawn(move || {
                 let palette = palette_rgba8();
                 while let Ok(job) = jobs.recv() {
-                    let out = if job.colour {
+                    let out = if job.kind == Kind::Cell {
+                        match CellBatch::new(&terrain, &model, &job.ids) {
+                            Ok(b) => Prepared::Cell(job.id, b),
+                            Err(e) => Prepared::Failed(job.id, e.into()),
+                        }
+                    } else if job.kind == Kind::Colour {
                         let tiles: Vec<ColourTile> = job
                             .ids
                             .iter()
@@ -278,7 +344,7 @@ struct Tile<C> {
 }
 
 struct Info<C> {
-    colour: bool,
+    kind: Kind,
     tiles: Vec<Tile<C>>,
     sent_frame: u64,
     prepared: Option<Prepared>,
@@ -300,6 +366,8 @@ pub struct GpuStage<T: Topology> {
     next_id: u64,
     jobs_out: usize,
     n_cells: u32,
+    cell_reason: Option<&'static str>,
+    debug_cells: bool,
     mode: StageMode,
     report: StageReport,
     latencies: Vec<u32>,
@@ -313,8 +381,9 @@ impl<T: Topology> GpuStage<T> {
         budget: StageBudget,
         terrain: &Arc<PlanetTerrain>,
         model: LodModel,
+        debug_cells: bool,
     ) -> Self {
-        let wants = gen_.detail || gen_.colour;
+        let wants = gen_.detail || gen_.colour || gen_.cell;
         let mut mode = if wants {
             StageMode::Active
         } else {
@@ -345,6 +414,8 @@ impl<T: Topology> GpuStage<T> {
             next_id: 1,
             jobs_out: 0,
             n_cells: terrain.cells_per_edge(),
+            cell_reason: gpu_cell::unsupported_reason(terrain),
+            debug_cells,
             mode,
             report,
             latencies: Vec::new(),
@@ -383,6 +454,9 @@ impl<T: Topology> GpuStage<T> {
         }
         if self.gen_.colour {
             programs.push(gpu_colour::program_buf());
+        }
+        if self.gen_.cell && self.cell_reason.is_none() && !self.debug_cells {
+            programs.push(gpu_cell::program());
         }
         h.prepare(&programs);
     }
@@ -495,10 +569,11 @@ impl<T: Topology> GpuStage<T> {
                     }
                     self.mode = StageMode::Fallback(format!("gpu terrain: CPU ({why})"));
                 }
-                p @ (Prepared::Detail(id, _) | Prepared::Colour(id, _)) => {
+                p @ (Prepared::Detail(id, _) | Prepared::Colour(id, _) | Prepared::Cell(id, _)) => {
                     let bytes = match &p {
                         Prepared::Detail(_, b) => b.resident_bytes(),
                         Prepared::Colour(_, b) => b.output_bytes(),
+                        Prepared::Cell(_, b) => b.output_bytes(),
                         Prepared::Failed(..) => 0,
                     };
                     if let Some(i) = self.info.get_mut(&id) {
@@ -557,6 +632,13 @@ impl<T: Topology> GpuStage<T> {
             Prepared::Colour(_, b) => {
                 h.submit(id, "dispatch:gpu_colour", &b.buffers(), &b.passes(), &[3])
             }
+            Prepared::Cell(_, b) => h.submit(
+                id,
+                "dispatch:gpu_cell",
+                &b.buffers(),
+                &b.passes(),
+                &[gpu_cell::BUF_OUT],
+            ),
             Prepared::Failed(..) => return,
         };
         match res {
@@ -586,7 +668,35 @@ impl<T: Topology> GpuStage<T> {
         let Some(info) = self.info.get(&id) else {
             return;
         };
-        if info.colour {
+        if info.kind == Kind::Cell {
+            self.report.cell_tiles += info.tiles.len() as u64;
+            for (k, t) in info.tiles.iter().enumerate() {
+                let Some(c) = held.get(&t.cell) else {
+                    continue;
+                };
+                if c.mesh.vertex_buffer != t.buffer || c.mesh.vertex_count < nv {
+                    continue; // the mesh was replaced: its own CPU data stays
+                }
+                let Some(specs) = cell_scatter_specs(c.mesh.layout, n, k as u32) else {
+                    self.report.cell_skipped += 1;
+                    continue; // no morph attributes in this layout
+                };
+                let mut ok = true;
+                for spec in specs {
+                    ok &= h.scatter(id, gpu_cell::BUF_OUT, t.buffer, spec).is_ok();
+                }
+                if ok {
+                    self.report.cell_promoted += 1;
+                    self.latencies.push(
+                        u32::try_from(frame.saturating_sub(info.sent_frame)).unwrap_or(u32::MAX),
+                    );
+                } else {
+                    self.report.fallbacks += 1;
+                }
+            }
+            return;
+        }
+        if info.kind == Kind::Colour {
             self.report.colour_tiles += info.tiles.len() as u64;
             for (k, t) in info.tiles.iter().enumerate() {
                 let Some(c) = held.get(&t.cell) else {
@@ -678,13 +788,22 @@ impl<T: Topology> GpuStage<T> {
         let Some(w) = self.worker.as_ref().and_then(|w| w.tx.as_ref()) else {
             return;
         };
-        let kinds: &[bool] = match (self.gen_.detail, self.gen_.colour) {
-            (true, true) => &[false, true],
-            (true, false) => &[false],
-            (false, true) => &[true],
-            (false, false) => &[],
-        };
-        for &colour in kinds {
+        let mut kinds = Vec::new();
+        if self.gen_.detail {
+            kinds.push(Kind::Detail);
+        }
+        if self.gen_.colour {
+            kinds.push(Kind::Colour);
+        }
+        if self.gen_.cell {
+            if self.cell_reason.is_some() || self.debug_cells {
+                // Unsupported terrain or debug-palette cells: counted, the CPU cells stay.
+                self.report.cell_skipped += cells.len() as u64;
+            } else {
+                kinds.push(Kind::Cell);
+            }
+        }
+        for kind in kinds {
             let id = self.next_id;
             self.next_id += 1;
             let tiles = cells
@@ -696,7 +815,7 @@ impl<T: Topology> GpuStage<T> {
                 .collect();
             if w.send(Job {
                 id,
-                colour,
+                kind,
                 ids: ids.clone(),
             })
             .is_ok()
@@ -705,7 +824,7 @@ impl<T: Topology> GpuStage<T> {
                 self.info.insert(
                     id,
                     Info {
-                        colour,
+                        kind,
                         tiles,
                         sent_frame: frame,
                         prepared: None,
@@ -728,6 +847,31 @@ impl<T: Topology> Drop for GpuStage<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cell_fields_go_to_the_attribute_offsets_of_each_morph_layout() {
+        for (layout, mnrm) in [
+            (VertexLayout::PosNormalUvMorph, 52u32),
+            (VertexLayout::PosNormalUvMorphColor, 84),
+        ] {
+            let s = cell_scatter_specs(layout, 8, 3).expect("morph layout");
+            let stride = (layout.stride() / 4) as u32;
+            let nv = 81;
+            let off: Vec<u32> = s.iter().map(|x| x.dst_offset * 4).collect();
+            assert_eq!(off, vec![24, 32, 44, mnrm]);
+            assert_eq!(
+                s.iter().map(|x| x.comps).collect::<Vec<_>>(),
+                vec![2, 3, 2, 2]
+            );
+            for x in &s {
+                assert_eq!(x.count, nv);
+                assert_eq!(x.dst_stride, stride);
+                assert_eq!(x.src_stride, 12);
+                assert_eq!(x.src_offset / (nv * 12), 3, "tile 3");
+            }
+        }
+        assert!(cell_scatter_specs(VertexLayout::PosNormalUv, 8, 0).is_none());
+    }
 
     #[test]
     fn colour_goes_to_the_land_colour_of_the_colour_layout_only() {

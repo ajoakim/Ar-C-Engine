@@ -793,7 +793,13 @@ impl<T: Topology> TerrainSystem<T> {
         manager.set_deterministic(cfg.settle_each_frame);
         let jobs = JobSystem::builder().workers(cfg.workers).build()?;
         let budget = StreamBudget::base(&cfg);
-        let stage = crate::gpu_stage::GpuStage::new(cfg.gpu_gen, cfg.gpu_budget, &terrain, model);
+        let stage = crate::gpu_stage::GpuStage::new(
+            cfg.gpu_gen,
+            cfg.gpu_budget,
+            &terrain,
+            model,
+            cfg.debug_cells,
+        );
         Ok(Self {
             stage,
             budget,

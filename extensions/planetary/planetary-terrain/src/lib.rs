@@ -29,9 +29,11 @@ pub use palette::{
 pub mod source;
 pub use source::{CellSource, cell_payload_estimate};
 pub mod gpu_stage;
-pub use gpu_stage::{GpuGen, GpuStage, StageMode, StageReport, colour_pack_spec};
+pub use gpu_stage::{
+    GpuGen, GpuStage, StageMode, StageReport, cell_scatter_specs, colour_pack_spec,
+};
 pub mod uploader;
-pub use uploader::{GpuUploader, HeldCell};
+pub use uploader::{CellVertices, GpuUploader, HeldCell, cell_vertices};
 pub mod system;
 pub use system::{
     BudgetLimits, DEFAULT_UPLOAD_BYTES_PER_FRAME, DRAW_MARGIN, NoProbe, Scope, ScopeProbe,

@@ -39,6 +39,8 @@ fn backend_or_skip(w: u32, h: u32) -> Option<WgpuBackend> {
 struct Out {
     images: Vec<Vec<u8>>,
     promoted: u64,
+    cell_promoted: u64,
+    cell_skipped: u64,
     fallbacks: u64,
     latencies: Vec<u32>,
     waits: u64,
@@ -79,6 +81,8 @@ fn run(world: Option<Archetype>, gpu: GpuGen, size: (u32, u32), capture: &[u64])
     Some(Out {
         images,
         promoted: g.promoted,
+        cell_promoted: g.cell_promoted,
+        cell_skipped: g.cell_skipped,
         fallbacks: g.fallbacks,
         latencies,
         waits,
@@ -95,27 +99,38 @@ fn write_png(path: &Path, rgba: &[u8], w: u32, h: u32) {
 }
 
 fn compare(name: &str, world: Option<Archetype>) {
+    let set = GpuGen {
+        detail: true,
+        ..GpuGen::NONE
+    };
+    compare_with(name, world, set, |o| o.promoted);
+}
+
+fn compare_with(name: &str, world: Option<Archetype>, gpu_set: GpuGen, promoted: fn(&Out) -> u64) {
     let size = (640u32, 360u32);
     let capture = [10u64, 40, 80, 120, 160, 200];
     let Some(cpu) = run(world, GpuGen::NONE, size, &capture) else {
         return;
     };
-    let gpu_set = GpuGen {
-        detail: true,
-        ..GpuGen::NONE
-    };
     let gpu = run(world, gpu_set, size, &capture).expect("gpu run");
-    if gpu.promoted == 0 && std::env::var("ARC_GPU_CAPS").is_ok_and(|v| v == "none") {
+    if promoted(&gpu) == 0
+        && gpu.cell_skipped == 0
+        && std::env::var("ARC_GPU_CAPS").is_ok_and(|v| v == "none")
+    {
         println!(
             "SKIP gpu_stage_render {name}: ARC_GPU_CAPS=none (the CPU path ran, which is the point)"
         );
         return;
     }
-    assert_eq!(cpu.promoted, 0);
+    assert_eq!(cpu.promoted + cpu.cell_promoted, 0);
     assert!(
-        gpu.promoted > 0,
+        promoted(&gpu) > 0 || (gpu_set.cell && gpu.cell_skipped > 0),
         "no tile was promoted (fallbacks {})",
         gpu.fallbacks
+    );
+    println!(
+        "{name}: cell promoted {}, cell skipped {}",
+        gpu.cell_promoted, gpu.cell_skipped
     );
     println!(
         "{name}: promoted {} tiles, fallbacks {}, latency frames min {:?} max {:?}",
@@ -181,4 +196,37 @@ fn gpu_detail_scatter_renders_like_the_cpu_meshes_rocky() {
 #[test]
 fn gpu_detail_scatter_renders_like_the_cpu_meshes_desert() {
     compare("desert", Some(Archetype::Desert));
+}
+
+#[test]
+fn gpu_cell_renders_like_the_cpu_meshes_earthlike() {
+    let set = GpuGen {
+        cell: true,
+        ..GpuGen::NONE
+    };
+    compare_with("cell_earthlike", None, set, |o| o.cell_promoted);
+}
+
+#[test]
+fn gpu_detail_and_cell_render_like_the_cpu_meshes_earthlike() {
+    let set = GpuGen {
+        detail: true,
+        cell: true,
+        ..GpuGen::NONE
+    };
+    compare_with("detail_cell_earthlike", None, set, |o| {
+        o.promoted.min(o.cell_promoted)
+    });
+}
+
+#[test]
+fn gpu_cell_skips_noise_surfaces_and_keeps_the_cpu_cells() {
+    let set = GpuGen {
+        cell: true,
+        ..GpuGen::NONE
+    };
+    // Desert uv needs noise fields: every cell is counted as skipped and the picture is the CPU one.
+    compare_with("cell_desert", Some(Archetype::Desert), set, |o| {
+        o.cell_promoted
+    });
 }

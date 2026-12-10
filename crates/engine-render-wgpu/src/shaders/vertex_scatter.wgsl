@@ -1,8 +1,8 @@
-// Copies a kept f32 stream into an interleaved vertex buffer (Phase 32, ADR-0047).
+// Copies a kept word stream (typed u32 so packed data is bit exact) into an interleaved vertex buffer (Phase 32, ADR-0047).
 // params: count, comps, dst_stride, dst_offset, src_stride, src_offset (words).
 @group(0) @binding(0) var<storage, read> params: array<u32>;
-@group(0) @binding(1) var<storage, read> src: array<f32>;
-@group(0) @binding(2) var<storage, read_write> dst: array<f32>;
+@group(0) @binding(1) var<storage, read> src: array<u32>;
+@group(0) @binding(2) var<storage, read_write> dst: array<u32>;
 
 @compute @workgroup_size(64)
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {

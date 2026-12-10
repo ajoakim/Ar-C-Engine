@@ -176,6 +176,28 @@ fn colour_vertices(mesh: &planetary_core::CellMesh) -> Vec<VertexPosNormalUvMorp
         .collect()
 }
 
+/// The vertices the uploader gives the GPU for a cell.
+#[doc(hidden)]
+#[derive(Debug, Clone, PartialEq)]
+pub enum CellVertices {
+    /// Palette cell (layout `PosNormalUvMorph`).
+    Palette(Vec<VertexPosNormalUvMorph>),
+    /// Dataset cell with a colour layer (layout `PosNormalUvMorphColor`).
+    Colour(Vec<VertexPosNormalUvMorphColor>),
+}
+
+/// The exact vertices the uploader builds for `mesh` (for the whole-buffer pair comparison of
+/// the GPU-built cell, ADR-0049; not part of the app API).
+#[doc(hidden)]
+#[must_use]
+pub fn cell_vertices(mesh: &planetary_core::CellMesh) -> CellVertices {
+    if mesh.colours.is_empty() {
+        CellVertices::Palette(palette_vertices(mesh))
+    } else {
+        CellVertices::Colour(colour_vertices(mesh))
+    }
+}
+
 impl<T: Topology> GpuUploader<'_, '_, T> {
     fn upload_palette(&mut self, mesh: &planetary_core::CellMesh) -> Result<MeshHandle, SdkError> {
         self.resources

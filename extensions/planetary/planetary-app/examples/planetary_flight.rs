@@ -131,7 +131,7 @@ use planetary_app::{
 /// Default `--upload-kb` of a flight: about six cells of the default hex planet.
 const DEFAULT_UPLOAD_KB: u64 = 384;
 
-const USAGE: &str = "usage: planetary_flight [--topology <hex|cube>] [--debug-cells] [--headless <frames>] [--descent] [--ascent] [--frames <n>] [--perf-log <file.csv>] [--record-path <file>] [--replay-path <file>] [--replay-step <s>] [--dump-frames <dir>] [--dump-every <n>] [--no-console] [--bench-descent] [--budget-ms <ms>] [--strict] [--bench-stream] [--fast] [--settle] [--no-adaptive] [--frame-ms <ms>] [--out <file.csv>] [--diagnostics] [--retain-frames <n>] [--present-mode <fifo|mailbox|immediate|auto>] [--frame-latency <1|2|3>] [--no-haze] [--no-atmosphere] [--always-reselect] [--generator <1|2|3>] [--relief <scale>] [--bathymetry-scale <scale>] [--lookahead <seconds>] [--upload-kb <kib>] [--workers <n>] [--dataset <dir>] [--dataset-detail <metres>] [--planet-seed <n>] [--archetype <rocky-airless|desert|ice>] [--target <lat,lon>] [--no-post] [--no-clouds] [--cloud-quality <low|medium|high>] [--cloud-map <file.pgm>] [--exposure <ev>] [--no-auto-exposure] [--sun-glare <scale>] [--sun-size <scale>] [--sun-streaks] [--gpu-cull] [--gpu-gen <decode,detail,colour|all|none>] [--gpu-batch <tiles>] [--gpu-upload-kb <kib>] [--rt <shadows|ao|reflections|all>] [--rt-casters] [--no-orbit-detail] [--shadows] [--shadow-altitude <m>] [--sun <auto|utc|follow|fixed:x,y,z|subsolar:lat,lon|cycle[:minutes]>] [--utc <YYYY-MM-DDThh:mm:ssZ>] [--time-scale <x>]";
+const USAGE: &str = "usage: planetary_flight [--topology <hex|cube>] [--debug-cells] [--headless <frames>] [--descent] [--ascent] [--frames <n>] [--perf-log <file.csv>] [--record-path <file>] [--replay-path <file>] [--replay-step <s>] [--dump-frames <dir>] [--dump-every <n>] [--no-console] [--bench-descent] [--budget-ms <ms>] [--strict] [--bench-stream] [--fast] [--settle] [--no-adaptive] [--frame-ms <ms>] [--out <file.csv>] [--diagnostics] [--retain-frames <n>] [--present-mode <fifo|mailbox|immediate|auto>] [--frame-latency <1|2|3>] [--no-haze] [--no-atmosphere] [--always-reselect] [--generator <1|2|3>] [--relief <scale>] [--bathymetry-scale <scale>] [--lookahead <seconds>] [--upload-kb <kib>] [--workers <n>] [--dataset <dir>] [--dataset-detail <metres>] [--planet-seed <n>] [--archetype <rocky-airless|desert|ice>] [--target <lat,lon>] [--no-post] [--no-clouds] [--cloud-quality <low|medium|high>] [--cloud-map <file.pgm>] [--exposure <ev>] [--no-auto-exposure] [--sun-glare <scale>] [--sun-size <scale>] [--sun-streaks] [--gpu-cull] [--gpu-gen <decode,detail,colour,cell|all|none>] [--gpu-batch <tiles>] [--gpu-upload-kb <kib>] [--rt <shadows|ao|reflections|all>] [--rt-casters] [--no-orbit-detail] [--shadows] [--shadow-altitude <m>] [--sun <auto|utc|follow|fixed:x,y,z|subsolar:lat,lon|cycle[:minutes]>] [--utc <YYYY-MM-DDThh:mm:ssZ>] [--time-scale <x>]";
 
 #[derive(Default, Clone, Copy)]
 struct BandMax {
@@ -867,6 +867,11 @@ fn main() -> Result<(), SdkError> {
                 if g.decode {
                     println!(
                         "gpu-gen: decode has no consumer in the cell path (quantised tiles are streamed by the dataset bench); nothing changes for decode"
+                    );
+                }
+                if g.cell {
+                    println!(
+                        "gpu-gen: cell writes the uv and the morph target of cube cells (generator v3 earth-like and dataset planets); desert, ice, airless and --debug-cells keep their CPU cells"
                     );
                 }
             }

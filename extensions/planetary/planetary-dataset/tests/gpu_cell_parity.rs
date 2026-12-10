@@ -61,9 +61,9 @@ fn the_lattice_twin_equals_the_cpu_morph_targets_on_dataset_cells() {
         let inp = CellInputs::new(&t, &model, id).expect("inputs");
         let (twin, stats) = morph_from_lattice(&inp);
         assert_eq!(stats.identity, 0, "{id:?}");
-        for k in 0..w * w {
-            assert_eq!(twin[k].pos, cpu.position[k], "{id:?} vertex {k}");
-            assert_eq!(twin[k].uv, cpu.uv[k], "{id:?} vertex {k} uv");
+        for (k, tw) in twin.iter().enumerate().take(w * w) {
+            assert_eq!(tw.pos, cpu.position[k], "{id:?} vertex {k}");
+            assert_eq!(tw.uv, cpu.uv[k], "{id:?} vertex {k} uv");
         }
     }
 }

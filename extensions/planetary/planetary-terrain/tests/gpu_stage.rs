@@ -213,6 +213,7 @@ const DETAIL: GpuGen = GpuGen {
     decode: false,
     detail: true,
     colour: false,
+    cell: false,
 };
 
 #[test]
@@ -363,6 +364,50 @@ fn colour_tiles_are_submitted_and_counted() {
     // Procedural cells have no per-vertex land colour: the tiles are counted, not consumed.
     assert_eq!(r.report.colour_promoted, 0);
     assert!(r.report.colour_skipped > 0);
+}
+
+#[test]
+fn cell_tiles_write_four_fields_into_the_drawn_mesh_after_the_fence() {
+    let g = GpuGen {
+        cell: true,
+        ..GpuGen::NONE
+    };
+    let r = run_cube(
+        Some(Behaviour::ReadyAfter(3)),
+        g,
+        StageBudget::default(),
+        120,
+    );
+    let l = r.log.lock().unwrap();
+    assert!(l.submits.iter().any(|(_, n, _)| *n == "dispatch:gpu_cell"));
+    assert!(
+        l.submits.iter().all(|(_, n, _)| *n == "dispatch:gpu_cell"),
+        "only the cell kernel was requested"
+    );
+    assert!(r.report.cell_promoted > 0, "{:?}", r.report);
+    // uv, morph position, morph uv and morph normal: four scatters per promoted cell, all from
+    // the cell output buffer (index 3), over the whole 9 x 9 grid.
+    assert_eq!(l.scatters.len() as u64, r.report.cell_promoted * 4);
+    assert!(
+        l.scatters
+            .iter()
+            .all(|(_, i, s)| *i == 3 && s.count == 81 && s.src_stride == 12)
+    );
+    assert!(r.latencies.iter().all(|&f| f >= 3), "{:?}", r.latencies);
+    assert_eq!(r.report.fallbacks, 0);
+    assert!(r.min_drawn >= 6, "the CPU mesh stayed drawn");
+}
+
+#[test]
+fn a_failed_cell_fence_leaves_the_cpu_cells() {
+    let g = GpuGen {
+        cell: true,
+        ..GpuGen::NONE
+    };
+    let r = run_cube(Some(Behaviour::Fail), g, StageBudget::default(), 120);
+    assert_eq!(r.report.cell_promoted, 0);
+    assert!(r.report.fallbacks > 0);
+    assert!(r.log.lock().unwrap().scatters.is_empty());
 }
 
 #[test]

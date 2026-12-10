@@ -644,8 +644,8 @@ pub fn compare_with_cpu(
             .fold(0.0f64, |a, x| a.max(f64::from(x.abs())));
         let mut cpu: [Vec<f64>; 4] = Default::default();
         let mut got: [Vec<f64>; 4] = Default::default();
-        for k in 0..count {
-            let (v, m, o) = (&mesh.vertices[k], &mesh.morph[k], &g[k]);
+        for (k, o) in g.iter().enumerate().take(count) {
+            let (v, m) = (&mesh.vertices[k], &mesh.morph[k]);
             cpu[0].extend(f(&v.uv));
             got[0].extend(f(&o.uv));
             cpu[1].extend(f(&m.position));

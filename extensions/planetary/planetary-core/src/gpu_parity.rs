@@ -4,7 +4,7 @@
 use engine_sdk::KernelParityRow;
 
 /// Parity rows of the planetary kernels.
-pub const PLANETARY_KERNEL_PARITY: [KernelParityRow; 2] = [
+pub const PLANETARY_KERNEL_PARITY: [KernelParityRow; 3] = [
     KernelParityRow {
         kernel: "planet_terrain_heights, planet_terrain_normals",
         shader: "extensions/planetary/planetary-core/src/gpu_detail.wgsl",
@@ -20,5 +20,13 @@ pub const PLANETARY_KERNEL_PARITY: [KernelParityRow; 2] = [
         tolerance: "GPU_COLOUR_PARITY: 2 byte levels per channel",
         adapters: "Intel Arc B580 (Vulkan): at most 1 level; WARP: 0",
         test: "extensions/planetary/planetary-core/tests/gpu_colour_parity.rs",
+    },
+    KernelParityRow {
+        kernel: "planet_cell (surface uv and geomorph target)",
+        shader: "extensions/planetary/planetary-core/src/gpu_cell.wgsl",
+        cpu_twin: "gpu_cell::uv_rule_cpu (uv_v2) and gpu_cell::morph_from_lattice (equals cube_morph_targets)",
+        tolerance: "GPU_CELL_PARITY: uv and morph uv abs 1e-3, morph normal abs 2e-4 (snorm16), morph position abs 1e-3 + 1.5e-7 of the cell extent (parity_table)",
+        adapters: "Intel Arc B580 (Vulkan) and WARP: uv within 4e-7, morph normal 1.6e-5, morph position 0.25 m at level 1 (extent 3e6 m) down to 5e-7 m at level 20; whole vertex buffer ledger in planetary-app/tests/gpu_cell_vertex_buffer.rs",
+        test: "extensions/planetary/planetary-core/tests/gpu_cell_parity.rs",
     },
 ];

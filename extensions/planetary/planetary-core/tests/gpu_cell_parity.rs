@@ -52,17 +52,17 @@ fn the_lattice_twin_equals_the_cpu_morph_targets() {
         let (twin, stats) = morph_from_lattice(&inp);
         assert_eq!(stats.identity, 0, "{id:?}: identity vertices");
         assert_eq!(stats.extrapolated, 0, "{id:?}: extrapolated vertices");
-        for k in 0..(n + 1) * (n + 1) {
+        for (k, t) in twin.iter().enumerate().take((n + 1) * (n + 1)) {
             let d = |a: DVec3, b: DVec3| {
                 (a.x - b.x)
                     .abs()
                     .max((a.y - b.y).abs())
                     .max((a.z - b.z).abs())
             };
-            worst = worst.max(d(twin[k].pos, cpu.position[k]));
-            assert_eq!(twin[k].uv, cpu.uv[k], "{id:?} vertex {k} uv");
+            worst = worst.max(d(t.pos, cpu.position[k]));
+            assert_eq!(t.uv, cpu.uv[k], "{id:?} vertex {k} uv");
             assert!(
-                d(twin[k].normal, cpu.normal[k]) < 1e-12,
+                d(t.normal, cpu.normal[k]) < 1e-12,
                 "{id:?} vertex {k} normal"
             );
         }
@@ -92,13 +92,6 @@ fn run_and_compare(b: &mut WgpuBackend, label: &str) {
     let gpu = batch
         .run_blocking(|bufs, passes, read| b.run_program(bufs, passes, read))
         .expect("kernel");
-    if std::env::var("CELL_DEBUG").is_ok() {
-        for t in 0..2 {
-            for k in [0usize, 1, 17, 18, 40] {
-                println!("tile {t} v{k}: {:?}", gpu[t][k]);
-            }
-        }
-    }
     // Per-cell worst morph position difference (the f32 error grows with the cell extent).
     for (id, g) in ids.iter().zip(&gpu) {
         let r = compare_with_cpu(&t, &model, &[*id], std::slice::from_ref(g));
