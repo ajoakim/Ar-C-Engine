@@ -16,9 +16,13 @@ Shipped v1.0 (2026-11-27), v1.1 (2026-12-05), v1.2, v1.3 and v1.4 (all 2026-12-0
 
 Data-parallel tile work now runs on compute behind flags: a versioned GPU-decodable tile payload with a decode kernel and slot residency (generic, no planet types), a terrain detail and normals kernel, a colour synthesis kernel from one shared rule table, and a non-blocking streaming stage that promotes a tile only when its GPU result is ready. The CPU stays the truth for collision, goldens and caches, and `ARC_GPU_CAPS=none` flies the descent against the all-CPU goldens. 28 of 30 requirements are satisfied; TER-03 (morph targets and uv stay CPU) and COL-04 (colour tiles viewed but not drawn, no mesh-level pair comparison) are partial. The measured verdict is no end-to-end win (no hitches in any mode, equal or slightly higher render-thread work, 2 to 5 frames of latency), so every `--gpu-gen` path defaults off. Accepted tech debt (decode and colour have no consumer, hex has no kernel, WARP skips detail parity, no Phase 30 VERIFICATION.md): `.planning/milestones/v1.5-MILESTONE-AUDIT.md`, backlog 999.35. Previous: v1.4 Lighting and atmosphere (`.planning/milestones/v1.4-MILESTONE-AUDIT.md`), v1.3 Renderer foundations and v1.2 Planet Generator. Deferred generator work (gas giants, rings, lava and ocean worlds, RON profile file, star systems) and backlog 999.2 and 999.34 remain future candidates. Design source: `.planning/research/advanced-engine-roadmap.md`.
 
+## Current Milestone: v1.6 GPU cell completion and debt cleanup (started 2026-12-09)
+
+**Goal:** Close the v1.5 carry-over so a GPU path can earn default-on. Target features: synthesised colour consumed by the draw path with a mesh-level CPU/GPU pair comparison (Phase 33, COL-04), the missing Phase 30 verification and real summaries (Phase 33), GPU-built cell morph targets and uv with a decode consumer (Phase 34, TER-03), and an honest cold and warm end-to-end measurement with the slow suites run (Phase 35). Hex GPU kernels stay out. Requirements: `.planning/REQUIREMENTS.md`; roadmap: `.planning/ROADMAP.md`.
+
 ## Next Milestone Goals
 
-Not yet chosen. Candidates: close the v1.5 consumers (GPU-built cells with morph targets and uv, colour draw path, decode in the cell path; 999.35), v1.3 and v1.4 debt (GRAPH-02, AO-01, VOL-02, sky-view table), virtual texturing, surface meshes and animation (999.x).
+After v1.6: v1.3 and v1.4 debt (GRAPH-02, AO-01, VOL-02, sky-view table), per-fragment colour tile sampling, hex GPU kernels, virtual texturing, surface meshes and animation (999.x).
 
 ## Requirements
 
@@ -117,4 +121,4 @@ This document evolves at phase transitions and milestone boundaries.
 4. Update Context with current state
 
 ---
-*Last updated: 2026-12-08 after v1.5 milestone close*
+*Last updated: 2026-12-09 after v1.6 milestone start*

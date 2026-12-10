@@ -17,17 +17,17 @@ progress:
 
 ## Project Reference
 
-See: .planning/PROJECT.md (updated 2026-12-08 after v1.5 close)
+See: .planning/PROJECT.md (updated 2026-12-09 after v1.6 start)
 
 **Core value:** The engine core stays general-purpose and independent of any specialized capability (planetary, physics, scripting).
-**Current focus:** v1.5 shipped (tagged v1.5 locally); next milestone not yet chosen
+**Current focus:** v1.6 Phase 33 (colour tiles reach the draw path, Phase 30 process debt)
 
 ## Current Position
 
-Phase: 32 complete (milestone v1.5 shipped)
-Plan: —
-Status: Milestone v1.5 closed (28/30 satisfied, 2 partial; all GPU paths default off; see ADR-0047 and milestones/v1.5-MILESTONE-AUDIT.md)
-Last activity: 2026-12-08 — Milestone v1.5 completed
+Phase: 33 (planned, executing)
+Plan: 33-01
+Status: Milestone v1.6 started; v1.5 closed 28/30 (TER-03, COL-04 partial)
+Last activity: 2026-12-09 - Milestone v1.6 started
 
 ## Performance Metrics
 
