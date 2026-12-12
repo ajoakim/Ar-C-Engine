@@ -602,7 +602,7 @@ mod tests {
 
     #[test]
     fn pool_reuses_a_released_buffer_of_the_same_class_and_usage() {
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let instance = wgpu::Instance::new(crate::backend::instance_descriptor(false));
         let Ok(adapter) =
             pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
         else {

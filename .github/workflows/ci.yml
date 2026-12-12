@@ -163,6 +163,7 @@ jobs:
           cargo test -p engine-render-wgpu --locked --features egui-overlay --test image_diff -- --nocapture --test-threads=1
           cargo test -p planetary-app --locked --test atmosphere_ring -- --nocapture --test-threads=1
           cargo test -p planetary-app --locked --test terrain_relief -- --nocapture --test-threads=1
+          cargo test -p conventional-3d --locked --test gpu_lab golden -- --nocapture --test-threads=1
       # ARC_REQUIRE_ADAPTER is "1" on Linux and Windows only; macOS has no software Metal adapter.
       - name: Verify image diffs
         if: github.event_name != 'workflow_dispatch' || !inputs.update_goldens
@@ -190,6 +191,15 @@ jobs:
           ARC_REQUIRE_ADAPTER: ${{ matrix.require_adapter }}
           ARC_REQUIRE_GOLDENS: ${{ matrix.require_goldens }}
         run: cargo test -p planetary-app --locked --test terrain_relief -- --nocapture --test-threads=1
+      # Material lab (Phase 47): CPU-versus-GPU parity (all OSes, hardware too) and goldens. The
+      # CPU golden is shared by every OS (macOS included); the GPU golden needs a software adapter.
+      - name: Verify material lab GPU pass (FXC on Windows)
+        if: github.event_name != 'workflow_dispatch' || !inputs.update_goldens
+        env:
+          ARC_REQUIRE_ADAPTER: ${{ matrix.require_adapter }}
+          ARC_REQUIRE_GOLDENS: ${{ matrix.require_goldens }}
+          WGPU_DX12_COMPILER: fxc
+        run: cargo test -p conventional-3d --locked --test gpu_lab -- --nocapture --test-threads=1
       - name: Upload image-diff artifacts
         if: always()
         uses: actions/upload-artifact@v4
@@ -205,6 +215,7 @@ jobs:
           path: |
             crates/engine-render-wgpu/tests/golden/
             extensions/planetary/planetary-app/tests/golden/
+            extensions/conventional-3d/tests/golden/
           if-no-files-found: ignore
 
   feature-paths:

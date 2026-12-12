@@ -22,13 +22,13 @@ Scope rule: general crates and `extensions/conventional-3d` only, no planetary c
 - [x] **LAB-05**: The lab lives in `extensions/conventional-3d`, passes `check-deps`, flags named in `docs/sdk-usage.md`
 
 ### GPB: GPU PBR pass, goldens, live viewer (Phase 47)
-- [ ] **GPB-01**: A WGSL PBR pass renders the sheet offscreen via wgpu behind `--gpu`; CPU stays default
-- [ ] **GPB-02**: Per-OS goldens use the existing image-diff machinery on software adapters; a CPU-versus-GPU tolerance test skips on paravirtual adapters
-- [ ] **GPB-03**: `--live` shows the sheet in a window with material and sheet selection through `Vars`
-- [ ] **GPB-04**: An ADR and docs record the PBR model and its limits
-- [ ] **GPB-05**: The planetary detail-kernel parity test runs on WARP (skip removed) because the cause of the WARP divergence is found and fixed in the kernel (FXC folds the unsigned carry test), with a minimal repro kept and a regression test
-- [ ] **GPB-06**: The free-flight scripted-trace golden is one platform-independent value (quantised trace hash, drift bound measured), no `cfg(windows)`
-- [ ] **GPB-07**: The PBR pass and its CPU twin support tangent-space normal maps, bump mapping from a height map with a strength factor, and optional parallax mapping (per-material depth scale, off by default); an explicit `relief` selector lets one material be shown flat, normal-mapped, bumped and parallax-mapped in one sheet; CPU/GPU parity test, ADR note, docs
+- [x] **GPB-01**: A WGSL PBR pass renders the sheet offscreen via wgpu behind `--gpu`; CPU stays default
+- [x] **GPB-02**: Per-OS goldens use the existing image-diff machinery on software adapters; a CPU-versus-GPU tolerance test skips on paravirtual adapters
+- [x] **GPB-03**: `--live` shows the sheet in a window with material and sheet selection through `Vars`
+- [x] **GPB-04**: An ADR and docs record the PBR model and its limits
+- [x] **GPB-05**: The planetary detail-kernel parity test runs on WARP (skip removed) because the cause of the WARP divergence is found and fixed in the kernel (FXC folds the unsigned carry test), with a minimal repro kept and a regression test
+- [x] **GPB-06**: The free-flight scripted-trace golden is one platform-independent value (quantised trace hash, drift bound measured), no `cfg(windows)`
+- [x] **GPB-07**: The PBR pass and its CPU twin support tangent-space normal maps, bump mapping from a height map with a strength factor, and optional parallax mapping (per-material depth scale, off by default); an explicit `relief` selector lets one material be shown flat, normal-mapped, bumped and parallax-mapped in one sheet; CPU/GPU parity test, ADR note, docs
 
 ### IMP: glTF/GLB in the lab and assets convention (Phase 48)
 - [ ] **IMP-01**: A lab slot can hold a GLB mesh; glTF PBR factors and maps map onto the lab material

@@ -1,0 +1,10 @@
+// Relief comparison (ADR-0062): flat, normal map, bump from the height map, normal map with
+// parallax; brick on top, cobble below. Same maps, same light.
+(
+    version: 1,
+    materials: ["brick_flat", "brick_normal", "brick_bump", "brick_parallax",
+                "cobble_flat", "cobble_normal", "cobble_bump", "cobble_parallax"],
+    columns: 4,
+    rows: 2,
+    resolution: (1280, 640),
+)

@@ -188,6 +188,23 @@ fn ms_since(t: std::time::Instant) -> f64 {
     t.elapsed().as_secs_f64() * 1.0e3
 }
 
+/// Instance options shared by every device the engine opens. On DX12 the shader compiler is FXC
+/// unless `WGPU_DX12_COMPILER` names another: wgpu's default (`Auto`) takes whatever
+/// `dxcompiler.dll` is on the PATH, which made results depend on unrelated installed software
+/// (a DXC 1.8.2505 build crashed compiling the colour-morph lit pipeline, Phase 47). FXC is also
+/// what the hosted Windows runners use. `from_env` additionally reads `WGPU_BACKEND` and the other
+/// wgpu variables (the software-adapter constructor).
+pub(crate) fn instance_descriptor(from_env: bool) -> wgpu::InstanceDescriptor {
+    let mut d = if from_env {
+        wgpu::InstanceDescriptor::new_without_display_handle_from_env()
+    } else {
+        wgpu::InstanceDescriptor::new_without_display_handle()
+    };
+    d.backend_options.dx12.shader_compiler =
+        wgpu::Dx12Compiler::from_env().unwrap_or(wgpu::Dx12Compiler::Fxc);
+    d
+}
+
 /// wgpu-backed renderer. Its public API exposes no wgpu types.
 pub struct WgpuBackend {
     instance: wgpu::Instance,
@@ -335,7 +352,7 @@ impl WgpuBackend {
         height: u32,
         present: &PresentConfig,
     ) -> Result<Self, RenderError> {
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let instance = wgpu::Instance::new(instance_descriptor(false));
         let surface = instance
             .create_surface(Target(target.clone()))
             .map_err(backend_err)?;
@@ -512,11 +529,7 @@ impl WgpuBackend {
                 "offscreen size must be non-zero".into(),
             ));
         }
-        let instance = if software {
-            wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env())
-        } else {
-            wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle())
-        };
+        let instance = wgpu::Instance::new(instance_descriptor(software));
         let adapter = if rt {
             crate::rt::pick_adapter(&instance).ok_or_else(|| {
                 RenderError::Backend("no hardware adapter reports ray query".into())

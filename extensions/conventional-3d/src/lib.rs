@@ -12,6 +12,8 @@ pub mod fly_camera;
 pub mod import;
 pub mod instances;
 pub mod lab;
+pub mod lab_gpu;
+pub mod lab_live;
 pub mod loader;
 pub mod material_file;
 pub mod procedural;

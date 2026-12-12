@@ -10,6 +10,7 @@
 
 mod actions;
 mod app;
+mod compute_runner;
 mod error;
 #[cfg(feature = "egui-overlay")]
 mod overlay;
@@ -22,6 +23,7 @@ pub use actions::{
     PadEvent,
 };
 pub use app::{App, AppControl, FrameTimings, Resources, SceneState, StartupInfo};
+pub use compute_runner::ComputeRunner;
 pub use engine_assets::{AssetError, AssetGraph, AssetId, AssetRegistry, Handle, Lifetime};
 pub use engine_core::{
     Engine, EngineConfig, EngineError, EnginePhase, FrameTime, Module, ModuleConfig, ModuleError,

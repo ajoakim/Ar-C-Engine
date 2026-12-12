@@ -7,9 +7,9 @@ last_updated: "2026-12-12T00:00:00.000Z"
 last_activity: 2026-12-12
 progress:
   total_phases: 7
-  completed_phases: 2
-  total_plans: 2
-  completed_plans: 2
+  completed_phases: 3
+  total_plans: 3
+  completed_plans: 3
   percent: 0
 ---
 
@@ -20,14 +20,14 @@ progress:
 See: .planning/PROJECT.md (updated 2026-12-12 after v1.9 start)
 
 **Core value:** The engine core stays general-purpose and independent of any specialized capability (planetary, physics, scripting).
-**Current focus:** v1.9 Quality and material lab (Phase 47 next (45 and 46 done))
+**Current focus:** v1.9 Quality and material lab (Phase 48 next (45-47 done))
 
 ## Current Position
 
-Phase: 46 complete (v1.9 phases 45-46 done; 47-51 not yet planned)
+Phase: 47 complete (v1.9 phases 45-47 done; 48-51 not yet planned)
 Plan: -
-Status: Phases 45 and 46 shipped; next step is planning Phase 47
-Last activity: 2026-12-12 - phases 45 and 46 executed (material files, material lab CPU render)
+Status: Phases 45-47 shipped; next step is planning Phase 48
+Last activity: 2026-12-12 - phase 47 executed (GPU PBR pass, goldens, live viewer, FXC carry fix)
 
 ## Performance Metrics
 
@@ -60,6 +60,7 @@ Last activity: 2026-12-12 - phases 45 and 46 executed (material files, material 
 
 ### Decisions
 
+- 47: Material lab GPU pass (ADR-0062). Compute pass, bit-identical to the CPU image on WARP and within 1 level on Arc (bound 2); relief modes and parallax; `ComputeRunner`; `LabViewer`/`--live`. Root cause of the WARP detail-parity divergence: FXC folds an unsigned wrap test (kernel fixed, skip removed). DX12 compiler now defaults to FXC (a DXC build on the dev PATH crashed). Free-flight golden is one quantised hash. Linux GPU golden seeded from CPU; llvmpipe and Apple unmeasured.
 - 43: Scene file (ADR-0058). Versioned, size-capped (16 MiB) ron in `engine-world` with exact round trip; asset refs are plain `Uuid`s, unresolved on load; plain-value properties, derive schema deferred; format marked unstable.
 - 44: Asset graph (ADR-0059). `engine_assets::{AssetGraph, Lifetime}`: cycle rejection, dependencies-first closure, release by lifetime class keeping shared assets, once-only post-load hook; not wired to `ResidencyManager`, untyped edges.
 - v1.8 closed 2026-12-11 with 15/15 requirements, tech debt accepted; no VALIDATION or code review for 41-44, full workspace tests not run for 43-44.

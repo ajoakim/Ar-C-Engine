@@ -1,55 +1,98 @@
-//! Material lab: renders lit spheres on black to a PNG on the CPU, with no window and no GPU.
+//! Material lab: renders lit spheres on black to a PNG, on the CPU by default (no window, no GPU),
+//! with the WGSL PBR pass behind `--gpu`, or in a window with `--live`.
 //!
-//! `material_lab --sheet <file.sheet.ron> --out <file.png> [--materials <dir>]`
-//! `material_lab --material <name> --out <file.png> [--size <px>] [--materials <dir>]`
-//! Exit codes: 0 success, 1 failure (bad sheet, material or write error), 2 usage error.
+//! `material_lab --sheet <file.sheet.ron> --out <file.png> [--materials <dir>] [--gpu]`
+//! `material_lab --material <name> --out <file.png> [--size <px>] [--materials <dir>] [--gpu]`
+//! `material_lab --live [--sheet <file.sheet.ron> | --material <name>] [--materials <dir>] [--gpu]`
+//! Exit codes: 0 success, 1 failure (bad sheet, material, adapter or write error), 2 usage error.
+//! `--gpu` never falls back to the CPU: without an adapter that can run compute it fails.
+//! Live keys: Up/Down sheet, Left/Right material, Space CPU/GPU, Esc quit; `ARC_VARS` sets
+//! `lab.sheet`, `lab.material`, `lab.gpu`, `lab.exposure`, `lab.ambient` at start.
 
 use std::path::{Path, PathBuf};
 
 use conventional_3d::lab::{self, LabError, Sheet};
+use conventional_3d::lab_gpu::{GpuSheet, STORAGE_BUFFERS};
+use conventional_3d::lab_live::{LabViewConfig, LabViewer};
+use engine_sdk::{AppConfig, ComputeRunner, WindowConfig, run_app};
 
-const USAGE: &str = "usage: material_lab (--sheet <file.sheet.ron> | --material <name> [--size <px>]) --out <file.png> [--materials <dir>]";
+const USAGE: &str = "usage: material_lab (--sheet <file.sheet.ron> | --material <name> [--size <px>]) --out <file.png> [--materials <dir>] [--gpu]\n       material_lab --live [--sheet <file.sheet.ron> | --material <name>] [--materials <dir>] [--gpu]";
 
 struct Args {
     sheet: Option<PathBuf>,
     material: Option<String>,
-    out: PathBuf,
+    out: Option<PathBuf>,
     materials: Option<PathBuf>,
     size: u32,
+    gpu: bool,
+    live: bool,
 }
 
 fn parse(args: &[String]) -> Result<Args, String> {
-    let (mut sheet, mut material, mut out, mut materials, mut size) = (None, None, None, None, 512);
+    let mut a = Args {
+        sheet: None,
+        material: None,
+        out: None,
+        materials: None,
+        size: 512,
+        gpu: false,
+        live: false,
+    };
     let mut it = args.iter();
     while let Some(flag) = it.next() {
         let mut value = || it.next().ok_or(format!("{flag} needs a value"));
         match flag.as_str() {
-            "--sheet" => sheet = Some(PathBuf::from(value()?)),
-            "--material" => material = Some(value()?.clone()),
-            "--out" => out = Some(PathBuf::from(value()?)),
-            "--materials" => materials = Some(PathBuf::from(value()?)),
+            "--sheet" => a.sheet = Some(PathBuf::from(value()?)),
+            "--material" => a.material = Some(value()?.clone()),
+            "--out" => a.out = Some(PathBuf::from(value()?)),
+            "--materials" => a.materials = Some(PathBuf::from(value()?)),
             "--size" => {
-                size = value()?
+                a.size = value()?
                     .parse()
                     .map_err(|_| "--size needs an integer".to_owned())?;
             }
+            "--gpu" => a.gpu = true,
+            "--live" => a.live = true,
             other => return Err(format!("unknown argument {other}")),
         }
     }
-    if sheet.is_some() == material.is_some() {
-        return Err("give exactly one of --sheet and --material".to_owned());
+    if a.sheet.is_some() && a.material.is_some() {
+        return Err("give at most one of --sheet and --material".to_owned());
     }
-    let out = out.ok_or("--out is required")?;
-    Ok(Args {
-        sheet,
-        material,
-        out,
-        materials,
-        size,
-    })
+    if a.live {
+        if a.out.is_some() {
+            return Err("--live shows a window; --out is for the offscreen render".to_owned());
+        }
+    } else {
+        if a.sheet.is_none() == a.material.is_none() {
+            return Err("give exactly one of --sheet and --material".to_owned());
+        }
+        if a.out.is_none() {
+            return Err("--out is required".to_owned());
+        }
+    }
+    Ok(a)
+}
+
+fn render_gpu(
+    sheet: &Sheet,
+    materials: &[conventional_3d::material_file::MaterialData],
+) -> Result<(lab::RenderedImage, String), LabError> {
+    let mut runner = ComputeRunner::new().map_err(|e| LabError::Gpu(e.to_string()))?;
+    if !runner.supports(STORAGE_BUFFERS) {
+        return Err(LabError::Gpu(format!(
+            "{} cannot run compute programs with {STORAGE_BUFFERS} storage buffers",
+            runner.adapter()
+        )));
+    }
+    let adapter = runner.adapter();
+    let (img, run) =
+        GpuSheet::new(sheet, materials)?.run_blocking(|b, p, r| runner.run(b, p, r))?;
+    Ok((img, format!("gpu {adapter}, {:.1} ms", run.wall_ms)))
 }
 
 fn run(a: &Args) -> Result<String, LabError> {
+    let out = a.out.as_deref().expect("checked in parse");
     let (sheet, dir) = match (&a.sheet, &a.material) {
         (Some(p), _) => {
             let s = lab::load_sheet(p)?;
@@ -72,14 +115,53 @@ fn run(a: &Args) -> Result<String, LabError> {
         (None, None) => unreachable!("checked in parse"),
     };
     let materials = lab::load_sheet_materials(&sheet, &dir)?;
-    let img = lab::render_sheet(&sheet, &materials)?;
-    img.write_png(Path::new(&a.out))?;
+    let (img, how) = if a.gpu {
+        render_gpu(&sheet, &materials)?
+    } else {
+        (lab::render_sheet(&sheet, &materials)?, "cpu".to_owned())
+    };
+    img.write_png(Path::new(out))?;
     Ok(format!(
-        "wrote {}x{} to {}",
+        "wrote {}x{} to {} ({how})",
         img.width,
         img.height,
-        a.out.display()
+        out.display()
     ))
+}
+
+fn live(a: &Args) -> Result<(), String> {
+    let mut cfg = LabViewConfig {
+        gpu: a.gpu,
+        ..LabViewConfig::default()
+    };
+    if let Some(d) = &a.materials {
+        cfg.materials_dir = d.clone();
+    }
+    if let Some(p) = &a.sheet {
+        let stem = p
+            .file_name()
+            .and_then(|n| n.to_str())
+            .and_then(|n| n.strip_suffix(".sheet.ron"))
+            .ok_or("--sheet must be a *.sheet.ron file")?;
+        cfg.sheet = stem.to_owned();
+        cfg.sheets_dir = p.parent().unwrap_or(Path::new(".")).to_path_buf();
+    }
+    if let Some(m) = &a.material {
+        cfg.material = m.clone();
+    }
+    let window = cfg.window;
+    run_app(
+        LabViewer::new(cfg),
+        AppConfig {
+            window: WindowConfig {
+                title: "material lab".into(),
+                width: window.0,
+                height: window.1,
+            },
+            ..Default::default()
+        },
+    )
+    .map_err(|e| e.to_string())
 }
 
 fn main() {
@@ -91,6 +173,13 @@ fn main() {
             std::process::exit(2);
         }
     };
+    if args.live {
+        if let Err(e) = live(&args) {
+            eprintln!("material_lab: {e}");
+            std::process::exit(1);
+        }
+        return;
+    }
     match run(&args) {
         Ok(msg) => println!("{msg}"),
         Err(e) => {

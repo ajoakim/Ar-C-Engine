@@ -271,7 +271,7 @@ mod tests {
 
     #[test]
     fn reload_swaps_on_success_and_keeps_the_old_pipeline_on_failure() {
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let instance = wgpu::Instance::new(crate::backend::instance_descriptor(false));
         let Ok(adapter) =
             pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
         else {

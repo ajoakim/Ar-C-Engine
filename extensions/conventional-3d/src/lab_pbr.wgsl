@@ -1,0 +1,345 @@
+// Material lab PBR pass (Phase 47, ADR-0062). The CPU truth is `lab::render_sheet`; this is the
+// same function in WGSL: one thread per output pixel, analytic ray-sphere per grid cell, polynomial
+// atan2, manually filtered wrapped bilinear fetches from storage buffers (no textures, samplers or
+// texture compares), GGX with Schlick-Smith and Schlick Fresnel, a two-colour sky ambient,
+// normal-map / bump / flat relief, optional 16-step parallax, ACES (Narkowicz) and the sRGB table
+// search of the CPU. No dynamic vector indexing, no `break`/`continue`, every loop has a bound
+// that is uniform across the dispatch, and no unsigned wrap tests (FXC folds them, see GPB-05).
+//
+// Bindings: 0 params (u32 words, f32 as bit patterns), 1 materials (32 words each), 2 texels
+// (RGBA8 packed, r in the low byte), 3 sRGB table (256 f32), 4 output (r | g << 8 | b << 16).
+//
+// params: 0 w  1 h  2 cols  3 rows  4 supersample  5 tiling  6 lights  7 materials
+//         8 exposure  9 half  10 camera distance  11 ambient
+//         12..14 sky top  15..17 sky bottom  18 + 8 k: light k direction (to light), +4 radiance
+// material: 0..2 base colour  3 roughness  4 metallic  5..7 emissive  8 height_scale
+//           9 normal_strength  10 parallax_scale  11 relief source (0 flat, 1 map, 2 bump)
+//           12 + 3 m: offset, width, height of map m (albedo, normal, roughness, metallic, ao,
+//           height); width 0 means the map is absent.
+
+@group(0) @binding(0) var<storage, read> params: array<u32>;
+@group(0) @binding(1) var<storage, read> mats: array<u32>;
+@group(0) @binding(2) var<storage, read> texels: array<u32>;
+@group(0) @binding(3) var<storage, read> srgb: array<f32>;
+@group(0) @binding(4) var<storage, read_write> out_px: array<u32>;
+
+const PI: f32 = 3.14159274;
+const PARALLAX_STEPS: u32 = 16u;
+const PARALLAX_MIN_VZ: f32 = 0.25;
+const BUMP_REF_WIDTH: f32 = 128.0;
+
+fn pf(i: u32) -> f32 {
+    return bitcast<f32>(params[i]);
+}
+
+fn pv3(i: u32) -> vec3<f32> {
+    return vec3<f32>(pf(i), pf(i + 1u), pf(i + 2u));
+}
+
+fn mf(mb: u32, i: u32) -> f32 {
+    return bitcast<f32>(mats[mb + i]);
+}
+
+fn mv3(mb: u32, i: u32) -> vec3<f32> {
+    return vec3<f32>(mf(mb, i), mf(mb, i + 1u), mf(mb, i + 2u));
+}
+
+fn saturate1(x: f32) -> f32 {
+    return clamp(x, 0.0, 1.0);
+}
+
+fn pow5(x: f32) -> f32 {
+    let x2 = x * x;
+    return x2 * x2 * x;
+}
+
+fn atan2p(y: f32, x: f32) -> f32 {
+    let ax = abs(x);
+    let ay = abs(y);
+    let mn = min(ax, ay);
+    let mx = max(ax, ay);
+    if mx == 0.0 {
+        return 0.0;
+    }
+    let a = mn / mx;
+    let s = a * a;
+    var r = a * (0.999866 + s * (-0.3302995 + s * (0.180141 + s * (-0.085133 + s * 0.0208351))));
+    if ay > ax {
+        r = 0.5 * PI - r;
+    }
+    if x < 0.0 {
+        r = PI - r;
+    }
+    if y < 0.0 {
+        return -r;
+    }
+    return r;
+}
+
+fn aces(x: f32) -> f32 {
+    return saturate1((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14));
+}
+
+fn texel(off: u32, w: i32, h: i32, i: i32, j: i32) -> vec3<f32> {
+    let ii = ((i % w) + w) % w;
+    let jj = ((j % h) + h) % h;
+    let p = texels[off + u32(jj * w + ii)];
+    return vec3<f32>(f32(p & 255u), f32((p >> 8u) & 255u), f32((p >> 16u) & 255u));
+}
+
+// Wrapped bilinear fetch, channels in 0..1 (the CPU `sample`).
+fn smp(mb: u32, m: u32, u: f32, v: f32) -> vec3<f32> {
+    let b = mb + 12u + 3u * m;
+    let off = mats[b];
+    let w = i32(mats[b + 1u]);
+    let h = i32(mats[b + 2u]);
+    let x = u * f32(w) - 0.5;
+    let y = v * f32(h) - 0.5;
+    let xf = floor(x);
+    let yf = floor(y);
+    let fx = x - xf;
+    let fy = y - yf;
+    let x0 = i32(xf);
+    let y0 = i32(yf);
+    let a = texel(off, w, h, x0, y0);
+    let bb = texel(off, w, h, x0 + 1, y0);
+    let c = texel(off, w, h, x0, y0 + 1);
+    let d = texel(off, w, h, x0 + 1, y0 + 1);
+    let top = a + (bb - a) * fx;
+    let bot = c + (d - c) * fx;
+    return (top + (bot - top) * fy) / 255.0;
+}
+
+fn has_map(mb: u32, m: u32) -> bool {
+    return mats[mb + 12u + 3u * m + 1u] > 0u;
+}
+
+fn lerp3(a: vec3<f32>, b: vec3<f32>, t: f32) -> vec3<f32> {
+    return a + (b - a) * t;
+}
+
+fn env_at(dir: vec3<f32>, rough: f32) -> vec3<f32> {
+    let top = pv3(12u);
+    let bottom = pv3(15u);
+    let sharp = lerp3(bottom, top, 0.5 + 0.5 * dir.y);
+    let blur = rough * rough;
+    return lerp3(sharp, (top + bottom) * 0.5, blur);
+}
+
+fn srgb_linear(c: f32) -> f32 {
+    return srgb[u32(c * 255.0 + 0.5)];
+}
+
+fn encode_srgb(x_in: f32) -> u32 {
+    let x = clamp(x_in, 0.0, 1.0);
+    var lo = 0u;
+    var hi = 255u;
+    for (var i = 0u; i < 9u; i = i + 1u) {
+        if lo < hi {
+            let mid = (lo + hi) / 2u;
+            if x > 0.5 * (srgb[mid] + srgb[mid + 1u]) {
+                lo = mid + 1u;
+            } else {
+                hi = mid;
+            }
+        }
+    }
+    return lo;
+}
+
+fn shade(mb: u32, p: vec3<f32>, view: vec3<f32>) -> vec3<f32> {
+    let tiling = pf(5u);
+    let n_geo = p;
+    var u = (0.5 + atan2p(p.x, p.z) / (2.0 * PI)) * (2.0 * tiling);
+    let ring = sqrt(max(1.0 - p.y * p.y, 0.0));
+    var v = (0.5 - atan2p(p.y, ring) / PI) * tiling;
+    let t_raw = vec3<f32>(p.z, 0.0, -p.x);
+    var t = vec3<f32>(1.0, 0.0, 0.0);
+    if length(t_raw) >= 1.0e-4 {
+        t = normalize(t_raw);
+    }
+    let b = cross(n_geo, t);
+
+    let psc = mf(mb, 10u);
+    if psc > 0.0 && has_map(mb, 5u) {
+        let vz = max(dot(view, n_geo), PARALLAX_MIN_VZ);
+        let k = psc * tiling / PI;
+        let du = -dot(view, t) / vz * k;
+        let dv = dot(view, b) / vz * k;
+        let layer = 1.0 / f32(PARALLAX_STEPS);
+        var cu = u;
+        var cv = v;
+        var depth = 0.0;
+        var surf = 1.0 - smp(mb, 5u, cu, cv).x;
+        var pu = cu;
+        var pv = cv;
+        var pdepth = depth;
+        var psurf = surf;
+        for (var i = 0u; i < PARALLAX_STEPS; i = i + 1u) {
+            if depth < surf {
+                pu = cu;
+                pv = cv;
+                pdepth = depth;
+                psurf = surf;
+                cu = cu + du * layer;
+                cv = cv + dv * layer;
+                depth = depth + layer;
+                surf = 1.0 - smp(mb, 5u, cu, cv).x;
+            }
+        }
+        let after = surf - depth;
+        let before = psurf - pdepth;
+        let den = after - before;
+        var w = 0.0;
+        if abs(den) > 1.0e-6 {
+            w = saturate1(after / den);
+        }
+        u = pu * w + cu * (1.0 - w);
+        v = pv * w + cv * (1.0 - w);
+    }
+
+    var albedo = mv3(mb, 0u);
+    if has_map(mb, 0u) {
+        let c = smp(mb, 0u, u, v);
+        albedo = albedo * vec3<f32>(srgb_linear(c.x), srgb_linear(c.y), srgb_linear(c.z));
+    }
+    var rough_f = mf(mb, 3u);
+    if has_map(mb, 2u) {
+        rough_f = rough_f * smp(mb, 2u, u, v).x;
+    }
+    let rough = clamp(rough_f, 0.045, 1.0);
+    var metal_f = mf(mb, 4u);
+    if has_map(mb, 3u) {
+        metal_f = metal_f * smp(mb, 3u, u, v).x;
+    }
+    let metallic = clamp(metal_f, 0.0, 1.0);
+    var ao = 1.0;
+    if has_map(mb, 4u) {
+        ao = smp(mb, 4u, u, v).x;
+    }
+
+    var n_ts = vec3<f32>(0.0, 0.0, 1.0);
+    let src = mats[mb + 11u];
+    if src == 1u {
+        let c = smp(mb, 1u, u, v);
+        let ns = mf(mb, 9u);
+        let x = (c.x * 2.0 - 1.0) * ns;
+        let y = (c.y * 2.0 - 1.0) * ns;
+        let z = max(c.z * 2.0 - 1.0, 0.05);
+        n_ts = normalize(vec3<f32>(x, y, z));
+    } else if src == 2u {
+        let wd = mats[mb + 12u + 15u + 1u];
+        let ht = mats[mb + 12u + 15u + 2u];
+        let du = 1.0 / f32(wd);
+        let dv = 1.0 / f32(ht);
+        let k = mf(mb, 8u) * 8.0 * f32(wd) / BUMP_REF_WIDTH;
+        let dx = smp(mb, 5u, u + du, v).x - smp(mb, 5u, u - du, v).x;
+        let dy_up = smp(mb, 5u, u, v - dv).x - smp(mb, 5u, u, v + dv).x;
+        n_ts = normalize(vec3<f32>(-dx * k, -dy_up * k, 1.0));
+    }
+    let n = normalize(t * n_ts.x + b * n_ts.y + n_geo * n_ts.z);
+
+    let nv = max(dot(n, view), 1.0e-3);
+    let f0 = lerp3(vec3<f32>(0.04), albedo, metallic);
+    let diffuse_color = albedo * (1.0 - metallic);
+    let a = rough * rough;
+    let a2 = a * a;
+    let kk = (rough + 1.0) * (rough + 1.0) / 8.0;
+    let g1v = nv / (nv * (1.0 - kk) + kk);
+
+    var lo = vec3<f32>(0.0);
+    let nl_count = params[6u];
+    for (var i = 0u; i < 4u; i = i + 1u) {
+        if i < nl_count {
+            let l = pv3(18u + 8u * i);
+            let radiance = pv3(22u + 8u * i);
+            let nl = dot(n, l);
+            if nl > 0.0 && dot(n_geo, l) >= -0.1 {
+                let h = normalize(l + view);
+                let nh = max(dot(n, h), 0.0);
+                let vh = max(dot(view, h), 0.0);
+                let d = nh * nh * (a2 - 1.0) + 1.0;
+                let dist = a2 / (PI * d * d);
+                let fres = f0 + (vec3<f32>(1.0) - f0) * pow5(1.0 - vh);
+                let g1l = nl / (nl * (1.0 - kk) + kk);
+                let spec = fres * (dist * g1v * g1l / (4.0 * nv * nl));
+                let diff = (vec3<f32>(1.0) - fres) * diffuse_color / PI;
+                lo = lo + (diff + spec) * radiance * nl;
+            }
+        }
+    }
+
+    // Ambient: diffuse from the blurred sky, specular from the sky along the reflection
+    // (Lazarov's analytic environment BRDF).
+    let refl = n * (2.0 * dot(n, view)) - view;
+    let r0 = rough * -1.0 + 1.0;
+    let r1 = rough * -0.0275 + 0.0425;
+    let r2 = rough * -0.572 + 1.04;
+    let r3 = rough * 0.022 + -0.04;
+    let a004 = min(r0 * r0, pow5(1.0 - nv)) * r0 + r1;
+    let ab_x = -1.04 * a004 + r2;
+    let ab_y = 1.04 * a004 + r3;
+    let spec_amb = f0 * ab_x + vec3<f32>(ab_y);
+    let amb = (env_at(n, 1.0) * diffuse_color + env_at(refl, rough) * spec_amb) * (ao * pf(11u));
+    return lo + amb + mv3(mb, 5u);
+}
+
+@compute @workgroup_size(8, 8)
+fn lab_main(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let w = params[0];
+    let h = params[1];
+    if gid.x >= w || gid.y >= h {
+        return;
+    }
+    let cols = params[2];
+    let rows = params[3];
+    var col = 0u;
+    for (var c = 0u; c < cols; c = c + 1u) {
+        if gid.x >= c * w / cols {
+            col = c;
+        }
+    }
+    var row = 0u;
+    for (var r = 0u; r < rows; r = r + 1u) {
+        if gid.y >= r * h / rows {
+            row = r;
+        }
+    }
+    let cell = row * cols + col;
+    var color = vec3<f32>(0.0);
+    if cell < params[7u] {
+        let x0 = col * w / cols;
+        let x1 = (col + 1u) * w / cols;
+        let y0 = row * h / rows;
+        let y1 = (row + 1u) * h / rows;
+        let cw = f32(x1 - x0);
+        let ch = f32(y1 - y0);
+        let cx = cw * 0.5;
+        let cy = ch * 0.5;
+        let scale = min(cw, ch) * 0.5;
+        let d = pf(10u);
+        let half_ext = pf(9u);
+        let origin = vec3<f32>(0.0, 0.0, d);
+        let ss = params[4u];
+        let mb = cell * 32u;
+        var acc = vec3<f32>(0.0);
+        for (var sy = 0u; sy < ss; sy = sy + 1u) {
+            for (var sx = 0u; sx < ss; sx = sx + 1u) {
+                let fx = f32(gid.x - x0) + (f32(sx) + 0.5) / f32(ss);
+                let fy = f32(gid.y - y0) + (f32(sy) + 0.5) / f32(ss);
+                let dir = normalize(vec3<f32>((fx - cx) / scale * half_ext, (cy - fy) / scale * half_ext, -1.0));
+                let bq = dot(origin, dir);
+                let disc = bq * bq - (d * d - 1.0);
+                if disc >= 0.0 {
+                    let p = origin + dir * (-bq - sqrt(disc));
+                    acc = acc + shade(mb, p, -dir) * pf(8u);
+                }
+            }
+        }
+        color = acc / f32(ss * ss);
+    }
+    let r = encode_srgb(aces(color.x));
+    let g = encode_srgb(aces(color.y));
+    let b = encode_srgb(aces(color.z));
+    out_px[gid.y * w + gid.x] = r | (g << 8u) | (b << 16u);
+}

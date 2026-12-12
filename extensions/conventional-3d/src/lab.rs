@@ -5,8 +5,9 @@
 //! from a table built by bisection), so the same input gives the same image on every platform.
 //! Shading: GGX (Schlick-Smith, Schlick Fresnel) for up to four directional lights plus a
 //! two-colour sky for diffuse and specular ambient (Lazarov's analytic environment BRDF), a
-//! tangent-space normal map or, without one, a normal derived from the height map, then
-//! exposure, ACES (Narkowicz fit) and sRGB encoding. 2x2 supersampling by default.
+//! tangent-space normal map or a normal bump-mapped from the height map (`Relief`), optional
+//! parallax mapping (fixed 16-step search), then exposure, ACES (Narkowicz fit) and sRGB
+//! encoding. 2x2 supersampling by default. `lab_gpu` runs the same maths in WGSL.
 
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -14,7 +15,7 @@ use std::sync::OnceLock;
 use engine_sdk::Vec3;
 
 use crate::import::ImportedTexture;
-use crate::material_file::{MaterialData, MaterialError, check_name, load_material_named};
+use crate::material_file::{MaterialData, MaterialError, Relief, check_name, load_material_named};
 
 /// Current sheet file version.
 pub const SHEET_VERSION: u32 = 1;
@@ -58,6 +59,9 @@ pub enum LabError {
         /// Cause.
         source: MaterialError,
     },
+    /// The GPU pass could not run.
+    #[error("gpu error: {0}")]
+    Gpu(String),
     /// Writing the image failed.
     #[error("image error: {0}")]
     Image(String),
@@ -107,23 +111,25 @@ pub struct SkySpec {
 impl Default for SkySpec {
     fn default() -> Self {
         Self {
-            top: [0.38, 0.46, 0.62],
-            bottom: [0.10, 0.09, 0.08],
+            top: [0.26, 0.31, 0.42],
+            bottom: [0.06, 0.055, 0.05],
         }
     }
 }
 
 fn default_lights() -> Vec<LightSpec> {
     vec![
+        // Key from the upper left, mostly from the side, so the right of every sphere falls dark.
         LightSpec {
-            direction: [0.7, -0.55, -0.5],
-            color: [1.0, 0.96, 0.9],
-            intensity: 3.2,
+            direction: [0.9, -0.3, -0.32],
+            color: [1.0, 0.95, 0.88],
+            intensity: 4.6,
         },
+        // Weak cool fill from the right keeps the dark side readable without flattening it.
         LightSpec {
-            direction: [-0.8, 0.2, -0.5],
-            color: [0.6, 0.7, 1.0],
-            intensity: 0.9,
+            direction: [-0.85, 0.15, -0.5],
+            color: [0.55, 0.65, 1.0],
+            intensity: 0.28,
         },
     ]
 }
@@ -158,6 +164,9 @@ pub struct Sheet {
     /// Sky.
     #[serde(default)]
     pub sky: SkySpec,
+    /// Multiplier of the sky ambient (diffuse and specular); 0 leaves only the lights (>= 0).
+    #[serde(default = "one")]
+    pub ambient: f32,
     /// Samples per pixel edge (1..=4).
     #[serde(default = "two")]
     pub supersample: u32,
@@ -184,6 +193,7 @@ impl Sheet {
             camera: CameraSpec::default(),
             lights: default_lights(),
             sky: SkySpec::default(),
+            ambient: 1.0,
             supersample: 2,
             tiling: 2,
             exposure: 1.0,
@@ -247,6 +257,9 @@ impl Sheet {
         }
         if !(self.exposure.is_finite() && self.exposure > 0.0) {
             return bad("exposure must be positive");
+        }
+        if !(self.ambient.is_finite() && self.ambient >= 0.0) {
+            return bad("ambient must be zero or positive");
         }
         for m in &self.materials {
             check_name(m).map_err(|source| LabError::Material {
@@ -355,7 +368,7 @@ impl RenderedImage {
 // Colour tables
 
 /// Linear value of an sRGB-encoded byte, from the table built without `powf`.
-fn srgb_table() -> &'static [f32; 256] {
+pub(crate) fn srgb_table() -> &'static [f32; 256] {
     static T: OnceLock<[f32; 256]> = OnceLock::new();
     T.get_or_init(|| {
         let mut t = [0.0f32; 256];
@@ -486,11 +499,65 @@ fn aces(x: f32) -> f32 {
     saturate((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14))
 }
 
-struct Scene<'a> {
-    sheet: &'a Sheet,
+pub(crate) struct Scene<'a> {
+    pub(crate) sheet: &'a Sheet,
     env: Env,
-    lights: Vec<(Vec3, Vec3)>, // (direction to light, radiance)
+    /// (unit direction to the light, radiance) per light.
+    pub(crate) lights: Vec<(Vec3, Vec3)>,
 }
+
+impl<'a> Scene<'a> {
+    pub(crate) fn new(sheet: &'a Sheet) -> Self {
+        Self {
+            sheet,
+            env: Env {
+                top: Vec3::from(sheet.sky.top),
+                bottom: Vec3::from(sheet.sky.bottom),
+            },
+            lights: sheet
+                .lights
+                .iter()
+                .map(|l| {
+                    (
+                        -Vec3::from(l.direction).normalize(),
+                        Vec3::from(l.color) * l.intensity,
+                    )
+                })
+                .collect(),
+        }
+    }
+}
+
+/// Which relief source a material resolves to (`Relief` plus the maps it has).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Src {
+    Flat,
+    Map,
+    Bump,
+}
+
+pub(crate) fn relief_source(m: &MaterialData) -> Src {
+    match m.file.relief {
+        Relief::Auto if m.normal.is_some() => Src::Map,
+        Relief::Auto | Relief::Bump if m.height.is_some() => Src::Bump,
+        Relief::Normal if m.normal.is_some() => Src::Map,
+        _ => Src::Flat,
+    }
+}
+
+/// Image-plane half extent at unit distance so the sphere (tan(rho) = 1 / sqrt(d^2 - 1)) spans
+/// `fill` of a cell.
+pub(crate) fn half_extent(sheet: &Sheet) -> f32 {
+    let d = sheet.camera.distance;
+    1.0 / (d * d - 1.0).sqrt() / sheet.camera.fill
+}
+
+/// Parallax search steps (fixed, so the GPU loop has a uniform bound).
+pub(crate) const PARALLAX_STEPS: u32 = 16;
+/// Smallest `n . v` used by parallax, limiting the shear at the silhouette.
+pub(crate) const PARALLAX_MIN_VZ: f32 = 0.25;
+/// Map width the bump slope is normalised to (the Phase 45 design size).
+pub(crate) const BUMP_REF_WIDTH: f32 = 128.0;
 
 fn shade(scene: &Scene, m: &MaterialData, p: Vec3, view: Vec3) -> Vec3 {
     let n_geo = p;
@@ -508,6 +575,38 @@ fn shade(scene: &Scene, m: &MaterialData, p: Vec3, view: Vec3) -> Vec3 {
 
     let table = srgb_table();
     let f = &m.file;
+    let (mut u, mut v) = (u, v);
+    if f.parallax_scale > 0.0
+        && let Some(ht) = &m.height
+    {
+        // Steep parallax with a linear refinement: march the view ray through the height field in
+        // 16 layers (depth = 1 - height) and interpolate the texture coordinate at the crossing.
+        let vz = view.dot(n_geo).max(PARALLAX_MIN_VZ);
+        let k = f.parallax_scale * scene.sheet.tiling as f32 / PI;
+        let (du, dv) = (-view.dot(t) / vz * k, view.dot(b) / vz * k);
+        let layer = 1.0 / PARALLAX_STEPS as f32;
+        let (mut cu, mut cv, mut depth) = (u, v, 0.0f32);
+        let mut surf = 1.0 - sample(ht, cu, cv)[0];
+        let (mut pu, mut pv, mut pdepth, mut psurf) = (cu, cv, depth, surf);
+        for _ in 0..PARALLAX_STEPS {
+            if depth < surf {
+                (pu, pv, pdepth, psurf) = (cu, cv, depth, surf);
+                cu += du * layer;
+                cv += dv * layer;
+                depth += layer;
+                surf = 1.0 - sample(ht, cu, cv)[0];
+            }
+        }
+        let (after, before) = (surf - depth, psurf - pdepth);
+        let den = after - before;
+        let w = if den.abs() > 1e-6 {
+            saturate(after / den)
+        } else {
+            0.0
+        };
+        u = pu * w + cu * (1.0 - w);
+        v = pv * w + cv * (1.0 - w);
+    }
     let mut albedo = Vec3::from(f.base_color);
     if let Some(tex) = &m.albedo {
         let c = sample(tex, u, v);
@@ -524,8 +623,9 @@ fn shade(scene: &Scene, m: &MaterialData, p: Vec3, view: Vec3) -> Vec3 {
     let metallic = scalar(&m.metallic, f.metallic).clamp(0.0, 1.0);
     let ao = m.ao.as_ref().map_or(1.0, |t| sample(t, u, v)[0]);
 
-    // Tangent-space normal: the map if present, else a slope derived from the height map.
-    let n_ts = if let Some(tex) = &m.normal {
+    // Tangent-space normal: the normal map, a bump from the height-map gradient, or flat.
+    let src = relief_source(m);
+    let n_ts = if let (Src::Map, Some(tex)) = (&src, &m.normal) {
         let c = sample(tex, u, v);
         let (x, y) = (
             (c[0] * 2.0 - 1.0) * f.normal_strength,
@@ -533,9 +633,9 @@ fn shade(scene: &Scene, m: &MaterialData, p: Vec3, view: Vec3) -> Vec3 {
         );
         let z = (c[2] * 2.0 - 1.0).max(0.05);
         Vec3::new(x, y, z).normalize()
-    } else if let Some(tex) = &m.height {
+    } else if let (Src::Bump, Some(tex)) = (&src, &m.height) {
         let (du, dv) = (1.0 / tex.width as f32, 1.0 / tex.height as f32);
-        let k = f.height_scale * 8.0;
+        let k = f.height_scale * 8.0 * tex.width as f32 / BUMP_REF_WIDTH;
         let dx = sample(tex, u + du, v)[0] - sample(tex, u - du, v)[0];
         let dy_up = sample(tex, u, v - dv)[0] - sample(tex, u, v + dv)[0];
         Vec3::new(-dx * k, -dy_up * k, 1.0).normalize()
@@ -575,7 +675,8 @@ fn shade(scene: &Scene, m: &MaterialData, p: Vec3, view: Vec3) -> Vec3 {
     let a004 = (r[0] * r[0]).min(pow5(1.0 - nv)) * r[0] + r[1];
     let (ab_x, ab_y) = (-1.04 * a004 + r[2], 1.04 * a004 + r[3]);
     let spec_amb = f0 * ab_x + Vec3::splat(ab_y);
-    let amb = scene.env.at(n, 1.0) * diffuse_color * ao + scene.env.at(refl, rough) * spec_amb * ao;
+    let amb = (scene.env.at(n, 1.0) * diffuse_color + scene.env.at(refl, rough) * spec_amb)
+        * (ao * scene.sheet.ambient);
 
     lo + amb + Vec3::from(f.emissive)
 }
@@ -592,26 +693,9 @@ pub fn render_sheet(sheet: &Sheet, materials: &[MaterialData]) -> Result<Rendere
         ));
     }
     let (w, h) = sheet.resolution;
-    let scene = Scene {
-        sheet,
-        env: Env {
-            top: Vec3::from(sheet.sky.top),
-            bottom: Vec3::from(sheet.sky.bottom),
-        },
-        lights: sheet
-            .lights
-            .iter()
-            .map(|l| {
-                (
-                    -Vec3::from(l.direction).normalize(),
-                    Vec3::from(l.color) * l.intensity,
-                )
-            })
-            .collect(),
-    };
+    let scene = Scene::new(sheet);
     let d = sheet.camera.distance;
-    // Image-plane half extent at unit distance so the sphere (tan(rho) = 1 / sqrt(d^2 - 1)) spans `fill`.
-    let half = 1.0 / (d * d - 1.0).sqrt() / sheet.camera.fill;
+    let half = half_extent(sheet);
     let origin = Vec3::new(0.0, 0.0, d);
     let ss = sheet.supersample;
     let mut rgb = vec![0u8; (w * h * 3) as usize];
@@ -769,6 +853,75 @@ mod tests {
             render_sheet(&s, &[bumpy]).unwrap(),
             render_sheet(&s, &[flat(0.5, 0.0)]).unwrap()
         );
+    }
+
+    fn relief_material(relief: &str, parallax: f32) -> MaterialData {
+        let (w, h) = (16u32, 16u32);
+        let mut height = Vec::new();
+        let mut normal = Vec::new();
+        for y in 0..h {
+            for x in 0..w {
+                // Bricks: a raised block with a groove, the normal map tilted to match.
+                let (hv, nx) = if (x / 4 + y / 4) % 2 == 0 {
+                    (230u8, 150u8)
+                } else {
+                    (40, 100)
+                };
+                height.extend_from_slice(&[hv, hv, hv, 255]);
+                normal.extend_from_slice(&[nx, 128, 230, 255]);
+            }
+        }
+        let tex = |rgba8| {
+            Some(ImportedTexture {
+                width: w,
+                height: h,
+                rgba8,
+            })
+        };
+        MaterialData {
+            file: crate::material_file::parse_material(&format!(
+                "(version: 1, roughness: 0.5, relief: {relief}, parallax_scale: {parallax})"
+            ))
+            .unwrap(),
+            height: tex(height),
+            normal: tex(normal),
+            ..flat(0.5, 0.0)
+        }
+    }
+
+    #[test]
+    fn relief_modes_and_parallax_change_the_picture() {
+        let s = small(1, 1, 1);
+        let img =
+            |relief, parallax| render_sheet(&s, &[relief_material(relief, parallax)]).unwrap();
+        let (flat_i, normal_i, bump_i) = (img("Flat", 0.0), img("Normal", 0.0), img("Bump", 0.0));
+        assert_ne!(flat_i, normal_i);
+        assert_ne!(flat_i, bump_i);
+        assert_ne!(normal_i, bump_i);
+        // Auto resolves to the normal map when there is one.
+        assert_eq!(img("Auto", 0.0), normal_i);
+        assert_ne!(img("Normal", 0.12), normal_i, "parallax shifts the texture");
+        // Without a height map parallax and bump do nothing.
+        let mut no_height = relief_material("Bump", 0.12);
+        no_height.height = None;
+        assert_eq!(render_sheet(&s, &[no_height]).unwrap(), flat_i);
+    }
+
+    #[test]
+    fn ambient_scales_the_sky_light() {
+        let mut dark = small(1, 1, 1);
+        dark.ambient = 0.0;
+        dark.lights[0].intensity = 0.0;
+        dark.lights[1].intensity = 0.0;
+        // No lights and no ambient: the sphere is black. With the default ambient it is not.
+        let img = render_sheet(&dark, &[flat(0.5, 0.0)]).unwrap();
+        assert!(img.rgb.iter().all(|v| *v == 0));
+        dark.ambient = 1.0;
+        let lit = render_sheet(&dark, &[flat(0.5, 0.0)]).unwrap();
+        assert!(lit.rgb.iter().any(|v| *v > 0));
+        let mut bad = small(1, 1, 1);
+        bad.ambient = -1.0;
+        assert!(bad.validate().is_err());
     }
 
     #[test]

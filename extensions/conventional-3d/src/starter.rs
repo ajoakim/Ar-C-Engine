@@ -8,7 +8,11 @@
 use std::path::Path;
 
 /// Map edge in texels.
-pub const STARTER_SIZE: u32 = 128;
+pub const STARTER_SIZE: u32 = 256;
+
+/// Texel scale against the 128 px design size: pixel-unit patterns (brick, plank) and the height
+/// slope of the normal maps keep their look at any `STARTER_SIZE`.
+const SC: u32 = STARTER_SIZE / 128;
 
 /// Names of the starter materials, in sheet order.
 pub const STARTER_NAMES: [&str; 6] = ["stone", "brick", "cobble", "clay", "gravel", "plank"];
@@ -132,10 +136,10 @@ fn stone() -> Maps {
 
 fn brick() -> Maps {
     let (albedo, height, r) = build(|u, v, x, y| {
-        let (row, ry) = (y / 32, y % 32);
-        let off = if row % 2 == 1 { 32 } else { 0 };
-        let (bx, col) = ((x + off) % 64, (x + off) / 64);
-        let edge = bx.min(63 - bx).min(ry).min(31 - ry) as f32;
+        let (row, ry) = (y / (32 * SC), y % (32 * SC));
+        let off = if row % 2 == 1 { 32 * SC } else { 0 };
+        let (bx, col) = ((x + off) % (64 * SC), (x + off) / (64 * SC));
+        let edge = bx.min(64 * SC - 1 - bx).min(ry).min(32 * SC - 1 - ry) as f32 / SC as f32;
         let id = hash(col % 2, row, 3);
         let n = fbm(u, v, 8, 3, 2);
         if edge < 2.0 {
@@ -236,12 +240,12 @@ fn gravel() -> Maps {
 
 fn plank() -> Maps {
     let (albedo, height, r) = build(|u, v, x, y| {
-        let (row, ry) = (y / 32, y % 32);
+        let (row, ry) = (y / (32 * SC), y % (32 * SC));
         // Grain stretches along x: few cells across, many down.
         let grain = vnoise(u, v, 3, 40, 40 + row) * 0.6 + vnoise(u, v, 6, 80, 50 + row) * 0.4;
         let shift = 0.8 + 0.4 * unit(hash(row, 0, 6));
         let _ = x;
-        if ry < 2 {
+        if ry < 2 * SC {
             (tint([40.0, 26.0, 16.0], 1.0), 0.0, 255)
         } else {
             (
@@ -269,7 +273,7 @@ fn normal_map(height: &[f32], k: f32) -> Vec<[u8; 3]> {
         for x in 0..n {
             let dx = h(x + 1, y) - h(x + n - 1, y);
             let dy_up = h(x, y + n - 1) - h(x, y + 1);
-            let (nx, ny, nz) = (-dx * k, -dy_up * k, 1.0);
+            let (nx, ny, nz) = (-dx * k * SC as f32, -dy_up * k * SC as f32, 1.0);
             let len = (nx * nx + ny * ny + nz * nz).sqrt();
             out.push([nx, ny, nz].map(|c| ((c / len * 0.5 + 0.5) * 255.0 + 0.5) as u8));
         }

@@ -1,0 +1,2 @@
+// Relief comparison variant of `cobble` (ADR-0062): same maps, parallax.
+(version: 1, maps: Some("cobble"), roughness: 0.95, height_scale: 0.7, relief: Normal, parallax_scale: 0.07)

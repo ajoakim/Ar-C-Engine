@@ -60,6 +60,21 @@ pub enum MaterialError {
     },
 }
 
+/// Where the shading normal comes from (ADR-0062).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Deserialize)]
+pub enum Relief {
+    /// The normal map when the material has one, else bump mapping from the height map.
+    #[default]
+    Auto,
+    /// The geometric normal; maps are ignored for shading (the baseline of a comparison).
+    Flat,
+    /// The tangent-space normal map, scaled by `normal_strength`; flat without one.
+    Normal,
+    /// Bump mapping: the normal is tilted by the height-map gradient, scaled by `height_scale`;
+    /// flat without a height map.
+    Bump,
+}
+
 /// On-disk material description. All fields have defaults except `version`.
 #[derive(Debug, Clone, PartialEq, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -78,12 +93,22 @@ pub struct MaterialFile {
     /// Linear emissive RGB (>= 0).
     #[serde(default)]
     pub emissive: [f32; 3],
-    /// Relief strength from the height map when there is no normal map, in `[0, 1]`.
+    /// Bump strength: how far the height-map gradient tilts the normal, in `[0, 1]`. Used when
+    /// `relief` selects bump mapping (`Auto` without a normal map). The slope is taken per unit of
+    /// texture coordinate, so it does not change with the map resolution.
     #[serde(default = "default_height_scale")]
     pub height_scale: f32,
     /// Normal-map strength in `[0, 4]` (1 = as authored).
     #[serde(default = "one")]
     pub normal_strength: f32,
+    /// Which normal the shading uses; `Auto` keeps the Phase 45 behaviour.
+    #[serde(default)]
+    pub relief: Relief,
+    /// Parallax mapping depth as a fraction of the sphere radius for a full-depth (height 0)
+    /// texel, in `[0, 0.25]`; 0 (the default) switches parallax off. Needs a height map; the
+    /// texture coordinate is shifted along the view ray by a fixed 16-step search (ADR-0062).
+    #[serde(default)]
+    pub parallax_scale: f32,
     /// Map folder relative to the file; default is the file stem.
     #[serde(default)]
     pub maps: Option<String>,
@@ -176,6 +201,9 @@ pub fn parse_material(text: &str) -> Result<MaterialFile, MaterialError> {
         return Err(MaterialError::BadValue(
             "roughness, metallic or height_scale outside 0..1",
         ));
+    }
+    if !(f.parallax_scale.is_finite() && (0.0..=0.25).contains(&f.parallax_scale)) {
+        return Err(MaterialError::BadValue("parallax_scale outside 0..0.25"));
     }
     if !(f.normal_strength.is_finite() && (0.0..=4.0).contains(&f.normal_strength)) {
         return Err(MaterialError::BadValue("normal_strength outside 0..4"));
@@ -283,6 +311,21 @@ mod tests {
         assert_eq!(f.roughness, 1.0);
         assert_eq!(f.base_color, [1.0; 3]);
         assert_eq!(f.maps, None);
+    }
+
+    #[test]
+    fn relief_and_parallax_default_to_the_old_behaviour() {
+        let f = parse_material("(version: 1)").unwrap();
+        assert_eq!((f.relief, f.parallax_scale), (Relief::Auto, 0.0));
+        let f = parse_material("(version: 1, relief: Bump, parallax_scale: 0.1)").unwrap();
+        assert_eq!((f.relief, f.parallax_scale), (Relief::Bump, 0.1));
+        for bad in [
+            "(version: 1, relief: Sideways)",
+            "(version: 1, parallax_scale: 0.5)",
+            "(version: 1, parallax_scale: -0.1)",
+        ] {
+            assert!(parse_material(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]

@@ -1,0 +1,328 @@
+//! Phase 47 (GPB-01, GPB-02, GPB-07): the WGSL PBR pass of the material lab against the CPU
+//! reference renderer, and per-OS goldens of the GPU image on the software adapter.
+//!
+//! Parity: the CPU renderer is platform independent (no libm calls), so the same CPU image is the
+//! truth on every operating system; the GPU image must stay within the tolerance below. The
+//! parity test also runs on the hardware adapter (it needs no golden) and skips on paravirtual
+//! adapters. Goldens come from the software adapter only (WARP on Windows, lavapipe on Linux; no
+//! software Metal adapter exists, so macOS has none) and never from hardware. Environment, as in
+//! `image_diff.rs`: `ARC_REQUIRE_ADAPTER=1` (a missing adapter fails), `ARC_UPDATE_GOLDENS=1`
+//! (rewrite goldens), `ARC_REQUIRE_GOLDENS=1` (a missing golden fails). On Windows,
+//! `WGPU_DX12_COMPILER=fxc|dxc` selects the shader compiler.
+
+use std::path::{Path, PathBuf};
+
+use conventional_3d::lab::{
+    RenderedImage, Sheet, load_sheet, load_sheet_materials, render_sheet, sheet_materials_dir,
+};
+use conventional_3d::lab_gpu::{GpuSheet, STORAGE_BUFFERS};
+use engine_render::RenderBackend;
+use engine_render_wgpu::WgpuBackend;
+
+fn env_flag(name: &str) -> bool {
+    std::env::var(name).is_ok_and(|v| v == "1")
+}
+
+fn sheet_path(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("assets/sheets")
+        .join(format!("{name}.sheet.ron"))
+}
+
+/// A shipped sheet at a test resolution (the grid and look are the file's).
+fn load(name: &str, w: u32, h: u32) -> (Sheet, Vec<conventional_3d::material_file::MaterialData>) {
+    let path = sheet_path(name);
+    let mut sheet = load_sheet(&path).expect("sheet");
+    sheet.resolution = (w, h);
+    sheet.validate().expect("valid");
+    let mats =
+        load_sheet_materials(&sheet, &sheet_materials_dir(&sheet, Some(&path))).expect("materials");
+    (sheet, mats)
+}
+
+fn gpu_render(
+    b: &mut WgpuBackend,
+    sheet: &Sheet,
+    mats: &[conventional_3d::material_file::MaterialData],
+) -> RenderedImage {
+    GpuSheet::new(sheet, mats)
+        .expect("pack")
+        .run_blocking(|bufs, passes, read| b.run_program(bufs, passes, read))
+        .expect("gpu run")
+        .0
+}
+
+#[derive(Debug)]
+struct Delta {
+    max: u8,
+    mean: f64,
+    /// Pixels whose largest channel delta is above 1.
+    over1: usize,
+    pixels: usize,
+}
+
+fn delta(a: &RenderedImage, b: &RenderedImage) -> Delta {
+    assert_eq!((a.width, a.height), (b.width, b.height));
+    let (mut max, mut sum, mut over1) = (0u8, 0u64, 0usize);
+    for (pa, pb) in a
+        .rgb
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .zip(b.rgb.as_chunks::<3>().0)
+    {
+        let d = (0..3).map(|c| pa[c].abs_diff(pb[c])).max().unwrap_or(0);
+        max = max.max(d);
+        sum += pa
+            .iter()
+            .zip(pb)
+            .map(|(x, y)| u64::from(x.abs_diff(*y)))
+            .sum::<u64>();
+        over1 += usize::from(d > 1);
+    }
+    Delta {
+        max,
+        mean: sum as f64 / a.rgb.len() as f64,
+        over1,
+        pixels: a.rgb.len() / 3,
+    }
+}
+
+/// Scenes: shipped sheets at a small resolution (grid and look are the file's).
+const SCENES: [(&str, u32, u32); 2] = [("starter", 288, 192), ("relief", 384, 192)];
+
+/// GPU against CPU. The software adapters (WARP under FXC and DXC) measured bit-identical to the CPU
+/// image and the hardware adapter (Intel Arc, Vulkan) differed by one level in a few hundredths of
+/// a percent of the pixels: both run the same f32 operations in the same order and differ only in
+/// the last bits of `sqrt`, division and fused multiply-add, which can flip an 8-bit rounding. So
+/// the bound is one level of rounding plus one of margin for other drivers: every channel within 2,
+/// at most 0.02 percent of the pixels off by more than 1, mean error below 0.01 level. A wrong
+/// formula, a mis-indexed map or a lost parallax step moves whole regions by many levels and fails
+/// all three (see the negative control).
+const MAX_DELTA: u8 = 2;
+const MAX_OVER1_FRACTION: f64 = 0.0002;
+const MAX_MEAN: f64 = 0.01;
+
+fn assert_within(label: &str, d: &Delta) {
+    println!("{label}: {d:?}");
+    assert!(d.max <= MAX_DELTA, "{label}: max channel delta {}", d.max);
+    assert!(
+        (d.over1 as f64) <= MAX_OVER1_FRACTION * d.pixels as f64,
+        "{label}: {} of {} pixels off by more than 1",
+        d.over1,
+        d.pixels
+    );
+    assert!(d.mean <= MAX_MEAN, "{label}: mean delta {}", d.mean);
+}
+
+fn parity(label: &str, b: &mut WgpuBackend) {
+    println!("{label}: adapter {}", b.adapter_summary());
+    for (name, w, h) in SCENES {
+        let (sheet, mats) = load(name, w, h);
+        let cpu = render_sheet(&sheet, &mats).expect("cpu");
+        let gpu = gpu_render(b, &sheet, &mats);
+        assert_within(&format!("{label} {name} {w}x{h}"), &delta(&cpu, &gpu));
+        if let Ok(dir) = std::env::var("ARC_LAB_PNG_DIR") {
+            std::fs::create_dir_all(&dir).expect("dir");
+            let at = |kind: &str| Path::new(&dir).join(format!("{label}_{name}_{kind}.png"));
+            gpu.write_png(&at("gpu")).expect("png");
+            cpu.write_png(&at("cpu")).expect("png");
+        }
+    }
+}
+
+fn software() -> Option<WgpuBackend> {
+    match WgpuBackend::new_offscreen_software(16, 16) {
+        Ok(b) if b.program_supported(STORAGE_BUFFERS) => Some(b),
+        Ok(_) => {
+            println!("SKIP gpu_lab: software adapter cannot run compute programs");
+            None
+        }
+        Err(e) => {
+            assert!(!env_flag("ARC_REQUIRE_ADAPTER"), "no software adapter: {e}");
+            println!("SKIP gpu_lab: no software adapter ({e})");
+            None
+        }
+    }
+}
+
+#[test]
+fn gpu_matches_cpu_on_the_software_adapter() {
+    if let Some(mut b) = software() {
+        parity("software", &mut b);
+    }
+}
+
+#[test]
+fn gpu_matches_cpu_on_the_hardware_adapter() {
+    let Ok(mut b) = WgpuBackend::new_offscreen(16, 16) else {
+        println!("SKIP gpu_lab: no hardware adapter");
+        return;
+    };
+    if b.capabilities().software || b.adapter_summary().to_lowercase().contains("paravirtual") {
+        println!("SKIP gpu_lab: software or paravirtual adapter");
+        return;
+    }
+    if !b.program_supported(STORAGE_BUFFERS) {
+        println!("SKIP gpu_lab: adapter cannot run compute programs");
+        return;
+    }
+    parity("hardware", &mut b);
+}
+
+/// The comparison is not vacuous: the GPU image of a sheet with 3 percent more exposure, a
+/// 5 degree different key light or no parallax is far outside the tolerance of the CPU image.
+#[test]
+fn comparison_fails_on_small_differences() {
+    let Some(mut b) = software() else { return };
+    let (sheet, mats) = load("relief", 384, 192);
+    let cpu = render_sheet(&sheet, &mats).expect("cpu");
+    let mut brighter = sheet.clone();
+    brighter.exposure *= 1.03;
+    let d = delta(&cpu, &gpu_render(&mut b, &brighter, &mats));
+    println!("exposure +3 percent: {d:?}");
+    assert!(d.max > MAX_DELTA || d.mean > MAX_MEAN);
+    let mut turned = sheet.clone();
+    turned.lights[0].direction[1] -= 0.08;
+    let d = delta(&cpu, &gpu_render(&mut b, &turned, &mats));
+    println!("key light turned: {d:?}");
+    assert!(d.max > MAX_DELTA || d.mean > MAX_MEAN);
+    let mut flat = mats.clone();
+    for m in &mut flat {
+        m.file.parallax_scale = 0.0;
+    }
+    let d = delta(&cpu, &gpu_render(&mut b, &sheet, &flat));
+    println!("parallax off: {d:?}");
+    assert!(d.max > MAX_DELTA || d.mean > MAX_MEAN);
+}
+
+/// GPB-07 on both renderers: flat, normal-map, bump and parallax cells of one material differ
+/// from each other, and the GPU shows the same differences as the CPU (parity is asserted above).
+#[test]
+fn relief_modes_change_the_picture() {
+    let (sheet, mats) = load("relief", 384, 192);
+    let cpu = render_sheet(&sheet, &mats).expect("cpu");
+    let cell = |img: &RenderedImage, col: u32, row: u32| -> Vec<u8> {
+        let (cw, ch) = (img.width / 4, img.height / 2);
+        let mut out = Vec::new();
+        for y in row * ch..(row + 1) * ch {
+            let o = ((y * img.width + col * cw) * 3) as usize;
+            out.extend_from_slice(&img.rgb[o..o + (cw * 3) as usize]);
+        }
+        out
+    };
+    let mean_diff = |a: &[u8], b: &[u8]| {
+        a.iter()
+            .zip(b)
+            .map(|(x, y)| f64::from(x.abs_diff(*y)))
+            .sum::<f64>()
+            / a.len() as f64
+    };
+    for row in 0..2 {
+        let c: Vec<Vec<u8>> = (0..4).map(|col| cell(&cpu, col, row)).collect();
+        // flat vs normal, flat vs bump and normal vs parallax are clearly different pictures;
+        // normal and bump come from the same height field so they are close but not identical.
+        assert!(mean_diff(&c[0], &c[1]) > 2.0, "row {row} flat vs normal");
+        assert!(mean_diff(&c[0], &c[2]) > 2.0, "row {row} flat vs bump");
+        assert!(
+            mean_diff(&c[1], &c[3]) > 2.0,
+            "row {row} normal vs parallax"
+        );
+        assert_ne!(c[1], c[2], "row {row} normal vs bump");
+    }
+}
+
+// ------------------------------------------------------------------------------------ goldens
+
+fn platform_dir() -> &'static str {
+    if cfg!(target_os = "windows") {
+        "windows"
+    } else if cfg!(target_os = "macos") {
+        "macos"
+    } else {
+        "linux"
+    }
+}
+
+fn golden_path(dir: &str, scene: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/golden")
+        .join(dir)
+        .join(format!("{scene}.png"))
+}
+
+fn read_rgb(path: &Path) -> RenderedImage {
+    let img = image::open(path).expect("golden png").to_rgb8();
+    RenderedImage {
+        width: img.width(),
+        height: img.height(),
+        rgb: img.into_raw(),
+    }
+}
+
+/// Compare with the golden, write it in update mode, skip (or fail when required) when missing.
+/// `tol` is the largest channel delta and `max_bad` the most pixels allowed above it.
+fn check_golden(dir: &str, scene: &str, img: &RenderedImage, tol: u8, max_bad: usize) {
+    let path = golden_path(dir, scene);
+    if env_flag("ARC_UPDATE_GOLDENS") {
+        std::fs::create_dir_all(path.parent().unwrap()).expect("dir");
+        img.write_png(&path).expect("write golden");
+        println!("wrote golden {}", path.display());
+        return;
+    }
+    if !path.exists() {
+        assert!(
+            !env_flag("ARC_REQUIRE_GOLDENS"),
+            "missing golden {}",
+            path.display()
+        );
+        println!("SKIP golden: {} does not exist", path.display());
+        return;
+    }
+    let golden = read_rgb(&path);
+    assert_eq!(
+        (golden.width, golden.height),
+        (img.width, img.height),
+        "{scene}: size"
+    );
+    let (mut max, mut bad) = (0u8, 0usize);
+    for (a, g) in img
+        .rgb
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .zip(golden.rgb.as_chunks::<3>().0)
+    {
+        let d = (0..3).map(|c| a[c].abs_diff(g[c])).max().unwrap_or(0);
+        max = max.max(d);
+        bad += usize::from(d > tol);
+    }
+    println!("golden {dir}/{scene}: max delta {max}, {bad} pixels above {tol}");
+    assert!(
+        bad <= max_bad,
+        "{scene}: {bad} pixels differ by more than {tol} (max {max})"
+    );
+}
+
+/// The CPU renderer is deterministic across platforms (no libm), so one golden serves every
+/// operating system and compares exactly.
+#[test]
+fn cpu_image_matches_the_shared_golden() {
+    for (name, w, h) in SCENES {
+        let (sheet, mats) = load(name, w, h);
+        let cpu = render_sheet(&sheet, &mats).expect("cpu");
+        check_golden("cpu", name, &cpu, 0, 0);
+    }
+}
+
+/// Per-OS golden of the GPU image on the software adapter (WARP, lavapipe); never hardware.
+#[test]
+fn gpu_image_matches_the_per_os_golden() {
+    let Some(mut b) = software() else { return };
+    for (name, w, h) in SCENES {
+        let (sheet, mats) = load(name, w, h);
+        let gpu = gpu_render(&mut b, &sheet, &mats);
+        // Same tolerance as the image-diff suite: 2 of 255, a few pixels.
+        check_golden(platform_dir(), name, &gpu, 2, 4);
+    }
+}

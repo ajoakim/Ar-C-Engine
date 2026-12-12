@@ -1,0 +1,2 @@
+// Relief comparison variant of `brick` (ADR-0062): same maps, normal.
+(version: 1, maps: Some("brick"), roughness: 0.9, height_scale: 0.6, relief: Normal)
