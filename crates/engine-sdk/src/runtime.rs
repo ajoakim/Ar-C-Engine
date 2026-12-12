@@ -170,14 +170,15 @@ impl<B: RenderBackend> Runtime<B> {
         let dt = self.scene.timeline.advance(dt).game_dt;
         self.scene.stage = UpdateStage::Simulation;
         let t = std::time::Instant::now();
-        let control = app.update(dt, &mut self.scene);
+        let control = engine_diagnostics::tracing::info_span!("app_update")
+            .in_scope(|| app.update(dt, &mut self.scene));
         let update_ms = ms(t);
         if control == AppControl::Exit {
             return Ok(AppControl::Exit);
         }
         self.scene.stage = UpdateStage::PostSimulation;
         let t = std::time::Instant::now();
-        self.engine.tick(dt)?;
+        engine_diagnostics::tracing::info_span!("engine_tick").in_scope(|| self.engine.tick(dt))?;
         let tick_ms = ms(t);
         let t = std::time::Instant::now();
         app.gpu_frame(
@@ -196,6 +197,7 @@ impl<B: RenderBackend> Runtime<B> {
         let _guard = span.enter();
         self.scene.fog.validate()?;
         let t = std::time::Instant::now();
+        let extract_span = engine_diagnostics::tracing::info_span!("extract").entered();
         let mut scene = extract(
             &self.scene.frames,
             &self.scene.camera,
@@ -207,9 +209,11 @@ impl<B: RenderBackend> Runtime<B> {
         )?;
         scene.fog = self.scene.fog;
         scene.lights = extract_lights(&self.scene.frames, &self.scene.camera, &self.scene.lights)?;
+        drop(extract_span);
         let extract_ms = ms(t);
         let t = std::time::Instant::now();
         self.scene.stage = UpdateStage::Render;
+        let packet_span = engine_diagnostics::tracing::info_span!("build_packet").entered();
         let mut packet =
             self.compiled
                 .build_frame_packet(&scene, &self.pipelines, self.scene.clear_color)?;
@@ -259,6 +263,7 @@ impl<B: RenderBackend> Runtime<B> {
         self.scene.taa_cut = false;
         self.backend
             .set_motion(&std::mem::take(&mut self.scene.taa_motion));
+        drop(packet_span);
         let packet_ms = ms(t);
         self.backend.set_post(post.as_ref());
         self.backend.set_lights(&scene.lights);
@@ -354,7 +359,8 @@ impl<B: RenderBackend> Runtime<B> {
         }
         before_submit(&mut self.backend, app);
         let t = std::time::Instant::now();
-        self.backend.submit(&packet)?;
+        engine_diagnostics::tracing::info_span!("submit")
+            .in_scope(|| self.backend.submit(&packet))?;
         let submit_ms = ms(t);
         self.scene.cull_frame = None;
         self.scene.cull_bounds.clear();

@@ -32,7 +32,9 @@ pub use engine_diagnostics::{
     Budget, DiagnosticsSnapshot, FrameStats, Histogram, PassClock, SettingItem, SettingValue,
     tracing,
 };
-pub use engine_diagnostics::{CrashConfig, install_crash_hook, memory};
+pub use engine_diagnostics::{
+    CrashConfig, SpanLine, SpanProfiler, install_crash_hook, memory, spans,
+};
 pub use engine_jobs::{
     CancelToken, JobCounter, JobError, JobHandle, JobStats, JobStatus, JobSystem, Priority,
 };

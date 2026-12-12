@@ -11,6 +11,7 @@ description = "Generic asynchronous streaming: keyed requests, budgets, cancella
 engine-jobs.workspace = true
 engine-assets.workspace = true
 thiserror.workspace = true
+tracing.workspace = true
 
 [dev-dependencies]
 engine-procedural.workspace = true

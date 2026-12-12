@@ -61,6 +61,8 @@ pub struct DiagnosticsSnapshot {
     pub notes: Vec<String>,
     pub budgets: Vec<Budget>,
     pub histograms: Vec<Histogram>,
+    /// Aggregated profiler call tree (empty unless the span ring is on, see `spans`).
+    pub spans: Vec<crate::spans::SpanLine>,
 }
 
 impl DiagnosticsSnapshot {
@@ -91,6 +93,16 @@ impl DiagnosticsSnapshot {
         for (name, bytes) in crate::memory::all() {
             self.gauges
                 .push((format!("cpu mem {name} (MiB)"), bytes as f64 / 1_048_576.0));
+        }
+        self
+    }
+
+    /// Append the global span ring's call tree (nothing when the profiler is off).
+    #[must_use]
+    pub fn profiler(mut self) -> Self {
+        let p = crate::spans::SpanProfiler::global();
+        if p.enabled() {
+            self.spans = p.lines();
         }
         self
     }

@@ -31,18 +31,27 @@ impl Default for DiagnosticsConfig {
 /// installed); [`DiagnosticsError::AlreadyInitialized`] if a global subscriber
 /// already exists.
 pub fn init(config: &DiagnosticsConfig) -> Result<FrameTimingHandle, DiagnosticsError> {
-    let filter = tracing_subscriber::EnvFilter::try_new(&config.filter).map_err(|e| {
+    // The profiler panel shows job spans, which are trace level (hot path); widen only that target.
+    let wanted = if crate::spans::env_enabled() {
+        format!("{},engine_jobs=trace", config.filter)
+    } else {
+        config.filter.clone()
+    };
+    let filter = tracing_subscriber::EnvFilter::try_new(&wanted).map_err(|e| {
         DiagnosticsError::InvalidFilter {
             filter: config.filter.clone(),
             reason: e.to_string(),
         }
     })?;
     let (layer, handle) = FrameTimingLayer::new();
+    let profiler = crate::spans::SpanProfiler::global();
+    profiler.set_enabled(crate::spans::env_enabled());
     tracing_subscriber::registry()
         .with(filter)
         .with(tracing_subscriber::fmt::layer().with_ansi(config.ansi))
         .with(layer)
         .with(crate::crash::RecentLogLayer)
+        .with(profiler.layer())
         .try_init()
         .map_err(|_| DiagnosticsError::AlreadyInitialized)?;
     Ok(handle)

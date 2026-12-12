@@ -145,6 +145,7 @@ impl<K: StreamKey, S: StreamSource<K>> StreamManager<K, S> {
         frame: u64,
         uploader: &mut dyn Uploader<K>,
     ) -> Result<FrameReport, StreamError> {
+        let _span = tracing::info_span!("streaming_update").entered();
         self.frame = frame;
         self.frame_evicted = 0;
         self.residency.begin_frame(frame);

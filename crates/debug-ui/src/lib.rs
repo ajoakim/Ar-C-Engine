@@ -5,7 +5,9 @@
 //! in the application and backend crates, not here.
 
 use egui::{Align2, ClippedPrimitive, Color32, Context, RawInput, Rect, Sense, Ui, Vec2, Window};
-use engine_diagnostics::{DiagnosticsSnapshot, Histogram, PassClock, SettingItem, SettingValue};
+use engine_diagnostics::{
+    DiagnosticsSnapshot, Histogram, PassClock, SettingItem, SettingValue, SpanLine,
+};
 
 /// Height of one histogram, in points.
 const HIST_HEIGHT: f32 = 36.0;
@@ -13,6 +15,8 @@ const HIST_HEIGHT: f32 = 36.0;
 const BAR_WIDTH: f32 = 8.0;
 /// Most bins drawn per histogram; extra bins are ignored.
 const MAX_BINS: usize = 64;
+/// Most profiler rows drawn; the rest are cut (rows are sorted by total time within a parent).
+const MAX_SPAN_ROWS: usize = 40;
 
 /// Result of running the overlay for one headless frame.
 pub struct FrameShapes {
@@ -94,6 +98,34 @@ pub fn panel(ui: &mut Ui, snapshot: &DiagnosticsSnapshot) {
     for hist in &snapshot.histograms {
         histogram(ui, hist);
     }
+    if !snapshot.spans.is_empty() {
+        egui::CollapsingHeader::new("profiler (ms, per ring window)")
+            .default_open(true)
+            .show(ui, |ui| {
+                for line in snapshot.spans.iter().take(MAX_SPAN_ROWS) {
+                    ui.label(span_text(line));
+                }
+            });
+    }
+}
+
+/// Text of one profiler row: indent by tree depth, name, call count, total and self time; roots
+/// also name their thread.
+fn span_text(line: &SpanLine) -> String {
+    let indent = "  ".repeat(usize::from(line.depth.min(16)));
+    let ms = |ns: u64| fmt_ms(ns as f64 / 1.0e6);
+    let thread = if line.depth == 0 {
+        format!(" [t{}]", line.thread)
+    } else {
+        String::new()
+    };
+    format!(
+        "{indent}{}{thread} x{}  {} / self {}",
+        line.name,
+        line.count,
+        ms(line.total_ns),
+        ms(line.self_ns)
+    )
 }
 
 fn histogram(ui: &mut Ui, hist: &Histogram) {
@@ -332,6 +364,50 @@ fn run_passes(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn span_rows_indent_and_show_times() {
+        let line = |depth, name| SpanLine {
+            depth,
+            name,
+            thread: 2,
+            count: 3,
+            total_ns: 1_500_000,
+            self_ns: 500_000,
+        };
+        assert_eq!(
+            span_text(&line(0, "frame")),
+            "frame [t2] x3  1.50 / self 0.50"
+        );
+        assert_eq!(span_text(&line(2, "job")), "    job x3  1.50 / self 0.50");
+    }
+
+    #[test]
+    fn profiler_rows_draw_only_when_present() {
+        let verts = |s: &DiagnosticsSnapshot| {
+            let ctx = Context::default();
+            let mut out = frame_shapes(&ctx, [400.0, 300.0], 1.0, 0.0, s);
+            out.textures_delta.clear();
+            out.primitives
+                .iter()
+                .map(|p| match &p.primitive {
+                    egui::epaint::Primitive::Mesh(m) => m.vertices.len(),
+                    egui::epaint::Primitive::Callback(_) => 0,
+                })
+                .sum::<usize>()
+        };
+        let mut s = snapshot();
+        let without = verts(&s);
+        s.spans.push(SpanLine {
+            depth: 0,
+            name: "frame",
+            thread: 0,
+            count: 1,
+            total_ns: 1_000_000,
+            self_ns: 1_000_000,
+        });
+        assert!(verts(&s) > without);
+    }
 
     fn snapshot() -> DiagnosticsSnapshot {
         let mut s = DiagnosticsSnapshot::default()
