@@ -1,5 +1,34 @@
 # Milestones
 
+## v1.7 Engine foundations (Shipped: 2026-12-11)
+
+**Delivered:** The general core gained CPU-side runtime foundations with no planetary code, ECS, physics or new dependency: a job counter with a helping wait and ordered map, typed events with a declared stage order, input actions, a crash report with CPU memory counters and a written error policy, and an in-process profiler panel that costs nothing when off.
+
+**Phases completed:** 5 phases (36-40), 10 plans (2 each), 14/16 requirements satisfied and 2 partial (CRASH-02, SPAN-02)
+
+**Key accomplishments:**
+
+1. `JobCounter`, `submit_counted`, `wait_counter`/`wait_helping` (a worker can fan out and join on a small pool), `JobSystem::map` in input order and `stats()` (ADR-0051).
+2. `EventQueue<T>` with a cursor and an `Events` registry, `UpdateStage` order tracked by `Runtime`, one swap per frame on every exit path; the queue costs about 1 percent of a 20k-entity world update (ADR-0052).
+3. `ActionMap` with actions, axes, contexts, chords, dead zones, rebinding and ron; the flight controllers run on default maps with the scripted trace pinned bit for bit (ADR-0053).
+4. A panic hook that writes a crash report (message, location, frame, adapter, memory counters, recent log, backtrace flag), named CPU memory counters, the error policy, and a measured baseline of 7 allocations per headless frame (ADR-0054).
+5. A bounded span ring with per-thread call-tree aggregation and a debug-ui profiler section; release cost 68 ns disabled (baseline 91 ns), 248 ns enabled per span (ADR-0055).
+
+**Stats:** 18 commits (2026-12-11), git range a87d2c3 (`docs: start milestone v1.7`) to the close commit; 52 non-planning files changed in the phases, +3356/-111 lines.
+
+**Known gaps / tech debt accepted at close (see milestones/v1.7-MILESTONE-AUDIT.md, status tech_debt, no blockers):**
+
+- CRASH-02 partial: only `streaming.cpu` is fed; no jobs memory counter
+- SPAN-02 partial: render passes are not individual spans; no per-frame bars; no Tracy or puffin export
+- No gamepad device backend; events are not fed by input; typed entity data not started
+- Thread budget against rayon is policy only
+- No VALIDATION.md or code review for 36-40; slow planetary debug suites not run this milestone
+- Carry-overs: 999.36, GRAPH-02, PROF-01, AO-01, VOL-02, sky-view table, hex kernels, 999.34, 999.35; new 999.37
+
+Known deferred items at close: unchanged from v1.6 (see STATE.md Deferred Items).
+
+---
+
 ## v1.6 GPU cell completion and debt cleanup (Shipped: 2026-12-10)
 
 **Delivered:** Synthesised colour now reaches the drawn vertex buffer (vertex rate) with a mesh-level pair comparison, the uv and geomorph target of cube cells are produced by a kernel and the whole GPU-built vertex buffer is verified word by word against the CPU mesh, the Phase 30 process debt is closed, and one honest cold and warm end-to-end measurement plus the slow suites settled the defaults: no GPU path wins, so all stay off.

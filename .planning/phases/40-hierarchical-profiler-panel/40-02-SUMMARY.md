@@ -1,7 +1,7 @@
 ---
 phase: 40
 plan: 02
-requirements-completed: [SPAN-02]
+requirements-completed: [SPAN-02 (partial: render passes appear only under `submit`)]
 ---
 # 40-02 summary: emitters, panel, docs
 

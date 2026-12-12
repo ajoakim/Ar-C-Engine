@@ -1,7 +1,7 @@
 # Requirements: General-Purpose 3D Engine
 
 **Defined:** 2026-12-11
-**Milestone:** v1.7 Engine foundations
+**Milestone:** v1.7 Engine foundations (SHIPPED 2026-12-11, archive: milestones/v1.7-REQUIREMENTS.md)
 **Core Value:** The engine core must remain general-purpose and independent of any specialized capability (planetary rendering, physics, scripting, etc.); specialized implementations are validated through demanding reference applications but never become assumptions embedded in the core.
 
 Scope rule for every requirement below: general-purpose engine crates only (`engine-jobs`, `engine-core`, `engine-platform`, `engine-sdk`, `engine-diagnostics`, `debug-ui`); nothing here names planets, terrain or a graphics API in `engine-core`; no ECS, physics, scripting, editor or new heavy dependency (HLD 22.4); simple measurable implementations with tests first-class; every new flag or environment variable is named in `docs/sdk-usage.md`; existing goldens and descent benchmarks stay unchanged. Archive of v1.6: `milestones/v1.6-REQUIREMENTS.md`.
@@ -28,12 +28,12 @@ Scope note: the architecture review items promoted here are 999.21 (typed events
 
 ### CRASH: Panic hook, crash report and CPU memory accounting (Phase 39, backlog 999.32)
 - [x] **CRASH-01**: A panic hook (installed by the SDK runtime, opt-out) writes a crash report file with the message, location, backtrace flag state, recent log lines, last frame stats and adapter info
-- [x] **CRASH-02**: Per-subsystem CPU memory counters in `engine-diagnostics` (named byte counters fed by assets, streaming and jobs) are shown in the overlay snapshot
+- [ ] **CRASH-02**: Per-subsystem CPU memory counters in `engine-diagnostics` (named byte counters fed by assets, streaming and jobs) are shown in the overlay snapshot
 - [x] **CRASH-03**: The written error policy (library errors with `thiserror`, panics only for bugs) is in the docs and a per-frame allocation measurement is recorded before any arena
 
 ### SPAN: Hierarchical profiler panel (Phase 40, backlog 999.33)
 - [x] **SPAN-01**: A span ring in `engine-diagnostics` records named begin and end times per thread with a fixed capacity, off the hot path when disabled
-- [x] **SPAN-02**: Jobs, streaming and render passes emit spans; `debug-ui` shows a timeline panel of the last frames
+- [ ] **SPAN-02**: Jobs, streaming and render passes emit spans; `debug-ui` shows a timeline panel of the last frames
 - [x] **SPAN-03**: A bench or test shows the ring costs under a stated budget per span when enabled and nothing when disabled
 
 ## Future Requirements
@@ -57,7 +57,11 @@ Scope note: the architecture review items promoted here are 999.21 (typed events
 | JOB-01 to JOB-04 | Phase 36 | Complete |
 | EVT-01 to EVT-03 | Phase 37 | Complete |
 | ACT-01 to ACT-03 | Phase 38 | Complete |
-| CRASH-01 to CRASH-03 | Phase 39 | Complete |
-| SPAN-01 to SPAN-03 | Phase 40 | Complete |
+| CRASH-01, CRASH-03 | Phase 39 | Complete |
+| CRASH-02 | Phase 39 | Partial (assets and streaming counters; no jobs counter) |
+| SPAN-01, SPAN-03 | Phase 40 | Complete |
+| SPAN-02 | Phase 40 | Partial (jobs, streaming and frame stages; render passes only under `submit`) |
 
 **Coverage:** 16 requirements, each mapped to exactly one phase.
+
+**Shipped 2026-12-11:** 14 satisfied, 2 partial (CRASH-02, SPAN-02); see milestones/v1.7-MILESTONE-AUDIT.md.

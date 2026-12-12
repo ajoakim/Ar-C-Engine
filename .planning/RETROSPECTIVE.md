@@ -181,6 +181,43 @@
 
 ---
 
+## Milestone: v1.7 - Engine foundations
+
+**Shipped:** 2026-12-11
+**Phases:** 5 | **Plans:** 10
+
+### What Was Built
+- Job counter, helping wait, ordered map and stats (ADR-0051); typed events and stage order (ADR-0052); input actions (ADR-0053)
+- Panic hook, crash report, CPU memory counters, error policy and an allocation baseline (ADR-0054)
+- Span ring, call-tree aggregation and a debug-ui profiler section with a measured cost (ADR-0055)
+
+### What Worked
+- Small value types with tests first and a documented limit each: no phase needed more than two plans and none added a dependency
+- Pinning the flight trace bit for bit before moving it onto action maps made the port safe
+- Measuring the cost in the same phase (queue 1 percent of a world update, span 68 ns off and 248 ns on) turned "cheap" into a number
+- Subprocess tests for the panic hook found real re-entrancy and lock hazards early
+
+### What Was Inefficient
+- Two requirements ended partial because the wording promised more than the first slice (jobs memory, render passes as spans); the requirement text should have named the slice
+- Events and actions are separate: nothing posts input to the event queues, so the two foundations do not yet meet
+- Static span names rule out per-pass spans; this was only found while wiring the emitters
+- No VALIDATION.md or code review again; slow planetary suites were not run because the milestone touched almost no planetary code
+- `gsd-sdk query milestone.complete` was again not used; entry written by hand
+
+### Patterns Established
+- Opt-in switch by environment variable plus a snapshot builder (`.cpu_memory()`, `.profiler()`) so apps choose what the overlay shows
+- Each foundation gets an ADR with a Consequences section listing what it does not do, mirrored in `docs/limitations.md`
+
+### Key Lessons
+1. Write requirements for the slice that will ship; a partial tick is cheap but avoidable.
+2. Check API constraints of the emitter side (static names) before promising a view of it.
+3. Build the consumer link (input to events, jobs to memory) in the next milestone, or the foundations stay islands.
+
+### Cost Observations
+- Not recorded for this milestone.
+
+---
+
 ## Cross-Milestone Trends
 
 ### Process Evolution
@@ -192,6 +229,7 @@
 | v1.4 | n/a | 4 | CPU reference plus flag plus timing plus ADR per pass; limits stated in the verification table |
 | v1.5 | n/a | 4 | Recorded verdict decides each GPU default; non-blocking promotion-on-ready; parity table with SKIP checks |
 | v1.6 | n/a | 3 | Consumer planned with producer; whole-buffer word comparison; one-process-per-row measurement and a verdict ADR |
+| v1.7 | n/a | 5 | Small tested value types with a measured cost and a written limit each; opt-in switch plus snapshot builder |
 
 ### Top Lessons (Verified Across Milestones)
 

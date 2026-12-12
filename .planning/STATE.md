@@ -2,7 +2,7 @@
 gsd_state_version: 1.0
 milestone: v1.7
 milestone_name: Engine foundations
-status: executing
+status: completed
 last_updated: "2026-12-11T00:00:00.000Z"
 last_activity: 2026-12-11
 progress:
@@ -17,17 +17,17 @@ progress:
 
 ## Project Reference
 
-See: .planning/PROJECT.md (updated 2026-12-10 after v1.6 close)
+See: .planning/PROJECT.md (updated 2026-12-11 after v1.7 close)
 
 **Core value:** The engine core stays general-purpose and independent of any specialized capability (planetary, physics, scripting).
-**Current focus:** v1.7 Engine foundations, Phase 36 (job counters, helping wait)
+**Current focus:** v1.7 shipped (14/16 requirements, CRASH-02 and SPAN-02 partial); next milestone not yet chosen
 
 ## Current Position
 
-Phase: 40 complete (profiler panel); all v1.7 phases done
+Phase: 40 complete; milestone v1.7 shipped and tagged locally (v1.7)
 Plan: -
-Status: Milestone v1.7 ready to close
-Last activity: 2026-12-11 - Phase 40 executed (ADR-0055)
+Status: Milestone v1.7 complete (ADR-0051 to ADR-0055)
+Last activity: 2026-12-11 - Phase 40 executed, milestone v1.7 closed
 
 ## Performance Metrics
 
@@ -209,3 +209,14 @@ Items acknowledged and deferred at milestone close on 2026-12-08 (v1.5; see mile
 | tech_debt | No 30-VERIFICATION.md; no VALIDATION.md or code review for phases 29-32; SUMMARY files lack requirements-completed frontmatter | open |
 | tech_debt | appearance_handover, appearance_series not run in v1.5 gates | open |
 | backlog | 999.35 GPU streaming carry-over; GRAPH-02, AO-01, VOL-02, sky-view table and 999.34 remain open | open |
+
+Items acknowledged and deferred at milestone close on 2026-12-11 (v1.7; see milestones/v1.7-MILESTONE-AUDIT.md). The open quick tasks, todos and verification gaps carried from v1.6 are unchanged, plus:
+
+| Category | Item | Status |
+|----------|------|--------|
+| tech_debt | CRASH-02 partial: only `streaming.cpu` is fed, no jobs memory counter | open |
+| tech_debt | SPAN-02 partial: render passes are not spans, no per-frame bars, no Tracy export; job spans need `ARC_PROFILER=1` | open |
+| tech_debt | No gamepad device backend; events are not fed by input; typed entity data not started (999.21, 999.23 remainders) | open |
+| tech_debt | Thread budget against rayon is policy only (ADR-0051) | open |
+| tech_debt | No VALIDATION.md or code review for phases 36-40; slow planetary debug suites not run in v1.7 | open |
+| backlog | 999.37 v1.7 remainder; 999.36, 999.35 remainder, GRAPH-02, AO-01, VOL-02, sky-view table and 999.34 remain open | open |

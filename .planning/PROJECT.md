@@ -10,17 +10,15 @@ The engine core must remain general-purpose and independent of any specialized c
 
 ## Current State
 
-Shipped v1.0 (2026-11-27), v1.1 (2026-12-05), v1.2, v1.3 and v1.4 (all 2026-12-06), v1.5 (2026-12-08) and v1.6 (2026-12-10). v1.0: about 55,300 lines of Rust across a tiered Cargo workspace (core, platform, render, world/spatial/assets, jobs/streaming/procedural, SDK, debug-ui, planetary extension), two SDK-only reference apps (conventional-3d, planetary-app) and ADRs 0001-0019. All 45 v1 requirements are complete; milestone accepted with tech debt (see `.planning/v1.0-MILESTONE-AUDIT.md`). The planetary reference runs on an H3-inspired hex topology with the cube-sphere kept as oracle.
+Shipped v1.0 (2026-11-27), v1.1 (2026-12-05), v1.2, v1.3 and v1.4 (all 2026-12-06), v1.5 (2026-12-08), v1.6 (2026-12-10) and v1.7 (2026-12-11). v1.0: about 55,300 lines of Rust across a tiered Cargo workspace (core, platform, render, world/spatial/assets, jobs/streaming/procedural, SDK, debug-ui, planetary extension), two SDK-only reference apps (conventional-3d, planetary-app) and ADRs 0001-0019. All 45 v1 requirements are complete; milestone accepted with tech debt (see `.planning/v1.0-MILESTONE-AUDIT.md`). The planetary reference runs on an H3-inspired hex topology with the cube-sphere kept as oracle.
 
-## Latest Milestone: v1.6 GPU cell completion and debt cleanup (shipped 2026-12-10)
+## Latest Milestone: v1.7 Engine foundations (shipped 2026-12-11)
+
+The general core is useful beyond planets: `JobCounter`, a helping wait and an ordered `map` in `engine-jobs` (ADR-0051), typed double-buffered events with a declared stage order (ADR-0052), input actions with contexts, chords, dead zones, rebinding and ron (ADR-0053), a panic hook with a crash report, recent log and CPU memory counters plus the written error policy (ADR-0054), and an in-process span ring with a debug-ui profiler panel, free when off (ADR-0055). 14 of 16 requirements are satisfied; CRASH-02 (no jobs memory counter) and SPAN-02 (no per-pass spans, no per-frame timeline) are partial. Accepted tech debt: `.planning/milestones/v1.7-MILESTONE-AUDIT.md`, backlog 999.37. No planetary code, ECS, physics or GPU path was added. Candidates next: GPU cells that remove CPU work (999.36), 999.37 remainder (gamepad backend, entity data, per-pass spans), GRAPH-02, AO-01, VOL-02, sky-view table, hex GPU kernels, virtual texturing, collision trait (999.24), shader hot reload (999.26).
+
+## Previous Milestone: v1.6 GPU cell completion and debt cleanup (shipped 2026-12-10)
 
 Synthesised colour reaches the drawn vertex buffer (vertex rate) and the uv and geomorph target of cube cells come from a kernel, each with a CPU twin, a per-field tolerance table and a mesh-level pair comparison; the whole GPU-built vertex buffer matches the CPU mesh word by word. One honest end-to-end measurement (cube and the real dataset, cold and warm, process CPU and working set) showed no win: render-thread time is equal or slightly higher, total CPU is equal or up to 23 % higher, so every `--gpu-gen` path stays default off (ADR-0050). 10 of 12 requirements are satisfied; CELL-03 (the CPU mesh is still built and drawn first) and CELL-04 (no decode consumer, reason in ADR-0049) are partial. Accepted tech debt: `.planning/milestones/v1.6-MILESTONE-AUDIT.md`, backlog 999.36. Previous: v1.5 GPU generation and streaming, v1.4 Lighting and atmosphere, v1.3 Renderer foundations and v1.2 Planet Generator. Design source: `.planning/research/advanced-engine-roadmap.md`.
-
-## Current Milestone: v1.7 Engine foundations (started 2026-12-11)
-
-**Goal:** Make the general core useful beyond planets with CPU-side runtime foundations promoted from the architecture review: job counters and a helping wait (Phase 36), typed events and a declared stage order (37), input actions (38), panic hook, crash report and CPU memory accounting (39) and a hierarchical profiler panel (40). The clock and timeline (999.20) already shipped as ADR-0030. No planetary code, ECS, physics or new GPU paths. Requirements: `.planning/REQUIREMENTS.md`.
-
-Candidates after v1.7: GPU cells that remove CPU work (999.36), GRAPH-02, AO-01, VOL-02, sky-view table, hex GPU kernels, virtual texturing, collision trait (999.24), shader hot reload (999.26).
 
 ## Requirements
 
@@ -51,10 +49,11 @@ Candidates after v1.7: GPU cells that remove CPU work (999.36), GRAPH-02, AO-01,
 - ✓ GPU-decodable tile payload, generic decode kernel and slot residency; GPU terrain detail and normals kernel; GPU colour synthesis with per-adapter output; non-blocking promotion-on-ready streaming stage, hitch harness and parity table, all default off — v1.5 (TER-03 partial: morph targets and uv CPU-only; COL-04 partial: colour tiles not drawn; no end-to-end speedup measured)
 
 - ✓ Colour tiles in the draw path at vertex rate with mesh-level pair comparison, GPU cell uv and geomorph target kernels with a whole-vertex-buffer ledger, end-to-end measurement and verdict, all `--gpu-gen` paths default off — v1.6 (CELL-03 partial: CPU mesh still built; CELL-04 partial: no decode consumer)
+- ✓ Job counters and helping wait, typed events and stage order, input actions, crash report and CPU memory counters, in-process profiler panel — v1.7 (CRASH-02 partial: no jobs counter; SPAN-02 partial: no per-pass spans)
 
 ### Active
 
-None defined. Carried candidates: GPU-built cells and consumers for synthesised colour and decoded tiles (backlog 999.35), AO-01, VOL-02, sky-view table, GRAPH-02, planetary use of AO, probes and fog, GPU culling for planet patches, virtual shadow maps and dynamic GI, backlog 999.x.
+None defined (next milestone not chosen). Carried candidates: GPU-built cells and consumers for synthesised colour and decoded tiles (backlog 999.35), AO-01, VOL-02, sky-view table, GRAPH-02, planetary use of AO, probes and fog, GPU culling for planet patches, virtual shadow maps and dynamic GI, backlog 999.x.
 
 ### Out of Scope (P0)
 
@@ -102,6 +101,7 @@ This project starts from a single source document: `HLD.md` (v2.0, ~2,257 lines)
 | Lighting, shadows, AO, TAA, OIT and atmosphere live in the generic render crates as flagged graph passes, off by default with a CPU reference; planet parameters only in the planetary extension (ADR-0037 to ADR-0043) | Features compose through the frame graph; GI staged (probes first, ADR-0039); AO is a post composite because there is no depth pre-pass (ADR-0038); fog is froxel compute with cloud layers left in the planetary extension (ADR-0043) | ✓ Good (v1.4; AO-01 and VOL-02 partial) |
 | GPU tile work is cosmetic, asynchronous and parity-tested against its CPU twin; a path defaults on only if a recorded benchmark shows a win (ADR-0044 to ADR-0047) | CPU stays the truth for collision, goldens and caches; render never waits on a GPU result (fences polled, promote on ready); kernels and residency generic in `engine-render-wgpu`, planet rules only in the planetary extension; all paths shipped default off because no end-to-end win was measured | ⚠️ Revisit when GPU-built cells (morph targets, uv) remove the CPU mesh build; TER-03 and COL-04 partial |
 | GPU cell work stays opt-in until it removes CPU work (ADR-0048 to ADR-0050) | Colour at vertex rate and GPU-built uv and morph targets are correct and parity-tested, but the worker still builds the CPU mesh, so measured render-thread and total CPU time are equal or higher (dataset `all` +23 % CPU) | ⚠️ Revisit when the CPU mesh build is skipped for promoted cells (999.36) |
+| Runtime foundations stay plain values in general crates (ADR-0051 to ADR-0055) | Counters, event queues, action maps, crash hook and span ring are small, tested, opt-in or free when off, and add no dependency or ECS | ✓ Good (v1.7); gamepad backend, entity data and per-pass spans deferred (999.37) |
 | egui debug overlay confined to debug-ui and an optional SDK feature (ADR-0018) | Diagnostics without egui leaking into core | ✓ Good (v1.0) |
 
 ## Evolution
@@ -122,4 +122,4 @@ This document evolves at phase transitions and milestone boundaries.
 4. Update Context with current state
 
 ---
-*Last updated: 2026-12-10 after v1.6 milestone close*
+*Last updated: 2026-12-11 after v1.7 milestone close*

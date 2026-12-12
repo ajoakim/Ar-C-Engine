@@ -9,7 +9,7 @@
 - ✅ **v1.4 Lighting and atmosphere** — Phases 25-28 (shipped 2026-12-06, tech debt accepted) — [archive](milestones/v1.4-ROADMAP.md)
 - ✅ **v1.5 GPU generation and streaming** — Phases 29-32 (shipped 2026-12-08, tech debt accepted) — [archive](milestones/v1.5-ROADMAP.md)
 - ✅ **v1.6 GPU cell completion and debt cleanup** — Phases 33-35 (shipped 2026-12-10, tech debt accepted) — [archive](milestones/v1.6-ROADMAP.md)
-- 🚧 **v1.7 Engine foundations** — Phases 36-40 (started 2026-12-11)
+- ✅ **v1.7 Engine foundations** — Phases 36-40 (shipped 2026-12-11, tech debt accepted) — [archive](milestones/v1.7-ROADMAP.md)
 - ⭐ **Phase 14 Real Earth: dataset-backed planet** — user-prioritised next (decided 2026-11-28); see below
 - ⭐ **Phase 15 Atmosphere, lighting and post (photographic orbit look)** - user-prioritised (decided 2026-11-28, after the user could not see a credible orbit view); see below
 - ⭐ **Phase 16 GPU offload (profile, compute framework, GPU-driven draw, GPU tile generation spike)** - user-prioritised (decided 2026-11-29: "focus on offloading work to the GPU from the CPU"); see below
@@ -74,15 +74,12 @@ Phases 33-35, 11 plans, 10/12 requirements satisfied and 2 partial (CELL-03, CEL
 
 </details>
 
-### 🚧 v1.7 Engine foundations (Started 2026-12-11)
+<details>
+<summary>✅ v1.7 Engine foundations (Phases 36-40) — SHIPPED 2026-12-11</summary>
 
-**Milestone Goal:** Make the general core useful beyond planets: a job system that can fan out and join without deadlock, typed events with a declared stage order, input actions, crash reports with CPU memory accounting, and an in-process profiler panel. Promoted from the architecture review backlog (999.21, 999.22, 999.23, 999.32, 999.33); 999.20 (clock and timeline) already shipped as ADR-0030. Requirements: `REQUIREMENTS.md`.
+Phases 36-40, 10 plans, 14/16 requirements satisfied and 2 partial (CRASH-02, SPAN-02): job counters with a helping wait and ordered map, typed events with a declared stage order, input actions with contexts, chords and rebinding, a panic hook with crash report and CPU memory counters, and an in-process span ring with a debug-ui profiler panel (ADR-0051 to ADR-0055). Full details: [milestones/v1.7-ROADMAP.md](milestones/v1.7-ROADMAP.md).
 
-- [x] **Phase 36: Job counters, scopes and work-helping wait** - JOB-01..04: `JobCounter`, `submit_counted`, helping wait, ordered `map`, stats, ADR-0051
-- [x] **Phase 37: Typed events and update stages** - EVT-01..03: double-buffered `EventQueue<T>`, declared stage order and last-frame-read rule, game-shaped benchmark
-- [x] **Phase 38: Input actions** - ACT-01..03: action and axis maps, contexts, chords, dead zones, rebinding, ron, plain-value gamepad events
-- [x] **Phase 39: Panic hook, crash report and CPU memory accounting** - CRASH-01..03
-- [x] **Phase 40: Hierarchical profiler panel** - SPAN-01..03: span ring, emitters in jobs, streaming and passes, debug-ui timeline
+</details>
 
 ## Phase Details
 
@@ -464,59 +461,10 @@ Plans:
 | 34. GPU-built cells | v1.6 | 4/4 | Complete (CELL-03, CELL-04 partial) | 2026-12-09 |
 | 35. End-to-end measurement and close | v1.6 | 3/3 | Complete | 2026-12-10 |
 | 36. Job counters, scopes and work-helping wait | v1.7 | 2/2 | Complete | 2026-12-11 |
-| 37. Typed events and update stages | v1.7 | 0/0 | Not started | - |
-| 38. Input actions | v1.7 | 0/0 | Not started | - |
-| 39. Panic hook, crash report, CPU memory accounting | v1.7 | 0/0 | Not started | - |
-| 40. Hierarchical profiler panel | v1.7 | 2/2 | Complete | 2026-12-11 |
-
-### Phase 36: Job counters, scopes and work-helping wait
-**Goal**: A caller (including a worker job) can fan work out, join it and collect results in a stable order without blocking a pool thread idle or deadlocking a small pool.
-**Depends on**: Nothing (engine-jobs only)
-**Requirements**: JOB-01, JOB-02, JOB-03, JOB-04
-**Success Criteria**:
-  1. A counter reaches zero exactly when every counted job has completed, been cancelled, panicked or been dropped.
-  2. A job on a one-worker pool that submits children and waits on their counter finishes (tested with a timeout).
-  3. `map` returns results in input order independent of completion order.
-  4. ADR-0051, docs and SDK re-exports are in place; fmt, clippy, check-deps and engine-jobs tests pass.
-**Plans**: 2 plans
-- [x] 36-01-PLAN.md - counter, counted submit, helping wait, ordered map, stats in `engine-jobs` with tests
-- [x] 36-02-PLAN.md - SDK re-exports, ADR-0051, `docs/sdk-usage.md`, `docs/limitations.md`, verification
-
-### Phase 37: Typed events and update stages
-**Goal**: Adopters can rely on a written stage order and typed per-frame events before they depend on `App::update`.
-**Requirements**: EVT-01, EVT-02, EVT-03
-**Plans**: 2 plans
-
-Plans:
-- [x] 37-01-PLAN.md - `EventQueue<T>`, `Events`, `UpdateStage`, runtime stage wiring and per-frame swap (EVT-01, EVT-02)
-- [x] 37-02-PLAN.md - game-shaped benchmark, ADR-0052, docs (EVT-03)
-
-### Phase 38: Input actions
-**Goal**: Named actions and axes over raw platform input, with contexts, chords, dead zones, rebinding and gamepad values, without leaking winit.
-**Requirements**: ACT-01, ACT-02, ACT-03
-**Plans**: 2 plans
-
-Plans:
-- [x] 38-01-PLAN.md - `ActionMap`, bindings, contexts, dead zones, rebinding, ron (ACT-01, ACT-02)
-- [x] 38-02-PLAN.md - flight controllers on actions, ADR-0053, docs (ACT-03)
-
-### Phase 39: Panic hook, crash report and CPU memory accounting
-**Goal**: A crash leaves a useful report and subsystems report CPU memory.
-**Requirements**: CRASH-01, CRASH-02, CRASH-03
-**Plans**: 2 plans
-
-Plans:
-- [x] 39-01-PLAN.md - crash hook, recent-log ring and CPU memory counters in engine-diagnostics (CRASH-01, CRASH-02)
-- [x] 39-02-PLAN.md - SDK wiring, streaming feed, allocation baseline, ADR-0054, docs (CRASH-01..03)
-
-### Phase 40: Hierarchical profiler panel
-**Goal**: Jobs, streaming and render passes appear on one in-process timeline.
-**Requirements**: SPAN-01, SPAN-02, SPAN-03
-**Plans**: 2 plans
-
-Plans:
-- [x] 40-01-PLAN.md - span ring, layer, aggregation and bench in engine-diagnostics (SPAN-01, SPAN-03)
-- [x] 40-02-PLAN.md - frame-stage and streaming spans, debug-ui profiler rows, ADR-0055, docs (SPAN-02)
+| 37. Typed events and update stages | v1.7 | 2/2 | Complete | 2026-12-11 |
+| 38. Input actions | v1.7 | 2/2 | Complete | 2026-12-11 |
+| 39. Panic hook, crash report, CPU memory accounting | v1.7 | 2/2 | Complete (CRASH-02 partial) | 2026-12-11 |
+| 40. Hierarchical profiler panel | v1.7 | 2/2 | Complete (SPAN-02 partial) | 2026-12-11 |
 
 ### Phase 16: GPU offload (USER-PRIORITISED)
 **Goal**: Move CPU work to the GPU where measurement says it pays, behind a capability negotiation with a CPU fallback, with the CPU function remaining the single source of truth for collision and gameplay (roadmap pillar GC).
@@ -803,3 +751,10 @@ Promoted to milestone v1.6 (Phases 33-35) on 2026-12-09. Still backlog: hex-topo
 **Requirements:** TBD
 **Plans:** 0 plans
 Note: CELL-03 and CELL-04 partial from v1.6. Detail: `.planning/milestones/v1.6-MILESTONE-AUDIT.md`, `.planning/research/gpu-e2e-measurement.md`.
+
+### Phase 999.37: v1.7 remainder: engine foundations follow-ups (BACKLOG)
+
+**Goal:** Close what v1.7 left partial or out: a gamepad device backend feeding `PadEvent` (999.23 remainder), typed per-entity data and events consumed by actions (999.21 remainder: input is not an event source yet), a jobs memory or queue-depth counter for `memory` (CRASH-02), a span per render-graph pass or a dynamic-name span path (SPAN-02), per-frame bars and pause/scrub in the profiler panel, optional Tracy or puffin export through the `profiling` facade, and the thread budget against rayon as code instead of policy (999.22). Not promoted: each needs a consumer first.
+**Requirements:** TBD
+**Plans:** 0 plans
+Note: partials and limits are in `.planning/milestones/v1.7-MILESTONE-AUDIT.md`, ADR-0051 to ADR-0055 and `docs/limitations.md`.
