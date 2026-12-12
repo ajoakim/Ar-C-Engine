@@ -5,10 +5,14 @@
 
 mod entity;
 mod error;
+mod scene;
 mod transform;
 mod world;
 
 pub use entity::EntityId;
 pub use error::WorldError;
+pub use scene::{
+    EntityMeta, MAX_SCENE_BYTES, Prop, SCENE_VERSION, SceneError, load_scene, save_scene,
+};
 pub use transform::{Transform, WorldTransform};
 pub use world::World;

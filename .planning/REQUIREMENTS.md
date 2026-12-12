@@ -22,10 +22,10 @@ Scope note: promoted from the architecture review backlog are 999.31 (Phase 41),
 - [x] **SHD-03**: An opt-in file watch (off by default) reloads edited shaders and the error appears in the overlay
 
 ### SCN: Scene description format and save/load (Phase 43, backlog 999.30)
-- [ ] **SCN-01**: A versioned serde scene file (entities, names, transforms, parent links, plain properties, asset references by `AssetId`) with a size cap and typed errors
-- [ ] **SCN-02**: `World` saves to and loads from the format; a round trip reproduces entities, hierarchy and transforms exactly
-- [ ] **SCN-03**: Unknown version, dangling parent, duplicate id and unknown fields give typed errors; the format is marked unstable in the docs
-- [ ] **SCN-04**: The property schema decision (plain values now, derive-based schema later) is recorded in an ADR
+- [x] **SCN-01**: A versioned serde scene file (entities, names, transforms, parent links, plain properties, asset references by `AssetId`) with a size cap and typed errors
+- [x] **SCN-02**: `World` saves to and loads from the format; a round trip reproduces entities, hierarchy and transforms exactly
+- [x] **SCN-03**: Unknown version, dangling parent, duplicate id and unknown fields give typed errors; the format is marked unstable in the docs
+- [x] **SCN-04**: The property schema decision (plain values now, derive-based schema later) is recorded in an ADR
 
 ### AST: Asset dependencies and lifetime classes (Phase 44, backlog 999.27)
 - [ ] **AST-01**: A dependency graph over `AssetId` (add, remove, cycle rejection, transitive closure in a stable order)
@@ -53,7 +53,7 @@ Scope note: promoted from the architecture review backlog are 999.31 (Phase 41),
 |-------------|-------|--------|
 | VAR-01 to VAR-04 | Phase 41 | Complete |
 | SHD-01 to SHD-03 | Phase 42 | Complete |
-| SCN-01 to SCN-04 | Phase 43 | Pending |
+| SCN-01 to SCN-04 | Phase 43 | Complete |
 | AST-01 to AST-04 | Phase 44 | Pending |
 
 **Coverage:** 15 requirements, each mapped to exactly one phase.

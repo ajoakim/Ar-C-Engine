@@ -11,7 +11,7 @@ Dependencies flow downward only: a crate may depend only on crates of a strictly
 | `engine-procedural` | crates/engine-procedural | 1 | `engine-math`, `engine-diagnostics` (currently none) |
 | `engine-platform` | crates/engine-platform | 2 | `engine-core` |
 | `engine-assets` | crates/engine-assets | 2 | `engine-core`, `engine-jobs` |
-| `engine-world` | crates/engine-world | 2 | `engine-core`, `engine-math` |
+| `engine-world` | crates/engine-world | 2 | `engine-core`, `engine-math`; external `serde`, `ron`, `uuid` for the scene file (ADR-0058) |
 | `engine-spatial` | crates/engine-spatial | 3 | `engine-math`, `engine-world` |
 | `engine-render` | crates/engine-render | 3 | `engine-core`, `engine-math`, `engine-world`, `engine-assets` |
 | `engine-streaming` | crates/engine-streaming | 3 | `engine-jobs`, `engine-assets`; dev-only: `engine-procedural` |

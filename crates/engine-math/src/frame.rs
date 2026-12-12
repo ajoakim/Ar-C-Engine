@@ -9,6 +9,13 @@ use crate::world_pos::WorldPos;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct FrameId(u32);
 
+impl FrameId {
+    /// Registration index (stable for a registry built in the same order); used by scene files.
+    pub fn index(self) -> u32 {
+        self.0
+    }
+}
+
 #[derive(Clone, Debug)]
 struct FrameData {
     name: String,
@@ -42,6 +49,14 @@ impl FrameRegistry {
                 to_parent: DAffine3::IDENTITY,
             }],
         }
+    }
+
+    /// Frame registered at `index`, if any.
+    pub fn frame_at(&self, index: u32) -> Option<FrameId> {
+        usize::try_from(index)
+            .ok()
+            .filter(|i| *i < self.frames.len())
+            .map(|_| FrameId(index))
     }
 
     /// The root frame.

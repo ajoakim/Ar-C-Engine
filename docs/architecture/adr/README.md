@@ -57,5 +57,6 @@ To add an ADR, copy `0000-template.md` to the next free number (4-digit zero-pad
 | [0055](0055-in-process-span-ring-and-profiler-panel.md) | In-process span ring and profiler panel | accepted |
 | [0056](0056-runtime-variables-and-console-commands.md) | Runtime variables and console commands | accepted |
 | [0057](0057-shader-hot-reload.md) | Shader hot reload with an error overlay | accepted |
+| [0058](0058-scene-file-format.md) | Scene description format and save/load | accepted |
 
 The LOD transition technique (WS-05) is the combination of [ADR-0010](0010-terrain-lod-skirts-and-shared-border-sampling.md) (skirts, shared-border sampling) and [ADR-0014](0014-vertex-morph-attribute-geomorphing.md) (geomorphing), extended by [ADR-0031](0031-appearance-morph.md) (appearance morph).

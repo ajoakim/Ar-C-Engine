@@ -88,7 +88,7 @@ Phases 36-40, 10 plans, 14/16 requirements satisfied and 2 partial (CRASH-02, SP
 
 - [x] **Phase 41: Runtime variables and console commands** - VAR-01..04: typed registry, change observation, user and env layers, command interpreter, ADR-0056
 - [x] **Phase 42: Shader hot reload with error overlay** - SHD-01..03
-- [ ] **Phase 43: Scene description format and save/load** - SCN-01..04
+- [x] **Phase 43: Scene description format and save/load** - SCN-01..04
 - [ ] **Phase 44: Asset dependency graph and lifetime classes** - AST-01..04
 
 ## Phase Details
@@ -462,7 +462,8 @@ Plans:
 ### Phase 43: Scene description format and save/load
 **Goal**: A world can be written to and read back from a versioned file.
 **Requirements**: SCN-01, SCN-02, SCN-03, SCN-04
-**Plans**: TBD
+**Plans**: 1 plan
+- [x] 43-01-PLAN.md - scene file, save/load, typed errors, ADR-0058 (SCN-01..04)
 
 ### Phase 44: Asset dependency graph and lifetime classes
 **Goal**: Composite assets load and release together by class.

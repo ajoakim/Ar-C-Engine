@@ -12,6 +12,9 @@ engine-core.workspace = true
 engine-math.workspace = true
 glam.workspace = true
 slotmap.workspace = true
+serde.workspace = true
+ron.workspace = true
+uuid = { workspace = true, features = ["serde"] }
 thiserror.workspace = true
 
 [lints]
