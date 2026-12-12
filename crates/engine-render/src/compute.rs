@@ -15,7 +15,7 @@ pub struct GpuCapabilities {
     /// Adapter name as the driver reports it; empty when unknown.
     pub adapter: String,
     /// The adapter is a software rasteriser (WARP, lavapipe): correct but not a performance
-    /// reference, and the HDR post pipeline is known to crash WARP.
+    /// reference.
     pub software: bool,
     /// Compute shaders and storage buffers are available (downlevel `COMPUTE_SHADERS`).
     pub compute: bool,
