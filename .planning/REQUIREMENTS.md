@@ -32,9 +32,9 @@ Scope note: the architecture review items promoted here are 999.21 (typed events
 - [x] **CRASH-03**: The written error policy (library errors with `thiserror`, panics only for bugs) is in the docs and a per-frame allocation measurement is recorded before any arena
 
 ### SPAN: Hierarchical profiler panel (Phase 40, backlog 999.33)
-- [ ] **SPAN-01**: A span ring in `engine-diagnostics` records named begin and end times per thread with a fixed capacity, off the hot path when disabled
-- [ ] **SPAN-02**: Jobs, streaming and render passes emit spans; `debug-ui` shows a timeline panel of the last frames
-- [ ] **SPAN-03**: A bench or test shows the ring costs under a stated budget per span when enabled and nothing when disabled
+- [x] **SPAN-01**: A span ring in `engine-diagnostics` records named begin and end times per thread with a fixed capacity, off the hot path when disabled
+- [x] **SPAN-02**: Jobs, streaming and render passes emit spans; `debug-ui` shows a timeline panel of the last frames
+- [x] **SPAN-03**: A bench or test shows the ring costs under a stated budget per span when enabled and nothing when disabled
 
 ## Future Requirements
 
@@ -58,6 +58,6 @@ Scope note: the architecture review items promoted here are 999.21 (typed events
 | EVT-01 to EVT-03 | Phase 37 | Complete |
 | ACT-01 to ACT-03 | Phase 38 | Complete |
 | CRASH-01 to CRASH-03 | Phase 39 | Complete |
-| SPAN-01 to SPAN-03 | Phase 40 | Pending |
+| SPAN-01 to SPAN-03 | Phase 40 | Complete |
 
 **Coverage:** 16 requirements, each mapped to exactly one phase.

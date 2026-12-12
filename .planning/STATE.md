@@ -7,10 +7,10 @@ last_updated: "2026-12-11T00:00:00.000Z"
 last_activity: 2026-12-11
 progress:
   total_phases: 5
-  completed_phases: 3
-  total_plans: 6
-  completed_plans: 6
-  percent: 60
+  completed_phases: 5
+  total_plans: 8
+  completed_plans: 8
+  percent: 100
 ---
 
 # Project State
@@ -24,10 +24,10 @@ See: .planning/PROJECT.md (updated 2026-12-10 after v1.6 close)
 
 ## Current Position
 
-Phase: 39 complete (panic hook, crash report, CPU memory); next Phase 40
+Phase: 40 complete (profiler panel); all v1.7 phases done
 Plan: -
-Status: Milestone v1.7 in progress (phase 40 not started)
-Last activity: 2026-12-11 - Phase 39 executed (ADR-0054)
+Status: Milestone v1.7 ready to close
+Last activity: 2026-12-11 - Phase 40 executed (ADR-0055)
 
 ## Performance Metrics
 
@@ -60,6 +60,8 @@ Last activity: 2026-12-11 - Phase 39 executed (ADR-0054)
 
 ### Decisions
 
+- 40: Profiler panel (ADR-0055). `engine_diagnostics::spans` ring of closed `tracing` spans (name, depth, thread, start, duration; 8192, drops oldest), per-thread call-tree aggregation, `DiagnosticsSnapshot::profiler()`, debug-ui collapsing section; `ARC_PROFILER=1` turns it on (and lets job spans through). Release cost 68 ns disabled vs 91 ns baseline, 248 ns enabled per span. No Tracy export; render passes are not spans.
+- 39: Crash report and CPU memory (ADR-0054). Panic hook with report file, recent-log ring, named memory counters (`streaming.cpu` only), error policy, alloc baseline 7 allocations per headless frame.
 - 38: Input actions (ADR-0053). `engine_sdk::ActionMap` (bindings, chords, contexts, dead zones, rebinding, ron, plain-value `PadEvent`); `FreeFlight` and `FlyCamera` run on default maps, trace pinned bit for bit. No gamepad device backend.
 - 37: Typed events and stages (ADR-0052). `EventQueue<T>` double buffer plus `EventCursor` (exactly once if read each frame), `Events` TypeId registry in `SceneState`, `UpdateStage` order input, pre-sim, sim, post-sim, extract, render tracked by `Runtime`, one swap per frame on every exit path; `App::update` unchanged. Benchmark: queue about 1 percent of the world update at 20k entities. Per-entity typed data stays backlog.
 - 36: Job counters and helping wait (ADR-0051). `JobCounter` guard-on-drop, `wait_counter`/`wait_helping` run queued jobs on the caller (ignoring pause), `map` returns input order, `stats()`; no unsafe borrowed scope, thread budget vs rayon is policy only.

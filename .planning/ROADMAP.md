@@ -82,7 +82,7 @@ Phases 33-35, 11 plans, 10/12 requirements satisfied and 2 partial (CELL-03, CEL
 - [x] **Phase 37: Typed events and update stages** - EVT-01..03: double-buffered `EventQueue<T>`, declared stage order and last-frame-read rule, game-shaped benchmark
 - [x] **Phase 38: Input actions** - ACT-01..03: action and axis maps, contexts, chords, dead zones, rebinding, ron, plain-value gamepad events
 - [x] **Phase 39: Panic hook, crash report and CPU memory accounting** - CRASH-01..03
-- [ ] **Phase 40: Hierarchical profiler panel** - SPAN-01..03: span ring, emitters in jobs, streaming and passes, debug-ui timeline
+- [x] **Phase 40: Hierarchical profiler panel** - SPAN-01..03: span ring, emitters in jobs, streaming and passes, debug-ui timeline
 
 ## Phase Details
 
@@ -467,7 +467,7 @@ Plans:
 | 37. Typed events and update stages | v1.7 | 0/0 | Not started | - |
 | 38. Input actions | v1.7 | 0/0 | Not started | - |
 | 39. Panic hook, crash report, CPU memory accounting | v1.7 | 0/0 | Not started | - |
-| 40. Hierarchical profiler panel | v1.7 | 0/0 | Not started | - |
+| 40. Hierarchical profiler panel | v1.7 | 2/2 | Complete | 2026-12-11 |
 
 ### Phase 36: Job counters, scopes and work-helping wait
 **Goal**: A caller (including a worker job) can fan work out, join it and collect results in a stable order without blocking a pool thread idle or deadlocking a small pool.
@@ -512,7 +512,11 @@ Plans:
 ### Phase 40: Hierarchical profiler panel
 **Goal**: Jobs, streaming and render passes appear on one in-process timeline.
 **Requirements**: SPAN-01, SPAN-02, SPAN-03
-**Plans**: TBD
+**Plans**: 2 plans
+
+Plans:
+- [x] 40-01-PLAN.md - span ring, layer, aggregation and bench in engine-diagnostics (SPAN-01, SPAN-03)
+- [x] 40-02-PLAN.md - frame-stage and streaming spans, debug-ui profiler rows, ADR-0055, docs (SPAN-02)
 
 ### Phase 16: GPU offload (USER-PRIORITISED)
 **Goal**: Move CPU work to the GPU where measurement says it pays, behind a capability negotiation with a CPU fallback, with the CPU function remaining the single source of truth for collision and gameplay (roadmap pillar GC).
