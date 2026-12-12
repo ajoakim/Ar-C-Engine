@@ -37,9 +37,9 @@ Scope rule: general crates and `extensions/conventional-3d` only, no planetary c
 - [x] **IMP-04**: Scene file asset references use the same paths
 
 ### WIR: Asset and scene wiring (Phase 49)
-- [ ] **WIR-01**: `AssetGraph` closure and release drive `ResidencyManager` (ADR-0059 gap)
-- [ ] **WIR-02**: Scene load can check asset references and reports all missing ids in one typed error (ADR-0058 gap)
-- [ ] **WIR-03**: The lab uses both; ADR amendments written
+- [x] **WIR-01**: `AssetGraph` closure and release drive `ResidencyManager` (ADR-0059 gap)
+- [x] **WIR-02**: Scene load can check asset references and reports all missing ids in one typed error (ADR-0058 gap)
+- [x] **WIR-03**: The lab uses both; ADR amendments written
 
 ### HOT: Render pipeline reload and console input (Phase 50)
 - [ ] **HOT-01**: Shader hot reload covers render pipelines and keeps the old pipeline on error (ADR-0057 gap)

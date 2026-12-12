@@ -89,6 +89,9 @@ pub enum SceneError {
     /// A float property is NaN or infinite.
     #[error("entity {0}: non-finite float property")]
     NonFiniteProp(u32),
+    /// Referenced assets the resolver does not know (all of them, sorted, deduplicated).
+    #[error("scene references {} unknown asset(s): {}", .0.len(), join_ids(.0))]
+    MissingAssets(Vec<Uuid>),
     /// A transform is invalid.
     #[error("entity {id}: {source}")]
     World {
@@ -97,6 +100,13 @@ pub enum SceneError {
         /// Cause.
         source: WorldError,
     },
+}
+
+fn join_ids(ids: &[Uuid]) -> String {
+    ids.iter()
+        .map(Uuid::to_string)
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 #[derive(Serialize, Deserialize)]
@@ -250,6 +260,31 @@ pub fn load_scene(
     Ok((world, meta))
 }
 
+/// [`load_scene`], then checks every asset reference with `exists` (ADR-0058
+/// amendment, ADR-0064). Nothing is returned when any is unknown.
+///
+/// # Errors
+/// Everything [`load_scene`] reports, plus [`SceneError::MissingAssets`].
+pub fn load_scene_checked(
+    text: &str,
+    frames: &FrameRegistry,
+    exists: impl Fn(Uuid) -> bool,
+) -> Result<(World, SecondaryMap<EntityId, EntityMeta>), SceneError> {
+    let (world, meta) = load_scene(text, frames)?;
+    let mut missing: Vec<Uuid> = meta
+        .values()
+        .flat_map(|m| m.assets.iter().copied())
+        .filter(|u| !exists(*u))
+        .collect();
+    missing.sort_unstable();
+    missing.dedup();
+    if missing.is_empty() {
+        Ok((world, meta))
+    } else {
+        Err(SceneError::MissingAssets(missing))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -384,6 +419,30 @@ mod tests {
                 id: 0,
                 source: WorldError::NonFinite
             }
+        ));
+    }
+
+    #[test]
+    fn checked_load_reports_every_missing_asset_once() {
+        let (w, mut m, frames) = sample();
+        let extra = w.roots()[0];
+        m.insert(
+            extra,
+            EntityMeta {
+                assets: vec![Uuid::from_u128(7), Uuid::from_u128(42), Uuid::from_u128(7)],
+                ..EntityMeta::default()
+            },
+        );
+        let text = save_scene(&w, &m).unwrap();
+        let known = |u: Uuid| u == Uuid::from_u128(42);
+        match load_scene_checked(&text, &frames, known) {
+            Err(SceneError::MissingAssets(v)) => assert_eq!(v, vec![Uuid::from_u128(7)]),
+            other => panic!("{:?}", other.err()),
+        }
+        assert!(load_scene_checked(&text, &frames, |_| true).is_ok());
+        assert!(matches!(
+            load_scene_checked(&text, &frames, |_| false),
+            Err(SceneError::MissingAssets(v)) if v.len() == 2
         ));
     }
 

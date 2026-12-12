@@ -31,3 +31,7 @@
 ## Evidence
 
 `engine-assets` `graph::tests`: stable dependencies-first closure, cycle/unknown/has-dependents errors, shared asset surviving a class release, dependents-first release order, post-load once and in order.
+
+## Amendment (Phase 49, ADR-0064)
+
+Decision 1 is superseded in one respect: `engine_assets::ManagedAssets` now wraps `AssetGraph` and `ResidencyManager` (both unchanged) and keeps them in step. `request_closure` requests an asset and its unloaded dependencies in closure order; `begin_generating` refuses with `DependencyNotReady` until every direct dependency has CPU data; `evict` refuses with `HasDependents` while a dependent holds data; `release_class` frees the released ids through residency (cancel, or `begin_evict` and `finish_evict`) and stops tracking them. The lab uses it for its materials and models.

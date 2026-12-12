@@ -98,7 +98,7 @@ Phases 41-44, 6 plans, 15/15 requirements satisfied (SHD-02 and SHD-03 for singl
 - [x] **Phase 46: Material sheet and CPU reference render** - LAB-01..05 (first PNG)
 - [x] **Phase 47: GPU PBR pass, goldens and live viewer** - GPB-01..07
 - [x] **Phase 48: glTF/GLB models in the lab and assets convention** - IMP-01..04
-- [ ] **Phase 49: Asset and scene wiring** - WIR-01..03
+- [x] **Phase 49: Asset and scene wiring** - WIR-01..03
 - [ ] **Phase 50: Render pipeline hot reload and console input** - HOT-01..03
 - [ ] **Phase 51: Review and VALIDATION for phases 36-44** - QA-01..03
 
@@ -510,7 +510,7 @@ Scope rule: general crates and `extensions/conventional-3d` only (no planetary c
   1. `AssetGraph` closure and release feed `ResidencyManager`: loading a dependent keeps its dependencies resident, releasing frees them by lifetime class; tested.
   2. Scene load can check asset references against a resolver and reports every missing id in one typed error (check optional).
   3. Lab uses both for its materials and models; ADR amendments written.
-**Plans**: TBD
+**Plans**: 1 plan (49-01-PLAN.md), complete (ADR-0064)
 
 ### Phase 50: Render pipeline hot reload and console input
 **Goal**: Edit a render shader and see it in the lab live; type console commands in the overlay.

@@ -24,7 +24,10 @@ pub use actions::{
 };
 pub use app::{App, AppControl, FrameTimings, Resources, SceneState, StartupInfo};
 pub use compute_runner::ComputeRunner;
-pub use engine_assets::{AssetError, AssetGraph, AssetId, AssetRegistry, Handle, Lifetime};
+pub use engine_assets::{
+    AssetClass, AssetError, AssetGraph, AssetId, AssetRegistry, ClassBudget, Handle, Lifetime,
+    ManagedAssets, ResidencyManager, ResidencyState,
+};
 pub use engine_core::{
     Engine, EngineConfig, EngineError, EnginePhase, FrameTime, Module, ModuleConfig, ModuleError,
     ScriptedClock, TimeSource, Timeline, TimelineConfig,
@@ -88,7 +91,10 @@ pub use engine_render::{
 };
 /// Generic asynchronous streaming (re-export of `engine-streaming`).
 pub use engine_streaming as streaming;
-pub use engine_world::{EntityId, Transform, World, WorldError, WorldTransform};
+pub use engine_world::{
+    EntityId, EntityMeta, SceneError, Transform, World, WorldError, WorldTransform, load_scene,
+    load_scene_checked, save_scene,
+};
 pub use error::SdkError;
 #[cfg(feature = "egui-overlay")]
 pub use overlay::OverlayHost;
@@ -98,6 +104,7 @@ pub use run::{
     ray_tracing_device_expected, run_app,
 };
 pub use runtime::Runtime;
+pub use uuid::Uuid;
 
 /// Convenient glob import for apps.
 pub mod prelude {

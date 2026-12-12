@@ -17,6 +17,7 @@ use engine_sdk::{
 };
 
 use crate::lab::{self, Sheet};
+use crate::lab_assets;
 use crate::lab_gpu::{GpuSheet, STORAGE_BUFFERS};
 
 /// What the viewer shows at start.
@@ -81,6 +82,8 @@ pub struct LabViewer {
     mesh: Option<MeshHandle>,
     textures: Vec<TextureId>,
     status: String,
+    /// Graph and residency of the shown sheet (ADR-0064); freed when the next sheet loads.
+    assets: Option<lab_assets::LoadedSheet>,
 }
 
 impl LabViewer {
@@ -93,6 +96,7 @@ impl LabViewer {
             cfg,
             sheets,
             materials,
+            assets: None,
             runner: None,
             dirty: true,
             quit: false,
@@ -137,24 +141,33 @@ impl LabViewer {
         sheet.exposure *= vars.get_float("lab.exposure").unwrap_or(1.0) as f32;
         sheet.ambient *= vars.get_float("lab.ambient").unwrap_or(1.0) as f32;
         sheet.validate().map_err(|e| e.to_string())?;
-        let mats = lab::load_sheet_slots(&sheet, &dir, &models).map_err(|e| e.to_string())?;
-        if gpu {
-            if self.runner.is_none() {
-                self.runner = Some(ComputeRunner::new().map_err(|e| e.to_string())?);
-            }
-            let runner = self.runner.as_mut().ok_or("no gpu")?;
-            if !runner.supports(STORAGE_BUFFERS) {
-                return Err("this adapter cannot run the PBR pass".to_owned());
-            }
-            let adapter = runner.adapter();
-            let (img, run) = GpuSheet::new(&sheet, &mats)
-                .and_then(|g| g.run_blocking(|b, p, r| runner.run(b, p, r)))
-                .map_err(|e| e.to_string())?;
-            Ok((img, format!("gpu {adapter}, {:.1} ms", run.wall_ms)))
-        } else {
-            let img = lab::render_sheet(&sheet, &mats).map_err(|e| e.to_string())?;
-            Ok((img, "cpu".to_owned()))
+        if let Some(mut old) = self.assets.take() {
+            old.release().map_err(|e| e.to_string())?;
         }
+        let loaded =
+            lab_assets::load_sheet_assets(&sheet, &dir, &models).map_err(|e| e.to_string())?;
+        let mats = &loaded.materials;
+        let out = (|| -> Result<_, String> {
+            if gpu {
+                if self.runner.is_none() {
+                    self.runner = Some(ComputeRunner::new().map_err(|e| e.to_string())?);
+                }
+                let runner = self.runner.as_mut().ok_or("no gpu")?;
+                if !runner.supports(STORAGE_BUFFERS) {
+                    return Err("this adapter cannot run the PBR pass".to_owned());
+                }
+                let adapter = runner.adapter();
+                let (img, run) = GpuSheet::new(&sheet, mats)
+                    .and_then(|g| g.run_blocking(|b, p, r| runner.run(b, p, r)))
+                    .map_err(|e| e.to_string())?;
+                Ok((img, format!("gpu {adapter}, {:.1} ms", run.wall_ms)))
+            } else {
+                let img = lab::render_sheet(&sheet, mats).map_err(|e| e.to_string())?;
+                Ok((img, "cpu".to_owned()))
+            }
+        })();
+        self.assets = Some(loaded);
+        out
     }
 
     fn cycle(

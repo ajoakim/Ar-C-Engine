@@ -67,4 +67,12 @@ pub enum AssetError {
     /// Another asset still depends on this one.
     #[error("asset {0} still has dependents")]
     HasDependents(AssetId),
+    /// A dependency is not CPU-ready yet, so the dependent may not start.
+    #[error("asset {asset} cannot start: dependency {dependency} is not ready")]
+    DependencyNotReady {
+        /// Asset that wants to start.
+        asset: AssetId,
+        /// Dependency still unloaded, in flight or failed.
+        dependency: AssetId,
+    },
 }

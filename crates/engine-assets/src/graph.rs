@@ -76,6 +76,12 @@ impl AssetGraph {
         Ok(())
     }
 
+    /// True when the asset is in the graph.
+    #[must_use]
+    pub fn contains(&self, id: AssetId) -> bool {
+        self.nodes.contains_key(&id)
+    }
+
     /// Lifetime class of an asset.
     #[must_use]
     pub fn lifetime(&self, id: AssetId) -> Option<Lifetime> {

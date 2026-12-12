@@ -32,3 +32,7 @@
 ## Evidence
 
 `engine-world` `scene::tests`: exact round trip including 1e12 translations, frames and metadata with identical re-save text, and one case per error variant.
+
+## Amendment (Phase 49, ADR-0064)
+
+`load_scene_checked(text, frames, exists)` is `load_scene` plus a check of every `EntityMeta::assets` uuid against a caller-supplied `Fn(Uuid) -> bool`. All unknown ids are reported once, sorted, in one `SceneError::MissingAssets`; nothing is returned on error. `load_scene` is unchanged (the check is optional). The lab's `LoadedSheet::resolver` is one resolver; `AssetGraph::contains` is another.

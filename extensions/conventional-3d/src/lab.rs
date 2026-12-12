@@ -16,8 +16,8 @@ use engine_sdk::Vec3;
 
 use crate::error::ImportError;
 use crate::import::ImportedTexture;
-use crate::lab_mesh::{LabMesh, load_model};
-use crate::material_file::{MaterialData, MaterialError, Relief, check_name, load_material_named};
+use crate::lab_mesh::LabMesh;
+use crate::material_file::{MaterialData, MaterialError, Relief, check_name};
 
 /// Current sheet file version.
 pub const SHEET_VERSION: u32 = 1;
@@ -77,6 +77,9 @@ pub enum LabError {
         /// What is wrong.
         reason: &'static str,
     },
+    /// The asset graph or residency bookkeeping refused a step (a bug or a duplicate name).
+    #[error("asset bookkeeping: {0}")]
+    Asset(#[from] engine_sdk::AssetError),
     /// The GPU pass could not run.
     #[error("gpu error: {0}")]
     Gpu(String),
@@ -401,29 +404,7 @@ pub fn load_sheet_slots(
     materials_dir: &Path,
     models_dir: &Path,
 ) -> Result<Vec<MaterialData>, LabError> {
-    let named = |n: &String| {
-        load_material_named(materials_dir, n).map_err(|source| LabError::Material {
-            name: n.clone(),
-            source,
-        })
-    };
-    sheet
-        .materials
-        .iter()
-        .enumerate()
-        .map(|(i, n)| {
-            let Some(Some(slot)) = sheet.models.get(i) else {
-                return named(n);
-            };
-            let model = load_model(models_dir, &slot.file)?;
-            let mut m = match model.material {
-                Some(m) if slot.file_material => m,
-                _ => named(n)?,
-            };
-            m.mesh = Some(std::sync::Arc::new(model.mesh));
-            Ok(m)
-        })
-        .collect()
+    crate::lab_assets::load_sheet_assets(sheet, materials_dir, models_dir).map(|l| l.materials)
 }
 
 /// A rendered RGB8 image.
