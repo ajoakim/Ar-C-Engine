@@ -24,10 +24,10 @@ See: .planning/PROJECT.md (updated 2026-12-10 after v1.6 close)
 
 ## Current Position
 
-Phase: 37 complete (typed events and update stages); next Phase 38
+Phase: 38 complete (input actions); next Phase 39
 Plan: -
-Status: Milestone v1.7 in progress (phases 38-40 not started)
-Last activity: 2026-12-11 - Phase 37 executed (ADR-0052)
+Status: Milestone v1.7 in progress (phases 39-40 not started)
+Last activity: 2026-12-11 - Phase 38 executed (ADR-0053)
 
 ## Performance Metrics
 
@@ -60,6 +60,7 @@ Last activity: 2026-12-11 - Phase 37 executed (ADR-0052)
 
 ### Decisions
 
+- 38: Input actions (ADR-0053). `engine_sdk::ActionMap` (bindings, chords, contexts, dead zones, rebinding, ron, plain-value `PadEvent`); `FreeFlight` and `FlyCamera` run on default maps, trace pinned bit for bit. No gamepad device backend.
 - 37: Typed events and stages (ADR-0052). `EventQueue<T>` double buffer plus `EventCursor` (exactly once if read each frame), `Events` TypeId registry in `SceneState`, `UpdateStage` order input, pre-sim, sim, post-sim, extract, render tracked by `Runtime`, one swap per frame on every exit path; `App::update` unchanged. Benchmark: queue about 1 percent of the world update at 20k entities. Per-entity typed data stays backlog.
 - 36: Job counters and helping wait (ADR-0051). `JobCounter` guard-on-drop, `wait_counter`/`wait_helping` run queued jobs on the caller (ignoring pause), `map` returns input order, `stats()`; no unsafe borrowed scope, thread budget vs rayon is policy only.
 - 35: End-to-end verdict (ADR-0050). Measured on the Arc B580, cube and real dataset, cold and warm, two passes: no GPU path lowers render-thread time or process CPU, dataset `all` +23 % CPU and 45 frames latency, nothing hitches or waits; every `--gpu-gen` path stays default off. Slow suites passed in release.

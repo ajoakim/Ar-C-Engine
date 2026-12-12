@@ -22,9 +22,9 @@ Scope note: the architecture review items promoted here are 999.21 (typed events
 - [x] **EVT-03**: A game-shaped benchmark (many entities, per-frame events) records the cost of the queue and the world update as input to the ADR-0017 follow-up
 
 ### ACT: Input actions (Phase 38, backlog 999.23)
-- [ ] **ACT-01**: An `ActionMap` in the SDK maps named actions and axes to bindings (key, mouse button, gamepad button and axis as plain enums, chords) with contexts, and consumes raw platform events without exposing winit
-- [ ] **ACT-02**: Dead zones, per-action rebinding and ron (de)serialisation of the map; invalid files give a typed error
-- [ ] **ACT-03**: The flight example drives its movement through an action map with unchanged default key bindings; gamepad events can be fed as plain values (no device backend in this milestone)
+- [x] **ACT-01**: An `ActionMap` in the SDK maps named actions and axes to bindings (key, mouse button, gamepad button and axis as plain enums, chords) with contexts, and consumes raw platform events without exposing winit
+- [x] **ACT-02**: Dead zones, per-action rebinding and ron (de)serialisation of the map; invalid files give a typed error
+- [x] **ACT-03**: The flight example drives its movement through an action map with unchanged default key bindings; gamepad events can be fed as plain values (no device backend in this milestone)
 
 ### CRASH: Panic hook, crash report and CPU memory accounting (Phase 39, backlog 999.32)
 - [ ] **CRASH-01**: A panic hook (installed by the SDK runtime, opt-out) writes a crash report file with the message, location, backtrace flag state, recent log lines, last frame stats and adapter info
@@ -56,7 +56,7 @@ Scope note: the architecture review items promoted here are 999.21 (typed events
 |-------------|-------|--------|
 | JOB-01 to JOB-04 | Phase 36 | Complete |
 | EVT-01 to EVT-03 | Phase 37 | Complete |
-| ACT-01 to ACT-03 | Phase 38 | Pending |
+| ACT-01 to ACT-03 | Phase 38 | Complete |
 | CRASH-01 to CRASH-03 | Phase 39 | Pending |
 | SPAN-01 to SPAN-03 | Phase 40 | Pending |
 

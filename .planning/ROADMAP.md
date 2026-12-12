@@ -80,7 +80,7 @@ Phases 33-35, 11 plans, 10/12 requirements satisfied and 2 partial (CELL-03, CEL
 
 - [x] **Phase 36: Job counters, scopes and work-helping wait** - JOB-01..04: `JobCounter`, `submit_counted`, helping wait, ordered `map`, stats, ADR-0051
 - [x] **Phase 37: Typed events and update stages** - EVT-01..03: double-buffered `EventQueue<T>`, declared stage order and last-frame-read rule, game-shaped benchmark
-- [ ] **Phase 38: Input actions** - ACT-01..03: action and axis maps, contexts, chords, dead zones, rebinding, ron, plain-value gamepad events
+- [x] **Phase 38: Input actions** - ACT-01..03: action and axis maps, contexts, chords, dead zones, rebinding, ron, plain-value gamepad events
 - [ ] **Phase 39: Panic hook, crash report and CPU memory accounting** - CRASH-01..03
 - [ ] **Phase 40: Hierarchical profiler panel** - SPAN-01..03: span ring, emitters in jobs, streaming and passes, debug-ui timeline
 
@@ -494,7 +494,11 @@ Plans:
 ### Phase 38: Input actions
 **Goal**: Named actions and axes over raw platform input, with contexts, chords, dead zones, rebinding and gamepad values, without leaking winit.
 **Requirements**: ACT-01, ACT-02, ACT-03
-**Plans**: TBD
+**Plans**: 2 plans
+
+Plans:
+- [x] 38-01-PLAN.md - `ActionMap`, bindings, contexts, dead zones, rebinding, ron (ACT-01, ACT-02)
+- [x] 38-02-PLAN.md - flight controllers on actions, ADR-0053, docs (ACT-03)
 
 ### Phase 39: Panic hook, crash report and CPU memory accounting
 **Goal**: A crash leaves a useful report and subsystems report CPU memory.
