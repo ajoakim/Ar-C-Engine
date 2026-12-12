@@ -11,10 +11,10 @@ Scope note: promoted from the architecture review backlog are 999.31 (Phase 41),
 ## v1.8 Requirements
 
 ### VAR: Runtime variables and console commands (Phase 41, backlog 999.31)
-- [ ] **VAR-01**: A typed variable registry `Vars` in `engine-core` (bool, int, float, text) with name, documentation, default and an optional numeric range; registering a duplicate or an invalid default is a typed error; out-of-range and wrong-type sets are rejected, never clamped silently
-- [ ] **VAR-02**: Changes are observable: a change generation counter and a drained list of changed names, so a module reacts to a live edit without polling every value
-- [ ] **VAR-03**: Layers: a per-user file (ron, only non-default values, size capped) and an `ARC_VARS` environment override are applied over defaults; values for names not yet registered wait and are validated at registration; rejected entries are reported, not fatal
-- [ ] **VAR-04**: A text command interpreter (`help`, `list [prefix]`, `get`, `set`, `reset`) returns plain text lines; `SceneState` carries a `Vars`, `Runtime` applies `ARC_VARS` at construction, and overlay notes can list non-default values; ADR-0056 revisits the read-only overlay rule (ADR-0018) and records that text entry waits for text input events
+- [x] **VAR-01**: A typed variable registry `Vars` in `engine-core` (bool, int, float, text) with name, documentation, default and an optional numeric range; registering a duplicate or an invalid default is a typed error; out-of-range and wrong-type sets are rejected, never clamped silently
+- [x] **VAR-02**: Changes are observable: a change generation counter and a drained list of changed names, so a module reacts to a live edit without polling every value
+- [x] **VAR-03**: Layers: a per-user file (ron, only non-default values, size capped) and an `ARC_VARS` environment override are applied over defaults; values for names not yet registered wait and are validated at registration; rejected entries are reported, not fatal
+- [x] **VAR-04**: A text command interpreter (`help`, `list [prefix]`, `get`, `set`, `reset`) returns plain text lines; `SceneState` carries a `Vars`, `Runtime` applies `ARC_VARS` at construction, and overlay notes can list non-default values; ADR-0056 revisits the read-only overlay rule (ADR-0018) and records that text entry waits for text input events
 
 ### SHD: Shader hot reload with error overlay (Phase 42, backlog 999.26)
 - [ ] **SHD-01**: WGSL validation with naga returns the error text with line information without creating a GPU object
@@ -51,7 +51,7 @@ Scope note: promoted from the architecture review backlog are 999.31 (Phase 41),
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| VAR-01 to VAR-04 | Phase 41 | Pending |
+| VAR-01 to VAR-04 | Phase 41 | Complete |
 | SHD-01 to SHD-03 | Phase 42 | Pending |
 | SCN-01 to SCN-04 | Phase 43 | Pending |
 | AST-01 to AST-04 | Phase 44 | Pending |

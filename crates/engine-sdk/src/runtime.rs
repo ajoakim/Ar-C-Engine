@@ -91,6 +91,9 @@ impl<B: RenderBackend> Runtime<B> {
             .map_err(RenderError::from)?;
         let mut scene = SceneState::new();
         scene.caps = backend.capabilities();
+        if let Ok(text) = std::env::var("ARC_VARS") {
+            scene.vars.apply_env_str(&text);
+        }
         Ok(Self {
             engine,
             backend,
@@ -424,6 +427,11 @@ impl<B: RenderBackend> Runtime<B> {
     /// The scene.
     pub fn scene(&self) -> &SceneState {
         &self.scene
+    }
+
+    /// The scene, mutable (for example to run a variable console command between frames).
+    pub fn scene_mut(&mut self) -> &mut SceneState {
+        &mut self.scene
     }
 }
 

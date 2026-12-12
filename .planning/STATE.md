@@ -7,10 +7,10 @@ last_updated: "2026-12-11T00:00:00.000Z"
 last_activity: 2026-12-11
 progress:
   total_phases: 4
-  completed_phases: 0
+  completed_phases: 1
   total_plans: 2
-  completed_plans: 0
-  percent: 0
+  completed_plans: 2
+  percent: 25
 ---
 
 # Project State
@@ -24,10 +24,10 @@ See: .planning/PROJECT.md (updated 2026-12-11 after v1.8 start)
 
 ## Current Position
 
-Phase: 41 (runtime variables and console commands) planned
-Plan: 41-01
-Status: Milestone v1.8 started (phases 41-44); Phase 41 executing
-Last activity: 2026-12-11 - milestone v1.8 started
+Phase: 41 complete (phases 42-44 not yet planned)
+Plan: -
+Status: Milestone v1.8 in progress (ADR-0056)
+Last activity: 2026-12-11 - Phase 41 executed
 
 ## Performance Metrics
 
@@ -60,6 +60,7 @@ Last activity: 2026-12-11 - milestone v1.8 started
 
 ### Decisions
 
+- 41: Runtime variables (ADR-0056). `engine_core::Vars` typed registry (bool, int, float, text; name rule, ranges, strict sets), `drain_changed`, per-user ron layer, `ARC_VARS` env layer with pending values validated at registration, text command interpreter (`help`, `list`, `get`, `set`, `reset`); `SceneState::vars`, `Runtime::scene_mut`. No console widget (no text input events), planetary flags not converted.
 - v1.8 scope: 999.31 variables, 999.26 shader hot reload, 999.30 scene file, 999.27 asset dependencies promoted; cook tool, asset sources, semver tooling and the collision trait deferred (external services or large design risk). Only Phase 41 is executed in the first run.
 - 40: Profiler panel (ADR-0055). `engine_diagnostics::spans` ring of closed `tracing` spans (name, depth, thread, start, duration; 8192, drops oldest), per-thread call-tree aggregation, `DiagnosticsSnapshot::profiler()`, debug-ui collapsing section; `ARC_PROFILER=1` turns it on (and lets job spans through). Release cost 68 ns disabled vs 91 ns baseline, 248 ns enabled per span. No Tracy export; render passes are not spans.
 - 39: Crash report and CPU memory (ADR-0054). Panic hook with report file, recent-log ring, named memory counters (`streaming.cpu` only), error policy, alloc baseline 7 allocations per headless frame.

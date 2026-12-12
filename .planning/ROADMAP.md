@@ -86,7 +86,7 @@ Phases 36-40, 10 plans, 14/16 requirements satisfied and 2 partial (CRASH-02, SP
 
 **Milestone Goal:** Make iteration and content handling general: live-tunable runtime variables with a command interpreter, shader hot reload with an error overlay, a versioned scene file with save/load, and asset dependencies with lifetime classes. Promoted from the architecture review backlog (999.31, 999.26, 999.30, 999.27). Requirements: `REQUIREMENTS.md`.
 
-- [ ] **Phase 41: Runtime variables and console commands** - VAR-01..04: typed registry, change observation, user and env layers, command interpreter, ADR-0056
+- [x] **Phase 41: Runtime variables and console commands** - VAR-01..04: typed registry, change observation, user and env layers, command interpreter, ADR-0056
 - [ ] **Phase 42: Shader hot reload with error overlay** - SHD-01..03
 - [ ] **Phase 43: Scene description format and save/load** - SCN-01..04
 - [ ] **Phase 44: Asset dependency graph and lifetime classes** - AST-01..04
@@ -449,8 +449,8 @@ Plans:
   3. A pending value for an unregistered name is applied or reported when the name registers.
   4. ADR-0056, docs (`ARC_VARS` named) and SDK re-exports are in place; fmt, clippy, check-deps, engine-core and engine-sdk tests pass.
 **Plans**: 2 plans
-- [ ] 41-01-PLAN.md - `Vars` registry, layers, change tracking, command interpreter in `engine-core` with tests (VAR-01..03)
-- [ ] 41-02-PLAN.md - `SceneState.vars`, `ARC_VARS` in `Runtime`, overlay notes, SDK test, ADR-0056, docs (VAR-04)
+- [x] 41-01-PLAN.md - `Vars` registry, layers, change tracking, command interpreter in `engine-core` with tests (VAR-01..03)
+- [x] 41-02-PLAN.md - `SceneState.vars`, `ARC_VARS` in `Runtime`, overlay notes, SDK test, ADR-0056, docs (VAR-04)
 
 ### Phase 42: Shader hot reload with error overlay
 **Goal**: A shader edit shows up without restart and a broken edit keeps the old pipeline and shows the error.
@@ -503,7 +503,7 @@ Plans:
 | 38. Input actions | v1.7 | 2/2 | Complete | 2026-12-11 |
 | 39. Panic hook, crash report, CPU memory accounting | v1.7 | 2/2 | Complete (CRASH-02 partial) | 2026-12-11 |
 | 40. Hierarchical profiler panel | v1.7 | 2/2 | Complete (SPAN-02 partial) | 2026-12-11 |
-| 41. Runtime variables and console commands | v1.8 | 0/2 | Planned | - |
+| 41. Runtime variables and console commands | v1.8 | 2/2 | Complete | 2026-12-11 |
 | 42. Shader hot reload with error overlay | v1.8 | 0/? | Not started | - |
 | 43. Scene description format and save/load | v1.8 | 0/? | Not started | - |
 | 44. Asset dependency graph and lifetime classes | v1.8 | 0/? | Not started | - |

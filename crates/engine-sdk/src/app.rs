@@ -134,6 +134,9 @@ pub struct SceneState {
     /// How the buckets are drawn (CPU or GPU cull, distance limit, occlusion; all off by
     /// default). `view_proj` is filled by the runtime each frame.
     pub instancing: engine_render::InstanceSettings,
+    /// Runtime variables (ADR-0056). `Runtime::new` applies the `ARC_VARS` override string; modules
+    /// register their variables in setup.
+    pub vars: engine_core::Vars,
 }
 
 impl SceneState {
@@ -173,6 +176,7 @@ impl SceneState {
             cull_bounds: Vec::new(),
             instances: Vec::new(),
             instancing: engine_render::InstanceSettings::default(),
+            vars: engine_core::Vars::new(),
         }
     }
 

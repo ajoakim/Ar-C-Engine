@@ -15,6 +15,7 @@ mod lifecycle;
 mod module;
 mod registry;
 mod time;
+mod vars;
 
 pub use config::{EngineConfig, EngineSection, MAX_CONFIG_BYTES, ModuleConfig};
 pub use engine::Engine;
@@ -27,3 +28,4 @@ pub use time::{
     DEFAULT_MAX_DT_NS, DEFAULT_MAX_FIXED_PER_FRAME, DEFAULT_STEP_NS, FrameTime, NANOS_PER_SEC,
     ScriptedClock, TimeSource, Timeline, TimelineConfig,
 };
+pub use vars::{VarDef, VarError, VarValue, Vars};

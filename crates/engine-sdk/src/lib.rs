@@ -28,6 +28,7 @@ pub use engine_core::{
     ScriptedClock, TimeSource, Timeline, TimelineConfig,
 };
 pub use engine_core::{EventCursor, EventQueue, Events, UpdateStage};
+pub use engine_core::{VarDef, VarError, VarValue, Vars};
 pub use engine_diagnostics::{
     Budget, DiagnosticsSnapshot, FrameStats, Histogram, PassClock, SettingItem, SettingValue,
     tracing,
