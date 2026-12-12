@@ -46,6 +46,18 @@ impl Transform {
         }
     }
 
+    /// Rejects what composition cannot handle: non-finite components and a zero-length rotation
+    /// (composition normalises it, which gives NaN).
+    pub(crate) fn check(&self) -> Result<(), crate::WorldError> {
+        if !self.is_finite() {
+            return Err(crate::WorldError::NonFinite);
+        }
+        if self.rotation.length_squared() < 1e-12 {
+            return Err(crate::WorldError::DegenerateRotation);
+        }
+        Ok(())
+    }
+
     /// True when every component is finite.
     #[must_use]
     pub fn is_finite(&self) -> bool {

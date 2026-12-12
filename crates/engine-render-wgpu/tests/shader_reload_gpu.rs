@@ -171,9 +171,7 @@ fn dominant(c: [u8; 4]) -> usize {
     (0..3).max_by_key(|i| c[*i]).unwrap()
 }
 
-#[test]
-fn unlit_render_pipeline_reloads_and_keeps_the_old_one_on_error() {
-    let Some(mut b) = backend() else { return };
+fn unlit_frame(b: &mut WgpuBackend) -> FramePacket {
     let pipeline = b
         .create_pipeline(&PipelineDesc {
             label: "unlit",
@@ -194,7 +192,7 @@ fn unlit_render_pipeline_reloads_and_keeps_the_old_one_on_error() {
             &encode_vertices(&[v(0.0, 0.9), v(-0.9, -0.9), v(0.9, -0.9)]),
         )
         .unwrap();
-    let p = frame(DrawCommand {
+    frame(DrawCommand {
         pipeline,
         mesh: MeshHandle::new(VertexLayout::PosColor, buffer, 3),
         mvp: Mat4::IDENTITY,
@@ -203,7 +201,13 @@ fn unlit_render_pipeline_reloads_and_keeps_the_old_one_on_error() {
         base_color: [1.0; 4],
         texture: None,
         morph: 0.0,
-    });
+    })
+}
+
+#[test]
+fn unlit_render_pipeline_reloads_and_keeps_the_old_one_on_error() {
+    let Some(mut b) = backend() else { return };
+    let p = unlit_frame(&mut b);
     let mut w = Watched::new("unlit_vertex_color.wgsl", "unlit");
     assert_eq!(dominant(centre(&mut b, &p)), 0, "red triangle to start");
     run_sequence(
@@ -263,4 +267,35 @@ fn hdr_variant_of_a_table_pipeline_reloads_too() {
     let blue = support::px(&after, W, W / 2, W / 2);
     assert_eq!(dominant(blue), 2, "{blue:?}");
     assert!(b.shader_notes().is_empty());
+}
+
+/// A file whose very first edit is bad must still reload once it is fixed: the pipelines hold the
+/// text from before the bad edit, so that is the text the fix has to be matched against.
+#[test]
+fn first_edit_bad_then_fixed_reloads() {
+    let Some(mut b) = backend() else { return };
+    let p = unlit_frame(&mut b);
+    let mut w = Watched::new("unlit_vertex_color.wgsl", "firstbad");
+    b.watch_shaders(std::slice::from_ref(&w.dir), 1);
+    let before = centre(&mut b, &p);
+    w.write(
+        "fn fs_main( {
+",
+    );
+    assert_eq!(centre(&mut b, &p), before, "bad edit kept the old pipeline");
+    assert!(notes_name(&b, "unlit_vertex_color.wgsl"));
+    let frag = "return vec4<f32>(i.color, 1.0); }
+struct HdrOut";
+    w.write(&w.edited(
+        frag,
+        "return vec4<f32>(0.0, 1.0, 0.0, 1.0); }
+struct HdrOut",
+    ));
+    let c = centre(&mut b, &p);
+    assert_eq!(
+        dominant(c),
+        1,
+        "the fix after a bad first edit reloaded: {c:?}"
+    );
+    assert!(b.shader_notes().is_empty(), "{:?}", b.shader_notes());
 }

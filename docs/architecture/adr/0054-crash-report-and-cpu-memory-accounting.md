@@ -35,3 +35,7 @@ A panic in a windowed app left a console line and nothing else: no frame number,
 ## Evidence
 
 - `crates/engine-diagnostics/tests/crash_report.rs` (subprocess: default output kept, report fields, idempotent install, two panics, no hang), `crash::tests` (report renders with the ring and adapter locked), `memory::tests`, `engine-sdk/tests/crash_hook.rs` (frame recorded), `spikes/alloc-bench/tests/frame_allocations.rs` (baseline).
+
+## Amendment (Phase 51 review)
+
+At most 16 reports are written per process (job workers catch panics, and each caught panic also reaches the hook) and the panic message is cut at 8 KiB; the backtrace is not capped.

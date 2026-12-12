@@ -33,7 +33,10 @@ impl Default for DiagnosticsConfig {
 pub fn init(config: &DiagnosticsConfig) -> Result<FrameTimingHandle, DiagnosticsError> {
     // The profiler panel shows job spans, which are trace level (hot path); widen only that target.
     let wanted = if crate::spans::env_enabled() {
-        format!("{},engine_jobs=trace", config.filter)
+        match config.filter.trim() {
+            "" => "engine_jobs=trace".to_owned(),
+            f => format!("{f},engine_jobs=trace"),
+        }
     } else {
         config.filter.clone()
     };

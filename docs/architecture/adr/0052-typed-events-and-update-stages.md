@@ -24,3 +24,7 @@
 - No ordering guarantee between different event types, only send order within a type.
 - Stages are labels the runtime tracks, not a scheduler: the app still decides what to run in `update`. Adding a callback per stage is deferred until an app needs one.
 - Typed per-entity data (the rest of 999.21) is not part of this ADR.
+
+## Amendment (Phase 51 review)
+
+`EventQueue::cursor()` returns a cursor at the oldest buffered event; a `Default` cursor still counts everything dropped before it as missed, so a reader created late should take its cursor from the queue. Queues have no capacity bound: a host that sends events but never calls `frame` (so never swaps) grows them without limit (limitation, not capped).

@@ -91,8 +91,12 @@ impl<B: RenderBackend> Runtime<B> {
             .map_err(RenderError::from)?;
         let mut scene = SceneState::new();
         scene.caps = backend.capabilities();
-        if let Ok(text) = std::env::var("ARC_VARS") {
-            scene.vars.apply_env_str(&text);
+        match std::env::var("ARC_VARS") {
+            Ok(text) => scene.vars.apply_env_str(&text),
+            Err(std::env::VarError::NotUnicode(_)) => scene
+                .vars
+                .note_rejected("ARC_VARS", "not valid UTF-8, ignored"),
+            Err(std::env::VarError::NotPresent) => {}
         }
         Ok(Self {
             engine,

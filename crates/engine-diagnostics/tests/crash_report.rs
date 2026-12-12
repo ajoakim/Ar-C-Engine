@@ -33,6 +33,11 @@ fn child_scenario() {
         let r = std::panic::catch_unwind(|| panic!("first boom"));
         assert!(r.is_err());
     }
+    if mode == "flood" {
+        for i in 0..100 {
+            let _ = std::panic::catch_unwind(|| panic!("caught boom {i}"));
+        }
+    }
     panic!("final boom");
 }
 
@@ -112,5 +117,15 @@ fn two_panics_both_report_and_do_not_hang() {
     assert_eq!(r.len(), 2);
     assert!(r.iter().any(|t| t.contains("message: first boom")));
     assert!(r.iter().any(|t| t.contains("message: final boom")));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn caught_panic_flood_writes_a_bounded_number_of_reports() {
+    let dir = scratch("flood");
+    let out = run_child("flood", &dir);
+    assert!(!out.status.success());
+    let n = reports(&dir).len();
+    assert!((1..=16).contains(&n), "wrote {n} reports");
     let _ = std::fs::remove_dir_all(&dir);
 }

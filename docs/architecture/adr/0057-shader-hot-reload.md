@@ -37,3 +37,7 @@ Consequences 1 is superseded: table render pipelines (lit and unlit, LDR and HDR
 ## Evidence
 
 - `shader_reload::tests`: naga text with line, watcher reports an edit once and ignores an identical rewrite, and a GPU test (skipped on software and paravirtual adapters) that swaps on a valid edit, keeps the old pipeline on a syntax error and on a wgpu-only validation error (missing entry point), and recovers on the next good edit.
+
+## Amendment (Phase 51 review)
+
+Phase 51 fixes: after a first failed edit the next edit is matched against the last good text (it was matched against the bad one, so reload stopped until restart), and `reload_matching` builds every pipeline before swapping any, so kernels sharing a file never end up on different sources. The GPU swap tests run on software adapters too (WARP), contrary to the skip note above.

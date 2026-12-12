@@ -36,3 +36,7 @@
 ## Amendment (Phase 49, ADR-0064)
 
 `load_scene_checked(text, frames, exists)` is `load_scene` plus a check of every `EntityMeta::assets` uuid against a caller-supplied `Fn(Uuid) -> bool`. All unknown ids are reported once, sorted, in one `SceneError::MissingAssets`; nothing is returned on error. `load_scene` is unchanged (the check is optional). The lab's `LoadedSheet::resolver` is one resolver; `AssetGraph::contains` is another.
+
+## Amendment (Phase 51 review)
+
+Asset references are checked by `load_scene_checked` (ADR-0064); plain `load_scene` still does not check them. A zero-length rotation is rejected on load (`WorldError::DegenerateRotation`); `World::spawn`, `spawn_child` and `set_local` reject it too.

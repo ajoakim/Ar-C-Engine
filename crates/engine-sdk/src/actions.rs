@@ -199,12 +199,27 @@ struct Runtime {
 ///
 /// An action resolves over all active contexts: chords are ORed, axis values are summed.
 /// Queries for unknown or inactive actions return false / 0.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, Default, Serialize)]
 pub struct ActionMap {
     contexts: Vec<Context>,
     #[serde(skip)]
     rt: Runtime,
+}
+
+/// Largest action-map text `from_ron` accepts (a trust boundary: files are user-editable).
+const MAX_RON_BYTES: usize = 1 << 20;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawMap {
+    contexts: Vec<Context>,
+}
+
+// Hand-written so that every deserializer, not only `from_ron`, applies the same validation.
+impl<'de> Deserialize<'de> for ActionMap {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        Self::from_raw(RawMap::deserialize(d)?).map_err(serde::de::Error::custom)
+    }
 }
 
 impl ActionMap {
@@ -303,9 +318,19 @@ impl ActionMap {
 
     /// Parses and validates a map from ron.
     pub fn from_ron(text: &str) -> Result<Self, ActionError> {
-        let map: Self = ron::from_str(text).map_err(|e| ActionError::Parse(e.to_string()))?;
+        if text.len() > MAX_RON_BYTES {
+            return Err(ActionError::Invalid(format!(
+                "action map file is {} bytes, cap is {MAX_RON_BYTES}",
+                text.len()
+            )));
+        }
+        let raw: RawMap = ron::from_str(text).map_err(|e| ActionError::Parse(e.to_string()))?;
+        Self::from_raw(raw)
+    }
+
+    fn from_raw(raw: RawMap) -> Result<Self, ActionError> {
         let mut seen = HashSet::new();
-        for c in &map.contexts {
+        for c in &raw.contexts {
             if c.name.is_empty() || !seen.insert(c.name.as_str()) {
                 return Err(ActionError::Invalid(format!(
                     "empty or duplicate context name {:?}",
@@ -316,7 +341,10 @@ impl ActionMap {
                 d.validate(n)?;
             }
         }
-        Ok(map)
+        Ok(Self {
+            contexts: raw.contexts,
+            rt: Runtime::default(),
+        })
     }
 
     /// Serialises the definitions (not the live input state).
@@ -614,6 +642,14 @@ mod tests {
         let empty_chord = r#"(contexts: [(name: "a", actions: {"x": (chords: [[]])})])"#;
         assert!(matches!(
             ActionMap::from_ron(empty_chord),
+            Err(ActionError::Invalid(_))
+        ));
+        // The Deserialize impl validates too (a NaN dead zone must not slip past it).
+        let nan = r#"(contexts: [(name: "a", actions: {"x": (dead_zone: NaN)})])"#;
+        assert!(ron::from_str::<ActionMap>(nan).is_err());
+        let huge = " ".repeat(MAX_RON_BYTES + 1);
+        assert!(matches!(
+            ActionMap::from_ron(&huge),
             Err(ActionError::Invalid(_))
         ));
         let dup = r#"(contexts: [(name: "a", actions: {}), (name: "a", actions: {})])"#;

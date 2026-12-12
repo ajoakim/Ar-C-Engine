@@ -367,6 +367,21 @@ mod tests {
     const ROOT: &str = "(id:0,parent:None,frame:Some(0),translation:(0.0,0.0,0.0),rotation:(0.0,0.0,0.0,1.0),scale:(1.0,1.0,1.0))";
 
     #[test]
+    fn zero_rotation_is_a_typed_error_not_a_nan_transform() {
+        let e = bad(&format!(
+            "(version:1,entities:[{}])",
+            ROOT.replace("rotation:(0.0,0.0,0.0,1.0)", "rotation:(0.0,0.0,0.0,0.0)")
+        ));
+        assert!(matches!(
+            e,
+            SceneError::World {
+                id: 0,
+                source: WorldError::DegenerateRotation
+            }
+        ));
+    }
+
+    #[test]
     fn typed_errors() {
         assert!(matches!(
             bad("(version:2,entities:[])"),

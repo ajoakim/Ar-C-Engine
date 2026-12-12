@@ -35,3 +35,7 @@
 ## Amendment (Phase 49, ADR-0064)
 
 Decision 1 is superseded in one respect: `engine_assets::ManagedAssets` now wraps `AssetGraph` and `ResidencyManager` (both unchanged) and keeps them in step. `request_closure` requests an asset and its unloaded dependencies in closure order; `begin_generating` refuses with `DependencyNotReady` until every direct dependency has CPU data; `evict` refuses with `HasDependents` while a dependent holds data; `release_class` frees the released ids through residency (cancel, or `begin_evict` and `finish_evict`) and stops tracking them. The lab uses it for its materials and models.
+
+## Amendment (Phase 51 review)
+
+The graph is wired to `ResidencyManager` by `ManagedAssets` (ADR-0064), so the first limitation above no longer holds. The graph walk is iterative (no stack depth limit). A hook already run is not re-run when a dependency is added afterwards (hooks run once).

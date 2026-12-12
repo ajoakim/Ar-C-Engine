@@ -35,3 +35,7 @@ Settings were typed RON config plus a large ad hoc CLI flag set; the F3 overlay 
 ## Evidence
 
 - `engine-core` `vars::tests` (registration rules, typed sets and rejections, change tracking, env layer with pending and rejected entries, user layer round trip and caps, console commands), `engine-sdk/tests/vars.rs` (registration in setup, a console edit visible next frame and reported once, env string before registration).
+
+## Amendment (Phase 51 review)
+
+Caps: names 128 bytes, text values 4096 bytes without control characters (`VarError::BadText`), console lines 1024 bytes, 256 kept rejections, 1024 overrides waiting for registration. A name that is valid but never registered stays pending and is not an error; `Vars::pending_names` lists them (usually typos). A NaN range bound rejects every value. A non-UTF-8 `ARC_VARS` is reported in `rejected()`. Integer ranges are compared as `f64`, so bounds beyond 2^53 are not exact. Entries are separated by `;`, not `,`.

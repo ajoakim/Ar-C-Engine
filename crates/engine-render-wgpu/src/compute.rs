@@ -261,22 +261,25 @@ impl Kernel {
         })
     }
 
-    /// Rebuilds the pipeline from edited source and swaps it in. The old pipeline stays when naga
-    /// rejects the source or wgpu reports a validation error (captured with an error scope, never
-    /// a panic); the error text is returned (ADR-0057).
+    /// Validates `wgsl` and builds its pipeline without touching the live one. The old pipeline
+    /// stays when naga rejects the source or wgpu reports a validation error (captured with an
+    /// error scope, never a panic); the error text is returned (ADR-0057).
     ///
     /// # Errors
     /// The rendered naga or wgpu message.
-    pub(crate) fn reload(&self, device: &wgpu::Device, wgsl: &str) -> Result<(), String> {
+    fn prepare(&self, device: &wgpu::Device, wgsl: &str) -> Result<wgpu::ComputePipeline, String> {
         crate::shader_reload::validate_wgsl(wgsl)?;
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
         let pipeline = Self::build(device, self.name, &self.pipeline_layout, wgsl, &self.entry);
         if let Some(e) = pollster::block_on(scope.pop()) {
             return Err(e.to_string());
         }
+        Ok(pipeline)
+    }
+
+    fn commit(&self, pipeline: wgpu::ComputePipeline, wgsl: &str) {
         *self.pipeline.lock().unwrap_or_else(PoisonError::into_inner) = pipeline;
         *self.source.lock().unwrap_or_else(PoisonError::into_inner) = wgsl.to_owned();
-        Ok(())
     }
 
     /// Bind group over whole buffers, binding `i` to `buffers[i]`.
@@ -405,7 +408,8 @@ impl KernelCache {
 
     /// Reloads every kernel whose source is, or contains as a whole (a kernel built from several
     /// concatenated files), the file text `old`, with `old` replaced by `new` (shader hot reload).
-    /// Returns how many were swapped, or the first error (the failing kernel keeps its pipeline).
+    /// All pipelines are built first and swapped only if every one succeeds, so kernels sharing a
+    /// file never end up on mixed sources. Returns how many were swapped, or the first error.
     /// An empty `old` matches nothing.
     pub(crate) fn reload_matching(
         &self,
@@ -413,7 +417,7 @@ impl KernelCache {
         old: &str,
         new: &str,
     ) -> Result<usize, String> {
-        let mut n = 0;
+        let mut ready = Vec::new();
         for k in self.kernels.values() {
             let current = k
                 .source
@@ -421,9 +425,13 @@ impl KernelCache {
                 .unwrap_or_else(PoisonError::into_inner)
                 .clone();
             if !old.is_empty() && current.contains(old) {
-                k.reload(device, &current.replacen(old, new, 1))?;
-                n += 1;
+                let wgsl = current.replacen(old, new, 1);
+                ready.push((k, k.prepare(device, &wgsl)?, wgsl));
             }
+        }
+        let n = ready.len();
+        for (k, pipeline, wgsl) in ready {
+            k.commit(pipeline, &wgsl);
         }
         Ok(n)
     }

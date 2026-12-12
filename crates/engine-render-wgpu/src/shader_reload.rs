@@ -165,25 +165,36 @@ impl ShaderReload {
         let changes = self.watcher.poll();
         let processed = changes.len();
         for c in changes {
-            // After a failed edit the pipelines still hold the last good text, not `c.old`.
-            let key = self.applied.get(&c.file).unwrap_or(&c.old).clone();
+            let key = self.match_key(&c);
             let result = match kernels.reload_matching(device, &key, &c.new) {
                 Ok(0) => render(&key, &c.new),
                 other => other,
             };
-            match result {
-                Ok(n) => {
-                    tracing::info!(file = %c.file, pipelines = n, "shader reloaded");
-                    self.applied.insert(c.file.clone(), c.new);
-                    self.errors.remove(&c.file);
-                }
-                Err(e) => {
-                    tracing::error!(file = %c.file, error = %e, "shader reload failed, keeping the previous pipeline");
-                    self.errors.insert(c.file, e);
-                }
-            }
+            self.record(c, result);
         }
         processed
+    }
+
+    /// The text the pipelines currently hold for `c`'s file: the last good edit, or the text
+    /// before the first failed one (the watcher's `old` is the previous, possibly bad, text).
+    fn match_key(&self, c: &Changed) -> String {
+        self.applied.get(&c.file).unwrap_or(&c.old).clone()
+    }
+
+    fn record(&mut self, c: Changed, result: Result<usize, String>) {
+        match result {
+            Ok(n) => {
+                tracing::info!(file = %c.file, pipelines = n, "shader reloaded");
+                self.applied.insert(c.file.clone(), c.new);
+                self.errors.remove(&c.file);
+            }
+            Err(e) => {
+                tracing::error!(file = %c.file, error = %e, "shader reload failed, keeping the previous pipeline");
+                // Without this the next edit would be matched against the bad text and miss.
+                self.applied.entry(c.file.clone()).or_insert(c.old);
+                self.errors.insert(c.file, e);
+            }
+        }
     }
 
     /// Overlay lines for the files whose latest edit failed (at most 6 lines per file).
@@ -207,6 +218,27 @@ mod tests {
     use std::path::Path;
 
     const GOOD: &str = "@compute @workgroup_size(1) fn main() {}\n";
+
+    #[test]
+    fn fix_after_a_bad_first_edit_is_matched_against_the_last_good_text() {
+        let dir = std::env::temp_dir();
+        let mut r = ShaderReload::new(ShaderWatcher::new(&dir, 1));
+        let first = Changed {
+            file: "a.wgsl".into(),
+            old: GOOD.into(),
+            new: "bad".into(),
+        };
+        assert_eq!(r.match_key(&first), GOOD);
+        r.record(first, Err("boom".into()));
+        let fix = Changed {
+            file: "a.wgsl".into(),
+            old: "bad".into(),
+            new: "fixed".into(),
+        };
+        assert_eq!(r.match_key(&fix), GOOD, "not the bad text");
+        r.record(fix, Ok(1));
+        assert!(r.notes().is_empty());
+    }
 
     #[test]
     fn valid_source_passes_without_a_device() {
@@ -293,6 +325,66 @@ mod tests {
                 .try_into()
                 .unwrap(),
         )
+    }
+
+    /// Kernels sharing an include are reloaded all or nothing: when one fails, none is swapped.
+    #[test]
+    fn shared_include_reload_is_all_or_nothing() {
+        let instance = wgpu::Instance::new(crate::backend::instance_descriptor(false));
+        let Ok(adapter) =
+            pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
+        else {
+            println!("SKIP shader reload test: no adapter");
+            return;
+        };
+        let (device, queue) =
+            pollster::block_on(adapter.request_device(&Default::default())).expect("device");
+        let inc = |v: u32| {
+            format!(
+                "const BASE: u32 = {v}u;
+"
+            )
+        };
+        let head = "@group(0) @binding(0) var<storage, read_write> o: array<u32>;
+";
+        let good = format!(
+            "{head}@compute @workgroup_size(1) fn main() {{ o[0] = BASE; }}
+"
+        );
+        // Divides by zero at shader-creation time once BASE becomes 5.
+        let bad = format!(
+            "const CHK: u32 = 1u / (BASE - 5u);
+{head}@compute @workgroup_size(1) fn main() {{ o[0] = BASE + CHK; }}
+"
+        );
+        let names = ["g0", "g1", "g2", "g3", "g4", "g5", "g6", "g7", "bad"];
+        let mut cache = KernelCache::default();
+        let kernels: Vec<_> = names
+            .iter()
+            .map(|n| {
+                let body = if *n == "bad" { &bad } else { &good };
+                cache.get(
+                    &device,
+                    n,
+                    &format!("{}{body}", inc(6)),
+                    &[crate::compute::Binding::StorageReadWrite],
+                )
+            })
+            .collect();
+        let r = cache.reload_matching(&device, &inc(6), &inc(5));
+        assert!(r.is_err(), "the bad kernel rejects the edit");
+        for k in &kernels[..8] {
+            assert_eq!(
+                run(&device, &queue, k),
+                6,
+                "no kernel moved to the new source"
+            );
+        }
+        assert_eq!(
+            cache.reload_matching(&device, &inc(6), &inc(7)).ok(),
+            Some(9)
+        );
+        assert_eq!(run(&device, &queue, &kernels[0]), 7);
     }
 
     #[test]

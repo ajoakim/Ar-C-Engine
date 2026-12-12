@@ -25,3 +25,7 @@ Controllers matched raw `KeyCode`s in private bitsets (`FreeFlight`, `FlyCamera`
 - Key identity is the physical `KeyCode` set the platform maps (a fixed subset plus `Other`); bindings to unmapped keys are not possible until that enum grows.
 - Gamepad device support (hotplug, mapping databases, rumble) stays backlog; only the plain-value layer exists.
 - Rebinding UI and per-device profiles are not included; save and load go through ron text the app stores.
+
+## Amendment (Phase 51 review)
+
+`ActionMap`'s `Deserialize` validates (dead zone, scales, empty chords, duplicate contexts) exactly as `from_ron` does, so a NaN dead zone cannot enter through another deserializer, and `from_ron` rejects text over 1 MiB. Action count per file is bounded only by that size.

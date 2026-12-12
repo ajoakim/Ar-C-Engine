@@ -130,6 +130,16 @@ impl<T> EventQueue<T> {
         self.previous.is_empty() && self.current.is_empty()
     }
 
+    /// A cursor positioned at the oldest buffered event, so a reader created late does not count
+    /// events from before it existed as missed.
+    #[must_use]
+    pub fn cursor(&self) -> EventCursor {
+        EventCursor {
+            next: self.base,
+            missed: 0,
+        }
+    }
+
     /// Events not yet read by `cursor`, oldest first; advances the cursor. Events dropped before
     /// the cursor reached them are counted in [`EventCursor::missed`].
     pub fn read(&self, cursor: &mut EventCursor) -> impl Iterator<Item = &T> {
@@ -256,6 +266,22 @@ mod tests {
         assert_eq!(q.iter_all().copied().collect::<Vec<_>>(), [3]);
         q.swap();
         assert!(q.is_empty());
+    }
+
+    #[test]
+    fn late_cursor_from_the_queue_misses_nothing() {
+        let mut q = EventQueue::new();
+        for i in 0..3 {
+            q.send(i);
+            q.swap();
+            q.swap();
+        }
+        let mut late = q.cursor();
+        assert_eq!(q.read(&mut late).count(), 0);
+        assert_eq!(late.missed(), 0);
+        let mut default = EventCursor::default();
+        let _ = q.read(&mut default).count();
+        assert!(default.missed() > 0);
     }
 
     #[test]

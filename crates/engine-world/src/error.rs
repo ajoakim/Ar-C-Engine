@@ -22,6 +22,9 @@ pub enum WorldError {
     /// A transform contained NaN or infinite components.
     #[error("non-finite transform")]
     NonFinite,
+    /// The rotation has (almost) zero length, so it cannot be normalised into a direction.
+    #[error("degenerate (zero-length) rotation")]
+    DegenerateRotation,
     /// The cached world transform is out of date.
     #[error("world transform of {0:?} is dirty; call update_transforms")]
     DirtyTransform(EntityId),

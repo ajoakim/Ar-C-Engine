@@ -145,8 +145,8 @@ impl AssetGraph {
     }
 
     /// `id` and everything it needs transitively, dependencies first
-    /// (post-order, siblings in id order). Recursion depth is the longest
-    /// dependency chain.
+    /// (post-order, siblings in id order). The walk is iterative, so chain length is not limited
+    /// by the stack.
     ///
     /// # Errors
     /// [`AssetError::UnknownAsset`] if `id` is missing.
@@ -160,14 +160,22 @@ impl AssetGraph {
         Ok(out)
     }
 
+    /// Post-order walk with an explicit stack, so a long chain cannot overflow the call stack.
     fn visit(&self, id: AssetId, seen: &mut BTreeSet<AssetId>, out: &mut Vec<AssetId>) {
         if !seen.insert(id) {
             return;
         }
-        for d in &self.nodes[&id].deps {
-            self.visit(*d, seen, out);
+        let mut stack = vec![(id, self.nodes[&id].deps.iter())];
+        while let Some((cur, deps)) = stack.last_mut() {
+            if let Some(d) = deps.next() {
+                if seen.insert(*d) {
+                    stack.push((*d, self.nodes[d].deps.iter()));
+                }
+            } else {
+                out.push(*cur);
+                stack.pop();
+            }
         }
-        out.push(id);
     }
 
     /// Removes one asset and its edges.
@@ -277,6 +285,27 @@ mod tests {
             g.add(id(k), *l).unwrap();
         }
         g
+    }
+
+    #[test]
+    fn a_very_long_chain_does_not_overflow_the_stack() {
+        let mut g = AssetGraph::new();
+        let n = 200_000;
+        let ids: Vec<AssetId> = (0..n)
+            .map(|i| AssetId::from_key(&format!("chain/{i}")).unwrap())
+            .collect();
+        for i in &ids {
+            g.add(*i, Lifetime::Level).unwrap();
+        }
+        for w in ids.windows(2) {
+            // Direct edge insertion: the public check would walk the chain for every edge.
+            g.nodes.get_mut(&w[0]).unwrap().deps.insert(w[1]);
+            g.nodes.get_mut(&w[1]).unwrap().dependents.insert(w[0]);
+        }
+        let c = g.closure(ids[0]).unwrap();
+        assert_eq!(c.len(), n);
+        assert_eq!(c[0], ids[n - 1]);
+        assert_eq!(*c.last().unwrap(), ids[0]);
     }
 
     #[test]

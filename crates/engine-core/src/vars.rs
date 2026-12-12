@@ -11,6 +11,17 @@ use std::collections::BTreeMap;
 
 use crate::config::MAX_CONFIG_BYTES;
 
+/// Longest variable name.
+const MAX_NAME: usize = 128;
+/// Longest text value.
+const MAX_TEXT: usize = 4096;
+/// Longest console line `execute` accepts.
+const MAX_LINE: usize = 1024;
+/// Entries kept in [`Vars::rejected`]; later ones are dropped (a hostile file must not grow it).
+const MAX_REJECTED: usize = 256;
+/// Overrides waiting for a registration that has not happened yet.
+const MAX_PENDING: usize = 1024;
+
 /// A variable value.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum VarValue {
@@ -139,6 +150,9 @@ pub enum VarError {
         /// Upper bound.
         max: f64,
     },
+    /// A text value is too long or holds control characters (it would break one-line listings).
+    #[error("`{0}`: text must be at most {MAX_TEXT} bytes without control characters")]
+    BadText(String),
     /// The user-layer file did not parse.
     #[error("invalid variable file: {0}")]
     File(String),
@@ -171,6 +185,7 @@ enum Pending {
 
 fn valid_name(name: &str) -> bool {
     !name.is_empty()
+        && name.len() <= MAX_NAME
         && !name.starts_with('.')
         && !name.ends_with('.')
         && !name.contains("..")
@@ -186,7 +201,8 @@ fn check_range(def: &VarDef, value: &VarValue) -> Result<(), VarError> {
         _ => return Ok(()),
     };
     let (min, max) = def.range.unwrap_or((f64::NEG_INFINITY, f64::INFINITY));
-    if !v.is_finite() || v < min || v > max {
+    // Written as a negated `&&` so a NaN bound rejects everything instead of accepting everything.
+    if !(v.is_finite() && v >= min && v <= max) {
         return Err(VarError::OutOfRange {
             name: def.name.clone(),
             value: shown,
@@ -221,6 +237,36 @@ impl Vars {
         Self::default()
     }
 
+    /// Record a rejected entry, up to [`MAX_REJECTED`].
+    fn reject(&mut self, name: String, reason: String) {
+        if self.rejected.len() < MAX_REJECTED {
+            self.rejected.push((name, reason));
+        }
+    }
+
+    /// Hold an override until its name registers. At the cap a new name is rejected instead.
+    fn wait(&mut self, name: String, p: Pending) {
+        if self.pending.len() >= MAX_PENDING && !self.pending.contains_key(&name) {
+            self.reject(
+                name,
+                "too many overrides waiting for registration".to_owned(),
+            );
+        } else {
+            self.pending.insert(name, p);
+        }
+    }
+
+    /// Report a rejected entry from outside (for example an unreadable environment string).
+    pub fn note_rejected(&mut self, source: &str, reason: &str) {
+        self.reject(source.to_owned(), reason.to_owned());
+    }
+
+    /// Names of overrides still waiting for a registration. After startup a name left here is
+    /// usually a typo.
+    pub fn pending_names(&self) -> Vec<&str> {
+        self.pending.keys().map(String::as_str).collect()
+    }
+
     /// Register a variable. A value waiting for this name (user file, environment) is applied now;
     /// if it is invalid the default stays and the reason is added to [`Vars::rejected`].
     ///
@@ -243,7 +289,7 @@ impl Vars {
                 Pending::Typed(v) => self.set_value(&name, v).map(|_| ()),
             };
             if let Err(e) = r {
-                self.rejected.push((name, e.to_string()));
+                self.reject(name, e.to_string());
             }
         }
         Ok(())
@@ -316,6 +362,11 @@ impl Vars {
             });
         }
         check_range(&e.def, &value)?;
+        if let VarValue::Text(t) = &value
+            && (t.len() > MAX_TEXT || t.chars().any(char::is_control))
+        {
+            return Err(VarError::BadText(name.to_owned()));
+        }
         if e.value == value {
             return Ok(false);
         }
@@ -376,21 +427,21 @@ impl Vars {
     pub fn apply_env_str(&mut self, text: &str) {
         for part in text.split(';').map(str::trim).filter(|p| !p.is_empty()) {
             let Some((name, value)) = part.split_once('=') else {
-                self.rejected
-                    .push((part.to_owned(), "expected name=value".to_owned()));
+                self.reject(part.to_owned(), "expected name=value".to_owned());
                 continue;
             };
             let (name, value) = (name.trim(), value.trim());
             if self.entries.contains_key(name) {
                 if let Err(e) = self.set(name, value) {
-                    self.rejected.push((name.to_owned(), e.to_string()));
+                    self.reject(name.to_owned(), e.to_string());
                 }
             } else if valid_name(name) {
-                self.pending
-                    .insert(name.to_owned(), Pending::Text(value.to_owned()));
+                self.wait(name.to_owned(), Pending::Text(value.to_owned()));
             } else {
-                self.rejected
-                    .push((name.to_owned(), "invalid variable name".to_owned()));
+                self.reject(
+                    name.chars().take(MAX_NAME).collect(),
+                    "invalid variable name".to_owned(),
+                );
             }
         }
     }
@@ -421,13 +472,15 @@ impl Vars {
         for (name, value) in map {
             if self.entries.contains_key(&name) {
                 if let Err(e) = self.set_value(&name, value) {
-                    self.rejected.push((name, e.to_string()));
+                    self.reject(name, e.to_string());
                 }
             } else if valid_name(&name) {
-                self.pending.insert(name, Pending::Typed(value));
+                self.wait(name, Pending::Typed(value));
             } else {
-                self.rejected
-                    .push((name, "invalid variable name".to_owned()));
+                self.reject(
+                    name.chars().take(MAX_NAME).collect(),
+                    "invalid variable name".to_owned(),
+                );
             }
         }
         Ok(())
@@ -437,6 +490,9 @@ impl Vars {
     /// and return the output lines. Errors are lines starting with `error:`.
     pub fn execute(&mut self, line: &str) -> Vec<String> {
         let line = line.trim();
+        if line.len() > MAX_LINE {
+            return vec![format!("error: line is longer than {MAX_LINE} bytes")];
+        }
         let (cmd, rest) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
         let rest = rest.trim();
         let err = |m: String| vec![format!("error: {m}")];
@@ -544,6 +600,36 @@ mod tests {
         v.reset("jobs.workers").unwrap();
         assert_eq!(v.drain_changed(), ["jobs.workers"]);
         assert_eq!(v.overlay_lines(), ["debug.wire = true"]);
+    }
+
+    #[test]
+    fn hostile_input_is_capped_and_typos_stay_visible() {
+        let mut v = Vars::new();
+        let env: String = (0..2000).map(|i| format!("x.n{i}=1;")).collect();
+        v.apply_env_str(&env);
+        assert_eq!(v.pending_names().len(), MAX_PENDING);
+        assert!(v.rejected().len() <= MAX_REJECTED);
+        let bad: String = (0..1000).map(|i| format!("Bad{i}=1;")).collect();
+        v.apply_env_str(&bad);
+        assert_eq!(v.rejected().len(), MAX_REJECTED);
+        let long = "a".repeat(MAX_NAME + 1);
+        assert!(matches!(
+            v.register(VarDef::boolean(&long, "", false)),
+            Err(VarError::BadName(_))
+        ));
+        assert!(v.execute(&format!("get {}", "x".repeat(MAX_LINE)))[0].contains("longer"));
+        let mut w = Vars::new();
+        w.register(VarDef::text("t.name", "", "ok")).unwrap();
+        assert!(w.set("t.name", "a\nb").is_err());
+        assert!(w.set("t.name", &"a".repeat(MAX_TEXT + 1)).is_err());
+        assert_eq!(w.get_text("t.name"), Some("ok"));
+        // A NaN bound must not accept every value.
+        assert!(
+            w.register(VarDef::float("f.x", "", 1.0, f64::NAN, 2.0))
+                .is_err()
+        );
+        w.apply_env_str("typo.name=1");
+        assert_eq!(w.pending_names(), ["typo.name"]);
     }
 
     #[test]

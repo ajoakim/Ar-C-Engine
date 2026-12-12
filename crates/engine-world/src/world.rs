@@ -40,9 +40,7 @@ impl World {
     /// # Errors
     /// `NonFinite` if `local` has NaN/inf components.
     pub fn spawn(&mut self, frame: FrameId, local: Transform) -> Result<EntityId, WorldError> {
-        if !local.is_finite() {
-            return Err(WorldError::NonFinite);
-        }
+        local.check()?;
         Ok(self.nodes.insert(Node {
             parent: None,
             children: Vec::new(),
@@ -62,9 +60,7 @@ impl World {
         parent: EntityId,
         local: Transform,
     ) -> Result<EntityId, WorldError> {
-        if !local.is_finite() {
-            return Err(WorldError::NonFinite);
-        }
+        local.check()?;
         // O(1): non-root frames are only a hint; `root_frame` walks the parents.
         let frame = self
             .nodes
@@ -139,9 +135,7 @@ impl World {
     /// # Errors
     /// `NonFinite` or `StaleEntity(id)`.
     pub fn set_local(&mut self, id: EntityId, local: Transform) -> Result<(), WorldError> {
-        if !local.is_finite() {
-            return Err(WorldError::NonFinite);
-        }
+        local.check()?;
         self.nodes
             .get_mut(id)
             .ok_or(WorldError::StaleEntity(id))?
@@ -639,6 +633,19 @@ mod tests {
         let a = root(&mut w);
         w.despawn(a).unwrap();
         assert_eq!(w.world_transform(a), Err(WorldError::StaleEntity(a)));
+    }
+
+    #[test]
+    fn entity_rejects_zero_rotation() {
+        let mut w = World::new();
+        let t = Transform {
+            rotation: glam::Quat::from_xyzw(0.0, 0.0, 0.0, 0.0),
+            ..Transform::default()
+        };
+        assert_eq!(w.spawn(frame(), t), Err(WorldError::DegenerateRotation));
+        let ok = w.spawn(frame(), Transform::default()).unwrap();
+        assert_eq!(w.set_local(ok, t), Err(WorldError::DegenerateRotation));
+        assert_eq!(w.spawn_child(ok, t), Err(WorldError::DegenerateRotation));
     }
 
     #[test]

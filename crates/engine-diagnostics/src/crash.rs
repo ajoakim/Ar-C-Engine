@@ -20,6 +20,11 @@ use tracing_subscriber::layer::Context;
 
 const LOG_LINES: usize = 64;
 const LINE_MAX: usize = 512;
+/// Reports written per process: job workers catch panics, so a loop of failing jobs would
+/// otherwise write one file each.
+const MAX_REPORTS: u64 = 16;
+/// Longest panic message kept in a report.
+const MESSAGE_MAX: usize = 8192;
 
 static LOG: Mutex<VecDeque<String>> = Mutex::new(VecDeque::new());
 static ADAPTER: Mutex<String> = Mutex::new(String::new());
@@ -110,6 +115,14 @@ impl<S: Subscriber> Layer<S> for RecentLogLayer {
 }
 
 /// Everything the report needs, so it can be rendered (and tested) without a panic.
+fn truncate(s: &str, max: usize) -> &str {
+    let mut end = max.min(s.len());
+    while !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    &s[..end]
+}
+
 fn render_report(
     cfg: &CrashConfig,
     thread: &str,
@@ -122,7 +135,7 @@ fn render_report(
     let _ = writeln!(r, "app: {} {}", cfg.app, cfg.version);
     let _ = writeln!(r, "engine-diagnostics: {}", env!("CARGO_PKG_VERSION"));
     let _ = writeln!(r, "thread: {thread}");
-    let _ = writeln!(r, "message: {message}");
+    let _ = writeln!(r, "message: {}", truncate(message, MESSAGE_MAX));
     let _ = writeln!(r, "location: {location}");
     let dt = f64::from_bits(FRAME_DT_BITS.load(Ordering::Relaxed));
     let _ = writeln!(
@@ -180,6 +193,10 @@ fn write_report(info: &std::panic::PanicHookInfo<'_>, cfg: &CrashConfig) {
         || "unknown".to_owned(),
         |l| format!("{}:{}:{}", l.file(), l.line(), l.column()),
     );
+    let n = REPORTS.fetch_add(1, Ordering::Relaxed);
+    if n >= MAX_REPORTS {
+        return;
+    }
     let bt = Backtrace::capture();
     let bt = if bt.status() == BacktraceStatus::Captured {
         bt.to_string()
@@ -196,7 +213,6 @@ fn write_report(info: &std::panic::PanicHookInfo<'_>, cfg: &CrashConfig) {
     let secs = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
-    let n = REPORTS.fetch_add(1, Ordering::Relaxed);
     let path = cfg
         .dir
         .join(format!("crash-{secs}-{}-{n}.txt", std::process::id()));
@@ -252,6 +268,14 @@ mod tests {
         assert!(r.contains("message: boom") && r.contains("location: a.rs:1:2"));
         assert!(r.contains("recent log: unavailable (locked)"));
         assert!(r.contains("adapter: unavailable (locked)"));
+    }
+
+    #[test]
+    fn huge_panic_message_is_truncated_on_a_char_boundary() {
+        let msg = "é".repeat(MESSAGE_MAX);
+        let r = render_report(&cfg(), "main", &msg, "a.rs:1:2", "none");
+        assert!(r.len() < MESSAGE_MAX + 2048);
+        assert!(r.contains("message: éé"));
     }
 
     #[test]
