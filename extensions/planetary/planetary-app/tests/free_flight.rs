@@ -502,6 +502,7 @@ fn scripted_trace_is_bit_stable() {
         KeyCode::F,
     ];
     let (mut seed, mut cx, mut cy) = (777_u64, 500.0_f64, 400.0_f64);
+    let mut is_down = [false; 10];
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
     let mut fold = |v: f64| {
         h = (h ^ v.to_bits()).wrapping_mul(0x0100_0000_01b3);
@@ -512,11 +513,14 @@ fn scripted_trace_is_bit_stable() {
             .wrapping_add(1_442_695_040_888_963_407);
         let k = keys[((seed >> 40) % 10) as usize];
         // Each key is a distinct direction (the old bitset merged W and Up).
-        if (seed >> 32) & 1 == 0 {
-            press(&mut f, k);
-        } else {
+        // Only physically valid input: press an up key, release a down key.
+        let idx = ((seed >> 40) % 10) as usize;
+        if is_down[idx] {
             release(&mut f, k);
+        } else {
+            press(&mut f, k);
         }
+        is_down[idx] = !is_down[idx];
         cx += (((seed >> 20) % 61) as f64 - 30.0) * (1.0 + f64::from(i % 7));
         cy += (((seed >> 8) % 41) as f64 - 20.0) * (1.0 + f64::from(i % 5));
         f.handle_input(&InputEvent::CursorMoved { x: cx, y: cy });
@@ -526,5 +530,29 @@ fn scripted_trace_is_bit_stable() {
             fold(v);
         }
     }
-    assert_eq!(h, 0xcefe_45b3_ce4f_9087);
+    assert_eq!(h, 0x544e_4d77_c966_ed71);
+}
+
+#[test]
+fn rebound_key_flies_and_old_key_does_not() {
+    use engine_sdk::Binding;
+    let mut f = FreeFlight::new(start_pos(), pose(), CameraParams::default()).unwrap();
+    f.actions_mut()
+        .set_axes(
+            "flight",
+            "move_forward",
+            vec![engine_sdk::AxisSource::Keys {
+                neg: Binding::Key(KeyCode::Period),
+                pos: Binding::Key(KeyCode::P),
+            }],
+        )
+        .unwrap();
+    let p0 = f.position();
+    press(&mut f, KeyCode::W);
+    f.update(DT, &flat, 0.0);
+    assert_eq!(f.position(), p0, "W no longer thrusts");
+    release(&mut f, KeyCode::W);
+    press(&mut f, KeyCode::P);
+    f.update(DT, &flat, 0.0);
+    assert_ne!(f.position(), p0, "P thrusts forward");
 }

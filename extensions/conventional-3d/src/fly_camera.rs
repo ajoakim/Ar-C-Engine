@@ -1,26 +1,49 @@
 //! Fly camera controller driven by SDK input events.
 
-use engine_sdk::{Camera, DVec3, InputEvent, KeyCode, MouseButton, Quat, SdkError, Vec3};
+use engine_sdk::{
+    ActionDef, ActionMap, AxisSource, Binding, Camera, DVec3, InputEvent, KeyCode, MouseButton,
+    Quat, SdkError, Vec3,
+};
 
-const FORWARD: u16 = 1 << 0;
-const BACK: u16 = 1 << 1;
-const LEFT: u16 = 1 << 2;
-const RIGHT: u16 = 1 << 3;
-const UP: u16 = 1 << 4;
-const DOWN: u16 = 1 << 5;
-const BOOST: u16 = 1 << 6;
+/// Context of [`default_fly_actions`].
+pub const FLY_CONTEXT: &str = "fly";
 
-fn key_bit(key: KeyCode) -> u16 {
-    match key {
-        KeyCode::W | KeyCode::Up => FORWARD,
-        KeyCode::S | KeyCode::Down => BACK,
-        KeyCode::A | KeyCode::Left => LEFT,
-        KeyCode::D | KeyCode::Right => RIGHT,
-        KeyCode::E | KeyCode::Space => UP,
-        KeyCode::Q | KeyCode::ControlLeft => DOWN,
-        KeyCode::ShiftLeft => BOOST,
-        _ => 0,
+/// Default fly bindings (ADR-0053): axes `move_forward`, `move_right`, `move_up` and button
+/// `boost`.
+pub fn default_fly_actions() -> ActionMap {
+    let axis = |pairs: [(KeyCode, KeyCode); 2]| {
+        ActionDef::axis(pairs.map(|(neg, pos)| AxisSource::Keys {
+            neg: Binding::Key(neg),
+            pos: Binding::Key(pos),
+        }))
+    };
+    let mut m = ActionMap::new();
+    let defs = [
+        (
+            "move_forward",
+            axis([(KeyCode::S, KeyCode::W), (KeyCode::Down, KeyCode::Up)]),
+        ),
+        (
+            "move_right",
+            axis([(KeyCode::A, KeyCode::D), (KeyCode::Left, KeyCode::Right)]),
+        ),
+        (
+            "move_up",
+            axis([
+                (KeyCode::Q, KeyCode::E),
+                (KeyCode::ControlLeft, KeyCode::Space),
+            ]),
+        ),
+        (
+            "boost",
+            ActionDef::buttons([Binding::Key(KeyCode::ShiftLeft)]),
+        ),
+    ];
+    for (name, def) in defs {
+        m.define(FLY_CONTEXT, name, def)
+            .expect("default fly actions are valid");
     }
+    m
 }
 
 /// Free-fly camera: WASD/arrows move, E/Space up, Q/Ctrl down, Shift boosts,
@@ -37,7 +60,7 @@ pub struct FlyCamera {
     pub boost: f64,
     /// Look sensitivity in radians per pixel.
     pub sensitivity: f32,
-    held: u16,
+    actions: ActionMap,
     looking: bool,
     last_cursor: Option<(f64, f64)>,
 }
@@ -50,7 +73,7 @@ impl Default for FlyCamera {
             speed: 5.0,
             boost: 10.0,
             sensitivity: 0.003,
-            held: 0,
+            actions: default_fly_actions(),
             looking: false,
             last_cursor: None,
         }
@@ -68,9 +91,8 @@ impl FlyCamera {
 
     /// Feed one input event.
     pub fn handle_input(&mut self, event: &InputEvent) {
+        self.actions.handle_input(event);
         match event {
-            InputEvent::KeyPressed { key, .. } => self.held |= key_bit(*key),
-            InputEvent::KeyReleased { key } => self.held &= !key_bit(*key),
             InputEvent::MouseButtonPressed(MouseButton::Right) => {
                 self.looking = true;
                 self.last_cursor = None;
@@ -93,12 +115,16 @@ impl FlyCamera {
                 }
             }
             InputEvent::Focused(false) => {
-                self.held = 0;
                 self.looking = false;
                 self.last_cursor = None;
             }
             _ => {}
         }
+    }
+
+    /// The action map driving this controller, for rebinding keys.
+    pub fn actions_mut(&mut self) -> &mut ActionMap {
+        &mut self.actions
     }
 
     /// Current look orientation.
@@ -113,19 +139,21 @@ impl FlyCamera {
         if !(dt.is_finite() && dt > 0.0) {
             return Ok(());
         }
-        let axis = |pos: u16, neg: u16| -> f32 {
-            f32::from(u8::from(self.held & pos != 0)) - f32::from(u8::from(self.held & neg != 0))
-        };
+        self.actions.end_frame();
         // Rotate only the horizontal input; vertical input stays world +Y.
-        let local = Vec3::new(axis(RIGHT, LEFT), 0.0, -axis(FORWARD, BACK));
+        let local = Vec3::new(
+            self.actions.value("move_right"),
+            0.0,
+            -self.actions.value("move_forward"),
+        );
         let rotated = orientation * local;
-        let dir = rotated + Vec3::new(0.0, axis(UP, DOWN), 0.0);
+        let dir = rotated + Vec3::new(0.0, self.actions.value("move_up"), 0.0);
         let len = dir.length();
         if len <= 0.0 || !len.is_finite() {
             return Ok(());
         }
         let dir = dir / len;
-        let mult = if self.held & BOOST != 0 {
+        let mult = if self.actions.held("boost") {
             self.boost
         } else {
             1.0

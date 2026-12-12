@@ -2,7 +2,9 @@
 //!
 //! The controller lives in the planetary extension; the engine core only knows key codes.
 
-use engine_sdk::{DQuat, DVec3, InputEvent, KeyCode, MouseButton};
+use engine_sdk::{
+    ActionDef, ActionMap, AxisSource, Binding, DQuat, DVec3, InputEvent, KeyCode, MouseButton,
+};
 use planetary_terrain::CameraParams;
 
 /// Default roll rate in radians per second while a roll key is held.
@@ -55,16 +57,6 @@ pub fn level_orientation(q: DQuat, planet_up: DVec3) -> DQuat {
     (DQuat::from_axis_angle(f, angle) * q).normalize()
 }
 
-const K_FWD: u16 = 1;
-const K_BACK: u16 = 1 << 1;
-const K_LEFT: u16 = 1 << 2;
-const K_RIGHT: u16 = 1 << 3;
-const K_UP: u16 = 1 << 4;
-const K_DOWN: u16 = 1 << 5;
-const K_BOOST: u16 = 1 << 6;
-const K_ROLL_L: u16 = 1 << 7;
-const K_ROLL_R: u16 = 1 << 8;
-
 /// Camera flight mode.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum FlightMode {
@@ -85,19 +77,58 @@ impl FlightMode {
     }
 }
 
-fn key_bit(key: KeyCode) -> u16 {
-    match key {
-        KeyCode::W | KeyCode::Up => K_FWD,
-        KeyCode::S | KeyCode::Down => K_BACK,
-        KeyCode::A | KeyCode::Left => K_LEFT,
-        KeyCode::D | KeyCode::Right => K_RIGHT,
-        KeyCode::E | KeyCode::Space => K_UP,
-        KeyCode::Q | KeyCode::ControlLeft => K_DOWN,
-        KeyCode::ShiftLeft => K_BOOST,
-        KeyCode::Z => K_ROLL_L,
-        KeyCode::X => K_ROLL_R,
-        _ => 0,
+/// Context holding the flight actions of [`default_flight_actions`].
+pub const FLIGHT_CONTEXT: &str = "flight";
+
+/// The default flight bindings (ADR-0053): WASD or arrows move, E/Space up, Q/Ctrl down, Shift
+/// boosts, Z/X roll, F toggles the flight mode. Axis actions: `move_forward`, `move_right`,
+/// `move_up`, `roll`; button actions: `boost`, `toggle_mode`.
+pub fn default_flight_actions() -> ActionMap {
+    let keys = |neg: [KeyCode; 2], pos: [KeyCode; 2]| {
+        ActionDef::axis([
+            AxisSource::Keys {
+                neg: Binding::Key(neg[0]),
+                pos: Binding::Key(pos[0]),
+            },
+            AxisSource::Keys {
+                neg: Binding::Key(neg[1]),
+                pos: Binding::Key(pos[1]),
+            },
+        ])
+    };
+    let mut m = ActionMap::new();
+    let defs = [
+        (
+            "move_forward",
+            keys([KeyCode::S, KeyCode::Down], [KeyCode::W, KeyCode::Up]),
+        ),
+        (
+            "move_right",
+            keys([KeyCode::A, KeyCode::Left], [KeyCode::D, KeyCode::Right]),
+        ),
+        (
+            "move_up",
+            keys(
+                [KeyCode::Q, KeyCode::ControlLeft],
+                [KeyCode::E, KeyCode::Space],
+            ),
+        ),
+        // Z rolls counterclockwise (positive), X clockwise.
+        ("roll", keys([KeyCode::X; 2], [KeyCode::Z; 2])),
+        (
+            "boost",
+            ActionDef::buttons([Binding::Key(KeyCode::ShiftLeft)]),
+        ),
+        (
+            "toggle_mode",
+            ActionDef::buttons([Binding::Key(KeyCode::F)]),
+        ),
+    ];
+    for (name, def) in defs {
+        m.define(FLIGHT_CONTEXT, name, def)
+            .expect("default flight actions are valid");
     }
+    m
 }
 
 /// Exponential smoothing weight for a step of `dt` with time constant `tau`.
@@ -127,7 +158,7 @@ fn valid_pose(pos: DVec3, orient: DQuat) -> bool {
 pub struct FreeFlight {
     pos: DVec3,
     orient: DQuat,
-    keys: u16,
+    actions: ActionMap,
     looking: bool,
     last_cursor: Option<(f64, f64)>,
     look_delta: (f64, f64),
@@ -156,7 +187,7 @@ impl FreeFlight {
         Some(Self {
             pos,
             orient,
-            keys: 0,
+            actions: default_flight_actions(),
             looking: false,
             last_cursor: None,
             look_delta: (0.0, 0.0),
@@ -239,20 +270,20 @@ impl FreeFlight {
         true
     }
 
-    /// Maps an SDK input event onto controller state. The mouse wheel is ignored; `F` (not a
-    /// key repeat) toggles the flight mode.
+    /// The action map driving this controller, for rebinding keys.
+    pub fn actions_mut(&mut self) -> &mut ActionMap {
+        &mut self.actions
+    }
+
+    /// Maps an SDK input event onto controller state. The mouse wheel is ignored; the
+    /// `toggle_mode` action (default `F`, not a key repeat) toggles the flight mode.
     pub fn handle_input(&mut self, event: &InputEvent) {
+        let was_toggle = self.actions.held("toggle_mode");
+        self.actions.handle_input(event);
+        if !was_toggle && self.actions.held("toggle_mode") {
+            self.toggle_mode();
+        }
         match *event {
-            InputEvent::KeyPressed { key, repeat } => {
-                if repeat {
-                    return;
-                }
-                if key == KeyCode::F {
-                    self.toggle_mode();
-                }
-                self.keys |= key_bit(key);
-            }
-            InputEvent::KeyReleased { key } => self.keys &= !key_bit(key),
             InputEvent::MouseButtonPressed(MouseButton::Right) => {
                 self.looking = true;
                 self.last_cursor = None;
@@ -272,17 +303,12 @@ impl FreeFlight {
                 self.last_cursor = Some((x, y));
             }
             InputEvent::Focused(false) => {
-                self.keys = 0;
                 self.looking = false;
                 self.last_cursor = None;
                 self.look_delta = (0.0, 0.0);
             }
             _ => {}
         }
-    }
-
-    fn axis(&self, pos: u16, neg: u16) -> f64 {
-        f64::from(u8::from(self.keys & pos != 0)) - f64::from(u8::from(self.keys & neg != 0))
     }
 
     /// Advances the camera by `dt` seconds. Ignores non-positive or non-finite `dt`.
@@ -296,6 +322,7 @@ impl FreeFlight {
         surface_radius_at: &dyn Fn(DVec3) -> f64,
         extra_clearance: f64,
     ) {
+        self.actions.end_frame();
         if !(dt.is_finite() && dt > 0.0) {
             return;
         }
@@ -305,7 +332,7 @@ impl FreeFlight {
         }
         let up_old = self.pos / len;
         let alt = len - surface_radius_at(up_old);
-        let boost_target = if self.keys & K_BOOST != 0 { 1.0 } else { 0.0 };
+        let boost_target = if self.actions.held("boost") { 1.0 } else { 0.0 };
         let smooth = match self.smooth_alt {
             // First update after construction, teleport or mode change: seed, no lag, and
             // take the boost state as is.
@@ -330,9 +357,9 @@ impl FreeFlight {
             FlightMode::Free => self.orient * DVec3::Y,
             FlightMode::PlanetAligned => up_old,
         };
-        let mv = fwd * self.axis(K_FWD, K_BACK)
-            + right * self.axis(K_RIGHT, K_LEFT)
-            + thrust_up * self.axis(K_UP, K_DOWN);
+        let mv = fwd * f64::from(self.actions.value("move_forward"))
+            + right * f64::from(self.actions.value("move_right"))
+            + thrust_up * f64::from(self.actions.value("move_up"));
         let mv = if mv.length_squared() > 0.0 {
             mv.normalize()
         } else {
@@ -349,7 +376,7 @@ impl FreeFlight {
 
         let orient = match self.mode {
             FlightMode::Free => {
-                let roll = self.axis(K_ROLL_L, K_ROLL_R) * self.roll_rate * dt;
+                let roll = f64::from(self.actions.value("roll")) * self.roll_rate * dt;
                 rotate_local(self.orient, -dy * s, -dx * s, roll)
             }
             FlightMode::PlanetAligned => {

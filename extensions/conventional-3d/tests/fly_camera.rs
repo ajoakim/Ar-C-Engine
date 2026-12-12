@@ -176,3 +176,27 @@ fn fly_ignores_non_finite_cursor() {
     });
     assert!(f.yaw.is_finite() && f.pitch.is_finite());
 }
+
+#[test]
+fn fly_rebound_key_moves_and_old_key_does_not() {
+    use engine_sdk::{AxisSource, Binding};
+    let mut f = FlyCamera::new();
+    f.actions_mut()
+        .set_axes(
+            "fly",
+            "move_forward",
+            vec![AxisSource::Keys {
+                neg: Binding::Key(KeyCode::Period),
+                pos: Binding::Key(KeyCode::P),
+            }],
+        )
+        .unwrap();
+    let mut c = cam_at(0.0, 0.0, 0.0);
+    press(&mut f, KeyCode::W);
+    f.update(1.0, &mut c).unwrap();
+    assert!(near(moved(&c, (0.0, 0.0, 0.0)).2, 0.0));
+    release(&mut f, KeyCode::W);
+    press(&mut f, KeyCode::P);
+    f.update(1.0, &mut c).unwrap();
+    assert!(near(moved(&c, (0.0, 0.0, 0.0)).2, -5.0));
+}

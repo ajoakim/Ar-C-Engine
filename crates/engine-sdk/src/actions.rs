@@ -328,6 +328,8 @@ impl ActionMap {
     /// Feeds one engine input event. Cursor, wheel, resize and close events are ignored.
     pub fn handle_input(&mut self, event: &InputEvent) {
         let changed = match *event {
+            // Repeats never change state (a repeat after focus loss must not revive a key).
+            InputEvent::KeyPressed { repeat: true, .. } => false,
             InputEvent::KeyPressed { key, .. } => self.rt.down.insert(Binding::Key(key)),
             InputEvent::KeyReleased { key } => self.rt.down.remove(&Binding::Key(key)),
             InputEvent::MouseButtonPressed(b) => self.rt.down.insert(Binding::Mouse(b)),
