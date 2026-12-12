@@ -2,32 +2,32 @@
 gsd_state_version: 1.0
 milestone: v1.9
 milestone_name: Quality and material lab
-status: planning
+status: completed
 last_updated: "2026-12-12T00:00:00.000Z"
 last_activity: 2026-12-12
 progress:
   total_phases: 7
-  completed_phases: 3
-  total_plans: 3
-  completed_plans: 3
-  percent: 0
+  completed_phases: 7
+  total_plans: 7
+  completed_plans: 7
+  percent: 100
 ---
 
 # Project State
 
 ## Project Reference
 
-See: .planning/PROJECT.md (updated 2026-12-12 after v1.9 start)
+See: .planning/PROJECT.md (updated 2026-12-12 after v1.9 milestone)
 
 **Core value:** The engine core stays general-purpose and independent of any specialized capability (planetary, physics, scripting).
-**Current focus:** v1.9 Quality and material lab (Phase 51 next (45-50 done))
+**Current focus:** Planning next milestone (v1.9 shipped; candidates in PROJECT.md and backlog 999.36, 999.37)
 
 ## Current Position
 
-Phase: 50 complete (v1.9 phases 45-50 done; 51 not yet planned)
+Phase: none (milestone v1.9 complete, phases 45-51)
 Plan: -
-Status: Phases 45-50 shipped (HOT-02 console deferred); next step is planning Phase 51
-Last activity: 2026-12-12 - phase 50 executed (render pipeline hot reload, live lab reload)
+Status: Milestone v1.9 shipped, tech debt accepted (see milestones/v1.9-MILESTONE-AUDIT.md); tag v1.9 local, not pushed
+Last activity: 2026-12-12 - phase 51 review and VALIDATION done, v1.9 audited and closed
 
 ## Performance Metrics
 
@@ -59,6 +59,9 @@ Last activity: 2026-12-12 - phase 50 executed (render pipeline hot reload, live 
 - Phase 07.1 inserted after Phase 7: Hex-Grid Planet Topology & Descent Performance (user flight found detail not streaming in, descent crash/stutter, no telemetry; H3-inspired hex topology chosen) (URGENT)
 
 ### Decisions
+
+- 51: Review of 36-44 fixed shader reload after a failed first edit (42-B1), zero-length rotation in World and scene load (43-B1), recursive asset graph walk (44-B1), partial kernel reload, crash-report flood, ActionMap Deserialize validation and size cap, Vars caps and NaN bounds. REVIEW.md and VALIDATION.md exist for 36-44. Left items are in each REVIEW.md and docs/limitations.md.
+- v1.9 closed 2026-12-12 with 28 of 29 requirements (HOT-02 deferred), tech debt accepted; no full-workspace run.
 
 - 47: Material lab GPU pass (ADR-0062). Compute pass, bit-identical to the CPU image on WARP and within 1 level on Arc (bound 2); relief modes and parallax; `ComputeRunner`; `LabViewer`/`--live`. Root cause of the WARP detail-parity divergence: FXC folds an unsigned wrap test (kernel fixed, skip removed). DX12 compiler now defaults to FXC (a DXC build on the dev PATH crashed). Free-flight golden is one quantised hash. Linux GPU golden seeded from CPU; llvmpipe and Apple unmeasured.
 - 43: Scene file (ADR-0058). Versioned, size-capped (16 MiB) ron in `engine-world` with exact round trip; asset refs are plain `Uuid`s, unresolved on load; plain-value properties, derive schema deferred; format marked unstable.
@@ -235,3 +238,11 @@ Items acknowledged and deferred at milestone close on 2026-12-11 (v1.8; see v1.8
 |----------|------|--------|
 | tech_debt | No VALIDATION.md or code review for phases 41-44; full workspace tests not run for 43-44 | open |
 | tech_debt | Shader reload single-file compute kernels only; scene refs unchecked; asset graph not wired to residency | open |
+
+Items acknowledged and deferred at milestone close on 2026-12-12 (v1.9; see v1.9-MILESTONE-AUDIT.md). The 22 open-artifact items (4 old verification gaps, 13 quick tasks, 5 todos) are unchanged from v1.8.
+
+| Category | Item | Status |
+|----------|------|--------|
+| requirement | HOT-02 console text-entry widget (platform has no text input events) | deferred |
+| tech_debt | Render pipelines other than lit and unlit tables need a restart to reload (ADR-0065) | open |
+| tech_debt | No full-workspace or slow planetary test run at v1.9 close; reviews 36-44 were agent read-only reviews; left findings listed in NN-REVIEW.md | open |

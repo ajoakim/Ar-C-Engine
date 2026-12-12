@@ -11,7 +11,7 @@
 - ✅ **v1.6 GPU cell completion and debt cleanup** — Phases 33-35 (shipped 2026-12-10, tech debt accepted) — [archive](milestones/v1.6-ROADMAP.md)
 - ✅ **v1.7 Engine foundations** — Phases 36-40 (shipped 2026-12-11, tech debt accepted) — [archive](milestones/v1.7-ROADMAP.md)
 - ✅ **v1.8 Content and tooling** — Phases 41-44 (shipped 2026-12-11, tech debt accepted) — [archive](milestones/v1.8-ROADMAP.md)
-- 🚧 **v1.9 Quality and material lab** — Phases 45-51 (started 2026-12-12)
+- ✅ **v1.9 Quality and material lab** — Phases 45-51 (shipped 2026-12-12, tech debt accepted) — [archive](milestones/v1.9-ROADMAP.md)
 - ⭐ **Phase 14 Real Earth: dataset-backed planet** — user-prioritised next (decided 2026-11-28); see below
 - ⭐ **Phase 15 Atmosphere, lighting and post (photographic orbit look)** - user-prioritised (decided 2026-11-28, after the user could not see a credible orbit view); see below
 - ⭐ **Phase 16 GPU offload (profile, compute framework, GPU-driven draw, GPU tile generation spike)** - user-prioritised (decided 2026-11-29: "focus on offloading work to the GPU from the CPU"); see below
@@ -90,17 +90,12 @@ Phases 41-44, 6 plans, 15/15 requirements satisfied (SHD-02 and SHD-03 for singl
 
 </details>
 
-### 🚧 v1.9 Quality and material lab (Started 2026-12-12)
+<details>
+<summary>✅ v1.9 Quality and material lab (Phases 45-51) — SHIPPED 2026-12-12</summary>
 
-**Milestone Goal:** A headless, golden-testable material test sheet (grid of lit spheres, fixed camera and light rig) fed by RON material files, PBR texture folders and glTF/GLB models from Blender, plus paydown of the v1.8 asset, scene and shader-reload gaps and the missing review and VALIDATION for phases 36-44. Requirements: `REQUIREMENTS.md`.
+Phases 45-51, 7 plans, 28 of 29 requirements satisfied (HOT-02 console text entry deferred): PBR material files and texture sets, a CPU reference material sheet renderer and a WGSL PBR pass with software-adapter goldens and a live viewer, glTF/GLB models in the lab, asset graph to residency and checked scene loads, render-pipeline shader reload, and a code review with VALIDATION files for phases 36-44 that fixed three real bugs and a dozen hardening gaps (ADR-0060 to ADR-0065). Details: [milestones/v1.9-ROADMAP.md](milestones/v1.9-ROADMAP.md).
 
-- [x] **Phase 45: PBR material files and texture sets** - MAT-01..04
-- [x] **Phase 46: Material sheet and CPU reference render** - LAB-01..05 (first PNG)
-- [x] **Phase 47: GPU PBR pass, goldens and live viewer** - GPB-01..07
-- [x] **Phase 48: glTF/GLB models in the lab and assets convention** - IMP-01..04
-- [x] **Phase 49: Asset and scene wiring** - WIR-01..03
-- [x] **Phase 50: Render pipeline hot reload and console input** - HOT-01..03
-- [ ] **Phase 51: Review and VALIDATION for phases 36-44** - QA-01..03
+</details>
 
 ## Phase Details
 
@@ -450,88 +445,6 @@ Plans:
   5. An ADR records the cloud-layer decision, and sunset images were viewed and corrected by the executor
 **Plans**: 5 plans
 
-## v1.9 Phase Details
-
-Scope rule: general crates and `extensions/conventional-3d` only (no planetary code); `engine-render` stays GPU-type-free; every GPU path has a CPU twin; every new flag or env var is named in `docs/sdk-usage.md`; no new heavy dependency (reuse `image`, `gltf`, `ron`, `serde`); no ECS, physics, scripting, editor.
-
-### Phase 45: PBR material files and texture sets
-**Goal**: A material is a RON file plus a folder of maps, loaded with typed errors, so the lab (and any app) selects materials by name.
-**Depends on**: Nothing (`engine-render` material.rs, `engine-assets`, `conventional-3d` loader)
-**Requirements**: MAT-01, MAT-02, MAT-03, MAT-04
-**Success Criteria**:
-  1. `Material` gains roughness, metallic, emissive and optional normal, roughness, metallic/AO and height texture ids without breaking glTF base-colour callers or existing goldens.
-  2. A `<name>.material.ron` plus `albedo|normal|roughness|metallic|ao|height` PNGs loads; missing maps fall back to factors; bad files give size-capped typed errors, never panics.
-  3. A starter set (stone, brick, cobble, clay, gravel, plank) ships as small generated or CC0 maps with licence notes.
-  4. ADR records the file format as unstable and the sRGB/linear rule per map; unit tests cover parse, fallback and error cases.
-**Plans**: 1 plan (45-01, ADR-0060)
-
-### Phase 46: Material sheet and CPU reference render
-**Goal**: `material-lab` renders a sheet (rows x columns of spheres, one material each, black background, fixed camera and light rig) to PNG with no window and no GPU, the CPU truth for later goldens.
-**Depends on**: Phase 45
-**Requirements**: LAB-01, LAB-02, LAB-03, LAB-04, LAB-05
-**Success Criteria**:
-  1. A sheet is a RON scene (ADR-0058 style, versioned) naming materials, grid size, camera, light rig and resolution; invalid sheets give typed errors.
-  2. A CPU analytic-sphere shader (GGX, normal and height-derived relief) writes a deterministic PNG; same input gives the same hash; CPU twin avoids banned float ops.
-  3. CLI renders one material (`--material NAME`) or the whole sheet (`--sheet FILE --out PNG`), exit codes non-zero on error; flags in `docs/sdk-usage.md`.
-  4. Lives in `extensions/conventional-3d/examples` (or its bin), passes `check-deps`; the user can open the first PNG.
-**Plans**: 1 plan (46-01, ADR-0061)
-
-### Phase 47: GPU PBR pass, goldens and live viewer
-**Goal**: The same sheet renders through wgpu offscreen and in a window, matching the CPU render within tolerance on WARP and llvmpipe.
-**Depends on**: Phase 46
-**Requirements**: GPB-01, GPB-02, GPB-03, GPB-04, GPB-05, GPB-06, GPB-07
-**Success Criteria**:
-  1. A WGSL PBR pass (reusing the lit and grade paths, avoiding WARP-crashing constructs) renders the sheet offscreen; `--gpu` flag selects it, CPU stays default.
-  2. Image-diff goldens per OS (existing `image_diff.rs` machinery) with a CPU-versus-GPU tolerance test; skips on paravirtual adapters.
-  3. `--live` opens a window with the fixed rig and a material or sheet picker via `Vars`.
-  4. Documented in sdk-usage and an ADR; GPU test follows the "never hardware goldens" rule.
-  5. (GPB-05) The WARP skip in `gpu_detail_parity.rs` is gone: the divergence was FXC folding the unsigned wrap test of the u64 carry; fixed in `gpu_detail.wgsl`, repro and regression test kept.
-  6. (GPB-06) `free_flight.rs` has one golden for all platforms (quantised hash; measured drift far below the quantum).
-  7. (GPB-07) Normal maps, height-map bump with strength, and optional parallax (per-material depth scale, default off) in the CPU and GPU passes; the sample sheet shows flat, normal, bump and parallax of one material.
-**Plans**: 1 plan (47-01-PLAN.md), complete
-**Deviation**: criterion 1 reused neither the lit nor the grade pipeline: the pass is a standalone compute program (`lab_pbr.wgsl`, ADR-0062) for parity by construction. Consequence for Phase 50: the live lab shows the output of a compute kernel, so render-pipeline hot reload cannot be exercised on the lab image unless the viewer's quad shader (the lit pipeline) is the one edited; re-scope HOT-03 when planning Phase 50.
-
-### Phase 48: glTF/GLB models in the lab and assets convention
-**Goal**: A model authored in Blender exports to GLB, drops into `assets/`, and shows in the lab with a chosen material.
-**Depends on**: Phase 46 (Phase 47 optional)
-**Requirements**: IMP-01, IMP-02, IMP-03, IMP-04
-**Success Criteria**:
-  1. Lab slots can hold a GLB mesh instead of a sphere (existing `import.rs`, bounded limits); PBR factors and maps from the glTF material map onto the lab material model.
-  2. Checked-in `assets/README.md` states the layout (`assets/models`, `assets/materials/<name>/`), Blender export settings (GLB, +Y up, applied transforms, tangents), naming and licence rules.
-  3. A tiny sample GLB renders in a golden sheet; import errors are typed and shown by the CLI.
-  4. Scene file asset references use the same paths.
-**Plans**: 1 plan (48-01-PLAN.md), complete (ADR-0063). Scene references are `AssetId`s of the path below `assets/` (`model_asset_id`); resolving them against files is Phase 49.
-
-### Phase 49: Asset and scene wiring
-**Goal**: Close the ADR-0059 and ADR-0058 gaps so the asset graph drives residency and scenes fail early on missing assets.
-**Depends on**: Phase 45 (consumer of real assets)
-**Requirements**: WIR-01, WIR-02, WIR-03
-**Success Criteria**:
-  1. `AssetGraph` closure and release feed `ResidencyManager`: loading a dependent keeps its dependencies resident, releasing frees them by lifetime class; tested.
-  2. Scene load can check asset references against a resolver and reports every missing id in one typed error (check optional).
-  3. Lab uses both for its materials and models; ADR amendments written.
-**Plans**: 1 plan (49-01-PLAN.md), complete (ADR-0064)
-
-### Phase 50: Render pipeline hot reload and console input
-**Goal**: Edit a render shader and see it in the lab live; type console commands in the overlay.
-**Depends on**: Phase 47
-**Requirements**: HOT-01, HOT-02, HOT-03
-**Success Criteria**:
-  1. Shader reload (ADR-0057) covers render pipelines, multi-file includes where used, keeps the old pipeline on error and shows the error; swap test skips on software adapters.
-  2. Optional egui text-entry widget in `debug-ui` runs `Vars` commands (ADR-0056 follow-up); off by default.
-  3. Documented flags/env; the watcher-to-overlay path is exercised in the live lab.
-**Plans**: 1 plan (50-01-PLAN.md), complete (ADR-0065); HOT-02 console widget deferred
-
-### Phase 51: Review and VALIDATION for phases 36-44
-**Goal**: Pay the quality debt: code review and Nyquist VALIDATION for 36-44, fix real findings.
-**Depends on**: Phases 45-50 (reviews last so new code is covered where relevant)
-**Requirements**: QA-01, QA-02, QA-03
-**Success Criteria**:
-  1. REVIEW.md per phase group (36-40, 41-44) with findings triaged; real bugs fixed with tests, the rest listed in limitations.
-  2. VALIDATION.md for each of phases 36-44 mapping requirements to tests.
-  3. fmt, clippy, check-deps and the affected crates' tests pass; full workspace run recorded if disk allows.
-**Plans**: TBD
-
 ## Progress
 
 | Phase | Milestone | Plans Complete | Status | Completed |
@@ -575,10 +488,10 @@ Scope rule: general crates and `extensions/conventional-3d` only (no planetary c
 | 45. PBR material files and texture sets | v1.9 | 1/1 | Complete | 2026-12-12 |
 | 46. Material sheet and CPU reference render | v1.9 | 1/1 | Complete | 2026-12-12 |
 | 47. GPU PBR pass, goldens and live viewer | v1.9 | 1/1 | Complete | 2026-12-12 |
-| 48. glTF/GLB models in the lab and assets convention | v1.9 | 0/0 | Not started | - |
-| 49. Asset and scene wiring | v1.9 | 0/0 | Not started | - |
-| 50. Render pipeline hot reload and console input | v1.9 | 0/0 | Not started | - |
-| 51. Review and VALIDATION for phases 36-44 | v1.9 | 0/0 | Not started | - |
+| 48. glTF/GLB models in the lab and assets convention | v1.9 | 1/1 | Complete | 2026-12-12 |
+| 49. Asset and scene wiring | v1.9 | 1/1 | Complete | 2026-12-12 |
+| 50. Render pipeline hot reload and console input | v1.9 | 1/1 | Complete (HOT-02 deferred) | 2026-12-12 |
+| 51. Review and VALIDATION for phases 36-44 | v1.9 | 1/1 | Complete | 2026-12-12 |
 
 ### Phase 16: GPU offload (USER-PRIORITISED)
 **Goal**: Move CPU work to the GPU where measurement says it pays, behind a capability negotiation with a CPU fallback, with the CPU function remaining the single source of truth for collision and gameplay (roadmap pillar GC).

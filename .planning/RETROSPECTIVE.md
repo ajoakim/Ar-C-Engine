@@ -253,6 +253,39 @@
 
 ---
 
+## Milestone: v1.9 - Quality and material lab
+
+**Shipped:** 2026-12-12
+**Phases:** 7 | **Plans:** 7
+
+### What Was Built
+- Material files, sheet renderer (CPU and GPU) with goldens and a live viewer, GLB models, asset and scene wiring, render-pipeline hot reload (ADR-0060 to ADR-0065)
+- A code review and VALIDATION files for the v1.7 and v1.8 phases, with three real bugs and several hardening gaps fixed
+
+### What Worked
+- Finally scheduling the review paid for itself: the shader-reload bug (a failed first edit disabled reload for the session) and the zero-rotation NaN were invisible to every earlier test because each earlier test started with a good edit or a sane transform
+- Two reviewers in parallel with a fixed finding format (trigger, fix, regression test) made triage fast; re-checking each finding against the code before fixing kept false positives out
+- Root-causing the WARP divergence (FXC folds a wrap compare) instead of skipping the test
+
+### What Was Inefficient
+- The review came last, so ADRs and limitations had drifted behind phases 49 and 50; several statements were stale again
+- `gsd-sdk query commit` takes `--help` as a commit message and committed staged review files under that message; undone locally with a soft reset
+- No full-workspace run again (disk)
+
+### Patterns Established
+- Hot-reload and watcher tests must start with a bad edit, not only end with one
+- Untrusted-text parsers get a size cap and one validation path shared by every entry point (from_ron and Deserialize)
+
+### Key Lessons
+1. Review code before the next milestone builds on it; cost was one day and found bugs that would have surfaced as "reload stopped working".
+2. A validation hook that exists only on one constructor (from_ron) is not validation.
+3. Update ADRs when a later phase closes their gap, not at the next review.
+
+### Cost Observations
+- Not recorded for this milestone.
+
+---
+
 ## Cross-Milestone Trends
 
 ### Process Evolution
@@ -266,6 +299,7 @@
 | v1.6 | n/a | 3 | Consumer planned with producer; whole-buffer word comparison; one-process-per-row measurement and a verdict ADR |
 | v1.7 | n/a | 5 | Small tested value types with a measured cost and a written limit each; opt-in switch plus snapshot builder |
 | v1.8 | n/a | 4 | Requirements worded for the shipped slice (no partial ticks); limits recorded as ADR Consequences; features still islands |
+| v1.9 | n/a | 7 | Islands wired (assets, scenes, hot reload) and consumed by a lab; review and VALIDATION finally done, with real bugs found |
 
 ### Top Lessons (Verified Across Milestones)
 

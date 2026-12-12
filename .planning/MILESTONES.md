@@ -1,5 +1,32 @@
 # Milestones
 
+## v1.9 Quality and material lab (Shipped: 2026-12-12)
+
+**Delivered:** A headless, golden-testable material lab in the conventional app and the debt of the earlier general-core phases paid: PBR material files with texture sets, a CPU reference renderer of a material sheet, a WGSL PBR pass with software-adapter goldens and a live viewer, glTF/GLB models in the lab, the asset graph wired to residency with checked scene loads, render-pipeline shader reload, and a code review plus VALIDATION files for phases 36-44. No planetary code in the general crates, no ECS, physics, scripting or new heavy dependency.
+
+**Phases completed:** 7 phases (45-51), 7 plans, 28 of 29 requirements satisfied (HOT-02 console text entry deferred: the platform delivers no text input)
+
+**Key accomplishments:**
+
+1. `*.material.ron` plus PNG map folders load into `Material` with typed errors and a starter set of six materials (ADR-0060); a versioned sheet file and a deterministic CPU sphere renderer write PNGs headlessly (ADR-0061).
+2. A WGSL PBR pass with normal, bump and parallax relief matches the CPU image within 2 levels, with per-OS goldens on software adapters and a `--live` viewer driven by `Vars` (ADR-0062); the FXC unsigned-carry miscompile behind the WARP divergence was found and fixed, with a repro.
+3. GLB models in the lab and an `assets/` convention with a Blender sample (ADR-0063); `ManagedAssets` drives residency from the asset graph and `load_scene_checked` reports every missing asset (ADR-0064).
+4. Shader hot reload covers the lit and unlit render pipelines, keeping the old pipeline on error, reloading live in the lab (ADR-0065).
+5. Phase 51 reviewed phases 36-44 and fixed real bugs with regression tests: shader reload dying after a first failed edit, zero-length rotations producing NaN transforms, stack overflow on long asset chains, plus caps and validation gaps in crash reports, action maps and runtime variables.
+
+**Stats:** 11 commits since `b9c206f^` (`docs: start milestone v1.9`), 2026-12-12; 198 files changed (+8137/-239) at the time of the phase 51 fix commit, no new dependency.
+
+**Known gaps / tech debt accepted at close (see milestones/v1.9-MILESTONE-AUDIT.md, status tech_debt, no blockers):**
+
+- HOT-02: no console text-entry widget; other render pipelines (OIT, post, shadow, atmosphere) still need a restart to reload
+- Reviews were by read-only agents; no full-workspace test run and no slow planetary suites at close (disk); Linux and macOS goldens for the lab and free-flight not verified here
+- Left review findings: unbounded event queues if a host never swaps, no entity-count cap in scene files, integer variable ranges exact only to 2^53, profiler panel row cap, FlyCamera/FreeFlight bad-dt ordering
+- Carry-overs unchanged: 999.36, 999.37, GRAPH-02, PROF-01, AO-01, VOL-02, sky-view table, hex kernels, 999.34; deferred by choice: cook tool, asset sources, semver tooling, collision trait
+
+Known deferred items at close: 22 pre-existing open items (4 old verification gaps, 13 quick tasks, 5 todos), unchanged (see STATE.md Deferred Items).
+
+---
+
 ## v1.8 Content and tooling (Shipped: 2026-12-11)
 
 **Delivered:** The general core gained content and iteration tooling with no planetary code, ECS, physics, scripting or new dependency: a typed runtime variable registry with a command interpreter, shader hot reload with an error overlay, a versioned scene file with save/load, and an asset dependency graph with lifetime classes.

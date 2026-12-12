@@ -19,13 +19,17 @@ The engine core must remain general-purpose and independent of any specialized c
 
 ## Current State
 
-Shipped v1.0 (2026-11-27), v1.1 (2026-12-05), v1.2, v1.3 and v1.4 (all 2026-12-06), v1.5 (2026-12-08), v1.6 (2026-12-10), v1.7 and v1.8 (both 2026-12-11). v1.0: about 55,300 lines of Rust across a tiered Cargo workspace (core, platform, render, world/spatial/assets, jobs/streaming/procedural, SDK, debug-ui, planetary extension), two SDK-only reference apps (conventional-3d, planetary-app) and ADRs 0001-0019. All 45 v1 requirements are complete; milestone accepted with tech debt (see `.planning/v1.0-MILESTONE-AUDIT.md`). The planetary reference runs on an H3-inspired hex topology with the cube-sphere kept as oracle.
+Shipped v1.0 (2026-11-27), v1.1 (2026-12-05), v1.2, v1.3 and v1.4 (all 2026-12-06), v1.5 (2026-12-08), v1.6 (2026-12-10), v1.7 and v1.8 (both 2026-12-11) and v1.9 (2026-12-12). v1.0: about 55,300 lines of Rust across a tiered Cargo workspace (core, platform, render, world/spatial/assets, jobs/streaming/procedural, SDK, debug-ui, planetary extension), two SDK-only reference apps (conventional-3d, planetary-app) and ADRs 0001-0019. All 45 v1 requirements are complete; milestone accepted with tech debt (see `.planning/v1.0-MILESTONE-AUDIT.md`). The planetary reference runs on an H3-inspired hex topology with the cube-sphere kept as oracle.
 
-## Current Milestone: none (v1.8 shipped 2026-12-11)
+## Current Milestone: none (v1.9 shipped 2026-12-12)
 
-Next milestone not chosen. Candidates: wire the v1.7 and v1.8 islands together (scene asset refs to the asset graph to residency, input to events, console text entry), render-pipeline shader reload, GPU cells that remove CPU work (999.36), 999.37 remainder, GRAPH-02, AO-01, VOL-02, sky-view table, hex GPU kernels, cook tool (999.28), asset sources (999.29), semver tooling (999.25), collision trait (999.24).
+Next milestone not chosen. Candidates: console text entry (HOT-02, needs platform text input), reload for the remaining render pipelines, input to events wiring, GPU cells that remove CPU work (999.36), 999.37 remainder, GRAPH-02, AO-01, VOL-02, sky-view table, hex GPU kernels, cook tool (999.28), asset sources (999.29), semver tooling (999.25), collision trait (999.24).
 
-## Previous Milestone: v1.8 Content and tooling (shipped 2026-12-11)
+## Previous Milestone: v1.9 Quality and material lab (shipped 2026-12-12)
+
+A headless, golden-testable material lab (material files and texture sets, CPU reference and WGSL PBR renderers with software-adapter goldens, live viewer, GLB models), the asset graph wired to residency with checked scene loads, render-pipeline hot reload, and a code review with VALIDATION files for phases 36-44 that fixed real bugs (ADR-0060 to ADR-0065). HOT-02 console text entry deferred.
+
+## Earlier Milestone: v1.8 Content and tooling (shipped 2026-12-11)
 
 Iteration and content handling in the general core: typed runtime variables with ranges, change observation, a per-user file, `ARC_VARS` and a command interpreter (ADR-0056); shader hot reload with naga validation, a pipeline swap that keeps the old pipeline on error and overlay notes, opt-in via `ARC_SHADER_RELOAD` (ADR-0057); a versioned, size-capped ron scene file with exact `World` round trip and typed errors (ADR-0058); an asset dependency graph with lifetime classes and a post-load hook (ADR-0059). 15 of 15 requirements are satisfied; shader reload covers only single-file compute kernels. Accepted tech debt: `.planning/milestones/v1.8-MILESTONE-AUDIT.md` (no VALIDATION or code review for 41-44, full workspace tests not run for 43-44, features not yet consumed by the reference apps).
 
@@ -67,11 +71,12 @@ Synthesised colour reaches the drawn vertex buffer (vertex rate) and the uv and 
 
 - ✓ Colour tiles in the draw path at vertex rate with mesh-level pair comparison, GPU cell uv and geomorph target kernels with a whole-vertex-buffer ledger, end-to-end measurement and verdict, all `--gpu-gen` paths default off — v1.6 (CELL-03 partial: CPU mesh still built; CELL-04 partial: no decode consumer)
 - ✓ Job counters and helping wait, typed events and stage order, input actions, crash report and CPU memory counters, in-process profiler panel — v1.7 (CRASH-02 partial: no jobs counter; SPAN-02 partial: no per-pass spans)
+- ✓ Material files and texture sets, CPU and GPU PBR material lab with goldens and live viewer, GLB models in the lab, asset graph wired to residency with checked scene loads, render-pipeline hot reload, review and VALIDATION of 36-44 — v1.9 (HOT-02 console text entry deferred)
 - ✓ Runtime variables and command interpreter, shader hot reload with error overlay, versioned scene file with save/load, asset dependency graph with lifetime classes — v1.8 (shader reload limited to single-file compute kernels; scene asset refs and graph not wired to residency)
 
 ### Active
 
-v1.9 (see REQUIREMENTS.md): material lab (MAT, LAB, GPB, IMP), asset and scene wiring (WIR), pipeline hot reload and console input (HOT), review and VALIDATION debt (QA). Carried candidates: GPU-built cells and consumers for synthesised colour and decoded tiles (backlog 999.35), AO-01, VOL-02, sky-view table, GRAPH-02, planetary use of AO, probes and fog, GPU culling for planet patches, virtual shadow maps and dynamic GI, backlog 999.x.
+Next milestone not chosen (see Current Milestone). Carried candidates: HOT-02 console text entry, remaining render-pipeline reload, 999.36, 999.37, GRAPH-02, AO-01, VOL-02.
 
 ### Out of Scope (P0)
 
@@ -140,4 +145,4 @@ This document evolves at phase transitions and milestone boundaries.
 4. Update Context with current state
 
 ---
-*Last updated: 2026-12-12 after v1.9 milestone start*
+*Last updated: 2026-12-12 after v1.9 milestone*
