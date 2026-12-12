@@ -379,9 +379,13 @@ impl App for BasicScene {
         }
         #[cfg(feature = "egui-overlay")]
         {
-            self.report = self
-                .overlay_on
-                .then(|| engine_sdk::gpu_report(&scene.caps, &scene.timings.backend));
+            self.report = self.overlay_on.then(|| {
+                let mut r = engine_sdk::gpu_report(&scene.caps, &scene.timings.backend);
+                for line in &scene.shader_notes {
+                    r = r.note(line.clone());
+                }
+                r
+            });
         }
         if let Err(e) = self.fly.update(dt, &mut scene.camera) {
             tracing::warn!(error = %e, "fly camera update failed");

@@ -12,6 +12,7 @@ const PINNED: &[(&str, usize)] = &[
     ("backend.rs", 8),
     ("instancing.rs", 1),
     ("program.rs", 4),
+    ("shader_reload.rs", 1), // the test readback only; reload itself never waits on the GPU
     ("tile_array.rs", 2),
     ("tile_decode.rs", 1),
     ("rt/gpu_tests.rs", 4),

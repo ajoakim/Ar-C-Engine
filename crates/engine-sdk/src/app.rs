@@ -137,6 +137,10 @@ pub struct SceneState {
     /// Runtime variables (ADR-0056). `Runtime::new` applies the `ARC_VARS` override string; modules
     /// register their variables in setup.
     pub vars: engine_core::Vars,
+    /// Lines describing shader files whose last hot-reload edit failed (`ARC_SHADER_RELOAD`,
+    /// ADR-0057), refreshed each frame; empty normally. Apps add them with
+    /// `DiagnosticsSnapshot::note`.
+    pub shader_notes: Vec<String>,
 }
 
 impl SceneState {
@@ -177,6 +181,7 @@ impl SceneState {
             instances: Vec::new(),
             instancing: engine_render::InstanceSettings::default(),
             vars: engine_core::Vars::new(),
+            shader_notes: Vec::new(),
         }
     }
 

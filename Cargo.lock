@@ -827,6 +827,7 @@ dependencies = [
  "engine-core",
  "engine-render",
  "glam",
+ "naga",
  "png",
  "pollster",
  "raw-window-handle",

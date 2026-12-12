@@ -376,6 +376,7 @@ impl<B: RenderBackend> Runtime<B> {
             submit_ms,
             backend: self.backend.timings(),
         };
+        self.scene.shader_notes = self.backend.shader_notes();
         self.frame_index += 1;
         Ok(AppControl::Continue)
     }

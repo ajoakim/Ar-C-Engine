@@ -290,6 +290,8 @@ pub struct WgpuBackend {
     #[allow(dead_code)]
     // kernels live in `Instancer` and `GpuCuller`; the cache is kept for later ones
     kernels: KernelCache,
+    /// Opt-in shader hot reload (`ARC_SHADER_RELOAD`, ADR-0057); `None` costs nothing.
+    shader_reload: Option<crate::shader_reload::ShaderReload>,
     pool: BufferPool,
     /// Culling inputs of the next submit (see `RenderBackend::set_cull`).
     cull_frame: Option<CullFrame>,
@@ -756,6 +758,7 @@ impl WgpuBackend {
             caps,
             culler,
             kernels,
+            shader_reload: crate::shader_reload::ShaderReload::from_env(),
             pool,
             cull_frame: None,
             cull_bounds: Vec::new(),
@@ -2732,8 +2735,17 @@ impl RenderBackend for WgpuBackend {
         self.post = post.cloned();
     }
 
+    fn shader_notes(&self) -> Vec<String> {
+        self.shader_reload
+            .as_ref()
+            .map_or_else(Vec::new, crate::shader_reload::ShaderReload::notes)
+    }
+
     fn submit(&mut self, packet: &FramePacket) -> Result<(), RenderError> {
         self.take_gpu_error()?;
+        if let Some(r) = self.shader_reload.as_mut() {
+            r.step(&self.device, &self.kernels);
+        }
         self.cpu_timings = BackendTimings::default();
         let result = self.submit_inner(packet);
         self.take_gpu_error()?;

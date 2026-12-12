@@ -519,6 +519,11 @@ pub trait RenderBackend {
     fn timings(&mut self) -> BackendTimings {
         BackendTimings::default()
     }
+    /// Overlay lines for shader files whose last hot-reload edit failed (ADR-0057); empty unless
+    /// the backend watches shaders (`ARC_SHADER_RELOAD`).
+    fn shader_notes(&self) -> Vec<String> {
+        Vec::new()
+    }
     /// The kept-output compute surface for streaming stages (Phase 32). `None` when the backend
     /// has no compute (the null backend, `ARC_GPU_CAPS=none`): callers stay on the CPU path.
     fn compute_host(&mut self) -> Option<&mut dyn crate::promotion::ComputeHost> {

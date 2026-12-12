@@ -6,8 +6,8 @@
 //! callers keep their CPU path (the CPU twin of every kernel lives in `engine-render`).
 
 use std::collections::HashMap;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use engine_render::{CULL_WORKGROUP, CullBound, CullFrame};
 
@@ -154,7 +154,12 @@ pub(crate) enum Binding {
 /// One compute pipeline with its bind group layout: build once, bind buffers, dispatch directly
 /// or indirectly. The only place that creates compute pipelines.
 pub(crate) struct Kernel {
-    pipeline: wgpu::ComputePipeline,
+    /// Replaced by [`Kernel::reload`] (shader hot reload, ADR-0057); cloning a handle is cheap.
+    pipeline: Mutex<wgpu::ComputePipeline>,
+    pipeline_layout: wgpu::PipelineLayout,
+    entry: String,
+    /// The WGSL the current pipeline was built from.
+    source: Mutex<String>,
     layout: wgpu::BindGroupLayout,
     name: &'static str,
 }
@@ -175,10 +180,6 @@ impl Kernel {
         entry: &str,
         bindings: &[Binding],
     ) -> Self {
-        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some(name),
-            source: wgpu::ShaderSource::Wgsl(wgsl.into()),
-        });
         let entries: Vec<wgpu::BindGroupLayoutEntry> = bindings
             .iter()
             .enumerate()
@@ -228,19 +229,54 @@ impl Kernel {
             bind_group_layouts: &[Some(&layout)],
             immediate_size: 0,
         });
-        let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+        let pipeline = Self::build(device, name, &pl, wgsl, entry);
+        Self {
+            pipeline: Mutex::new(pipeline),
+            pipeline_layout: pl,
+            entry: entry.to_owned(),
+            source: Mutex::new(wgsl.to_owned()),
+            layout,
+            name,
+        }
+    }
+
+    fn build(
+        device: &wgpu::Device,
+        name: &str,
+        pl: &wgpu::PipelineLayout,
+        wgsl: &str,
+        entry: &str,
+    ) -> wgpu::ComputePipeline {
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some(name),
-            layout: Some(&pl),
+            source: wgpu::ShaderSource::Wgsl(wgsl.into()),
+        });
+        device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some(name),
+            layout: Some(pl),
             module: &module,
             entry_point: Some(entry),
             compilation_options: wgpu::PipelineCompilationOptions::default(),
             cache: None,
-        });
-        Self {
-            pipeline,
-            layout,
-            name,
+        })
+    }
+
+    /// Rebuilds the pipeline from edited source and swaps it in. The old pipeline stays when naga
+    /// rejects the source or wgpu reports a validation error (captured with an error scope, never
+    /// a panic); the error text is returned (ADR-0057).
+    ///
+    /// # Errors
+    /// The rendered naga or wgpu message.
+    pub(crate) fn reload(&self, device: &wgpu::Device, wgsl: &str) -> Result<(), String> {
+        crate::shader_reload::validate_wgsl(wgsl)?;
+        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let pipeline = Self::build(device, self.name, &self.pipeline_layout, wgsl, &self.entry);
+        if let Some(e) = pollster::block_on(scope.pop()) {
+            return Err(e.to_string());
         }
+        *self.pipeline.lock().unwrap_or_else(PoisonError::into_inner) = pipeline;
+        *self.source.lock().unwrap_or_else(PoisonError::into_inner) = wgsl.to_owned();
+        Ok(())
     }
 
     /// Bind group over whole buffers, binding `i` to `buffers[i]`.
@@ -296,7 +332,12 @@ impl Kernel {
                 end_of_pass_write_index: Some(e),
             }),
         });
-        pass.set_pipeline(&self.pipeline);
+        let pipeline = self
+            .pipeline
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        pass.set_pipeline(&pipeline);
         pass.set_bind_group(0, group, &[]);
         pass
     }
@@ -360,6 +401,25 @@ impl KernelCache {
             .entry(name)
             .or_insert_with(|| Arc::new(Kernel::new(device, name, wgsl, entry, bindings)))
             .clone()
+    }
+
+    /// Reloads every kernel currently built from `old` with `new` (shader hot reload). Returns
+    /// how many were swapped, or the first error (the failing kernel keeps its pipeline).
+    pub(crate) fn reload_matching(
+        &self,
+        device: &wgpu::Device,
+        old: &str,
+        new: &str,
+    ) -> Result<usize, String> {
+        let mut n = 0;
+        for k in self.kernels.values() {
+            let same = *k.source.lock().unwrap_or_else(PoisonError::into_inner) == old;
+            if same {
+                k.reload(device, new)?;
+                n += 1;
+            }
+        }
+        Ok(n)
     }
 }
 

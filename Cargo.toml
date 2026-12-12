@@ -64,6 +64,8 @@ serde = { version = "1.0.229", features = ["derive"] }
 ron = "0.12.3"
 thiserror = "2.0.21"
 wgpu = "30.0.2"
+# Same version wgpu resolves; WGSL front end only, for shader hot reload validation (ADR-0057).
+naga = { version = "30.0.2", default-features = false, features = ["wgsl-in"] }
 winit = "0.30.13"
 raw-window-handle = "0.6.2"
 pollster = "1.0.3"

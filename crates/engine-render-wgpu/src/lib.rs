@@ -25,6 +25,7 @@ mod post;
 mod present;
 mod program;
 pub mod rt;
+mod shader_reload;
 mod shadow;
 mod stage;
 mod taa;
