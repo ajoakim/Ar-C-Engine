@@ -10,6 +10,7 @@
 - ✅ **v1.5 GPU generation and streaming** — Phases 29-32 (shipped 2026-12-08, tech debt accepted) — [archive](milestones/v1.5-ROADMAP.md)
 - ✅ **v1.6 GPU cell completion and debt cleanup** — Phases 33-35 (shipped 2026-12-10, tech debt accepted) — [archive](milestones/v1.6-ROADMAP.md)
 - ✅ **v1.7 Engine foundations** — Phases 36-40 (shipped 2026-12-11, tech debt accepted) — [archive](milestones/v1.7-ROADMAP.md)
+- 🚧 **v1.8 Content and tooling** — Phases 41-44 (started 2026-12-11)
 - ⭐ **Phase 14 Real Earth: dataset-backed planet** — user-prioritised next (decided 2026-11-28); see below
 - ⭐ **Phase 15 Atmosphere, lighting and post (photographic orbit look)** - user-prioritised (decided 2026-11-28, after the user could not see a credible orbit view); see below
 - ⭐ **Phase 16 GPU offload (profile, compute framework, GPU-driven draw, GPU tile generation spike)** - user-prioritised (decided 2026-11-29: "focus on offloading work to the GPU from the CPU"); see below
@@ -80,6 +81,15 @@ Phases 33-35, 11 plans, 10/12 requirements satisfied and 2 partial (CELL-03, CEL
 Phases 36-40, 10 plans, 14/16 requirements satisfied and 2 partial (CRASH-02, SPAN-02): job counters with a helping wait and ordered map, typed events with a declared stage order, input actions with contexts, chords and rebinding, a panic hook with crash report and CPU memory counters, and an in-process span ring with a debug-ui profiler panel (ADR-0051 to ADR-0055). Full details: [milestones/v1.7-ROADMAP.md](milestones/v1.7-ROADMAP.md).
 
 </details>
+
+### 🚧 v1.8 Content and tooling (Started 2026-12-11)
+
+**Milestone Goal:** Make iteration and content handling general: live-tunable runtime variables with a command interpreter, shader hot reload with an error overlay, a versioned scene file with save/load, and asset dependencies with lifetime classes. Promoted from the architecture review backlog (999.31, 999.26, 999.30, 999.27). Requirements: `REQUIREMENTS.md`.
+
+- [ ] **Phase 41: Runtime variables and console commands** - VAR-01..04: typed registry, change observation, user and env layers, command interpreter, ADR-0056
+- [ ] **Phase 42: Shader hot reload with error overlay** - SHD-01..03
+- [ ] **Phase 43: Scene description format and save/load** - SCN-01..04
+- [ ] **Phase 44: Asset dependency graph and lifetime classes** - AST-01..04
 
 ## Phase Details
 
@@ -429,6 +439,34 @@ Plans:
   5. An ADR records the cloud-layer decision, and sunset images were viewed and corrected by the executor
 **Plans**: 5 plans
 
+### Phase 41: Runtime variables and console commands
+**Goal**: Any module can register typed, documented, ranged variables that a user changes at run time (command text, per-user file, environment) with observable changes, without a flag per setting.
+**Depends on**: Nothing (engine-core, engine-sdk)
+**Requirements**: VAR-01, VAR-02, VAR-03, VAR-04
+**Success Criteria**:
+  1. Registering, setting, resetting and reading variables is typed, and invalid sets leave the value unchanged.
+  2. A changed variable shows up exactly once in the drained change list.
+  3. A pending value for an unregistered name is applied or reported when the name registers.
+  4. ADR-0056, docs (`ARC_VARS` named) and SDK re-exports are in place; fmt, clippy, check-deps, engine-core and engine-sdk tests pass.
+**Plans**: 2 plans
+- [ ] 41-01-PLAN.md - `Vars` registry, layers, change tracking, command interpreter in `engine-core` with tests (VAR-01..03)
+- [ ] 41-02-PLAN.md - `SceneState.vars`, `ARC_VARS` in `Runtime`, overlay notes, SDK test, ADR-0056, docs (VAR-04)
+
+### Phase 42: Shader hot reload with error overlay
+**Goal**: A shader edit shows up without restart and a broken edit keeps the old pipeline and shows the error.
+**Requirements**: SHD-01, SHD-02, SHD-03
+**Plans**: TBD
+
+### Phase 43: Scene description format and save/load
+**Goal**: A world can be written to and read back from a versioned file.
+**Requirements**: SCN-01, SCN-02, SCN-03, SCN-04
+**Plans**: TBD
+
+### Phase 44: Asset dependency graph and lifetime classes
+**Goal**: Composite assets load and release together by class.
+**Requirements**: AST-01, AST-02, AST-03, AST-04
+**Plans**: TBD
+
 ## Progress
 
 | Phase | Milestone | Plans Complete | Status | Completed |
@@ -465,6 +503,10 @@ Plans:
 | 38. Input actions | v1.7 | 2/2 | Complete | 2026-12-11 |
 | 39. Panic hook, crash report, CPU memory accounting | v1.7 | 2/2 | Complete (CRASH-02 partial) | 2026-12-11 |
 | 40. Hierarchical profiler panel | v1.7 | 2/2 | Complete (SPAN-02 partial) | 2026-12-11 |
+| 41. Runtime variables and console commands | v1.8 | 0/2 | Planned | - |
+| 42. Shader hot reload with error overlay | v1.8 | 0/? | Not started | - |
+| 43. Scene description format and save/load | v1.8 | 0/? | Not started | - |
+| 44. Asset dependency graph and lifetime classes | v1.8 | 0/? | Not started | - |
 
 ### Phase 16: GPU offload (USER-PRIORITISED)
 **Goal**: Move CPU work to the GPU where measurement says it pays, behind a capability negotiation with a CPU fallback, with the CPU function remaining the single source of truth for collision and gameplay (roadmap pillar GC).
@@ -668,14 +710,22 @@ Detail: `.planning/research/engine-architecture-review.md` (section 3.6)
 
 Theme: Assets and tooling
 
-### Phase 999.26: Shader hot reload with error overlay (BACKLOG)
+### Phase 999.26: Shader hot reload with error overlay (PROMOTED)
+
+Promoted 2026-12-11: promoted to milestone v1.8, Phase 42.
+
+(original text follows)
 
 **Goal:** Watch WGSL, validate with naga, swap pipelines on success, keep the old one and show the error on failure. P0, size S-M; the quick win of 999.14.
 **Requirements:** TBD
 **Plans:** 0 plans
 Detail: `.planning/research/engine-architecture-review.md` (section 4.1)
 
-### Phase 999.27: Asset dependency graph, lifetime classes and post-load hooks (BACKLOG)
+### Phase 999.27: Asset dependency graph, lifetime classes and post-load hooks (PROMOTED)
+
+Promoted 2026-12-11: promoted to milestone v1.8, Phase 44.
+
+(original text follows)
 
 **Goal:** Composite assets with dependency tracking, lifetime classes beyond budget classes, a formal post-load step and reference patching by id; decide before 999.8 multiplies asset types.
 **Requirements:** TBD
@@ -696,7 +746,11 @@ Detail: `.planning/research/engine-architecture-review.md` (section 4.2)
 **Plans:** 0 plans
 Detail: `.planning/research/engine-architecture-review.md` (section 4.2)
 
-### Phase 999.30: Scene description format and save/load (BACKLOG)
+### Phase 999.30: Scene description format and save/load (PROMOTED)
+
+Promoted 2026-12-11: promoted to milestone v1.8, Phase 43.
+
+(original text follows)
 
 **Goal:** Versioned serde scene files with asset references by `AssetId`; foundation for templates, a runtime inspector and any later editor (999.14); decide the derive-based property schema early.
 **Requirements:** TBD
@@ -705,7 +759,11 @@ Detail: `.planning/research/engine-architecture-review.md` (section 4.3)
 
 Theme: Diagnostics
 
-### Phase 999.31: Runtime variables and developer console (BACKLOG)
+### Phase 999.31: Runtime variables and developer console (PROMOTED)
+
+Promoted 2026-12-11: promoted to milestone v1.8, Phase 41.
+
+(original text follows)
 
 **Goal:** Typed, ranged, documented variable registry with a per-user layer and an egui console; turns the planetary app's CLI flags into live-tunable variables. Needs an ADR revisiting the read-only overlay rule (ADR-0018).
 **Requirements:** TBD

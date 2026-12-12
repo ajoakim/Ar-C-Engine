@@ -1,33 +1,33 @@
 ---
 gsd_state_version: 1.0
-milestone: v1.7
-milestone_name: Engine foundations
-status: completed
+milestone: v1.8
+milestone_name: Content and tooling
+status: executing
 last_updated: "2026-12-11T00:00:00.000Z"
 last_activity: 2026-12-11
 progress:
-  total_phases: 5
-  completed_phases: 5
-  total_plans: 8
-  completed_plans: 8
-  percent: 100
+  total_phases: 4
+  completed_phases: 0
+  total_plans: 2
+  completed_plans: 0
+  percent: 0
 ---
 
 # Project State
 
 ## Project Reference
 
-See: .planning/PROJECT.md (updated 2026-12-11 after v1.7 close)
+See: .planning/PROJECT.md (updated 2026-12-11 after v1.8 start)
 
 **Core value:** The engine core stays general-purpose and independent of any specialized capability (planetary, physics, scripting).
-**Current focus:** v1.7 shipped (14/16 requirements, CRASH-02 and SPAN-02 partial); next milestone not yet chosen
+**Current focus:** v1.8 Content and tooling, Phase 41 runtime variables and console commands
 
 ## Current Position
 
-Phase: 40 complete; milestone v1.7 shipped and tagged locally (v1.7)
-Plan: -
-Status: Milestone v1.7 complete (ADR-0051 to ADR-0055)
-Last activity: 2026-12-11 - Phase 40 executed, milestone v1.7 closed
+Phase: 41 (runtime variables and console commands) planned
+Plan: 41-01
+Status: Milestone v1.8 started (phases 41-44); Phase 41 executing
+Last activity: 2026-12-11 - milestone v1.8 started
 
 ## Performance Metrics
 
@@ -60,6 +60,7 @@ Last activity: 2026-12-11 - Phase 40 executed, milestone v1.7 closed
 
 ### Decisions
 
+- v1.8 scope: 999.31 variables, 999.26 shader hot reload, 999.30 scene file, 999.27 asset dependencies promoted; cook tool, asset sources, semver tooling and the collision trait deferred (external services or large design risk). Only Phase 41 is executed in the first run.
 - 40: Profiler panel (ADR-0055). `engine_diagnostics::spans` ring of closed `tracing` spans (name, depth, thread, start, duration; 8192, drops oldest), per-thread call-tree aggregation, `DiagnosticsSnapshot::profiler()`, debug-ui collapsing section; `ARC_PROFILER=1` turns it on (and lets job spans through). Release cost 68 ns disabled vs 91 ns baseline, 248 ns enabled per span. No Tracy export; render passes are not spans.
 - 39: Crash report and CPU memory (ADR-0054). Panic hook with report file, recent-log ring, named memory counters (`streaming.cpu` only), error policy, alloc baseline 7 allocations per headless frame.
 - 38: Input actions (ADR-0053). `engine_sdk::ActionMap` (bindings, chords, contexts, dead zones, rebinding, ron, plain-value `PadEvent`); `FreeFlight` and `FlyCamera` run on default maps, trace pinned bit for bit. No gamepad device backend.
