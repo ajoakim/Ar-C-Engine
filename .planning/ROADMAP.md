@@ -96,7 +96,7 @@ Phases 41-44, 6 plans, 15/15 requirements satisfied (SHD-02 and SHD-03 for singl
 
 - [x] **Phase 45: PBR material files and texture sets** - MAT-01..04
 - [x] **Phase 46: Material sheet and CPU reference render** - LAB-01..05 (first PNG)
-- [ ] **Phase 47: GPU PBR pass, goldens and live viewer** - GPB-01..04
+- [ ] **Phase 47: GPU PBR pass, goldens and live viewer** - GPB-01..07
 - [ ] **Phase 48: glTF/GLB models in the lab and assets convention** - IMP-01..04
 - [ ] **Phase 49: Asset and scene wiring** - WIR-01..03
 - [ ] **Phase 50: Render pipeline hot reload and console input** - HOT-01..03
@@ -479,13 +479,16 @@ Scope rule: general crates and `extensions/conventional-3d` only (no planetary c
 ### Phase 47: GPU PBR pass, goldens and live viewer
 **Goal**: The same sheet renders through wgpu offscreen and in a window, matching the CPU render within tolerance on WARP and llvmpipe.
 **Depends on**: Phase 46
-**Requirements**: GPB-01, GPB-02, GPB-03, GPB-04
+**Requirements**: GPB-01, GPB-02, GPB-03, GPB-04, GPB-05, GPB-06, GPB-07
 **Success Criteria**:
   1. A WGSL PBR pass (reusing the lit and grade paths, avoiding WARP-crashing constructs) renders the sheet offscreen; `--gpu` flag selects it, CPU stays default.
   2. Image-diff goldens per OS (existing `image_diff.rs` machinery) with a CPU-versus-GPU tolerance test; skips on paravirtual adapters.
   3. `--live` opens a window with the fixed rig and a material or sheet picker via `Vars`.
   4. Documented in sdk-usage and an ADR; GPU test follows the "never hardware goldens" rule.
-**Plans**: TBD
+  5. (GPB-05) The WARP skip in `gpu_detail_parity.rs` is gone: the divergence was FXC folding the unsigned wrap test of the u64 carry; fixed in `gpu_detail.wgsl`, repro and regression test kept.
+  6. (GPB-06) `free_flight.rs` has one golden for all platforms (quantised hash; measured drift far below the quantum).
+  7. (GPB-07) Normal maps, height-map bump with strength, and optional parallax (per-material depth scale, default off) in the CPU and GPU passes; the sample sheet shows flat, normal, bump and parallax of one material.
+**Plans**: 1 plan (47-01-PLAN.md)
 
 ### Phase 48: glTF/GLB models in the lab and assets convention
 **Goal**: A model authored in Blender exports to GLB, drops into `assets/`, and shows in the lab with a chosen material.
@@ -570,7 +573,7 @@ Scope rule: general crates and `extensions/conventional-3d` only (no planetary c
 | 44. Asset dependency graph and lifetime classes | v1.8 | 1/1 | Complete | 2026-12-11 |
 | 45. PBR material files and texture sets | v1.9 | 1/1 | Complete | 2026-12-12 |
 | 46. Material sheet and CPU reference render | v1.9 | 1/1 | Complete | 2026-12-12 |
-| 47. GPU PBR pass, goldens and live viewer | v1.9 | 0/0 | Not started | - |
+| 47. GPU PBR pass, goldens and live viewer | v1.9 | 0/1 | In progress | - |
 | 48. glTF/GLB models in the lab and assets convention | v1.9 | 0/0 | Not started | - |
 | 49. Asset and scene wiring | v1.9 | 0/0 | Not started | - |
 | 50. Render pipeline hot reload and console input | v1.9 | 0/0 | Not started | - |

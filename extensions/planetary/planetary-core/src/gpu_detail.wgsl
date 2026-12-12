@@ -83,7 +83,9 @@ fn mul64(a: vec2<u32>, b: vec2<u32>) -> vec2<u32> {
 
 fn add64(a: vec2<u32>, b: vec2<u32>) -> vec2<u32> {
     let lo = a.x + b.x;
-    let carry = select(0u, 1u, lo < a.x);
+    // Carry as `a.x > ~b.x`, not `lo < a.x`: FXC (DX12 without dxcompiler.dll, e.g. the hosted Windows
+    // runners) folds `(x + 1 + K) < (x + 1)` to false, assuming the unsigned add never wraps.
+    let carry = select(0u, 1u, a.x > ~b.x);
     return vec2<u32>(lo, a.y + b.y + carry);
 }
 

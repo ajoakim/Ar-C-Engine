@@ -9,6 +9,8 @@ use planetary_terrain::{CameraParams, PlanetaryCamera};
 
 const R: f64 = 6_371_000.0;
 const DT: f64 = 1.0 / 60.0;
+/// Quantised scripted-trace hash (see `scripted_trace_hash`).
+const GOLDEN: u64 = 1_988_312_681_617_078_679;
 
 fn flat(_: DVec3) -> f64 {
     R
@@ -484,9 +486,12 @@ fn set_pose_and_mode_change_reseed_smoothing() {
 }
 
 /// Pins the exact trajectory of a scripted key and mouse sequence, so changing how keys are
-/// mapped (action map, ACT-03) cannot move the camera by a single bit.
-fn scripted_trace_hash() -> u64 {
-    let mut f = FreeFlight::new(start_pos(), pose(), CameraParams::default()).unwrap();
+/// mapped (action map, ACT-03) cannot move the camera. Values are quantised before they are
+/// hashed (positions to 1 m, quaternion components to 1e-6), so platform libm differences in the
+/// last bits (`sin`, `cos`, `exp` are not correctly rounded everywhere) cannot change the hash,
+/// while a different key mapping or speed law moves the trace by far more than one step.
+fn scripted_trace(start: DVec3) -> Vec<[f64; 7]> {
+    let mut f = FreeFlight::new(start, pose(), CameraParams::default()).unwrap();
     f.handle_input(&InputEvent::MouseButtonPressed(MouseButton::Right));
     let keys = [
         KeyCode::Z,
@@ -502,10 +507,7 @@ fn scripted_trace_hash() -> u64 {
     ];
     let (mut seed, mut cx, mut cy) = (777_u64, 500.0_f64, 400.0_f64);
     let mut is_down = [false; 10];
-    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    let mut fold = |v: f64| {
-        h = (h ^ v.to_bits()).wrapping_mul(0x0100_0000_01b3);
-    };
+    let mut trace = Vec::with_capacity(3000);
     for i in 0..3000_u32 {
         seed = seed
             .wrapping_mul(6_364_136_223_846_793_005)
@@ -525,21 +527,50 @@ fn scripted_trace_hash() -> u64 {
         f.handle_input(&InputEvent::CursorMoved { x: cx, y: cy });
         f.update(DT, &flat, 0.0);
         let (p, q) = (f.position(), f.orientation());
-        for v in [p.x, p.y, p.z, q.x, q.y, q.z, q.w] {
-            fold(v);
+        trace.push([p.x, p.y, p.z, q.x, q.y, q.z, q.w]);
+    }
+    trace
+}
+
+/// Position quantum (m) and quaternion quantum of the hash.
+const POS_QUANTUM: f64 = 1.0;
+const ROT_QUANTUM: f64 = 1.0e-6;
+
+fn trace_hash(trace: &[[f64; 7]]) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for row in trace {
+        for (k, v) in row.iter().enumerate() {
+            let quantum = if k < 3 { POS_QUANTUM } else { ROT_QUANTUM };
+            h = (h ^ (v / quantum).round() as i64 as u64).wrapping_mul(0x0100_0000_01b3);
         }
     }
     h
 }
 
-/// The golden hash was recorded on Windows; libm results differ per platform, so other
-/// targets only check that the trace is repeatable.
+/// One golden for every platform. The second run starts 1e-8 m away (about ten ulps, the size of
+/// libm noise); its trace may differ from the first by far less than a quantum (the amplification
+/// over 3000 steps is bounded below), so the quantised hash is the same.
 #[test]
 fn scripted_trace_is_bit_stable() {
-    let h = scripted_trace_hash();
-    assert_eq!(h, scripted_trace_hash());
-    #[cfg(windows)]
-    assert_eq!(h, 0x544e_4d77_c966_ed71);
+    let base = scripted_trace(start_pos());
+    assert_eq!(base, scripted_trace(start_pos()));
+    let nudged = scripted_trace(start_pos() + DVec3::new(1.0e-8, 0.0, 1.0e-8));
+    let (mut dp, mut dq) = (0.0_f64, 0.0_f64);
+    for (a, b) in base.iter().zip(&nudged) {
+        for k in 0..7 {
+            let d = (a[k] - b[k]).abs();
+            if k < 3 {
+                dp = dp.max(d);
+            } else {
+                dq = dq.max(d);
+            }
+        }
+    }
+    println!("trace drift under a 1e-8 m nudge: max dp {dp:e} m, max dq {dq:e}");
+    assert!(dp < 1.0e-3 * POS_QUANTUM, "position noise amplified: {dp}");
+    assert!(dq < 1.0e-3 * ROT_QUANTUM, "rotation noise amplified: {dq}");
+    assert_eq!(trace_hash(&base), trace_hash(&nudged));
+    assert_eq!(trace_hash(&base), GOLDEN);
 }
 
 #[test]
