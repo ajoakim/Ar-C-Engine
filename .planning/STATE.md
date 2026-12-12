@@ -2,32 +2,32 @@
 gsd_state_version: 1.0
 milestone: v1.8
 milestone_name: Content and tooling
-status: executing
+status: completed
 last_updated: "2026-12-11T00:00:00.000Z"
 last_activity: 2026-12-11
 progress:
   total_phases: 4
-  completed_phases: 2
+  completed_phases: 4
   total_plans: 4
   completed_plans: 4
-  percent: 50
+  percent: 100
 ---
 
 # Project State
 
 ## Project Reference
 
-See: .planning/PROJECT.md (updated 2026-12-11 after v1.8 start)
+See: .planning/PROJECT.md (updated 2026-12-11 after v1.8 milestone)
 
 **Core value:** The engine core stays general-purpose and independent of any specialized capability (planetary, physics, scripting).
-**Current focus:** v1.8 Content and tooling, Phase 44 asset dependency graph and lifetime classes
+**Current focus:** Planning next milestone (v1.8 shipped; candidates in PROJECT.md and backlog 999.36, 999.37)
 
 ## Current Position
 
-Phase: 44 complete (milestone v1.8 phases all done)
+Phase: none (milestone v1.8 complete, phases 41-44)
 Plan: -
-Status: Milestone v1.8 in progress (ADR-0059)
-Last activity: 2026-12-11 - Phase 44 executed
+Status: Milestone v1.8 shipped, tech debt accepted (see milestones/v1.8-MILESTONE-AUDIT.md); tag v1.8 local, not pushed
+Last activity: 2026-12-11 - v1.8 audited and closed
 
 ## Performance Metrics
 
@@ -59,6 +59,10 @@ Last activity: 2026-12-11 - Phase 44 executed
 - Phase 07.1 inserted after Phase 7: Hex-Grid Planet Topology & Descent Performance (user flight found detail not streaming in, descent crash/stutter, no telemetry; H3-inspired hex topology chosen) (URGENT)
 
 ### Decisions
+
+- 43: Scene file (ADR-0058). Versioned, size-capped (16 MiB) ron in `engine-world` with exact round trip; asset refs are plain `Uuid`s, unresolved on load; plain-value properties, derive schema deferred; format marked unstable.
+- 44: Asset graph (ADR-0059). `engine_assets::{AssetGraph, Lifetime}`: cycle rejection, dependencies-first closure, release by lifetime class keeping shared assets, once-only post-load hook; not wired to `ResidencyManager`, untyped edges.
+- v1.8 closed 2026-12-11 with 15/15 requirements, tech debt accepted; no VALIDATION or code review for 41-44, full workspace tests not run for 43-44.
 
 - 41: Runtime variables (ADR-0056). `engine_core::Vars` typed registry (bool, int, float, text; name rule, ranges, strict sets), `drain_changed`, per-user ron layer, `ARC_VARS` env layer with pending values validated at registration, text command interpreter (`help`, `list`, `get`, `set`, `reset`); `SceneState::vars`, `Runtime::scene_mut`. No console widget (no text input events), planetary flags not converted.
 - 42: Shader hot reload (ADR-0057). `ARC_SHADER_RELOAD` opt-in mtime polling every 30 frames, naga validation without a device, `Kernel::reload` builds inside a wgpu error scope and keeps the old pipeline on any error, errors via `RenderBackend::shader_notes` into `SceneState::shader_notes`. Partial: only single-file compute kernels from `KernelCache::get`; render pipelines need restart.
@@ -223,3 +227,10 @@ Items acknowledged and deferred at milestone close on 2026-12-11 (v1.7; see mile
 | tech_debt | Thread budget against rayon is policy only (ADR-0051) | open |
 | tech_debt | No VALIDATION.md or code review for phases 36-40; slow planetary debug suites not run in v1.7 | open |
 | backlog | 999.37 v1.7 remainder; 999.36, 999.35 remainder, GRAPH-02, AO-01, VOL-02, sky-view table and 999.34 remain open | open |
+
+Items acknowledged and deferred at milestone close on 2026-12-11 (v1.8; see v1.8-MILESTONE-AUDIT.md). The 22 open-artifact items (4 old verification gaps, 13 quick tasks, 5 todos) are unchanged from v1.7.
+
+| Category | Item | Status |
+|----------|------|--------|
+| tech_debt | No VALIDATION.md or code review for phases 41-44; full workspace tests not run for 43-44 | open |
+| tech_debt | Shader reload single-file compute kernels only; scene refs unchecked; asset graph not wired to residency | open |

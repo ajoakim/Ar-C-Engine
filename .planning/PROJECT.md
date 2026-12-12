@@ -10,13 +10,17 @@ The engine core must remain general-purpose and independent of any specialized c
 
 ## Current State
 
-Shipped v1.0 (2026-11-27), v1.1 (2026-12-05), v1.2, v1.3 and v1.4 (all 2026-12-06), v1.5 (2026-12-08), v1.6 (2026-12-10) and v1.7 (2026-12-11). v1.0: about 55,300 lines of Rust across a tiered Cargo workspace (core, platform, render, world/spatial/assets, jobs/streaming/procedural, SDK, debug-ui, planetary extension), two SDK-only reference apps (conventional-3d, planetary-app) and ADRs 0001-0019. All 45 v1 requirements are complete; milestone accepted with tech debt (see `.planning/v1.0-MILESTONE-AUDIT.md`). The planetary reference runs on an H3-inspired hex topology with the cube-sphere kept as oracle.
+Shipped v1.0 (2026-11-27), v1.1 (2026-12-05), v1.2, v1.3 and v1.4 (all 2026-12-06), v1.5 (2026-12-08), v1.6 (2026-12-10), v1.7 and v1.8 (both 2026-12-11). v1.0: about 55,300 lines of Rust across a tiered Cargo workspace (core, platform, render, world/spatial/assets, jobs/streaming/procedural, SDK, debug-ui, planetary extension), two SDK-only reference apps (conventional-3d, planetary-app) and ADRs 0001-0019. All 45 v1 requirements are complete; milestone accepted with tech debt (see `.planning/v1.0-MILESTONE-AUDIT.md`). The planetary reference runs on an H3-inspired hex topology with the cube-sphere kept as oracle.
 
-## Current Milestone: v1.8 Content and tooling (started 2026-12-11)
+## Current Milestone: none (v1.8 shipped 2026-12-11)
 
-Iteration and content handling in the general core: runtime variables with a command interpreter (Phase 41, 999.31), shader hot reload with an error overlay (Phase 42, 999.26), a versioned scene file with save/load (Phase 43, 999.30) and asset dependencies with lifetime classes (Phase 44, 999.27). Deferred: cook tool, asset sources, semver tooling, collision trait. Requirements: `REQUIREMENTS.md`.
+Next milestone not chosen. Candidates: wire the v1.7 and v1.8 islands together (scene asset refs to the asset graph to residency, input to events, console text entry), render-pipeline shader reload, GPU cells that remove CPU work (999.36), 999.37 remainder, GRAPH-02, AO-01, VOL-02, sky-view table, hex GPU kernels, cook tool (999.28), asset sources (999.29), semver tooling (999.25), collision trait (999.24).
 
-## Previous Milestone: v1.7 Engine foundations (shipped 2026-12-11)
+## Previous Milestone: v1.8 Content and tooling (shipped 2026-12-11)
+
+Iteration and content handling in the general core: typed runtime variables with ranges, change observation, a per-user file, `ARC_VARS` and a command interpreter (ADR-0056); shader hot reload with naga validation, a pipeline swap that keeps the old pipeline on error and overlay notes, opt-in via `ARC_SHADER_RELOAD` (ADR-0057); a versioned, size-capped ron scene file with exact `World` round trip and typed errors (ADR-0058); an asset dependency graph with lifetime classes and a post-load hook (ADR-0059). 15 of 15 requirements are satisfied; shader reload covers only single-file compute kernels. Accepted tech debt: `.planning/milestones/v1.8-MILESTONE-AUDIT.md` (no VALIDATION or code review for 41-44, full workspace tests not run for 43-44, features not yet consumed by the reference apps).
+
+## Earlier Milestone: v1.7 Engine foundations (shipped 2026-12-11)
 
 The general core is useful beyond planets: `JobCounter`, a helping wait and an ordered `map` in `engine-jobs` (ADR-0051), typed double-buffered events with a declared stage order (ADR-0052), input actions with contexts, chords, dead zones, rebinding and ron (ADR-0053), a panic hook with a crash report, recent log and CPU memory counters plus the written error policy (ADR-0054), and an in-process span ring with a debug-ui profiler panel, free when off (ADR-0055). 14 of 16 requirements are satisfied; CRASH-02 (no jobs memory counter) and SPAN-02 (no per-pass spans, no per-frame timeline) are partial. Accepted tech debt: `.planning/milestones/v1.7-MILESTONE-AUDIT.md`, backlog 999.37. No planetary code, ECS, physics or GPU path was added. Candidates next: GPU cells that remove CPU work (999.36), 999.37 remainder (gamepad backend, entity data, per-pass spans), GRAPH-02, AO-01, VOL-02, sky-view table, hex GPU kernels, virtual texturing, collision trait (999.24), shader hot reload (999.26).
 
@@ -54,6 +58,7 @@ Synthesised colour reaches the drawn vertex buffer (vertex rate) and the uv and 
 
 - ✓ Colour tiles in the draw path at vertex rate with mesh-level pair comparison, GPU cell uv and geomorph target kernels with a whole-vertex-buffer ledger, end-to-end measurement and verdict, all `--gpu-gen` paths default off — v1.6 (CELL-03 partial: CPU mesh still built; CELL-04 partial: no decode consumer)
 - ✓ Job counters and helping wait, typed events and stage order, input actions, crash report and CPU memory counters, in-process profiler panel — v1.7 (CRASH-02 partial: no jobs counter; SPAN-02 partial: no per-pass spans)
+- ✓ Runtime variables and command interpreter, shader hot reload with error overlay, versioned scene file with save/load, asset dependency graph with lifetime classes — v1.8 (shader reload limited to single-file compute kernels; scene asset refs and graph not wired to residency)
 
 ### Active
 
@@ -126,4 +131,4 @@ This document evolves at phase transitions and milestone boundaries.
 4. Update Context with current state
 
 ---
-*Last updated: 2026-12-11 after v1.8 milestone start*
+*Last updated: 2026-12-11 after v1.8 milestone*

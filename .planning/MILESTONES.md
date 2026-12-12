@@ -1,5 +1,31 @@
 # Milestones
 
+## v1.8 Content and tooling (Shipped: 2026-12-11)
+
+**Delivered:** The general core gained content and iteration tooling with no planetary code, ECS, physics, scripting or new dependency: a typed runtime variable registry with a command interpreter, shader hot reload with an error overlay, a versioned scene file with save/load, and an asset dependency graph with lifetime classes.
+
+**Phases completed:** 4 phases (41-44), 6 plans (2, 2, 1, 1), 15/15 requirements satisfied (SHD-02 and SHD-03 for single-file compute kernels only)
+
+**Key accomplishments:**
+
+1. `engine_core::Vars`: typed bool/int/float/text variables with ranges, change observation, a per-user ron layer, an `ARC_VARS` override and a `help/list/get/set/reset` command interpreter carried by `SceneState` (ADR-0056).
+2. Shader hot reload: naga validation without a device, a pipeline swap inside a wgpu error scope that keeps the old pipeline on any error, an opt-in `ARC_SHADER_RELOAD` mtime watcher and errors shown as overlay notes (ADR-0057).
+3. A versioned, size-capped ron scene file in `engine-world` with exact `World` round trip (hierarchy, f64 transforms, frames, metadata), typed errors and a marked-unstable format (ADR-0058).
+4. `AssetGraph` and `Lifetime` in `engine-assets`: cycle-rejecting dependency graph, stable dependencies-first closure, release by lifetime class that keeps a shared asset while a dependent lives, and an once-only post-load hook in dependency order (ADR-0059).
+
+**Stats:** 9 commits since `93c030e` (`docs: start milestone v1.8`), 2026-12-11; 32 files changed in total, 22 under crates, extensions and xtask (+1960/-20), no new dependency.
+
+**Known gaps / tech debt accepted at close (see milestones/v1.8-MILESTONE-AUDIT.md, status tech_debt, no blockers):**
+
+- Shader reload covers single-file compute kernels only; render pipelines need a restart; the GPU swap test skips on software adapters; watcher-to-overlay never run in a live window
+- No console text-entry widget; scene asset references unchecked on load; asset graph not wired to `ResidencyManager`; untyped graph edges
+- No VALIDATION.md and no code review for 41-44; full workspace tests not run for 43-44 (disk); slow planetary suites not run
+- Carry-overs: 999.36, 999.37, GRAPH-02, PROF-01, AO-01, VOL-02, sky-view table, hex kernels, 999.34; deferred by choice: cook tool, asset sources, semver tooling, collision trait
+
+Known deferred items at close: 22 pre-existing open items (4 old verification gaps, 13 quick tasks, 5 todos), unchanged from v1.7 (see STATE.md Deferred Items).
+
+---
+
 ## v1.7 Engine foundations (Shipped: 2026-12-11)
 
 **Delivered:** The general core gained CPU-side runtime foundations with no planetary code, ECS, physics or new dependency: a job counter with a helping wait and ordered map, typed events with a declared stage order, input actions, a crash report with CPU memory counters and a written error policy, and an in-process profiler panel that costs nothing when off.

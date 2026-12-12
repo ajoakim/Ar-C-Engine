@@ -218,6 +218,41 @@
 
 ---
 
+## Milestone: v1.8 - Content and tooling
+
+**Shipped:** 2026-12-11
+**Phases:** 4 | **Plans:** 6
+
+### What Was Built
+- Runtime variable registry, layers and command interpreter (ADR-0056); shader hot reload with validation, error-scope swap and overlay notes (ADR-0057)
+- Versioned scene file with exact round trip and typed errors (ADR-0058); asset dependency graph with lifetime classes and post-load hook (ADR-0059)
+
+### What Worked
+- Requirements were written for the slice that would ship, so none ended partial (the v1.7 lesson applied)
+- Decisions that would have grown the scope (console widget, derive schema, residency wiring, cook tool) were written down as limits instead
+- One or two plans per phase, no new dependency, each phase with an ADR whose Consequences list what it does not do
+
+### What Was Inefficient
+- Disk pressure meant phases 43 and 44 ran only targeted crate tests; no full-workspace run at close
+- Still no VALIDATION.md or code review for any phase (third milestone in a row)
+- The four features have no consumer yet: scene refs, asset graph and residency are three islands; shader reload covers only single-file compute kernels
+- The shader watcher path to the overlay was never run in a live window; the GPU swap test skips on software adapters
+- `gsd-sdk query milestone.complete` not used again; archive written by hand
+
+### Patterns Established
+- A verification table row says "passed" only with a named test; limits sit beside it in the same file
+- Plain-value formats first, derive-based schema decided after a consumer exists
+
+### Key Lessons
+1. Wire the next milestone's first phase to connect existing islands (scene refs to graph to residency, input to events) before adding new ones.
+2. Schedule a full-workspace run and a code review explicitly; they are skipped whenever the disk or the clock is tight.
+3. A hot-reload feature needs one live end-to-end run to count as verified.
+
+### Cost Observations
+- Not recorded for this milestone.
+
+---
+
 ## Cross-Milestone Trends
 
 ### Process Evolution
@@ -230,6 +265,7 @@
 | v1.5 | n/a | 4 | Recorded verdict decides each GPU default; non-blocking promotion-on-ready; parity table with SKIP checks |
 | v1.6 | n/a | 3 | Consumer planned with producer; whole-buffer word comparison; one-process-per-row measurement and a verdict ADR |
 | v1.7 | n/a | 5 | Small tested value types with a measured cost and a written limit each; opt-in switch plus snapshot builder |
+| v1.8 | n/a | 4 | Requirements worded for the shipped slice (no partial ticks); limits recorded as ADR Consequences; features still islands |
 
 ### Top Lessons (Verified Across Milestones)
 
