@@ -22,6 +22,7 @@ members = [
     "extensions/planetary/planetary-app",
     "extensions/planetary/planetary-bake",
     "spikes/ecs-bench",
+    "spikes/alloc-bench",
     "xtask",
 ]
 exclude = ["xtask/fixtures"]

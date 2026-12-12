@@ -147,6 +147,7 @@ impl<B: RenderBackend> Runtime<B> {
         dt: f64,
         before_submit: impl FnOnce(&mut B, &mut dyn App),
     ) -> Result<AppControl, SdkError> {
+        engine_diagnostics::crash::set_frame(self.frame_index, dt);
         let result = self.run_stages(app, dt, before_submit);
         // One swap per frame on every exit path (early exit, empty target, error): events of
         // this frame become last frame's and last frame's are dropped (ADR-0052).

@@ -1,0 +1,13 @@
+[package]
+name = "alloc-bench"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Per-frame allocation baseline (ADR-0054). Tooling only: owns the one counting allocator, never linked into the engine."
+
+[dependencies]
+engine-sdk.workspace = true
+
+# No `[lints] workspace = true`: a `GlobalAlloc` needs `unsafe`, which the workspace forbids.

@@ -26,6 +26,7 @@ Dependencies flow downward only: a crate may depend only on crates of a strictly
 | `planetary-bake` | extensions/planetary/planetary-bake | 8 | `engine-sdk`, `planetary-core`, `planetary-dataset`; external `tiff` and `sha2`; the only crate allowed to use trigonometry on geographic coordinates (ADR-0021) |
 | `xtask` | xtask | tooling (exempt from tiers) | none (uses cargo_metadata) |
 | `ecs-bench` | spikes/ecs-bench | tooling (exempt from tiers) | `engine-math`, `engine-world`; the only crate allowed to depend on `hecs` (ADR-0017) |
+| `alloc-bench` | spikes/alloc-bench | tooling (exempt from tiers) | `engine-sdk`; owns the one counting `GlobalAlloc` (the only code in the repository allowed `unsafe`, ADR-0054) |
 
 ## Checked rules
 

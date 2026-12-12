@@ -24,7 +24,7 @@ Dependencies point downward only. A crate may depend on workspace crates of a st
 | 6 | `conventional-3d`, `planetary-core` | Extensions that depend only on the SDK |
 | 7 | `planetary-terrain` | Planetary terrain streaming, GPU mesh lifecycle, effective LOD cut |
 | 8 | `planetary-app` | The planetary reference application and its examples |
-| tooling | `xtask`, `ecs-bench` (`spikes/ecs-bench`) | Dependency checker and policy tests; the ECS comparison spike, the only crate allowed to use `hecs` (ADR-0017) |
+| tooling | `xtask`, `ecs-bench` (`spikes/ecs-bench`), `alloc-bench` (`spikes/alloc-bench`) | Dependency checker and policy tests; the ECS comparison spike, the only crate allowed to use `hecs` (ADR-0017); the per-frame allocation baseline (ADR-0054) |
 
 Rules the tooling enforces (`cargo xtask check-deps`, `cargo xtask check-canary`, `cargo deny check`):
 

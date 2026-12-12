@@ -5,3 +5,6 @@
 # Planetary flight settings file (written by the F1 menu)
 planetary_flight.ron
 planetary_flight.ron.tmp
+
+# Crash reports written by the SDK panic hook
+/crash-reports/

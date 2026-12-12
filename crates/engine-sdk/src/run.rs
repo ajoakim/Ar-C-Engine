@@ -48,6 +48,7 @@ impl<A: App> Host<A> {
         let target: Arc<dyn RenderTarget> = Arc::new(window);
         let backend = WgpuBackend::new_with(target, w, h, &self.present)?;
         engine_diagnostics::tracing::info!(adapter = %backend.adapter_summary(), "gpu adapter");
+        engine_diagnostics::crash::set_adapter(&backend.adapter_summary());
         let startup = StartupInfo {
             adapter: backend.adapter_summary(),
             present: Some(backend.present_info().clone()),
@@ -138,6 +139,23 @@ impl<A: App> PlatformHandler for Host<A> {
     }
 }
 
+/// Install the crash-report panic hook unless `ARC_CRASH_REPORT=0`; reports go to
+/// `ARC_CRASH_DIR` (default `crash-reports`).
+fn install_crash_reports() {
+    if std::env::var("ARC_CRASH_REPORT").is_ok_and(|v| v == "0") {
+        return;
+    }
+    let dir = std::env::var_os("ARC_CRASH_DIR").map_or_else(|| "crash-reports".into(), Into::into);
+    engine_diagnostics::install_crash_hook(engine_diagnostics::CrashConfig {
+        app: std::env::current_exe()
+            .ok()
+            .and_then(|p| p.file_stem().map(|s| s.to_string_lossy().into_owned()))
+            .unwrap_or_else(|| "app".into()),
+        version: env!("CARGO_PKG_VERSION").into(),
+        dir,
+    });
+}
+
 /// Open a window and run `app` on the wgpu backend until it exits.
 ///
 /// # Errors
@@ -147,6 +165,7 @@ pub fn run_app<A: App>(app: A, config: AppConfig) -> Result<(), SdkError> {
     if let Err(e) = engine.install_diagnostics() {
         engine_diagnostics::tracing::warn!(error = %e, "diagnostics already installed");
     }
+    install_crash_reports();
     let mut host = Host {
         app,
         engine: Some(engine),

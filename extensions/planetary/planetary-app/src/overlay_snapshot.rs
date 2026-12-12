@@ -97,7 +97,7 @@ pub fn build(
     }
     s.frame_ms = sample.frame_ms;
     s.prepare_ms = sample.prepare_ms;
-    s
+    s.cpu_memory()
 }
 
 #[cfg(test)]

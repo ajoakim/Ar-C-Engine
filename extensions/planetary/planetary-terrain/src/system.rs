@@ -1429,6 +1429,7 @@ impl<T: Topology> TerrainSystem<T> {
             .manager
             .update(&self.jobs, self.frame, &mut uploader)
             .map_err(|e| app_err("stream update", e))?;
+        engine_sdk::memory::set("streaming.cpu", self.manager.residency().cpu_used_total());
         if uploader.done > 0 {
             self.held_version += 1;
         }
