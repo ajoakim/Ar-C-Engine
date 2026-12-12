@@ -222,6 +222,7 @@ impl App for BasicScene {
         let ground_mat = scene.add_material(Material {
             base_color: [0.35, 0.37, 0.4, 1.0],
             base_color_texture: None,
+            ..Material::default()
         })?;
 
         let base = self.base;
@@ -246,6 +247,7 @@ impl App for BasicScene {
             let mat = scene.add_material(Material {
                 base_color: [0.85, 0.5, 0.3, 1.0],
                 base_color_texture: None,
+                ..Material::default()
             })?;
             let center = base + DVec3::new(0.0, 0.5, -20.0);
             let batch = grid_batch(

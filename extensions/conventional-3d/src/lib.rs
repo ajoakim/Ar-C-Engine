@@ -12,8 +12,10 @@ pub mod fly_camera;
 pub mod import;
 pub mod instances;
 pub mod loader;
+pub mod material_file;
 pub mod procedural;
 pub mod scene_builder;
+pub mod starter;
 
 pub use error::ImportError;
 pub use fly_camera::FlyCamera;
@@ -23,4 +25,7 @@ pub use import::{
     import_gltf_slice_with,
 };
 pub use loader::{LoadResult, LoadTicket, ModelAssets, ModelLoader, RegisteredModel};
+pub use material_file::{
+    MaterialData, MaterialError, MaterialFile, load_material, load_material_named,
+};
 pub use scene_builder::{SceneBuilder, UploadedModel, upload_model, upload_registered};

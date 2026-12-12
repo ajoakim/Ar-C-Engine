@@ -351,6 +351,7 @@ mod tests {
         let m = Material {
             base_color: [0.2, 0.4, 0.6, 1.0],
             base_color_texture: None,
+            ..Material::default()
         };
         let id = t.add(m).unwrap();
         let a = RenderItem::new(mesh(1), pos(&f, 0.0, 0.0, -1.0)).with_material(id);

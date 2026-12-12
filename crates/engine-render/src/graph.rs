@@ -1020,6 +1020,7 @@ mod tests {
         let lit_mat = Material {
             base_color: [0.5, 0.6, 0.7, 1.0],
             base_color_texture: Some(tex),
+            ..Material::default()
         };
         let model = Mat4::from_translation(glam::Vec3::new(1.0, 0.0, 0.0));
         let light = DirectionalLight {

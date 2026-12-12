@@ -25,6 +25,7 @@ impl App for Scene {
         let ground_mat = scene.add_material(Material {
             base_color: [0.35, 0.37, 0.4, 1.0],
             base_color_texture: None,
+            ..Material::default()
         })?;
         scene
             .items
@@ -34,6 +35,7 @@ impl App for Scene {
         let mat = scene.add_material(Material {
             base_color: [0.85, 0.5, 0.3, 1.0],
             base_color_texture: None,
+            ..Material::default()
         })?;
         let batch = grid_batch(
             mesh,

@@ -57,6 +57,7 @@ impl App for Shot {
         let gm = scene.add_material(Material {
             base_color: [0.3, 0.32, 0.28, 1.0],
             base_color_texture: None,
+            ..Material::default()
         })?;
         scene
             .items
@@ -66,6 +67,7 @@ impl App for Shot {
         let pm = scene.add_material(Material {
             base_color: [0.55, 0.5, 0.45, 1.0],
             base_color_texture: None,
+            ..Material::default()
         })?;
         // Pillars across the view 14 m ahead (towards +X, the sun's side), 1.2 m wide and 9 m
         // tall, 3.4 m apart.

@@ -133,6 +133,7 @@ impl App for Cubes {
         let mat = scene.add_material(Material {
             base_color: [0.9, 0.55, 0.3, 1.0],
             base_color_texture: None,
+            ..Material::default()
         })?;
         let root = scene.frames.root();
         let base = DVec3::new(1.0e6, 0.0, 0.0);

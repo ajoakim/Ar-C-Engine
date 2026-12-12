@@ -98,6 +98,7 @@ fn material(tex: TextureId) -> Material {
     Material {
         base_color: [0.8, 0.2, 0.2, 1.0],
         base_color_texture: Some(tex),
+        ..Material::default()
     }
 }
 

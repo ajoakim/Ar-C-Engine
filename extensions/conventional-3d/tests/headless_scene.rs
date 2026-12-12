@@ -44,6 +44,7 @@ impl App for TestScene {
         let gray = scene.add_material(Material {
             base_color: [0.5, 0.5, 0.5, 1.0],
             base_color_texture: None,
+            ..Material::default()
         })?;
         let mut b = SceneBuilder::new(scene.frames.root());
         b.spawn_mesh(ground, gray, Transform::IDENTITY)?;

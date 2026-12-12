@@ -602,6 +602,7 @@ mod tests {
         let bad = Material {
             base_color: [f32::NAN; 4],
             base_color_texture: None,
+            ..Material::default()
         };
         assert!(s.add_material(bad).is_err());
     }

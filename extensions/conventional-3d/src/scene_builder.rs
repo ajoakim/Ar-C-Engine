@@ -37,6 +37,7 @@ fn upload_parts(
         material_ids.push(scene.add_material(Material {
             base_color: m.base_color,
             base_color_texture,
+            ..Material::default()
         })?);
     }
     let mut out = Vec::with_capacity(meshes.len());

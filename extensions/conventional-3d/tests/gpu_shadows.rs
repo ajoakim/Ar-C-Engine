@@ -53,6 +53,7 @@ impl App for Shot {
         let ground_mat = scene.add_material(Material {
             base_color: [0.5, 0.5, 0.5, 1.0],
             base_color_texture: None,
+            ..Material::default()
         })?;
         scene
             .items
@@ -62,6 +63,7 @@ impl App for Shot {
         let mat = scene.add_material(Material {
             base_color: [0.85, 0.5, 0.3, 1.0],
             base_color_texture: None,
+            ..Material::default()
         })?;
         for (c, s) in &self.boxes {
             let mut item =

@@ -11,6 +11,8 @@ description = "Conventional 3D scene extension (meshes, lights, materials, camer
 engine-sdk.workspace = true
 gltf.workspace = true
 image.workspace = true
+ron.workspace = true
+serde.workspace = true
 thiserror.workspace = true
 
 # GPU test only (tests/gpu_instancing.rs); `[dependencies]` stays SDK-only (tests/sdk_only.rs).

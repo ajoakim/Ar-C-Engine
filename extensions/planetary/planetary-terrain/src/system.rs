@@ -937,6 +937,7 @@ impl<T: Topology> TerrainSystem<T> {
         self.material = scene.add_material(Material {
             base_color: [1.0; 4],
             base_color_texture: Some(tex),
+            ..Material::default()
         })?;
         // Compile the GPU kernels now (loading), not on the first batch of a frame.
         self.stage.prepare(resources.compute_host());

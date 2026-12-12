@@ -38,6 +38,7 @@ impl App for LitApp {
         let mat = scene.add_material(Material {
             base_color: [0.9, 0.5, 0.2, 1.0],
             base_color_texture: Some(tex),
+            ..Material::default()
         })?;
         scene.light = DirectionalLight {
             direction: Vec3::new(0.0, -1.0, 0.0),

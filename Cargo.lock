@@ -466,6 +466,8 @@ dependencies = [
  "gltf",
  "image",
  "png",
+ "ron",
+ "serde",
  "thiserror 2.0.21",
 ]
 

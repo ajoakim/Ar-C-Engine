@@ -22,13 +22,31 @@ impl MaterialId {
     }
 }
 
-/// A surface material (glTF base-color semantics).
+/// A surface material (glTF base-color semantics plus metallic-roughness PBR factors, ADR-0060).
+///
+/// The extra fields default to a rough dielectric with no emission and no maps, so every
+/// base-colour-only user (glTF import, the lit shader) keeps its look; the GPU lit path ignores them
+/// until the PBR pass (v1.9 Phase 47).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Material {
     /// Linear RGBA factor.
     pub base_color: [f32; 4],
-    /// Optional sampled base color texture.
+    /// Optional sampled base color texture (sRGB).
     pub base_color_texture: Option<TextureId>,
+    /// Perceptual roughness in `[0, 1]` (multiplies the roughness map).
+    pub roughness: f32,
+    /// Metallic factor in `[0, 1]` (multiplies the metallic map).
+    pub metallic: f32,
+    /// Linear emissive RGB (>= 0).
+    pub emissive: [f32; 3],
+    /// Optional tangent-space normal map (linear, +Y up).
+    pub normal_texture: Option<TextureId>,
+    /// Optional roughness map (linear).
+    pub roughness_texture: Option<TextureId>,
+    /// Optional metallic (R) and ambient-occlusion (G) map (linear).
+    pub metallic_ao_texture: Option<TextureId>,
+    /// Optional height map (linear, 1 = high), used for relief.
+    pub height_texture: Option<TextureId>,
 }
 
 impl Default for Material {
@@ -36,6 +54,13 @@ impl Default for Material {
         Self {
             base_color: [1.0; 4],
             base_color_texture: None,
+            roughness: 1.0,
+            metallic: 0.0,
+            emissive: [0.0; 3],
+            normal_texture: None,
+            roughness_texture: None,
+            metallic_ao_texture: None,
+            height_texture: None,
         }
     }
 }
@@ -59,13 +84,28 @@ impl MaterialTable {
         if !m.base_color.iter().all(|c| c.is_finite()) {
             return Err(RenderError::NonFiniteTransform);
         }
-        if let Some(t) = m.base_color_texture
-            && t.raw() < TextureId::FIRST_SAMPLED_RAW
+        let factors_ok = m.roughness.is_finite()
+            && m.metallic.is_finite()
+            && m.emissive.iter().all(|c| c.is_finite() && *c >= 0.0);
+        if !factors_ok {
+            return Err(RenderError::NonFiniteTransform);
+        }
+        for t in [
+            m.base_color_texture,
+            m.normal_texture,
+            m.roughness_texture,
+            m.metallic_ao_texture,
+            m.height_texture,
+        ]
+        .into_iter()
+        .flatten()
         {
-            return Err(RenderError::InvalidHandle {
-                kind: "texture",
-                id: t.raw(),
-            });
+            if t.raw() < TextureId::FIRST_SAMPLED_RAW {
+                return Err(RenderError::InvalidHandle {
+                    kind: "texture",
+                    id: t.raw(),
+                });
+            }
         }
         if self.materials.len() >= MAX_MATERIALS {
             return Err(RenderError::HandleExhausted);
@@ -261,13 +301,8 @@ mod tests {
     #[test]
     fn material_table_default_is_white() {
         let t = MaterialTable::new();
-        assert_eq!(
-            *t.get(MaterialId::DEFAULT).unwrap(),
-            Material {
-                base_color: [1.0; 4],
-                base_color_texture: None
-            }
-        );
+        assert_eq!(*t.get(MaterialId::DEFAULT).unwrap(), Material::default());
+        assert_eq!(Material::default().roughness, 1.0);
         assert_eq!(t.len(), 1);
     }
 
@@ -284,8 +319,24 @@ mod tests {
         let m = Material {
             base_color: [f32::NAN, 1.0, 1.0, 1.0],
             base_color_texture: None,
+            ..Material::default()
         };
         assert_eq!(t.add(m), Err(RenderError::NonFiniteTransform));
+        let m = Material {
+            emissive: [-1.0, 0.0, 0.0],
+            ..Material::default()
+        };
+        assert_eq!(t.add(m), Err(RenderError::NonFiniteTransform));
+    }
+
+    #[test]
+    fn material_table_rejects_surface_normal_texture() {
+        let mut t = MaterialTable::new();
+        let m = Material {
+            normal_texture: Some(TextureId::BACKBUFFER),
+            ..Material::default()
+        };
+        assert!(t.add(m).is_err());
     }
 
     #[test]
@@ -294,6 +345,7 @@ mod tests {
         let m = Material {
             base_color: [1.0; 4],
             base_color_texture: Some(TextureId::BACKBUFFER),
+            ..Material::default()
         };
         assert_eq!(
             t.add(m),

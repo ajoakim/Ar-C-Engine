@@ -71,7 +71,10 @@ fn manifest_dependencies_are_sdk_only() {
         }
     }
     keys.sort();
-    assert_eq!(keys, ["engine-sdk", "gltf", "image", "thiserror"]);
+    assert_eq!(
+        keys,
+        ["engine-sdk", "gltf", "image", "ron", "serde", "thiserror"]
+    );
 }
 
 #[test]
@@ -130,6 +133,8 @@ fn sources_use_only_allowed_roots() {
                 "std",
                 "gltf",
                 "image",
+                "ron",
+                "serde",
                 "thiserror"
             ]
             .contains(&r.as_str()),
