@@ -482,3 +482,49 @@ fn set_pose_and_mode_change_reseed_smoothing() {
         "mode change snaps"
     );
 }
+
+/// Pins the exact trajectory of a scripted key and mouse sequence, so changing how keys are
+/// mapped (action map, ACT-03) cannot move the camera by a single bit.
+#[test]
+fn scripted_trace_is_bit_stable() {
+    let mut f = FreeFlight::new(start_pos(), pose(), CameraParams::default()).unwrap();
+    f.handle_input(&InputEvent::MouseButtonPressed(MouseButton::Right));
+    let keys = [
+        KeyCode::Z,
+        KeyCode::X,
+        KeyCode::W,
+        KeyCode::Down,
+        KeyCode::A,
+        KeyCode::Right,
+        KeyCode::E,
+        KeyCode::ControlLeft,
+        KeyCode::ShiftLeft,
+        KeyCode::F,
+    ];
+    let (mut seed, mut cx, mut cy) = (777_u64, 500.0_f64, 400.0_f64);
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut fold = |v: f64| {
+        h = (h ^ v.to_bits()).wrapping_mul(0x0100_0000_01b3);
+    };
+    for i in 0..3000_u32 {
+        seed = seed
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        let k = keys[((seed >> 40) % 10) as usize];
+        // Each key is a distinct direction (the old bitset merged W and Up).
+        if (seed >> 32) & 1 == 0 {
+            press(&mut f, k);
+        } else {
+            release(&mut f, k);
+        }
+        cx += (((seed >> 20) % 61) as f64 - 30.0) * (1.0 + f64::from(i % 7));
+        cy += (((seed >> 8) % 41) as f64 - 20.0) * (1.0 + f64::from(i % 5));
+        f.handle_input(&InputEvent::CursorMoved { x: cx, y: cy });
+        f.update(DT, &flat, 0.0);
+        let (p, q) = (f.position(), f.orientation());
+        for v in [p.x, p.y, p.z, q.x, q.y, q.z, q.w] {
+            fold(v);
+        }
+    }
+    assert_eq!(h, 0xcefe_45b3_ce4f_9087);
+}
