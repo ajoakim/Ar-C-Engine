@@ -1,33 +1,33 @@
 ---
 gsd_state_version: 1.0
-milestone: v1.9
-milestone_name: Quality and material lab
-status: completed
+milestone: v1.10
+milestone_name: Material lab II: photographic materials
+status: planning
 last_updated: "2026-12-12T00:00:00.000Z"
 last_activity: 2026-12-12
 progress:
-  total_phases: 7
-  completed_phases: 7
-  total_plans: 7
-  completed_plans: 7
-  percent: 100
+  total_phases: 6
+  completed_phases: 0
+  total_plans: 0
+  completed_plans: 0
+  percent: 0
 ---
 
 # Project State
 
 ## Project Reference
 
-See: .planning/PROJECT.md (updated 2026-12-12 after v1.9 milestone)
+See: .planning/PROJECT.md (updated 2026-12-12, v1.10 started)
 
 **Core value:** The engine core stays general-purpose and independent of any specialized capability (planetary, physics, scripting).
-**Current focus:** Planning next milestone (v1.9 shipped; candidates in PROJECT.md and backlog 999.36, 999.37)
+**Current focus:** v1.10 Material lab II: photographic materials (phases 52-57); next: plan phase 52
 
 ## Current Position
 
-Phase: none (milestone v1.9 complete, phases 45-51)
+Phase: Not started (roadmap defined, phases 52-57)
 Plan: -
-Status: Milestone v1.9 shipped, tech debt accepted (see milestones/v1.9-MILESTONE-AUDIT.md); tag v1.9 local, not pushed
-Last activity: 2026-12-12 - phase 51 review and VALIDATION done, v1.9 audited and closed
+Status: Milestone v1.10 started, ready to plan phase 52
+Last activity: 2026-12-12 - Milestone v1.10 started
 
 ## Performance Metrics
 
@@ -60,6 +60,7 @@ Last activity: 2026-12-12 - phase 51 review and VALIDATION done, v1.9 audited an
 
 ### Decisions
 
+- v1.10 scope (2026-12-12): photographic material sheet; phases 52-57 (CC0 import and starter set, reference sheet and labels, CPU performance, filtering/AO/IBL, deep relief, regression gate). HOT-02 and physics excluded.
 - 51: Review of 36-44 fixed shader reload after a failed first edit (42-B1), zero-length rotation in World and scene load (43-B1), recursive asset graph walk (44-B1), partial kernel reload, crash-report flood, ActionMap Deserialize validation and size cap, Vars caps and NaN bounds. REVIEW.md and VALIDATION.md exist for 36-44. Left items are in each REVIEW.md and docs/limitations.md.
 - v1.9 closed 2026-12-12 with 28 of 29 requirements (HOT-02 deferred), tech debt accepted; no full-workspace run.
 

@@ -12,6 +12,7 @@
 - ✅ **v1.7 Engine foundations** — Phases 36-40 (shipped 2026-12-11, tech debt accepted) — [archive](milestones/v1.7-ROADMAP.md)
 - ✅ **v1.8 Content and tooling** — Phases 41-44 (shipped 2026-12-11, tech debt accepted) — [archive](milestones/v1.8-ROADMAP.md)
 - ✅ **v1.9 Quality and material lab** — Phases 45-51 (shipped 2026-12-12, tech debt accepted) — [archive](milestones/v1.9-ROADMAP.md)
+- 🚧 **v1.10 Material lab II: photographic materials** — Phases 52-57 (started 2026-12-12)
 - ⭐ **Phase 14 Real Earth: dataset-backed planet** — user-prioritised next (decided 2026-11-28); see below
 - ⭐ **Phase 15 Atmosphere, lighting and post (photographic orbit look)** - user-prioritised (decided 2026-11-28, after the user could not see a credible orbit view); see below
 - ⭐ **Phase 16 GPU offload (profile, compute framework, GPU-driven draw, GPU tile generation spike)** - user-prioritised (decided 2026-11-29: "focus on offloading work to the GPU from the CPU"); see below
@@ -94,6 +95,76 @@ Phases 41-44, 6 plans, 15/15 requirements satisfied (SHD-02 and SHD-03 for singl
 <summary>✅ v1.9 Quality and material lab (Phases 45-51) — SHIPPED 2026-12-12</summary>
 
 Phases 45-51, 7 plans, 28 of 29 requirements satisfied (HOT-02 console text entry deferred): PBR material files and texture sets, a CPU reference material sheet renderer and a WGSL PBR pass with software-adapter goldens and a live viewer, glTF/GLB models in the lab, asset graph to residency and checked scene loads, render-pipeline shader reload, and a code review with VALIDATION files for phases 36-44 that fixed three real bugs and a dozen hardening gaps (ADR-0060 to ADR-0065). Details: [milestones/v1.9-ROADMAP.md](milestones/v1.9-ROADMAP.md).
+
+</details>
+
+<details open>
+<summary>🚧 v1.10 Material lab II: photographic materials (Phases 52-57) — IN PROGRESS</summary>
+
+**Milestone Goal:** The material lab renders a photographic 3x3 PBR material-ball sheet from real CC0 scans (1K-2K) with image-based lighting and deep relief, on CPU and GPU, fast enough to iterate and guarded by a regression gate. Requirements: `.planning/REQUIREMENTS.md`.
+
+### Phase 52: CC0 texture import tool and starter set
+**Goal**: Real scans in the lab: a documented import tool and about nine checked-in CC0 materials (visible result: the existing sheet with real textures).
+**Depends on**: v1.9 (ADR-0060 material files)
+**Requirements**: TEX-01, TEX-02, TEX-03, TEX-04, TEX-05
+**Success Criteria**:
+  1. The tool turns an ambientCG-style pack into `assets/materials/<name>/` with `*.material.ron`, correct sRGB versus linear slots and typed errors; tested on a tiny synthetic pack.
+  2. Caps for dimension and memory, optional downscale, documented in `docs/sdk-usage.md`; loader memory stays bounded for 2K sets.
+  3. Every material folder carries source, CC0 licence and attribution; a test enforces it.
+  4. About nine real materials fetched by curl (or, if the network blocks it, the exact commands and a stated gap) and rendered through the existing CPU sheet, images inspected.
+**Plans**: TBD
+
+### Phase 53: Reference sheet, labels, presets and live switcher
+**Goal**: The photographic sheet layout: 3x3 on black, labels, camera and light presets, switchable live.
+**Depends on**: Phase 52
+**Requirements**: SHT-01, SHT-02, SHT-03, SHT-04
+**Success Criteria**:
+  1. A 3x3 reference sheet RON renders on CPU and GPU with the nine materials, CPU/GPU within the existing bound.
+  2. Bitmap-font labels composited identically on both paths, off by default; goldens for existing sheets unchanged.
+  3. Named presets (including a bright rim light with a dark side) selectable by sheet field and flag.
+  4. `--live` switches material, preset and sheet; flags and keys documented.
+**Plans**: TBD
+
+### Phase 54: CPU renderer performance
+**Goal**: 2K sheets render in seconds, not minutes, with identical pixels.
+**Depends on**: Phase 53
+**Requirements**: PERF-01, PERF-02, PERF-03
+**Success Criteria**:
+  1. Threaded rendering over `engine-jobs`, byte-identical to one thread, thread count settable and documented.
+  2. BVH for GLB meshes with brute-force equality on the sample model and a memory bound.
+  3. 2K nine-material sheet timing measured in a bench file and recorded in the summary; no wall-clock asserts in unit tests.
+**Plans**: TBD
+
+### Phase 55: Filtering, ambient occlusion and environment lighting
+**Goal**: Remove aliasing and flat lighting: mips, AO map and an HDR environment give the photographic look.
+**Depends on**: Phase 54
+**Requirements**: FID-01, FID-02, FID-03, FID-04
+**Success Criteria**:
+  1. Mip chains with trilinear or footprint sampling on CPU and GPU, sRGB-correct, measured alias reduction on a 2K map at small sphere size.
+  2. AO map applied on both paths, per-material switch.
+  3. Procedural or CC0 HDR environment with diffuse irradiance and specular prefilter (or documented approximation) plus BRDF term on CPU twin and GPU, parity bound measured, no banned float ops in the twin.
+  4. Environment off by default, old goldens unchanged; ADR with limits; before/after images inspected.
+**Plans**: TBD
+
+### Phase 56: Deep relief: parallax self-shadow and true displacement
+**Goal**: Strong relief that holds up at grazing angles and on the silhouette.
+**Depends on**: Phase 55
+**Requirements**: DSP-01, DSP-02, DSP-03
+**Success Criteria**:
+  1. Improved parallax with optional height self-shadow on CPU and GPU, parity measured.
+  2. Opt-in true displacement for silhouettes with documented cap and cost.
+  3. Relief selector per material and sheet, defaults leave goldens unchanged; ADR, docs and inspected images.
+**Plans**: TBD
+
+### Phase 57: Visual regression gate and milestone gate
+**Goal**: A standing guard that the photographic sheet keeps looking right.
+**Depends on**: Phase 56
+**Requirements**: REG-01, REG-02, REG-03
+**Success Criteria**:
+  1. Software-adapter reference-sheet test with per-OS golden or tolerance, plus a negative control that fails on a visible change.
+  2. One documented command regenerates goldens and writes a contact sheet for review.
+  3. fmt, clippy, check-deps, docs policy and affected tests pass; results recorded.
+**Plans**: TBD
 
 </details>
 
@@ -492,6 +563,12 @@ Plans:
 | 49. Asset and scene wiring | v1.9 | 1/1 | Complete | 2026-12-12 |
 | 50. Render pipeline hot reload and console input | v1.9 | 1/1 | Complete (HOT-02 deferred) | 2026-12-12 |
 | 51. Review and VALIDATION for phases 36-44 | v1.9 | 1/1 | Complete | 2026-12-12 |
+| 52. CC0 texture import tool and starter set | v1.10 | 0/TBD | Not started | - |
+| 53. Reference sheet, labels, presets and live switcher | v1.10 | 0/TBD | Not started | - |
+| 54. CPU renderer performance | v1.10 | 0/TBD | Not started | - |
+| 55. Filtering, ambient occlusion and environment lighting | v1.10 | 0/TBD | Not started | - |
+| 56. Deep relief: parallax self-shadow and true displacement | v1.10 | 0/TBD | Not started | - |
+| 57. Visual regression gate and milestone gate | v1.10 | 0/TBD | Not started | - |
 
 ### Phase 16: GPU offload (USER-PRIORITISED)
 **Goal**: Move CPU work to the GPU where measurement says it pays, behind a capability negotiation with a CPU fallback, with the CPU function remaining the single source of truth for collision and gameplay (roadmap pillar GC).

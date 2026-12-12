@@ -1,6 +1,6 @@
 # General-Purpose 3D Engine
 
-## Current Milestone: v1.9 Quality and material lab
+## Previous Milestone (detail): v1.9 Quality and material lab
 
 **Goal:** A headless, golden-testable PBR material test sheet (grid of lit spheres, fixed camera and light rig) fed by RON materials, PBR texture folders and glTF/GLB models from Blender, plus paydown of v1.8 gaps and the review/VALIDATION debt for phases 36-44.
 
@@ -8,6 +8,18 @@
 - Material files and texture sets, CPU reference render to PNG, GPU PBR pass with software-adapter goldens and a live viewer, glTF/GLB import into the lab and an `assets/` convention (Phases 45-48)
 - Asset graph to residency, scene asset reference checks, render pipeline hot reload, optional console text entry (Phases 49-50)
 - Code review and VALIDATION for phases 36-44 (Phase 51)
+
+## Current Milestone: v1.10 Material lab II: photographic materials
+
+**Goal:** The material lab renders a photographic 3x3 PBR material-ball sheet (real CC0 scans at 1K-2K, deep relief, image-based lighting, bright rim light with a dark side) on CPU and GPU, quickly, behind a regression gate.
+
+**Target features:**
+- CC0 texture import tool with licence records and a starter set of about nine real materials (Phase 52)
+- 3x3 reference sheet, labels, camera and light presets, live switcher (Phase 53)
+- Threaded CPU renderer and BVH for GLB meshes (Phase 54)
+- Mips, AO map and HDR environment lighting on both paths (Phase 55)
+- Better parallax with self-shadow and opt-in true displacement (Phase 56)
+- Visual regression gate (Phase 57)
 
 ## What This Is
 
@@ -21,7 +33,7 @@ The engine core must remain general-purpose and independent of any specialized c
 
 Shipped v1.0 (2026-11-27), v1.1 (2026-12-05), v1.2, v1.3 and v1.4 (all 2026-12-06), v1.5 (2026-12-08), v1.6 (2026-12-10), v1.7 and v1.8 (both 2026-12-11) and v1.9 (2026-12-12). v1.0: about 55,300 lines of Rust across a tiered Cargo workspace (core, platform, render, world/spatial/assets, jobs/streaming/procedural, SDK, debug-ui, planetary extension), two SDK-only reference apps (conventional-3d, planetary-app) and ADRs 0001-0019. All 45 v1 requirements are complete; milestone accepted with tech debt (see `.planning/v1.0-MILESTONE-AUDIT.md`). The planetary reference runs on an H3-inspired hex topology with the cube-sphere kept as oracle.
 
-## Current Milestone: none (v1.9 shipped 2026-12-12)
+## Milestone gap note: none between v1.9 and v1.10 (v1.9 shipped 2026-12-12)
 
 Next milestone not chosen. Candidates: console text entry (HOT-02, needs platform text input), reload for the remaining render pipelines, input to events wiring, GPU cells that remove CPU work (999.36), 999.37 remainder, GRAPH-02, AO-01, VOL-02, sky-view table, hex GPU kernels, cook tool (999.28), asset sources (999.29), semver tooling (999.25), collision trait (999.24).
 
@@ -76,7 +88,7 @@ Synthesised colour reaches the drawn vertex buffer (vertex rate) and the uv and 
 
 ### Active
 
-Next milestone not chosen (see Current Milestone). Carried candidates: HOT-02 console text entry, remaining render-pipeline reload, 999.36, 999.37, GRAPH-02, AO-01, VOL-02.
+Carried backlog candidates for later milestones. Carried candidates: HOT-02 console text entry, remaining render-pipeline reload, 999.36, 999.37, GRAPH-02, AO-01, VOL-02.
 
 ### Out of Scope (P0)
 
