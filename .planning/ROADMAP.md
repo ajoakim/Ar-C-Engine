@@ -78,7 +78,7 @@ Phases 33-35, 11 plans, 10/12 requirements satisfied and 2 partial (CELL-03, CEL
 
 **Milestone Goal:** Make the general core useful beyond planets: a job system that can fan out and join without deadlock, typed events with a declared stage order, input actions, crash reports with CPU memory accounting, and an in-process profiler panel. Promoted from the architecture review backlog (999.21, 999.22, 999.23, 999.32, 999.33); 999.20 (clock and timeline) already shipped as ADR-0030. Requirements: `REQUIREMENTS.md`.
 
-- [ ] **Phase 36: Job counters, scopes and work-helping wait** - JOB-01..04: `JobCounter`, `submit_counted`, helping wait, ordered `map`, stats, ADR-0051
+- [x] **Phase 36: Job counters, scopes and work-helping wait** - JOB-01..04: `JobCounter`, `submit_counted`, helping wait, ordered `map`, stats, ADR-0051
 - [ ] **Phase 37: Typed events and update stages** - EVT-01..03: double-buffered `EventQueue<T>`, declared stage order and last-frame-read rule, game-shaped benchmark
 - [ ] **Phase 38: Input actions** - ACT-01..03: action and axis maps, contexts, chords, dead zones, rebinding, ron, plain-value gamepad events
 - [ ] **Phase 39: Panic hook, crash report and CPU memory accounting** - CRASH-01..03
@@ -463,7 +463,7 @@ Plans:
 | 33. Colour tiles reach the draw path, Phase 30 debt | v1.6 | 4/4 | Complete | 2026-12-09 |
 | 34. GPU-built cells | v1.6 | 4/4 | Complete (CELL-03, CELL-04 partial) | 2026-12-09 |
 | 35. End-to-end measurement and close | v1.6 | 3/3 | Complete | 2026-12-10 |
-| 36. Job counters, scopes and work-helping wait | v1.7 | 0/2 | In progress | - |
+| 36. Job counters, scopes and work-helping wait | v1.7 | 2/2 | Complete | 2026-12-11 |
 | 37. Typed events and update stages | v1.7 | 0/0 | Not started | - |
 | 38. Input actions | v1.7 | 0/0 | Not started | - |
 | 39. Panic hook, crash report, CPU memory accounting | v1.7 | 0/0 | Not started | - |
@@ -479,8 +479,8 @@ Plans:
   3. `map` returns results in input order independent of completion order.
   4. ADR-0051, docs and SDK re-exports are in place; fmt, clippy, check-deps and engine-jobs tests pass.
 **Plans**: 2 plans
-- [ ] 36-01-PLAN.md - counter, counted submit, helping wait, ordered map, stats in `engine-jobs` with tests
-- [ ] 36-02-PLAN.md - SDK re-exports, ADR-0051, `docs/sdk-usage.md`, `docs/limitations.md`, verification
+- [x] 36-01-PLAN.md - counter, counted submit, helping wait, ordered map, stats in `engine-jobs` with tests
+- [x] 36-02-PLAN.md - SDK re-exports, ADR-0051, `docs/sdk-usage.md`, `docs/limitations.md`, verification
 
 ### Phase 37: Typed events and update stages
 **Goal**: Adopters can rely on a written stage order and typed per-frame events before they depend on `App::update`.

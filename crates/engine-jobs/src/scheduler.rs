@@ -2,10 +2,13 @@
 
 use std::cmp::Ordering;
 use std::collections::BinaryHeap;
+use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread::JoinHandle;
+use std::time::Duration;
 
 use crate::cancel::CancelToken;
+use crate::counter::{CounterGuard, JobCounter};
 use crate::error::JobError;
 use crate::priority::Priority;
 
@@ -28,6 +31,8 @@ struct Entry {
     token: CancelToken,
     job: JobFn,
     done: crossbeam_channel::Sender<JobStatus>,
+    /// Released when the entry is dropped, after the job ran or was discarded.
+    _guard: Option<CounterGuard>,
 }
 
 impl Entry {
@@ -63,7 +68,36 @@ struct State {
 struct Shared {
     queue: Mutex<State>,
     cv: Condvar,
+    stats: Counters,
 }
+
+#[derive(Default)]
+struct Counters {
+    submitted: AtomicU64,
+    completed: AtomicU64,
+    cancelled: AtomicU64,
+    panicked: AtomicU64,
+    helped: AtomicU64,
+}
+
+/// Job counts since the system started (`Copy` snapshot of relaxed counters).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct JobStats {
+    /// Jobs accepted by `submit`.
+    pub submitted: u64,
+    /// Jobs that ran to completion.
+    pub completed: u64,
+    /// Jobs cancelled before or during execution.
+    pub cancelled: u64,
+    /// Jobs that panicked.
+    pub panicked: u64,
+    /// Jobs run by a waiting caller instead of a worker (counted in the other fields too).
+    pub helped: u64,
+}
+
+/// How long a helping wait parks when no job is queued: a job submitted by another job can appear
+/// without a wake-up for this waiter, so the wait polls at this bound instead of sleeping forever.
+const HELP_POLL: Duration = Duration::from_millis(1);
 
 impl Shared {
     fn lock(&self) -> MutexGuard<'_, State> {
@@ -116,6 +150,27 @@ impl JobHandle {
         }
         self.done.recv().unwrap_or(JobStatus::Cancelled)
     }
+
+    /// Like [`wait`](Self::wait), but runs queued jobs on this thread while waiting, so a job
+    /// running on `system` can wait for work it submitted even on a one-worker pool.
+    #[must_use]
+    pub fn wait_helping(self, system: &JobSystem) -> JobStatus {
+        loop {
+            if let Some(s) = self.try_status() {
+                return s;
+            }
+            if system.help_one() {
+                continue;
+            }
+            match self.done.recv_timeout(HELP_POLL) {
+                Ok(s) => return s,
+                Err(crossbeam_channel::RecvTimeoutError::Disconnected) => {
+                    return JobStatus::Cancelled;
+                }
+                Err(crossbeam_channel::RecvTimeoutError::Timeout) => {}
+            }
+        }
+    }
 }
 
 /// Builder for [`JobSystem`].
@@ -163,6 +218,7 @@ impl JobSystemBuilder {
                 next_seq: 0,
             }),
             cv: Condvar::new(),
+            stats: Counters::default(),
         });
         let mut system = JobSystem {
             shared: Arc::clone(&shared),
@@ -202,28 +258,45 @@ fn worker_loop(shared: &Shared) {
                 None => return,
             }
         };
-        let Entry {
-            priority,
-            token,
-            job,
-            done,
-            ..
-        } = entry;
-        if token.is_cancelled() {
-            drop(job);
-            let _ = done.send(JobStatus::Cancelled);
-            continue;
-        }
-        let span = tracing::trace_span!("job", priority = ?priority);
-        let _guard = span.enter();
-        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job(&token)));
-        let status = match result {
-            Err(_) => JobStatus::Panicked,
-            Ok(()) if token.is_cancelled() => JobStatus::Cancelled,
-            Ok(()) => JobStatus::Completed,
-        };
-        let _ = done.send(status);
+        run_entry(shared, entry, false);
     }
+}
+
+/// Run (or discard, when cancelled) one popped entry and report its status.
+fn run_entry(shared: &Shared, entry: Entry, helped: bool) {
+    let Entry {
+        priority,
+        token,
+        job,
+        done,
+        _guard,
+        ..
+    } = entry;
+    let stats = &shared.stats;
+    if helped {
+        stats.helped.fetch_add(1, AtomicOrdering::Relaxed);
+    }
+    if token.is_cancelled() {
+        drop(job);
+        stats.cancelled.fetch_add(1, AtomicOrdering::Relaxed);
+        let _ = done.send(JobStatus::Cancelled);
+        return;
+    }
+    let span = tracing::trace_span!("job", priority = ?priority, helped);
+    let _span = span.enter();
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job(&token)));
+    let status = match result {
+        Err(_) => JobStatus::Panicked,
+        Ok(()) if token.is_cancelled() => JobStatus::Cancelled,
+        Ok(()) => JobStatus::Completed,
+    };
+    let counter = match status {
+        JobStatus::Completed => &stats.completed,
+        JobStatus::Cancelled => &stats.cancelled,
+        JobStatus::Panicked => &stats.panicked,
+    };
+    counter.fetch_add(1, AtomicOrdering::Relaxed);
+    let _ = done.send(status);
 }
 
 /// Prioritized job system.
@@ -252,6 +325,25 @@ impl JobSystem {
     where
         F: FnOnce(&CancelToken) + Send + 'static,
     {
+        self.submit_inner(priority, job, None)
+    }
+
+    /// Submit a job that `counter` tracks until it completes, is cancelled, panics or is dropped.
+    pub fn submit_counted<F>(&self, priority: Priority, counter: &JobCounter, job: F) -> JobHandle
+    where
+        F: FnOnce(&CancelToken) + Send + 'static,
+    {
+        self.submit_inner(priority, job, Some(counter.acquire()))
+    }
+
+    fn submit_inner<F>(&self, priority: Priority, job: F, guard: Option<CounterGuard>) -> JobHandle
+    where
+        F: FnOnce(&CancelToken) + Send + 'static,
+    {
+        self.shared
+            .stats
+            .submitted
+            .fetch_add(1, AtomicOrdering::Relaxed);
         let token = CancelToken::new();
         let (tx, rx) = crossbeam_channel::bounded(1);
         {
@@ -264,6 +356,7 @@ impl JobSystem {
                 token: token.clone(),
                 job: Box::new(job),
                 done: tx,
+                _guard: guard,
             });
         }
         self.shared.cv.notify_one();
@@ -271,6 +364,69 @@ impl JobSystem {
             token,
             done: rx,
             cached: OnceLock::new(),
+        }
+    }
+
+    /// Run the highest-priority queued job on the calling thread; false when the queue is empty.
+    ///
+    /// Ignores `pause` so a waiter on a paused pool still makes progress. The job run can be
+    /// unrelated to what the caller waits for.
+    pub fn help_one(&self) -> bool {
+        let entry = self.shared.lock().heap.pop();
+        match entry {
+            Some(e) => {
+                run_entry(&self.shared, e, true);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Wait until `counter` reaches zero, running queued jobs on this thread meanwhile.
+    pub fn wait_counter(&self, counter: &JobCounter) {
+        while !counter.is_zero() {
+            if !self.help_one() {
+                counter.park(HELP_POLL);
+            }
+        }
+    }
+
+    /// Run `f` on every item as jobs and return the results in input order (not completion
+    /// order). An item whose job panicked or was cancelled yields `None`. Waits with helping, so
+    /// it may be called from inside a job.
+    pub fn map<T, R, F>(&self, priority: Priority, items: Vec<T>, f: F) -> Vec<Option<R>>
+    where
+        T: Send + 'static,
+        R: Send + 'static,
+        F: Fn(T) -> R + Send + Sync + 'static,
+    {
+        let slots: Arc<Mutex<Vec<Option<R>>>> =
+            Arc::new(Mutex::new(items.iter().map(|_| None).collect()));
+        let f = Arc::new(f);
+        let counter = JobCounter::new();
+        for (i, item) in items.into_iter().enumerate() {
+            let (slots, f) = (Arc::clone(&slots), Arc::clone(&f));
+            let _ = self.submit_counted(priority, &counter, move |_| {
+                let r = f(item);
+                slots.lock().unwrap_or_else(PoisonError::into_inner)[i] = Some(r);
+            });
+        }
+        self.wait_counter(&counter);
+        let mut guard = slots.lock().unwrap_or_else(PoisonError::into_inner);
+        std::mem::take(&mut *guard)
+    }
+
+    /// Snapshot of the job counters.
+    #[must_use]
+    pub fn stats(&self) -> JobStats {
+        let c = &self.shared.stats;
+        let get = |a: &AtomicU64| a.load(AtomicOrdering::Relaxed);
+        JobStats {
+            submitted: get(&c.submitted),
+            completed: get(&c.completed),
+            cancelled: get(&c.cancelled),
+            panicked: get(&c.panicked),
+            helped: get(&c.helped),
         }
     }
 
@@ -339,6 +495,7 @@ mod tests {
             token: CancelToken::new(),
             job: Box::new(|_| {}),
             done: tx,
+            _guard: None,
         }
     }
 

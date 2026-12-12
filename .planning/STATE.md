@@ -7,10 +7,10 @@ last_updated: "2026-12-11T00:00:00.000Z"
 last_activity: 2026-12-11
 progress:
   total_phases: 5
-  completed_phases: 0
+  completed_phases: 1
   total_plans: 2
-  completed_plans: 0
-  percent: 0
+  completed_plans: 2
+  percent: 20
 ---
 
 # Project State
@@ -24,10 +24,10 @@ See: .planning/PROJECT.md (updated 2026-12-10 after v1.6 close)
 
 ## Current Position
 
-Phase: 36 (job counters, scopes and work-helping wait)
-Plan: 36-01
-Status: Milestone v1.7 started (phases 36-40); Phase 36 in execution
-Last activity: 2026-12-11 - milestone v1.7 started
+Phase: 36 complete (job counters, helping wait); next Phase 37
+Plan: -
+Status: Milestone v1.7 in progress (phases 37-40 not started)
+Last activity: 2026-12-11 - Phase 36 executed (ADR-0051)
 
 ## Performance Metrics
 
@@ -60,6 +60,7 @@ Last activity: 2026-12-11 - milestone v1.7 started
 
 ### Decisions
 
+- 36: Job counters and helping wait (ADR-0051). `JobCounter` guard-on-drop, `wait_counter`/`wait_helping` run queued jobs on the caller (ignoring pause), `map` returns input order, `stats()`; no unsafe borrowed scope, thread budget vs rayon is policy only.
 - 35: End-to-end verdict (ADR-0050). Measured on the Arc B580, cube and real dataset, cold and warm, two passes: no GPU path lowers render-thread time or process CPU, dataset `all` +23 % CPU and 45 frames latency, nothing hitches or waits; every `--gpu-gen` path stays default off. Slow suites passed in release.
 - 34: GPU-built cells (ADR-0049). `--gpu-gen cell` writes uv and the geomorph target of cube cells from a kernel (own module, WARP-safe, origin-relative formulation, tolerances measured on Arc B580 and WARP: uv 4e-7, morph position 1.5e-7 of the cell extent, morph normal one snorm step); twins equal the CPU morph exactly; whole-vertex-buffer ledger test passes. Partial: the worker still builds the CPU mesh (inputs), so no cell is built without the CPU; CELL-04 has no consumer (the pack stores no quantised payload and the dataset height read is a CPU cross-tile bicubic), reason recorded. Phase 35 measured (ADR-0050).
 - Open decisions (rendering API, ECS, spatial backend, LOD transition) to be settled via prototype/benchmark ADRs; WS-05 closes in Phase 8 but ADRs are written as each spike lands.

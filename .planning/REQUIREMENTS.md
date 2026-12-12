@@ -11,10 +11,10 @@ Scope note: the architecture review items promoted here are 999.21 (typed events
 ## v1.7 Requirements
 
 ### JOB: Job counters, scopes and a helping wait (Phase 36, backlog 999.22)
-- [ ] **JOB-01**: A `JobCounter` join counter and `JobSystem::submit_counted` track a group of jobs; the count is decremented exactly once per job whether it completes, is cancelled, panics, or is dropped unrun
-- [ ] **JOB-02**: A work-helping wait (`JobSystem::wait_counter`, `JobHandle::wait_helping`) runs queued jobs on the calling thread while waiting, so a job on a one-worker pool can wait for its children without deadlock (tested with a timeout)
-- [ ] **JOB-03**: `JobSystem::map` fans a vector out as jobs and returns the results in input order (stable-key rule, ADR-0008); a panicked or cancelled item yields `None`
-- [ ] **JOB-04**: `JobSystem::stats` reports submitted, completed, cancelled, panicked and helped job counts; the per-job trace span records priority and whether it was helped; ADR-0051 records the helping policy, the thread-budget rule against rayon and the limits; the SDK re-exports the new types; `docs/sdk-usage.md` and `docs/limitations.md` are updated
+- [x] **JOB-01**: A `JobCounter` join counter and `JobSystem::submit_counted` track a group of jobs; the count is decremented exactly once per job whether it completes, is cancelled, panics, or is dropped unrun
+- [x] **JOB-02**: A work-helping wait (`JobSystem::wait_counter`, `JobHandle::wait_helping`) runs queued jobs on the calling thread while waiting, so a job on a one-worker pool can wait for its children without deadlock (tested with a timeout)
+- [x] **JOB-03**: `JobSystem::map` fans a vector out as jobs and returns the results in input order (stable-key rule, ADR-0008); a panicked or cancelled item yields `None`
+- [x] **JOB-04**: `JobSystem::stats` reports submitted, completed, cancelled, panicked and helped job counts; the per-job trace span records priority and whether it was helped; ADR-0051 records the helping policy, the thread-budget rule against rayon and the limits; the SDK re-exports the new types; `docs/sdk-usage.md` and `docs/limitations.md` are updated
 
 ### EVT: Typed events and update stages (Phase 37, backlog 999.21 first slice)
 - [ ] **EVT-01**: A typed double-buffered `EventQueue<T>` value type in `engine-core` (send this frame, read last frame's and this frame's events, swap once per frame), no string keys and no callbacks
@@ -54,7 +54,7 @@ Scope note: the architecture review items promoted here are 999.21 (typed events
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| JOB-01 to JOB-04 | Phase 36 | Pending |
+| JOB-01 to JOB-04 | Phase 36 | Complete |
 | EVT-01 to EVT-03 | Phase 37 | Pending |
 | ACT-01 to ACT-03 | Phase 38 | Pending |
 | CRASH-01 to CRASH-03 | Phase 39 | Pending |

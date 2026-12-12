@@ -26,7 +26,9 @@ pub use engine_diagnostics::{
     Budget, DiagnosticsSnapshot, FrameStats, Histogram, PassClock, SettingItem, SettingValue,
     tracing,
 };
-pub use engine_jobs::{CancelToken, JobError, JobHandle, JobStatus, JobSystem, Priority};
+pub use engine_jobs::{
+    CancelToken, JobCounter, JobError, JobHandle, JobStats, JobStatus, JobSystem, Priority,
+};
 pub use engine_math::{DQuat, DVec3, FrameId, FrameRegistry, MathError, Vec3, WorldPos};
 pub use engine_platform::{InputEvent, KeyCode, MouseButton, WindowConfig};
 /// Deterministic procedural generation (re-export of `engine-procedural`).
