@@ -8,6 +8,7 @@
 // SdkError wraps the large EngineError; errors are cold-path (consistent with engine-core).
 #![allow(clippy::result_large_err)]
 
+mod actions;
 mod app;
 mod error;
 #[cfg(feature = "egui-overlay")]
@@ -16,6 +17,10 @@ mod report;
 mod run;
 mod runtime;
 
+pub use actions::{
+    ActionDef, ActionError, ActionMap, AxisSource, Binding, Chord, Context, PadAxis, PadButton,
+    PadEvent,
+};
 pub use app::{App, AppControl, FrameTimings, Resources, SceneState, StartupInfo};
 pub use engine_assets::{AssetError, AssetId, AssetRegistry, Handle};
 pub use engine_core::{

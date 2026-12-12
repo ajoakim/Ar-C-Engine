@@ -21,6 +21,8 @@ engine-streaming.workspace = true
 engine-render.workspace = true
 engine-render-wgpu.workspace = true
 thiserror.workspace = true
+serde.workspace = true
+ron.workspace = true
 tracing.workspace = true
 debug-ui = { workspace = true, optional = true }
 egui = { workspace = true, optional = true }

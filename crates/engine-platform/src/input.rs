@@ -1,5 +1,6 @@
 //! Engine-owned input events and winit translation.
 
+use serde::{Deserialize, Serialize};
 use winit::dpi::{PhysicalPosition, PhysicalSize};
 use winit::event::{ElementState, MouseScrollDelta};
 use winit::keyboard::PhysicalKey;
@@ -9,7 +10,7 @@ const PIXELS_PER_LINE: f64 = 40.0;
 
 /// Engine key codes (physical keys).
 #[non_exhaustive]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum KeyCode {
     W,
     A,
@@ -38,7 +39,7 @@ pub enum KeyCode {
 
 /// Engine mouse buttons.
 #[non_exhaustive]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum MouseButton {
     Left,
     Right,

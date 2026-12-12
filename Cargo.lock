@@ -783,6 +783,7 @@ version = "0.1.0"
 dependencies = [
  "engine-core",
  "raw-window-handle",
+ "serde",
  "thiserror 2.0.21",
  "tracing",
  "winit",
@@ -845,6 +846,8 @@ dependencies = [
  "engine-streaming",
  "engine-world",
  "png",
+ "ron",
+ "serde",
  "thiserror 2.0.21",
  "tracing",
 ]
