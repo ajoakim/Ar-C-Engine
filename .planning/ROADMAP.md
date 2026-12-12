@@ -94,8 +94,8 @@ Phases 41-44, 6 plans, 15/15 requirements satisfied (SHD-02 and SHD-03 for singl
 
 **Milestone Goal:** A headless, golden-testable material test sheet (grid of lit spheres, fixed camera and light rig) fed by RON material files, PBR texture folders and glTF/GLB models from Blender, plus paydown of the v1.8 asset, scene and shader-reload gaps and the missing review and VALIDATION for phases 36-44. Requirements: `REQUIREMENTS.md`.
 
-- [ ] **Phase 45: PBR material files and texture sets** - MAT-01..04
-- [ ] **Phase 46: Material sheet and CPU reference render** - LAB-01..05 (first PNG)
+- [x] **Phase 45: PBR material files and texture sets** - MAT-01..04
+- [x] **Phase 46: Material sheet and CPU reference render** - LAB-01..05 (first PNG)
 - [ ] **Phase 47: GPU PBR pass, goldens and live viewer** - GPB-01..04
 - [ ] **Phase 48: glTF/GLB models in the lab and assets convention** - IMP-01..04
 - [ ] **Phase 49: Asset and scene wiring** - WIR-01..03
@@ -463,7 +463,7 @@ Scope rule: general crates and `extensions/conventional-3d` only (no planetary c
   2. A `<name>.material.ron` plus `albedo|normal|roughness|metallic|ao|height` PNGs loads; missing maps fall back to factors; bad files give size-capped typed errors, never panics.
   3. A starter set (stone, brick, cobble, clay, gravel, plank) ships as small generated or CC0 maps with licence notes.
   4. ADR records the file format as unstable and the sRGB/linear rule per map; unit tests cover parse, fallback and error cases.
-**Plans**: TBD
+**Plans**: 1 plan (45-01, ADR-0060)
 
 ### Phase 46: Material sheet and CPU reference render
 **Goal**: `material-lab` renders a sheet (rows x columns of spheres, one material each, black background, fixed camera and light rig) to PNG with no window and no GPU, the CPU truth for later goldens.
@@ -474,7 +474,7 @@ Scope rule: general crates and `extensions/conventional-3d` only (no planetary c
   2. A CPU analytic-sphere shader (GGX, normal and height-derived relief) writes a deterministic PNG; same input gives the same hash; CPU twin avoids banned float ops.
   3. CLI renders one material (`--material NAME`) or the whole sheet (`--sheet FILE --out PNG`), exit codes non-zero on error; flags in `docs/sdk-usage.md`.
   4. Lives in `extensions/conventional-3d/examples` (or its bin), passes `check-deps`; the user can open the first PNG.
-**Plans**: TBD
+**Plans**: 1 plan (46-01, ADR-0061)
 
 ### Phase 47: GPU PBR pass, goldens and live viewer
 **Goal**: The same sheet renders through wgpu offscreen and in a window, matching the CPU render within tolerance on WARP and llvmpipe.
@@ -568,8 +568,8 @@ Scope rule: general crates and `extensions/conventional-3d` only (no planetary c
 | 42. Shader hot reload with error overlay | v1.8 | 2/2 | Complete | 2026-12-11 |
 | 43. Scene description format and save/load | v1.8 | 1/1 | Complete | 2026-12-11 |
 | 44. Asset dependency graph and lifetime classes | v1.8 | 1/1 | Complete | 2026-12-11 |
-| 45. PBR material files and texture sets | v1.9 | 0/0 | Not started | - |
-| 46. Material sheet and CPU reference render | v1.9 | 0/0 | Not started | - |
+| 45. PBR material files and texture sets | v1.9 | 1/1 | Complete | 2026-12-12 |
+| 46. Material sheet and CPU reference render | v1.9 | 1/1 | Complete | 2026-12-12 |
 | 47. GPU PBR pass, goldens and live viewer | v1.9 | 0/0 | Not started | - |
 | 48. glTF/GLB models in the lab and assets convention | v1.9 | 0/0 | Not started | - |
 | 49. Asset and scene wiring | v1.9 | 0/0 | Not started | - |

@@ -9,17 +9,17 @@ Scope rule: general crates and `extensions/conventional-3d` only, no planetary c
 ## v1.9 Requirements
 
 ### MAT: Material files and texture sets (Phase 45)
-- [ ] **MAT-01**: `Material` carries roughness, metallic, emissive and optional normal, roughness, metallic/AO and height texture ids; existing base-colour users and goldens are unchanged
-- [ ] **MAT-02**: A `*.material.ron` file plus a folder of PNG maps loads into a material; missing maps fall back to factors
-- [ ] **MAT-03**: Bad input (size, dimensions, unknown fields, wrong version) gives typed errors, never panics; sRGB versus linear handling per map is fixed and documented
-- [ ] **MAT-04**: A starter set (stone, brick, cobble, clay, gravel, plank) ships with licence notes; an ADR marks the format unstable
+- [x] **MAT-01**: `Material` carries roughness, metallic, emissive and optional normal, roughness, metallic/AO and height texture ids; existing base-colour users and goldens are unchanged
+- [x] **MAT-02**: A `*.material.ron` file plus a folder of PNG maps loads into a material; missing maps fall back to factors
+- [x] **MAT-03**: Bad input (size, dimensions, unknown fields, wrong version) gives typed errors, never panics; sRGB versus linear handling per map is fixed and documented
+- [x] **MAT-04**: A starter set (stone, brick, cobble, clay, gravel, plank) ships with licence notes; an ADR marks the format unstable
 
 ### LAB: Material sheet and CPU reference render (Phase 46)
-- [ ] **LAB-01**: A versioned RON sheet names materials, grid rows and columns, camera, light rig and resolution; invalid sheets give typed errors
-- [ ] **LAB-02**: A CPU renderer draws lit spheres (GGX, normal and height relief) on black to a deterministic image, using no banned float ops
-- [ ] **LAB-03**: The lab app renders PNG headlessly with no window and no GPU
-- [ ] **LAB-04**: CLI renders one material (`--material`) or a whole sheet (`--sheet`, `--out`); errors exit non-zero
-- [ ] **LAB-05**: The lab lives in `extensions/conventional-3d`, passes `check-deps`, flags named in `docs/sdk-usage.md`
+- [x] **LAB-01**: A versioned RON sheet names materials, grid rows and columns, camera, light rig and resolution; invalid sheets give typed errors
+- [x] **LAB-02**: A CPU renderer draws lit spheres (GGX, normal and height relief) on black to a deterministic image, using no banned float ops
+- [x] **LAB-03**: The lab app renders PNG headlessly with no window and no GPU
+- [x] **LAB-04**: CLI renders one material (`--material`) or a whole sheet (`--sheet`, `--out`); errors exit non-zero
+- [x] **LAB-05**: The lab lives in `extensions/conventional-3d`, passes `check-deps`, flags named in `docs/sdk-usage.md`
 
 ### GPB: GPU PBR pass, goldens, live viewer (Phase 47)
 - [ ] **GPB-01**: A WGSL PBR pass renders the sheet offscreen via wgpu behind `--gpu`; CPU stays default

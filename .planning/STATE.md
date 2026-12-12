@@ -7,9 +7,9 @@ last_updated: "2026-12-12T00:00:00.000Z"
 last_activity: 2026-12-12
 progress:
   total_phases: 7
-  completed_phases: 0
-  total_plans: 0
-  completed_plans: 0
+  completed_phases: 2
+  total_plans: 2
+  completed_plans: 2
   percent: 0
 ---
 
@@ -20,14 +20,14 @@ progress:
 See: .planning/PROJECT.md (updated 2026-12-12 after v1.9 start)
 
 **Core value:** The engine core stays general-purpose and independent of any specialized capability (planetary, physics, scripting).
-**Current focus:** v1.9 Quality and material lab (Phase 45 next)
+**Current focus:** v1.9 Quality and material lab (Phase 47 next (45 and 46 done))
 
 ## Current Position
 
-Phase: none (milestone v1.9 defined, phases 45-51, not yet planned)
+Phase: 46 complete (v1.9 phases 45-46 done; 47-51 not yet planned)
 Plan: -
-Status: Milestone v1.9 roadmap created; next step is planning Phase 45
-Last activity: 2026-12-12 - milestone v1.9 started
+Status: Phases 45 and 46 shipped; next step is planning Phase 47
+Last activity: 2026-12-12 - phases 45 and 46 executed (material files, material lab CPU render)
 
 ## Performance Metrics
 

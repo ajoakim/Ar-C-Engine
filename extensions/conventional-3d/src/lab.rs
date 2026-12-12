@@ -1,0 +1,833 @@
+//! Material lab: a versioned sheet file and a CPU reference renderer for lit spheres (ADR-0061).
+//!
+//! The renderer is the CPU truth for later GPU comparison. It uses only IEEE `+ - * /` and `sqrt`
+//! on `f32` (no `sin`, `exp`, `pow`, ...: angles come from a polynomial `atan2`, the sRGB curve
+//! from a table built by bisection), so the same input gives the same image on every platform.
+//! Shading: GGX (Schlick-Smith, Schlick Fresnel) for up to four directional lights plus a
+//! two-colour sky for diffuse and specular ambient (Lazarov's analytic environment BRDF), a
+//! tangent-space normal map or, without one, a normal derived from the height map, then
+//! exposure, ACES (Narkowicz fit) and sRGB encoding. 2x2 supersampling by default.
+
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+
+use engine_sdk::Vec3;
+
+use crate::import::ImportedTexture;
+use crate::material_file::{MaterialData, MaterialError, check_name, load_material_named};
+
+/// Current sheet file version.
+pub const SHEET_VERSION: u32 = 1;
+/// Largest sheet text accepted.
+pub const MAX_SHEET_BYTES: u64 = 64 * 1024;
+/// Largest output edge in pixels.
+pub const MAX_OUTPUT_DIMENSION: u32 = 4096;
+/// Most lights in a rig.
+pub const MAX_LIGHTS: usize = 4;
+
+/// Errors from sheets and rendering.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum LabError {
+    /// Filesystem error.
+    #[error("io error: {0}")]
+    Io(String),
+    /// Sheet larger than [`MAX_SHEET_BYTES`].
+    #[error("sheet is {size} bytes, limit {MAX_SHEET_BYTES}")]
+    FileTooLarge {
+        /// Size seen.
+        size: u64,
+    },
+    /// Syntax error, or unknown or missing field.
+    #[error("sheet parse error: {0}")]
+    Parse(String),
+    /// Version is not [`SHEET_VERSION`].
+    #[error("unsupported sheet version {found} (supported {SHEET_VERSION})")]
+    UnknownVersion {
+        /// Version in the file.
+        found: u32,
+    },
+    /// A value is out of range.
+    #[error("bad sheet value: {0}")]
+    BadValue(&'static str),
+    /// A material failed to load.
+    #[error("material `{name}`: {source}")]
+    Material {
+        /// Material name.
+        name: String,
+        /// Cause.
+        source: MaterialError,
+    },
+    /// Writing the image failed.
+    #[error("image error: {0}")]
+    Image(String),
+}
+
+/// Pinhole camera looking at the unit spheres from `+z`; each cell is rendered as its own view.
+#[derive(Debug, Clone, Copy, PartialEq, serde::Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct CameraSpec {
+    /// Distance from the sphere centre (> 1); larger is flatter.
+    pub distance: f32,
+    /// Fraction of the cell's short side the sphere spans, in `(0, 1]`.
+    pub fill: f32,
+}
+
+impl Default for CameraSpec {
+    fn default() -> Self {
+        Self {
+            distance: 4.0,
+            fill: 0.86,
+        }
+    }
+}
+
+/// Directional light.
+#[derive(Debug, Clone, Copy, PartialEq, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LightSpec {
+    /// Direction the light travels (camera looks down -z, +x right, +y up).
+    pub direction: [f32; 3],
+    /// Linear RGB.
+    pub color: [f32; 3],
+    /// Irradiance multiplier (>= 0).
+    pub intensity: f32,
+}
+
+/// Two-colour sky used for ambient light and reflections.
+#[derive(Debug, Clone, Copy, PartialEq, serde::Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct SkySpec {
+    /// Linear RGB straight up.
+    pub top: [f32; 3],
+    /// Linear RGB straight down.
+    pub bottom: [f32; 3],
+}
+
+impl Default for SkySpec {
+    fn default() -> Self {
+        Self {
+            top: [0.38, 0.46, 0.62],
+            bottom: [0.10, 0.09, 0.08],
+        }
+    }
+}
+
+fn default_lights() -> Vec<LightSpec> {
+    vec![
+        LightSpec {
+            direction: [0.7, -0.55, -0.5],
+            color: [1.0, 0.96, 0.9],
+            intensity: 3.2,
+        },
+        LightSpec {
+            direction: [-0.8, 0.2, -0.5],
+            color: [0.6, 0.7, 1.0],
+            intensity: 0.9,
+        },
+    ]
+}
+
+fn two() -> u32 {
+    2
+}
+fn one() -> f32 {
+    1.0
+}
+
+/// A material sheet: a grid of lit spheres on black.
+#[derive(Debug, Clone, PartialEq, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Sheet {
+    /// Must equal [`SHEET_VERSION`].
+    pub version: u32,
+    /// Material names, row-major; fewer than `rows * columns` leaves empty black cells.
+    pub materials: Vec<String>,
+    /// Grid columns (1..=16).
+    pub columns: u32,
+    /// Grid rows (1..=16).
+    pub rows: u32,
+    /// Output size in pixels (width, height).
+    pub resolution: (u32, u32),
+    /// Camera.
+    #[serde(default)]
+    pub camera: CameraSpec,
+    /// Light rig (1..=[`MAX_LIGHTS`]); a key and a fill light when absent.
+    #[serde(default = "default_lights")]
+    pub lights: Vec<LightSpec>,
+    /// Sky.
+    #[serde(default)]
+    pub sky: SkySpec,
+    /// Samples per pixel edge (1..=4).
+    #[serde(default = "two")]
+    pub supersample: u32,
+    /// Texture repeats around the sphere in units of 2 (u) by 1 (v) (1..=8).
+    #[serde(default = "two")]
+    pub tiling: u32,
+    /// Linear exposure multiplier (> 0).
+    #[serde(default = "one")]
+    pub exposure: f32,
+    /// Material folder, relative to the sheet file; the extension's starter set when absent.
+    #[serde(default)]
+    pub materials_dir: Option<String>,
+}
+
+impl Sheet {
+    /// A 1x1 sheet of `size` x `size` pixels with the default camera, rig and sky.
+    pub fn single(name: &str, size: u32) -> Self {
+        Self {
+            version: SHEET_VERSION,
+            materials: vec![name.to_owned()],
+            columns: 1,
+            rows: 1,
+            resolution: (size, size),
+            camera: CameraSpec::default(),
+            lights: default_lights(),
+            sky: SkySpec::default(),
+            supersample: 2,
+            tiling: 2,
+            exposure: 1.0,
+            materials_dir: None,
+        }
+    }
+
+    /// Check every value.
+    ///
+    /// # Errors
+    /// [`LabError::BadValue`] naming the first problem.
+    pub fn validate(&self) -> Result<(), LabError> {
+        let bad = |m| Err(LabError::BadValue(m));
+        let (w, h) = self.resolution;
+        if self.materials.is_empty() {
+            return bad("no materials");
+        }
+        if !(1..=16).contains(&self.columns) || !(1..=16).contains(&self.rows) {
+            return bad("columns and rows must be 1..=16");
+        }
+        if self.materials.len() > (self.columns * self.rows) as usize {
+            return bad("more materials than cells");
+        }
+        if !(16..=MAX_OUTPUT_DIMENSION).contains(&w) || !(16..=MAX_OUTPUT_DIMENSION).contains(&h) {
+            return bad("resolution must be 16..=4096 per side");
+        }
+        if w < self.columns || h < self.rows {
+            return bad("resolution smaller than the grid");
+        }
+        let c = self.camera;
+        if !(c.distance.is_finite() && c.distance > 1.05 && c.distance <= 100.0)
+            || !(c.fill.is_finite() && c.fill > 0.05 && c.fill <= 1.0)
+        {
+            return bad("camera distance must be in (1.05, 100], fill in (0.05, 1]");
+        }
+        if self.lights.is_empty() || self.lights.len() > MAX_LIGHTS {
+            return bad("lights must number 1..=4");
+        }
+        for l in &self.lights {
+            let d = Vec3::from(l.direction);
+            let ok = d.is_finite()
+                && d.length() > 1e-4
+                && l.color.iter().all(|c| c.is_finite() && *c >= 0.0)
+                && l.intensity.is_finite()
+                && l.intensity >= 0.0;
+            if !ok {
+                return bad("light direction, colour or intensity invalid");
+            }
+        }
+        let sky_ok = self
+            .sky
+            .top
+            .iter()
+            .chain(&self.sky.bottom)
+            .all(|c| c.is_finite() && *c >= 0.0);
+        if !sky_ok {
+            return bad("sky colour invalid");
+        }
+        if !(1..=4).contains(&self.supersample) || !(1..=8).contains(&self.tiling) {
+            return bad("supersample must be 1..=4 and tiling 1..=8");
+        }
+        if !(self.exposure.is_finite() && self.exposure > 0.0) {
+            return bad("exposure must be positive");
+        }
+        for m in &self.materials {
+            check_name(m).map_err(|source| LabError::Material {
+                name: m.clone(),
+                source,
+            })?;
+        }
+        Ok(())
+    }
+}
+
+/// Parse and validate sheet text.
+///
+/// # Errors
+/// Size, syntax, unknown fields, wrong version, bad values.
+pub fn parse_sheet(text: &str) -> Result<Sheet, LabError> {
+    if text.len() as u64 > MAX_SHEET_BYTES {
+        return Err(LabError::FileTooLarge {
+            size: text.len() as u64,
+        });
+    }
+    #[derive(serde::Deserialize)]
+    struct Header {
+        version: u32,
+    }
+    let header: Header = ron::from_str(text).map_err(|e| LabError::Parse(e.to_string()))?;
+    if header.version != SHEET_VERSION {
+        return Err(LabError::UnknownVersion {
+            found: header.version,
+        });
+    }
+    let sheet: Sheet = ron::from_str(text).map_err(|e| LabError::Parse(e.to_string()))?;
+    sheet.validate()?;
+    Ok(sheet)
+}
+
+/// Read and parse a `*.sheet.ron` file.
+///
+/// # Errors
+/// See [`LabError`].
+pub fn load_sheet(path: &Path) -> Result<Sheet, LabError> {
+    let io = |e: std::io::Error| LabError::Io(format!("{}: {e}", path.display()));
+    let size = std::fs::metadata(path).map_err(io)?.len();
+    if size > MAX_SHEET_BYTES {
+        return Err(LabError::FileTooLarge { size });
+    }
+    parse_sheet(&std::fs::read_to_string(path).map_err(io)?)
+}
+
+/// The material folder of a sheet loaded from `sheet_path` (`materials_dir` is relative to it).
+pub fn sheet_materials_dir(sheet: &Sheet, sheet_path: Option<&Path>) -> PathBuf {
+    match (&sheet.materials_dir, sheet_path) {
+        (Some(d), Some(p)) => p.parent().unwrap_or(Path::new(".")).join(d),
+        (Some(d), None) => PathBuf::from(d),
+        (None, _) => default_materials_dir(),
+    }
+}
+
+/// The checked-in starter set.
+pub fn default_materials_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/materials")
+}
+
+/// Load every material a sheet names from `dir`.
+///
+/// # Errors
+/// The first material that fails, with its name.
+pub fn load_sheet_materials(sheet: &Sheet, dir: &Path) -> Result<Vec<MaterialData>, LabError> {
+    sheet
+        .materials
+        .iter()
+        .map(|n| {
+            load_material_named(dir, n).map_err(|source| LabError::Material {
+                name: n.clone(),
+                source,
+            })
+        })
+        .collect()
+}
+
+/// A rendered RGB8 image.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RenderedImage {
+    /// Width in pixels.
+    pub width: u32,
+    /// Height in pixels.
+    pub height: u32,
+    /// Tightly packed RGB8, top row first.
+    pub rgb: Vec<u8>,
+}
+
+impl RenderedImage {
+    /// Write a PNG.
+    ///
+    /// # Errors
+    /// Filesystem or encoder errors.
+    pub fn write_png(&self, path: &Path) -> Result<(), LabError> {
+        image::RgbImage::from_raw(self.width, self.height, self.rgb.clone())
+            .ok_or_else(|| LabError::Image("buffer size mismatch".to_owned()))?
+            .save_with_format(path, image::ImageFormat::Png)
+            .map_err(|e| LabError::Image(format!("{}: {e}", path.display())))
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Colour tables
+
+/// Linear value of an sRGB-encoded byte, from the table built without `powf`.
+fn srgb_table() -> &'static [f32; 256] {
+    static T: OnceLock<[f32; 256]> = OnceLock::new();
+    T.get_or_init(|| {
+        let mut t = [0.0f32; 256];
+        for (i, v) in t.iter_mut().enumerate() {
+            let c = i as f64 / 255.0;
+            *v = if c <= 0.04045 {
+                (c / 12.92) as f32
+            } else {
+                // ((c + 0.055) / 1.055)^2.4 = z^2 * w with w^5 = z^2 (w = z^0.4), found by bisection.
+                let z = (c + 0.055) / 1.055;
+                let (mut lo, mut hi) = (0.0f64, 1.0f64);
+                for _ in 0..60 {
+                    let w = 0.5 * (lo + hi);
+                    if w * w * w * w * w < z * z {
+                        lo = w;
+                    } else {
+                        hi = w;
+                    }
+                }
+                (z * z * 0.5 * (lo + hi)) as f32
+            };
+        }
+        t
+    })
+}
+
+fn encode_srgb(x: f32) -> u8 {
+    let t = srgb_table();
+    let x = x.clamp(0.0, 1.0);
+    // First entry whose midpoint to the next is above x.
+    let (mut lo, mut hi) = (0usize, 255usize);
+    while lo < hi {
+        let mid = (lo + hi) / 2;
+        if x > 0.5 * (t[mid] + t[mid + 1]) {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    lo as u8
+}
+
+// ---------------------------------------------------------------------------------------------
+// Maths
+
+const PI: f32 = std::f32::consts::PI;
+
+/// Polynomial `atan2` (error about 1e-5 rad), `sqrt`-free and libm-free.
+fn atan2(y: f32, x: f32) -> f32 {
+    let (ax, ay) = (x.abs(), y.abs());
+    let (mn, mx) = if ax < ay { (ax, ay) } else { (ay, ax) };
+    if mx == 0.0 {
+        return 0.0;
+    }
+    let a = mn / mx;
+    let s = a * a;
+    let mut r =
+        a * (0.999_866 + s * (-0.330_299_5 + s * (0.180_141 + s * (-0.085_133 + s * 0.020_835_1))));
+    if ay > ax {
+        r = 0.5 * PI - r;
+    }
+    if x < 0.0 {
+        r = PI - r;
+    }
+    if y < 0.0 { -r } else { r }
+}
+
+fn saturate(x: f32) -> f32 {
+    x.clamp(0.0, 1.0)
+}
+
+fn lerp3(a: Vec3, b: Vec3, t: f32) -> Vec3 {
+    a + (b - a) * t
+}
+
+// ---------------------------------------------------------------------------------------------
+// Texture sampling
+
+/// Bilinear wrapped fetch of a texture; channels in `0..=1` (no colour conversion).
+fn sample(tex: &ImportedTexture, u: f32, v: f32) -> [f32; 3] {
+    let (w, h) = (tex.width as i32, tex.height as i32);
+    let (x, y) = (u * w as f32 - 0.5, v * h as f32 - 0.5);
+    let (xf, yf) = (x.floor(), y.floor());
+    let (fx, fy) = (x - xf, y - yf);
+    let (x0, y0) = (xf as i32, yf as i32);
+    let px = |i: i32, j: i32| {
+        let o = ((j.rem_euclid(h) * w + i.rem_euclid(w)) * 4) as usize;
+        [tex.rgba8[o], tex.rgba8[o + 1], tex.rgba8[o + 2]]
+    };
+    let (a, b, c, d) = (
+        px(x0, y0),
+        px(x0 + 1, y0),
+        px(x0, y0 + 1),
+        px(x0 + 1, y0 + 1),
+    );
+    let mut out = [0.0; 3];
+    for k in 0..3 {
+        let top = a[k] as f32 + (b[k] as f32 - a[k] as f32) * fx;
+        let bot = c[k] as f32 + (d[k] as f32 - c[k] as f32) * fx;
+        out[k] = (top + (bot - top) * fy) / 255.0;
+    }
+    out
+}
+
+// ---------------------------------------------------------------------------------------------
+// Shading
+
+struct Env {
+    top: Vec3,
+    bottom: Vec3,
+}
+
+impl Env {
+    /// Sky colour seen along `dir`, blurred towards its average as roughness grows.
+    fn at(&self, dir: Vec3, rough: f32) -> Vec3 {
+        let sharp = lerp3(self.bottom, self.top, 0.5 + 0.5 * dir.y);
+        let blur = rough * rough;
+        lerp3(sharp, (self.top + self.bottom) * 0.5, blur)
+    }
+}
+
+fn pow5(x: f32) -> f32 {
+    let x2 = x * x;
+    x2 * x2 * x
+}
+
+fn aces(x: f32) -> f32 {
+    saturate((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14))
+}
+
+struct Scene<'a> {
+    sheet: &'a Sheet,
+    env: Env,
+    lights: Vec<(Vec3, Vec3)>, // (direction to light, radiance)
+}
+
+fn shade(scene: &Scene, m: &MaterialData, p: Vec3, view: Vec3) -> Vec3 {
+    let n_geo = p;
+    // Spherical coordinates: u around the y axis (east = +x at the front), v from the north pole.
+    let u = (0.5 + atan2(p.x, p.z) / (2.0 * PI)) * (2 * scene.sheet.tiling) as f32;
+    let ring = (1.0 - p.y * p.y).max(0.0).sqrt();
+    let v = (0.5 - atan2(p.y, ring) / PI) * scene.sheet.tiling as f32;
+    let t_raw = Vec3::new(p.z, 0.0, -p.x);
+    let t = if t_raw.length() < 1e-4 {
+        Vec3::X
+    } else {
+        t_raw.normalize()
+    };
+    let b = n_geo.cross(t);
+
+    let table = srgb_table();
+    let f = &m.file;
+    let mut albedo = Vec3::from(f.base_color);
+    if let Some(tex) = &m.albedo {
+        let c = sample(tex, u, v);
+        albedo *= Vec3::new(
+            table[(c[0] * 255.0 + 0.5) as usize],
+            table[(c[1] * 255.0 + 0.5) as usize],
+            table[(c[2] * 255.0 + 0.5) as usize],
+        );
+    }
+    let scalar = |tex: &Option<ImportedTexture>, factor: f32| {
+        factor * tex.as_ref().map_or(1.0, |t| sample(t, u, v)[0])
+    };
+    let rough = scalar(&m.roughness, f.roughness).clamp(0.045, 1.0);
+    let metallic = scalar(&m.metallic, f.metallic).clamp(0.0, 1.0);
+    let ao = m.ao.as_ref().map_or(1.0, |t| sample(t, u, v)[0]);
+
+    // Tangent-space normal: the map if present, else a slope derived from the height map.
+    let n_ts = if let Some(tex) = &m.normal {
+        let c = sample(tex, u, v);
+        let (x, y) = (
+            (c[0] * 2.0 - 1.0) * f.normal_strength,
+            (c[1] * 2.0 - 1.0) * f.normal_strength,
+        );
+        let z = (c[2] * 2.0 - 1.0).max(0.05);
+        Vec3::new(x, y, z).normalize()
+    } else if let Some(tex) = &m.height {
+        let (du, dv) = (1.0 / tex.width as f32, 1.0 / tex.height as f32);
+        let k = f.height_scale * 8.0;
+        let dx = sample(tex, u + du, v)[0] - sample(tex, u - du, v)[0];
+        let dy_up = sample(tex, u, v - dv)[0] - sample(tex, u, v + dv)[0];
+        Vec3::new(-dx * k, -dy_up * k, 1.0).normalize()
+    } else {
+        Vec3::Z
+    };
+    let n = (t * n_ts.x + b * n_ts.y + n_geo * n_ts.z).normalize();
+
+    let nv = n.dot(view).max(1e-3);
+    let f0 = lerp3(Vec3::splat(0.04), albedo, metallic);
+    let diffuse_color = albedo * (1.0 - metallic);
+    let a = rough * rough;
+    let a2 = a * a;
+    let k = (rough + 1.0) * (rough + 1.0) / 8.0;
+    let g1 = |x: f32| x / (x * (1.0 - k) + k);
+
+    let mut lo = Vec3::ZERO;
+    for &(l, radiance) in &scene.lights {
+        let nl = n.dot(l);
+        if nl <= 0.0 || n_geo.dot(l) < -0.1 {
+            continue;
+        }
+        let h = (l + view).normalize();
+        let (nh, vh) = (n.dot(h).max(0.0), view.dot(h).max(0.0));
+        let d = nh * nh * (a2 - 1.0) + 1.0;
+        let dist = a2 / (PI * d * d);
+        let fres = f0 + (Vec3::ONE - f0) * pow5(1.0 - vh);
+        let spec = fres * (dist * g1(nv) * g1(nl) / (4.0 * nv * nl));
+        let diff = (Vec3::ONE - fres) * diffuse_color / PI;
+        lo += (diff + spec) * radiance * nl;
+    }
+
+    // Ambient: diffuse from the blurred sky, specular from the sky along the reflection.
+    let refl = n * (2.0 * n.dot(view)) - view;
+    let (c0, c1) = ([-1.0, -0.0275, -0.572, 0.022], [1.0, 0.0425, 1.04, -0.04]);
+    let r: Vec<f32> = (0..4).map(|i| rough * c0[i] + c1[i]).collect();
+    let a004 = (r[0] * r[0]).min(pow5(1.0 - nv)) * r[0] + r[1];
+    let (ab_x, ab_y) = (-1.04 * a004 + r[2], 1.04 * a004 + r[3]);
+    let spec_amb = f0 * ab_x + Vec3::splat(ab_y);
+    let amb = scene.env.at(n, 1.0) * diffuse_color * ao + scene.env.at(refl, rough) * spec_amb * ao;
+
+    lo + amb + Vec3::from(f.emissive)
+}
+
+/// Render a sheet: `materials[i]` fills cell `i` (row-major); other cells stay black.
+///
+/// # Errors
+/// An invalid sheet, or a material count different from `sheet.materials`.
+pub fn render_sheet(sheet: &Sheet, materials: &[MaterialData]) -> Result<RenderedImage, LabError> {
+    sheet.validate()?;
+    if materials.len() != sheet.materials.len() {
+        return Err(LabError::BadValue(
+            "material count does not match the sheet",
+        ));
+    }
+    let (w, h) = sheet.resolution;
+    let scene = Scene {
+        sheet,
+        env: Env {
+            top: Vec3::from(sheet.sky.top),
+            bottom: Vec3::from(sheet.sky.bottom),
+        },
+        lights: sheet
+            .lights
+            .iter()
+            .map(|l| {
+                (
+                    -Vec3::from(l.direction).normalize(),
+                    Vec3::from(l.color) * l.intensity,
+                )
+            })
+            .collect(),
+    };
+    let d = sheet.camera.distance;
+    // Image-plane half extent at unit distance so the sphere (tan(rho) = 1 / sqrt(d^2 - 1)) spans `fill`.
+    let half = 1.0 / (d * d - 1.0).sqrt() / sheet.camera.fill;
+    let origin = Vec3::new(0.0, 0.0, d);
+    let ss = sheet.supersample;
+    let mut rgb = vec![0u8; (w * h * 3) as usize];
+
+    for (i, m) in materials.iter().enumerate() {
+        let (col, row) = (i as u32 % sheet.columns, i as u32 / sheet.columns);
+        let (x0, x1) = (col * w / sheet.columns, (col + 1) * w / sheet.columns);
+        let (y0, y1) = (row * h / sheet.rows, (row + 1) * h / sheet.rows);
+        let (cw, ch) = ((x1 - x0) as f32, (y1 - y0) as f32);
+        let (cx, cy, scale) = (cw * 0.5, ch * 0.5, cw.min(ch) * 0.5);
+        for y in y0..y1 {
+            for x in x0..x1 {
+                let mut acc = Vec3::ZERO;
+                for sy in 0..ss {
+                    for sx in 0..ss {
+                        let fx = (x - x0) as f32 + (sx as f32 + 0.5) / ss as f32;
+                        let fy = (y - y0) as f32 + (sy as f32 + 0.5) / ss as f32;
+                        let dir =
+                            Vec3::new((fx - cx) / scale * half, (cy - fy) / scale * half, -1.0)
+                                .normalize();
+                        let bq = origin.dot(dir);
+                        let disc = bq * bq - (d * d - 1.0);
+                        if disc < 0.0 {
+                            continue;
+                        }
+                        let p = origin + dir * (-bq - disc.sqrt());
+                        acc += shade(&scene, m, p, -dir) * sheet.exposure;
+                    }
+                }
+                acc /= (ss * ss) as f32;
+                let o = ((y * w + x) * 3) as usize;
+                for (k, c) in [acc.x, acc.y, acc.z].into_iter().enumerate() {
+                    rgb[o + k] = encode_srgb(aces(c));
+                }
+            }
+        }
+    }
+    Ok(RenderedImage {
+        width: w,
+        height: h,
+        rgb,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn flat(rough: f32, metallic: f32) -> MaterialData {
+        MaterialData {
+            name: "flat".into(),
+            file: crate::material_file::parse_material(&format!(
+                "(version: 1, base_color: (0.8, 0.5, 0.3), roughness: {rough}, metallic: {metallic})"
+            ))
+            .unwrap(),
+            albedo: None,
+            normal: None,
+            roughness: None,
+            metallic: None,
+            ao: None,
+            height: None,
+        }
+    }
+
+    fn small(rows: u32, cols: u32, n: usize) -> Sheet {
+        let mut s = Sheet::single("x", 32 * cols.max(1));
+        s.columns = cols;
+        s.rows = rows;
+        s.resolution = (32 * cols, 32 * rows);
+        s.materials = vec!["x".into(); n];
+        s
+    }
+
+    #[test]
+    fn srgb_table_matches_the_curve() {
+        let t = srgb_table();
+        assert_eq!(t[0], 0.0);
+        assert!((t[255] - 1.0).abs() < 1e-6);
+        assert!((t[128] - 0.2158605).abs() < 1e-5);
+        for v in [0u8, 1, 17, 128, 254, 255] {
+            assert_eq!(encode_srgb(t[v as usize]), v);
+        }
+    }
+
+    #[test]
+    fn atan2_is_close() {
+        for (y, x) in [
+            (1.0f32, 1.0f32),
+            (-2.0, 0.5),
+            (0.3, -1.0),
+            (-0.1, -3.0),
+            (0.0, -1.0),
+            (2.0, 0.0),
+        ] {
+            assert!((atan2(y, x) - y.atan2(x)).abs() < 2e-5, "{y} {x}");
+        }
+    }
+
+    #[test]
+    fn sphere_is_lit_on_black_and_deterministic() {
+        let s = small(1, 1, 1);
+        let m = [flat(0.4, 0.0)];
+        let a = render_sheet(&s, &m).unwrap();
+        assert_eq!(a, render_sheet(&s, &m).unwrap());
+        let px = |x: u32, y: u32| {
+            let o = ((y * 32 + x) * 3) as usize;
+            a.rgb[o] as u32 + a.rgb[o + 1] as u32 + a.rgb[o + 2] as u32
+        };
+        assert_eq!(px(0, 0), 0, "corner is background");
+        assert!(px(16, 16) > 100, "centre is lit");
+        // Key light comes from upper left of the camera (travels right and down): left side is brighter.
+        assert!(px(10, 12) > px(22, 20));
+    }
+
+    #[test]
+    fn metal_and_roughness_change_the_picture() {
+        let s = small(1, 1, 1);
+        let dielectric = render_sheet(&s, &[flat(0.4, 0.0)]).unwrap();
+        let metal = render_sheet(&s, &[flat(0.4, 1.0)]).unwrap();
+        let rough = render_sheet(&s, &[flat(1.0, 0.0)]).unwrap();
+        assert_ne!(dielectric, metal);
+        assert_ne!(dielectric, rough);
+    }
+
+    #[test]
+    fn empty_cells_stay_black_and_counts_are_checked() {
+        let s = small(1, 2, 1);
+        let img = render_sheet(&s, &[flat(0.5, 0.0)]).unwrap();
+        assert!(
+            img.rgb[(32 * 3 * 16 + 48 * 3) as usize..][..3]
+                .iter()
+                .all(|v| *v == 0)
+        );
+        assert!(render_sheet(&s, &[]).is_err());
+    }
+
+    #[test]
+    fn height_map_gives_relief() {
+        let (w, h) = (8u32, 8u32);
+        let mut rgba = Vec::new();
+        for _y in 0..h {
+            for x in 0..w {
+                let v = (x * 32) as u8;
+                rgba.extend_from_slice(&[v, v, v, 255]);
+            }
+        }
+        let mut bumpy = flat(0.5, 0.0);
+        bumpy.height = Some(ImportedTexture {
+            width: w,
+            height: h,
+            rgba8: rgba,
+        });
+        let s = small(1, 1, 1);
+        assert_ne!(
+            render_sheet(&s, &[bumpy]).unwrap(),
+            render_sheet(&s, &[flat(0.5, 0.0)]).unwrap()
+        );
+    }
+
+    #[test]
+    fn sheets_parse_and_reject_bad_input() {
+        let ok = "(version: 1, materials: [\"stone\"], columns: 1, rows: 1, resolution: (64, 64))";
+        assert_eq!(parse_sheet(ok).unwrap().supersample, 2);
+        let cases = [
+            (
+                "(version: 9, materials: [], columns: 1, rows: 1, resolution: (64, 64))",
+                "version",
+            ),
+            (
+                "(version: 1, materials: [], columns: 1, rows: 1, resolution: (64, 64))",
+                "value",
+            ),
+            (
+                "(version: 1, materials: [\"a\", \"b\"], columns: 1, rows: 1, resolution: (64, 64))",
+                "value",
+            ),
+            (
+                "(version: 1, materials: [\"a\"], columns: 1, rows: 1, resolution: (9000, 64))",
+                "value",
+            ),
+            (
+                "(version: 1, materials: [\"a\"], columns: 1, rows: 1, resolution: (64, 64), lights: [])",
+                "value",
+            ),
+            (
+                "(version: 1, materials: [\"a\"], columns: 1, rows: 1, resolution: (64, 64), camera: (distance: 0.5))",
+                "value",
+            ),
+            (
+                "(version: 1, materials: [\"../a\"], columns: 1, rows: 1, resolution: (64, 64))",
+                "material",
+            ),
+            (
+                "(version: 1, materials: [\"a\"], columns: 1, rows: 1, resolution: (64, 64), extra: 1)",
+                "parse",
+            ),
+            ("nonsense", "parse"),
+        ];
+        for (text, kind) in cases {
+            let e = parse_sheet(text).unwrap_err();
+            let got = match e {
+                LabError::UnknownVersion { .. } => "version",
+                LabError::BadValue(_) => "value",
+                LabError::Material { .. } => "material",
+                LabError::Parse(_) => "parse",
+                other => panic!("{other}"),
+            };
+            assert_eq!(got, kind, "{text}");
+        }
+    }
+
+    #[test]
+    fn starter_sheet_file_loads_with_all_materials() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/sheets/starter.sheet.ron");
+        let sheet = load_sheet(&path).unwrap();
+        let mats = load_sheet_materials(&sheet, &sheet_materials_dir(&sheet, Some(&path))).unwrap();
+        assert_eq!(mats.len(), 6);
+    }
+}
