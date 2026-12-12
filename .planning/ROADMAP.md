@@ -99,7 +99,7 @@ Phases 41-44, 6 plans, 15/15 requirements satisfied (SHD-02 and SHD-03 for singl
 - [x] **Phase 47: GPU PBR pass, goldens and live viewer** - GPB-01..07
 - [x] **Phase 48: glTF/GLB models in the lab and assets convention** - IMP-01..04
 - [x] **Phase 49: Asset and scene wiring** - WIR-01..03
-- [ ] **Phase 50: Render pipeline hot reload and console input** - HOT-01..03
+- [x] **Phase 50: Render pipeline hot reload and console input** - HOT-01..03
 - [ ] **Phase 51: Review and VALIDATION for phases 36-44** - QA-01..03
 
 ## Phase Details
@@ -520,7 +520,7 @@ Scope rule: general crates and `extensions/conventional-3d` only (no planetary c
   1. Shader reload (ADR-0057) covers render pipelines, multi-file includes where used, keeps the old pipeline on error and shows the error; swap test skips on software adapters.
   2. Optional egui text-entry widget in `debug-ui` runs `Vars` commands (ADR-0056 follow-up); off by default.
   3. Documented flags/env; the watcher-to-overlay path is exercised in the live lab.
-**Plans**: TBD
+**Plans**: 1 plan (50-01-PLAN.md), complete (ADR-0065); HOT-02 console widget deferred
 
 ### Phase 51: Review and VALIDATION for phases 36-44
 **Goal**: Pay the quality debt: code review and Nyquist VALIDATION for 36-44, fix real findings.

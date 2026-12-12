@@ -124,3 +124,132 @@ fn viewer_shows_the_selected_sheet_material_and_renderer() {
     assert!(d < 0.05);
     assert!(app.uploads() >= 4);
 }
+
+/// Phase 50 (HOT-01, HOT-03): edits of the lab's compute shader and of the quad's lit shader show
+/// in the live viewer, and a bad edit keeps the picture and names the file in the window title.
+#[test]
+fn shader_edits_reach_the_live_lab_and_bad_ones_are_listed() {
+    use std::path::Path;
+    use std::time::{Duration, SystemTime};
+    let Ok(backend) = WgpuBackend::new_offscreen_software(W, W * 2 / 3) else {
+        println!("SKIP lab_live: no software adapter");
+        return;
+    };
+    let tmp = std::env::temp_dir().join(format!("arc_lab_hot_{}", std::process::id()));
+    let (pass_dir, quad_dir) = (tmp.join("pass"), tmp.join("quad"));
+    std::fs::create_dir_all(&pass_dir).unwrap();
+    std::fs::create_dir_all(&quad_dir).unwrap();
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let pass_file = pass_dir.join("lab_pbr.wgsl");
+    let quad_file = quad_dir.join("lit_textured.wgsl");
+    std::fs::copy(manifest.join("src/lab_pbr.wgsl"), &pass_file).unwrap();
+    std::fs::copy(
+        manifest.join("../../crates/engine-render-wgpu/src/shaders/lit_textured.wgsl"),
+        &quad_file,
+    )
+    .unwrap();
+    let pass_text = std::fs::read_to_string(&pass_file).unwrap();
+    let quad_text = std::fs::read_to_string(&quad_file).unwrap();
+    let mut secs = 1000;
+    let mut write = |f: &Path, text: &str| {
+        std::fs::write(f, text).unwrap();
+        secs += 1000;
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(f)
+            .unwrap()
+            .set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(secs))
+            .unwrap();
+    };
+    let edit = |t: &str, from: &str, to: &str| {
+        let t = t.replace("\r\n", "\n");
+        assert!(t.contains(from), "{from:?} not found");
+        t.replacen(from, to, 1)
+    };
+    let mut backend = backend;
+    backend.watch_shaders(std::slice::from_ref(&quad_dir), 1);
+    let cfg = LabViewConfig {
+        width: W,
+        window: (W, W * 2 / 3),
+        gpu: true,
+        shader_dirs: vec![pass_dir.clone()],
+        ..LabViewConfig::default()
+    };
+    let mut app = LabViewer::new(cfg);
+    let mut rt = Runtime::new(Engine::new(EngineConfig::default()), backend).expect("runtime");
+    rt.setup(&mut app).expect("setup");
+    frames(&mut rt, &mut app, 3);
+    if app.status().starts_with("error") {
+        assert!(app.status().contains("cannot run"), "{}", app.status());
+        return;
+    }
+    let channel_means = |rgba: &[u8]| {
+        let mut s = [0u64; 3];
+        for p in rgba.as_chunks::<4>().0 {
+            for c in 0..3 {
+                s[c] += u64::from(p[c]);
+            }
+        }
+        s.map(|v| v as f64 / (rgba.len() / 4) as f64)
+    };
+    let start = rt.backend().read_offscreen_rgba8().unwrap();
+    let m0 = channel_means(&start);
+    assert!(
+        m0[1] > 5.0 && m0[2] > 5.0,
+        "colour picture to start: {m0:?}"
+    );
+
+    // Compute pass: keep only red.
+    let red = edit(
+        &pass_text,
+        "color = acc / f32(ss * ss);",
+        "color = acc / f32(ss * ss) * vec3<f32>(1.0, 0.0, 0.0);",
+    );
+    write(&pass_file, &red);
+    frames(&mut rt, &mut app, 2);
+    let m1 = channel_means(&rt.backend().read_offscreen_rgba8().unwrap());
+    assert!(
+        m1[1] < 0.05 * m0[1] && m1[2] < 0.05 * m0[2],
+        "{m0:?} -> {m1:?}"
+    );
+    assert!(m1[0] > 0.5 * m0[0], "red survives: {m0:?} -> {m1:?}");
+
+    // Bad edit: picture unchanged, the file is named in the title.
+    let before_bad = rt.backend().read_offscreen_rgba8().unwrap();
+    write(&pass_file, "fn lab_main( {\n");
+    frames(&mut rt, &mut app, 2);
+    assert_eq!(rt.backend().read_offscreen_rgba8().unwrap(), before_bad);
+    let title = rt.scene().window_title.clone().unwrap_or_default();
+    assert!(title.contains("shader lab_pbr.wgsl:"), "{title}");
+
+    // Back to the original text: colour returns and the error is gone.
+    write(&pass_file, &pass_text);
+    frames(&mut rt, &mut app, 2);
+    let m2 = channel_means(&rt.backend().read_offscreen_rgba8().unwrap());
+    assert!(m2[1] > 0.9 * m0[1], "{m0:?} -> {m2:?}");
+    let title = rt.scene().window_title.clone().unwrap_or_default();
+    assert!(!title.contains("shader "), "{title}");
+
+    // The quad's own lit pipeline: a flat blue fragment.
+    let blue = edit(
+        &quad_text,
+        "@fragment fn fs_main(i: VsOut) -> @location(0) vec4<f32> {\n  return main_lit(i);",
+        "@fragment fn fs_main(i: VsOut) -> @location(0) vec4<f32> {\n  return vec4<f32>(0.0, 0.0, 1.0, 1.0);",
+    );
+    write(&quad_file, &blue);
+    // The window's own backend polls on submit; the viewer redraws only when dirty, so force it.
+    rt.scene_mut().vars.set("lab.exposure", "1.01").unwrap();
+    frames(&mut rt, &mut app, 2);
+    let m3 = channel_means(&rt.backend().read_offscreen_rgba8().unwrap());
+    assert!(m3[0] < 1.0 && m3[1] < 1.0 && m3[2] > 5.0, "{m3:?}");
+    write(&quad_file, "fn fs_main( {\n");
+    frames(&mut rt, &mut app, 2);
+    assert_eq!(
+        channel_means(&rt.backend().read_offscreen_rgba8().unwrap()),
+        m3,
+        "bad quad edit kept the old pipeline"
+    );
+    let title = rt.scene().window_title.clone().unwrap_or_default();
+    assert!(title.contains("shader lit_textured.wgsl:"), "{title}");
+    let _ = std::fs::remove_dir_all(&tmp);
+}

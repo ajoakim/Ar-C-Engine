@@ -17,6 +17,10 @@ Shaders are `include_str!` WGSL compiled at start-up; every edit needed a rebuil
 4. **Matching by source.** A changed file reloads the kernels whose current source equals the file's last good text (baseline read when the watch starts), so no naming convention is needed and kernels built from concatenated files never match by accident.
 5. **Surface.** Latest error per file is logged (`tracing::error!`), kept until a good edit, and exposed through `RenderBackend::shader_notes()` (default empty), copied each frame to `SceneState::shader_notes`; apps add the lines with `DiagnosticsSnapshot::note`. `BackendTimings` stays `Copy`; `engine-render` gains no GPU type.
 
+## Amendment (Phase 50, ADR-0065)
+
+Consequences 1 is superseded: table render pipelines (lit and unlit, LDR and HDR) and kernels built from concatenated files reload too, `ARC_SHADER_RELOAD` takes a list of directories, and a headless host can poll. The software-adapter skip of the swap test is gone.
+
 ## Alternatives Considered
 
 - `notify` file watcher: a new dependency for a dev-only feature; polling every 30 frames is cheap and enough.

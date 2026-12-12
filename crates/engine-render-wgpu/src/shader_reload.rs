@@ -1,15 +1,16 @@
-//! Shader hot reload (ADR-0057): naga validation and an opt-in file watcher.
+//! Shader hot reload (ADR-0057, ADR-0065): naga validation and an opt-in file watcher.
 //!
 //! Off unless `ARC_SHADER_RELOAD` is set; nothing here touches the filesystem otherwise.
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::SystemTime;
 
 use crate::compute::KernelCache;
 
 /// Environment variable that turns the watcher on: `1` watches the engine's own shader
-/// directory (relative to the working directory), any other value is the directory.
+/// directory (relative to the working directory), any other value is a directory or a list of
+/// directories separated like `PATH` (`;` on Windows, `:` elsewhere).
 pub(crate) const ENV: &str = "ARC_SHADER_RELOAD";
 const DEFAULT_DIR: &str = "crates/engine-render-wgpu/src/shaders";
 /// Submitted frames between two directory scans.
@@ -41,7 +42,7 @@ pub(crate) struct Changed {
 
 /// Polls `*.wgsl` files of one directory by modified time and length.
 pub(crate) struct ShaderWatcher {
-    dir: PathBuf,
+    dirs: Vec<PathBuf>,
     files: BTreeMap<PathBuf, ((SystemTime, u64), String)>,
     every: u32,
     frames: u32,
@@ -51,14 +52,24 @@ impl ShaderWatcher {
     /// The watcher selected by [`ENV`], or `None` when it is unset or empty.
     pub(crate) fn from_env() -> Option<Self> {
         let v = std::env::var(ENV).ok().filter(|v| !v.is_empty())?;
-        let dir = if v == "1" { DEFAULT_DIR } else { v.as_str() };
-        Some(Self::new(Path::new(dir), POLL_EVERY))
+        let dirs = if v == "1" {
+            vec![PathBuf::from(DEFAULT_DIR)]
+        } else {
+            std::env::split_paths(&v).collect()
+        };
+        Some(Self::with_dirs(dirs, POLL_EVERY))
     }
 
     /// Watches `dir`, taking the current files as the baseline.
-    pub(crate) fn new(dir: &Path, every: u32) -> Self {
+    #[cfg(test)]
+    pub(crate) fn new(dir: &std::path::Path, every: u32) -> Self {
+        Self::with_dirs(vec![dir.to_path_buf()], every)
+    }
+
+    /// Watches several directories (a file name is the key, so names must be unique across them).
+    pub(crate) fn with_dirs(dirs: Vec<PathBuf>, every: u32) -> Self {
         let mut w = Self {
-            dir: dir.to_path_buf(),
+            dirs,
             files: BTreeMap::new(),
             every: every.max(1),
             frames: 0,
@@ -68,10 +79,10 @@ impl ShaderWatcher {
     }
 
     fn entries(&self) -> Vec<(PathBuf, (SystemTime, u64))> {
-        let Ok(rd) = std::fs::read_dir(&self.dir) else {
-            return Vec::new();
-        };
-        rd.filter_map(Result::ok)
+        self.dirs
+            .iter()
+            .filter_map(|d| std::fs::read_dir(d).ok())
+            .flat_map(|rd| rd.filter_map(Result::ok))
             .filter(|e| e.path().extension().is_some_and(|x| x == "wgsl"))
             .filter_map(|e| {
                 let m = e.metadata().ok()?;
@@ -141,15 +152,28 @@ impl ShaderReload {
         }
     }
 
-    /// Counts a frame and applies edits found: a valid edit swaps every kernel built from the
-    /// file, an invalid one keeps the old pipelines and records the error.
-    pub(crate) fn step(&mut self, device: &wgpu::Device, kernels: &KernelCache) {
-        for c in self.watcher.poll() {
-            // After a failed edit the kernels still hold the last good text, not `c.old`.
-            let key = self.applied.get(&c.file).unwrap_or(&c.old);
-            match kernels.reload_matching(device, key, &c.new) {
+    /// Counts a frame and applies edits found: a valid edit swaps every kernel and render
+    /// pipeline built from the file (`render` rebuilds the render pipelines of a file text and
+    /// returns how many it swapped), an invalid one keeps the old pipelines and records the error.
+    /// Returns how many edited files were processed.
+    pub(crate) fn step(
+        &mut self,
+        device: &wgpu::Device,
+        kernels: &KernelCache,
+        render: &mut dyn FnMut(&str, &str) -> Result<usize, String>,
+    ) -> usize {
+        let changes = self.watcher.poll();
+        let processed = changes.len();
+        for c in changes {
+            // After a failed edit the pipelines still hold the last good text, not `c.old`.
+            let key = self.applied.get(&c.file).unwrap_or(&c.old).clone();
+            let result = match kernels.reload_matching(device, &key, &c.new) {
+                Ok(0) => render(&key, &c.new),
+                other => other,
+            };
+            match result {
                 Ok(n) => {
-                    tracing::info!(file = %c.file, kernels = n, "shader reloaded");
+                    tracing::info!(file = %c.file, pipelines = n, "shader reloaded");
                     self.applied.insert(c.file.clone(), c.new);
                     self.errors.remove(&c.file);
                 }
@@ -159,6 +183,7 @@ impl ShaderReload {
                 }
             }
         }
+        processed
     }
 
     /// Overlay lines for the files whose latest edit failed (at most 6 lines per file).
@@ -179,6 +204,7 @@ impl ShaderReload {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::Path;
 
     const GOOD: &str = "@compute @workgroup_size(1) fn main() {}\n";
 
@@ -278,22 +304,6 @@ mod tests {
             println!("SKIP shader reload test: no adapter");
             return;
         };
-        let info = adapter.get_info();
-        let name = info.name.to_lowercase();
-        if info.device_type == wgpu::DeviceType::Cpu
-            || [
-                "basic render",
-                "warp",
-                "llvmpipe",
-                "swiftshader",
-                "paravirtual",
-            ]
-            .iter()
-            .any(|s| name.contains(s))
-        {
-            println!("SKIP shader reload test: software or paravirtual adapter {name}");
-            return;
-        }
         let (device, queue) =
             pollster::block_on(adapter.request_device(&Default::default())).expect("device");
         let dir = std::env::temp_dir().join(format!("arc_shd_gpu_{}", std::process::id()));
@@ -311,11 +321,40 @@ mod tests {
             &shader(1),
             &[crate::compute::Binding::StorageReadWrite],
         );
+        // A kernel built from two concatenated files: an edit of the include file reloads it.
+        let inc = dir.join("inc.wgsl");
+        let inc_text = |v: u32| {
+            format!(
+                "const BASE: u32 = {v}u;
+"
+            )
+        };
+        std::fs::write(&inc, inc_text(5)).unwrap();
+        set_mtime(&inc, 1000);
+        let body = "@group(0) @binding(0) var<storage, read_write> o: array<u32>;
+                    @compute @workgroup_size(1) fn main() { o[0] = BASE; }
+";
+        let k2 = cache.get(
+            &device,
+            "k2",
+            &format!("{}{body}", inc_text(5)),
+            &[crate::compute::Binding::StorageReadWrite],
+        );
         let mut r = ShaderReload::new(ShaderWatcher::new(&dir, 1));
         assert_eq!(run(&device, &queue, &k), 1);
+        assert_eq!(run(&device, &queue, &k2), 5);
+        std::fs::write(&inc, inc_text(6)).unwrap();
+        set_mtime(&inc, 1500);
+        r.step(&device, &cache, &mut |_, _| Ok(0));
+        assert_eq!(
+            run(&device, &queue, &k2),
+            6,
+            "include edit reloaded the kernel"
+        );
+        assert_eq!(run(&device, &queue, &k), 1, "unrelated kernel untouched");
 
         write(&shader(2), 2000);
-        r.step(&device, &cache);
+        r.step(&device, &cache, &mut |_, _| Ok(0));
         assert!(r.notes().is_empty());
         assert_eq!(run(&device, &queue, &k), 2, "valid edit swapped");
 
@@ -324,7 +363,7 @@ mod tests {
 ",
             3000,
         );
-        r.step(&device, &cache);
+        r.step(&device, &cache, &mut |_, _| Ok(0));
         assert!(
             r.notes().iter().any(|n| n.starts_with("shader k.wgsl:")),
             "{:?}",
@@ -338,7 +377,7 @@ mod tests {
 
         // Valid WGSL, but wgpu rejects the pipeline (entry point `main` is missing): error scope.
         write(&shader(9).replace("fn main", "fn other"), 4000);
-        r.step(&device, &cache);
+        r.step(&device, &cache, &mut |_, _| Ok(0));
         assert!(!r.notes().is_empty());
         assert_eq!(
             run(&device, &queue, &k),
@@ -347,7 +386,7 @@ mod tests {
         );
 
         write(&shader(3), 5000);
-        r.step(&device, &cache);
+        r.step(&device, &cache, &mut |_, _| Ok(0));
         assert!(r.notes().is_empty(), "a good edit clears the error");
         assert_eq!(run(&device, &queue, &k), 3, "recovered after failed edits");
         std::fs::remove_dir_all(&dir).unwrap();

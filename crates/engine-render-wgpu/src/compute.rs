@@ -403,8 +403,10 @@ impl KernelCache {
             .clone()
     }
 
-    /// Reloads every kernel currently built from `old` with `new` (shader hot reload). Returns
-    /// how many were swapped, or the first error (the failing kernel keeps its pipeline).
+    /// Reloads every kernel whose source is, or contains as a whole (a kernel built from several
+    /// concatenated files), the file text `old`, with `old` replaced by `new` (shader hot reload).
+    /// Returns how many were swapped, or the first error (the failing kernel keeps its pipeline).
+    /// An empty `old` matches nothing.
     pub(crate) fn reload_matching(
         &self,
         device: &wgpu::Device,
@@ -413,9 +415,13 @@ impl KernelCache {
     ) -> Result<usize, String> {
         let mut n = 0;
         for k in self.kernels.values() {
-            let same = *k.source.lock().unwrap_or_else(PoisonError::into_inner) == old;
-            if same {
-                k.reload(device, new)?;
+            let current = k
+                .source
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone();
+            if !old.is_empty() && current.contains(old) {
+                k.reload(device, &current.replacen(old, new, 1))?;
                 n += 1;
             }
         }

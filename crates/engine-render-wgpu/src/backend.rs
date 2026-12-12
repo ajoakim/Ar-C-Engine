@@ -24,9 +24,9 @@ use crate::lighting::{
 };
 use crate::pipeline::{
     BindGroupLayouts, DEPTH_FORMAT, DRAW_UNIFORM_BYTES, DRAW_UNIFORM_STRIDE, DrawUniform,
-    FRAME_UNIFORM_BYTES, FrameUniform, LIGHTS_UNIFORM_BYTES, LightsUniform, SHADOW_UNIFORM_BYTES,
-    ShadowUniform, create_bind_group_layouts, create_render_pipeline, draw_uniform_offset,
-    uniform_buffer_size, uses_texture,
+    FRAME_UNIFORM_BYTES, FrameUniform, LIGHTS_UNIFORM_BYTES, LightsUniform, RenderSources,
+    SHADOW_UNIFORM_BYTES, ShadowUniform, create_bind_group_layouts, create_render_pipeline,
+    draw_uniform_offset, uniform_buffer_size, uses_texture,
 };
 use crate::post::{HDR_FORMAT, PostChain, PostCtx, PostPlan};
 use crate::present::{PresentConfig, PresentInfo, resolve_present_mode};
@@ -111,6 +111,73 @@ struct PipelineEntry {
     textured: bool,
     ldr: wgpu::RenderPipeline,
     hdr: Option<wgpu::RenderPipeline>,
+}
+
+/// Rebuilds the table pipelines whose shader is the file text `old` with `new` (ADR-0065). Every
+/// affected pipeline (LDR and, where built, HDR) is built inside one validation error scope and
+/// swapped together only if all pass, so a bad edit leaves every old pipeline in place. Returns how
+/// many pipelines were swapped; `Ok(0)` when no table shader is that file.
+fn reload_render_pipelines(
+    device: &wgpu::Device,
+    pipelines: &mut HashMap<PipelineId, PipelineEntry>,
+    src: &mut RenderSources,
+    color_format: wgpu::TextureFormat,
+    layouts: &BindGroupLayouts,
+    old: &str,
+    new: &str,
+) -> Result<usize, String> {
+    let shaders = [ShaderId::UnlitVertexColor, ShaderId::LitTextured];
+    let hit: Vec<ShaderId> = shaders.into_iter().filter(|s| src.is(*s, old)).collect();
+    if hit.is_empty() {
+        return Ok(0);
+    }
+    crate::shader_reload::validate_wgsl(new)?;
+    let mut next = src.clone();
+    for s in &hit {
+        next.set(*s, new);
+    }
+    let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+    let mut built = Vec::new();
+    let mut failed = None;
+    for (id, e) in pipelines.iter() {
+        // LitInstanced shares the lit file.
+        let shader = if e.desc.shader == ShaderId::LitInstanced {
+            ShaderId::LitTextured
+        } else {
+            e.desc.shader
+        };
+        if !hit.contains(&shader) {
+            continue;
+        }
+        let ldr = create_render_pipeline(device, &e.desc, color_format, layouts, &next);
+        let hdr = e
+            .hdr
+            .as_ref()
+            .map(|_| create_render_pipeline(device, &e.desc, HDR_FORMAT, layouts, &next))
+            .transpose();
+        match (ldr, hdr) {
+            (Ok(l), Ok(h)) => built.push((*id, l, h)),
+            (Err(e), _) | (_, Err(e)) => {
+                failed = Some(e.to_string());
+                break;
+            }
+        }
+    }
+    if let Some(e) = pollster::block_on(scope.pop()) {
+        return Err(e.to_string());
+    }
+    if let Some(e) = failed {
+        return Err(e);
+    }
+    let n = built.len();
+    for (id, ldr, hdr) in built {
+        if let Some(e) = pipelines.get_mut(&id) {
+            e.ldr = ldr;
+            e.hdr = hdr;
+        }
+    }
+    *src = next;
+    Ok(n)
 }
 
 struct GpuTexture {
@@ -313,6 +380,8 @@ pub struct WgpuBackend {
     kernels: KernelCache,
     /// Opt-in shader hot reload (`ARC_SHADER_RELOAD`, ADR-0057); `None` costs nothing.
     shader_reload: Option<crate::shader_reload::ShaderReload>,
+    /// WGSL behind the table pipelines; replaced by shader hot reload (ADR-0065).
+    render_src: RenderSources,
     pool: BufferPool,
     /// Culling inputs of the next submit (see `RenderBackend::set_cull`).
     cull_frame: Option<CullFrame>,
@@ -776,6 +845,7 @@ impl WgpuBackend {
             culler,
             kernels,
             shader_reload: crate::shader_reload::ShaderReload::from_env(),
+            render_src: RenderSources::default(),
             pool,
             cull_frame: None,
             cull_bounds: Vec::new(),
@@ -1415,6 +1485,38 @@ impl WgpuBackend {
         Some(out)
     }
 
+    /// Watches the `*.wgsl` files of `dirs` like `ARC_SHADER_RELOAD` does (ADR-0057, ADR-0065),
+    /// scanning every `every_frames` calls of `submit` (or of [`Self::poll_shader_reload`]); the
+    /// files as they are now are the baseline. Replaces a watcher from the environment.
+    pub fn watch_shaders(&mut self, dirs: &[std::path::PathBuf], every_frames: u32) {
+        self.shader_reload = Some(crate::shader_reload::ShaderReload::new(
+            crate::shader_reload::ShaderWatcher::with_dirs(dirs.to_vec(), every_frames),
+        ));
+    }
+
+    /// Counts one frame of shader hot reload and applies the edits found: compute kernels, and the
+    /// lit and unlit render pipelines, swap on a valid edit and keep the old pipeline on an error
+    /// (shown by `shader_notes`). `submit` calls this; a headless host that never submits (the
+    /// compute runner of the material lab) calls it itself. Returns how many edited files were
+    /// processed (0 when nothing changed or the watcher is off).
+    pub fn poll_shader_reload(&mut self) -> usize {
+        let Some(mut r) = self.shader_reload.take() else {
+            return 0;
+        };
+        let (device, kernels, layouts, color_format) = (
+            &self.device,
+            &self.kernels,
+            &self.layouts,
+            self.color_format,
+        );
+        let (pipelines, src) = (&mut self.pipelines, &mut self.render_src);
+        let n = r.step(device, kernels, &mut |old, new| {
+            reload_render_pipelines(device, pipelines, src, color_format, layouts, old, new)
+        });
+        self.shader_reload = Some(r);
+        n
+    }
+
     /// Human-readable adapter description: "name (backend)".
     pub fn adapter_summary(&self) -> String {
         let info = self.adapter.get_info();
@@ -1616,6 +1718,7 @@ impl WgpuBackend {
                         &entry.desc,
                         HDR_FORMAT,
                         &self.layouts,
+                        &self.render_src,
                     )?);
                 }
             }
@@ -1652,6 +1755,7 @@ impl WgpuBackend {
                             &entry.desc,
                             HDR_FORMAT,
                             &self.layouts,
+                            &self.render_src,
                         )?);
                     }
                 }
@@ -2687,8 +2791,13 @@ impl RenderBackend for WgpuBackend {
 
     fn create_pipeline(&mut self, desc: &PipelineDesc) -> Result<PipelineId, RenderError> {
         // Build the GPU pipeline first so a failure leaves no table entry.
-        let pipeline =
-            create_render_pipeline(&self.device, desc, self.color_format, &self.layouts)?;
+        let pipeline = create_render_pipeline(
+            &self.device,
+            desc,
+            self.color_format,
+            &self.layouts,
+            &self.render_src,
+        )?;
         let id = self.table.alloc_pipeline(desc)?;
         self.pipelines.insert(
             id,
@@ -2760,9 +2869,7 @@ impl RenderBackend for WgpuBackend {
 
     fn submit(&mut self, packet: &FramePacket) -> Result<(), RenderError> {
         self.take_gpu_error()?;
-        if let Some(r) = self.shader_reload.as_mut() {
-            r.step(&self.device, &self.kernels);
-        }
+        self.poll_shader_reload();
         self.cpu_timings = BackendTimings::default();
         let result = self.submit_inner(packet);
         self.take_gpu_error()?;

@@ -42,9 +42,9 @@ Scope rule: general crates and `extensions/conventional-3d` only, no planetary c
 - [x] **WIR-03**: The lab uses both; ADR amendments written
 
 ### HOT: Render pipeline reload and console input (Phase 50)
-- [ ] **HOT-01**: Shader hot reload covers render pipelines and keeps the old pipeline on error (ADR-0057 gap)
-- [ ] **HOT-02**: Optional console text-entry widget in `debug-ui` runs `Vars` commands, off by default
-- [ ] **HOT-03**: Flags and env vars documented; the watcher-to-overlay path is exercised in the live lab
+- [x] **HOT-01**: Shader hot reload covers render pipelines and keeps the old pipeline on error (ADR-0057 gap)
+- [ ] **HOT-02**: Optional console text-entry widget in `debug-ui` runs `Vars` commands, off by default (deferred in Phase 50: the platform delivers no text input)
+- [x] **HOT-03**: Flags and env vars documented; the watcher-to-overlay path is exercised in the live lab
 
 ### QA: Review and validation debt (Phase 51)
 - [ ] **QA-01**: Code review of phases 36-44 with findings triaged; real bugs fixed with tests

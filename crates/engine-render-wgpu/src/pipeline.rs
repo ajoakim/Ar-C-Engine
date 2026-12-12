@@ -557,18 +557,56 @@ pub(crate) fn create_oit_pipeline(
     )
 }
 
+/// WGSL text of the table pipelines (`create_pipeline`): the embedded files, or the last good
+/// edit when shader hot reload is on (ADR-0057, ADR-0065).
+#[derive(Clone)]
+pub(crate) struct RenderSources {
+    pub(crate) lit: String,
+    pub(crate) unlit: String,
+}
+
+impl Default for RenderSources {
+    fn default() -> Self {
+        Self {
+            lit: SHADER_LIT_TEXTURED.to_owned(),
+            unlit: SHADER_UNLIT_VERTEX_COLOR.to_owned(),
+        }
+    }
+}
+
+impl RenderSources {
+    fn of(&self, shader: ShaderId) -> Option<&str> {
+        match shader {
+            ShaderId::UnlitVertexColor => Some(&self.unlit),
+            ShaderId::LitTextured | ShaderId::LitInstanced => Some(&self.lit),
+            #[allow(unreachable_patterns)]
+            _ => None,
+        }
+    }
+
+    /// Whether pipelines of `shader` are built from `text`.
+    pub(crate) fn is(&self, shader: ShaderId, text: &str) -> bool {
+        self.of(shader) == Some(text)
+    }
+
+    pub(crate) fn set(&mut self, shader: ShaderId, text: &str) {
+        match shader {
+            ShaderId::UnlitVertexColor => text.clone_into(&mut self.unlit),
+            _ => text.clone_into(&mut self.lit),
+        }
+    }
+}
+
 pub(crate) fn create_render_pipeline(
     device: &wgpu::Device,
     desc: &PipelineDesc,
     color_format: wgpu::TextureFormat,
     layouts: &BindGroupLayouts,
+    sources: &RenderSources,
 ) -> Result<wgpu::RenderPipeline, RenderError> {
-    let source = match desc.shader {
-        ShaderId::UnlitVertexColor => SHADER_UNLIT_VERTEX_COLOR,
-        ShaderId::LitTextured | ShaderId::LitInstanced => SHADER_LIT_TEXTURED,
-        #[allow(unreachable_patterns)]
-        _ => return Err(RenderError::Backend("unsupported shader".into())),
-    };
+    let source = sources
+        .of(desc.shader)
+        .ok_or_else(|| RenderError::Backend("unsupported shader".into()))?;
     let (stride, attributes) = vertex_attributes(desc.vertex_layout)?;
     let vertex_entry = vertex_entry_point(desc.shader, desc.vertex_layout)?;
     let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {

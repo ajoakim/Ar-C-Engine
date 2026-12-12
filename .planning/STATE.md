@@ -20,14 +20,14 @@ progress:
 See: .planning/PROJECT.md (updated 2026-12-12 after v1.9 start)
 
 **Core value:** The engine core stays general-purpose and independent of any specialized capability (planetary, physics, scripting).
-**Current focus:** v1.9 Quality and material lab (Phase 50 next (45-49 done))
+**Current focus:** v1.9 Quality and material lab (Phase 51 next (45-50 done))
 
 ## Current Position
 
-Phase: 49 complete (v1.9 phases 45-49 done; 50-51 not yet planned)
+Phase: 50 complete (v1.9 phases 45-50 done; 51 not yet planned)
 Plan: -
-Status: Phases 45-49 shipped; next step is planning Phase 50
-Last activity: 2026-12-12 - phase 49 executed (ManagedAssets, checked scene load, lab wiring)
+Status: Phases 45-50 shipped (HOT-02 console deferred); next step is planning Phase 51
+Last activity: 2026-12-12 - phase 50 executed (render pipeline hot reload, live lab reload)
 
 ## Performance Metrics
 

@@ -37,6 +37,9 @@ pub struct LabViewConfig {
     pub width: u32,
     /// Initial window size, used for the aspect until the first resize event.
     pub window: (u32, u32),
+    /// Directories whose `*.wgsl` edits reload the GPU pass at once (scanned every frame, ADR-0065);
+    /// empty leaves reloading to `ARC_SHADER_RELOAD`, which also covers the quad pipeline.
+    pub shader_dirs: Vec<PathBuf>,
 }
 
 impl Default for LabViewConfig {
@@ -49,6 +52,7 @@ impl Default for LabViewConfig {
             gpu: false,
             width: 960,
             window: (1280, 720),
+            shader_dirs: Vec::new(),
         }
     }
 }
@@ -82,6 +86,10 @@ pub struct LabViewer {
     mesh: Option<MeshHandle>,
     textures: Vec<TextureId>,
     status: String,
+    /// Failed shader edits (compute pass and quad pipeline), shown in the title and the overlay.
+    shader_notes: Vec<String>,
+    #[cfg(feature = "egui-overlay")]
+    report: Option<engine_sdk::DiagnosticsSnapshot>,
     /// Graph and residency of the shown sheet (ADR-0064); freed when the next sheet loads.
     assets: Option<lab_assets::LoadedSheet>,
 }
@@ -105,6 +113,9 @@ impl LabViewer {
             mesh: None,
             textures: Vec::new(),
             status: String::new(),
+            shader_notes: Vec::new(),
+            #[cfg(feature = "egui-overlay")]
+            report: None,
         }
     }
 
@@ -150,7 +161,11 @@ impl LabViewer {
         let out = (|| -> Result<_, String> {
             if gpu {
                 if self.runner.is_none() {
-                    self.runner = Some(ComputeRunner::new().map_err(|e| e.to_string())?);
+                    let mut r = ComputeRunner::new().map_err(|e| e.to_string())?;
+                    if !self.cfg.shader_dirs.is_empty() {
+                        r.watch_shaders(&self.cfg.shader_dirs, 1);
+                    }
+                    self.runner = Some(r);
                 }
                 let runner = self.runner.as_mut().ok_or("no gpu")?;
                 if !runner.supports(STORAGE_BUFFERS) {
@@ -306,6 +321,26 @@ impl App for LabViewer {
         {
             self.dirty = true;
         }
+        // Shader hot reload (ADR-0065): an applied edit of the compute pass shows on the next frame;
+        // a bad edit keeps the old pipeline and its error is listed.
+        if let Some(r) = self.runner.as_mut() {
+            if r.poll_shader_reload() > 0 {
+                self.dirty = true;
+            }
+            self.shader_notes = r.shader_notes();
+        } else {
+            self.shader_notes.clear();
+        }
+        self.shader_notes.extend(scene.shader_notes.iter().cloned());
+        #[cfg(feature = "egui-overlay")]
+        {
+            self.report = (!self.shader_notes.is_empty()).then(|| {
+                self.shader_notes.iter().fold(
+                    engine_sdk::gpu_report(&scene.caps, &scene.timings.backend),
+                    |r, l| r.note(l.clone()),
+                )
+            });
+        }
         // Fit the quad: the camera looks down -z at a unit-height quad scaled by the image aspect.
         let half = Camera::DEFAULT_FOV_Y * 0.5;
         let win_aspect = self.window.0 as f32 / self.window.1 as f32;
@@ -315,8 +350,16 @@ impl App for LabViewer {
         if let Ok(p) = WorldPos::new(scene.frames.root(), DVec3::new(0.0, 0.0, z)) {
             scene.camera = Camera::new(p);
         }
-        scene.window_title = Some(format!("material lab - {}", self.status));
+        scene.window_title = Some(match self.shader_notes.first() {
+            Some(n) => format!("material lab - {} | {n}", self.status),
+            None => format!("material lab - {}", self.status),
+        });
         AppControl::Continue
+    }
+
+    #[cfg(feature = "egui-overlay")]
+    fn overlay_frame(&mut self) -> Option<engine_sdk::DiagnosticsSnapshot> {
+        self.report.clone()
     }
 
     fn gpu_frame(
