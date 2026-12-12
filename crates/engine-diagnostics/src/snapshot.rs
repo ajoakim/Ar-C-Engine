@@ -85,6 +85,16 @@ impl DiagnosticsSnapshot {
         self
     }
 
+    /// Append one gauge per CPU memory counter (`crate::memory`), in MiB.
+    #[must_use]
+    pub fn cpu_memory(mut self) -> Self {
+        for (name, bytes) in crate::memory::all() {
+            self.gauges
+                .push((format!("cpu mem {name} (MiB)"), bytes as f64 / 1_048_576.0));
+        }
+        self
+    }
+
     /// Append a used/cap budget.
     #[must_use]
     pub fn budget(mut self, label: impl Into<String>, used: f64, cap: f64) -> Self {
@@ -130,6 +140,14 @@ mod tests {
         assert_eq!(s.budgets[0].label, "m");
         assert_eq!(s.histograms[0].bins, vec![1, 2]);
         assert_eq!(s.clone(), s);
+    }
+
+    #[test]
+    fn cpu_memory_appends_mib_gauges() {
+        crate::memory::set("snap_test.x", 3 * 1_048_576);
+        let s = DiagnosticsSnapshot::default().cpu_memory();
+        let g = s.gauges.iter().find(|(l, _)| l.contains("snap_test.x"));
+        assert_eq!(g.map(|(_, v)| *v), Some(3.0));
     }
 
     #[test]

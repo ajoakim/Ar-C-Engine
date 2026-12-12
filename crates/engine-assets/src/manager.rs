@@ -405,6 +405,14 @@ impl ResidencyManager {
         out
     }
 
+    /// CPU bytes in use summed over all classes (cheap: one entry per class).
+    pub fn cpu_used_total(&self) -> u64 {
+        self.classes
+            .values()
+            .map(|c| c.cpu_used)
+            .fold(0, u64::saturating_add)
+    }
+
     /// Snapshot of budgets, usage, upload counters and state counts.
     pub fn stats(&self) -> ResidencyStats {
         let mut state_counts = [0usize; 8];
@@ -850,6 +858,10 @@ mod tests {
         assert_eq!(s.uploaded_this_frame, 80);
         assert_eq!(s.denied_uploads_cap, 1);
         assert_eq!(s.denied_uploads_budget, 0);
+        assert_eq!(
+            m.cpu_used_total(),
+            s.classes.iter().map(|c| c.cpu_used).sum::<u64>()
+        );
         assert_eq!(
             s.classes,
             vec![ClassStats {

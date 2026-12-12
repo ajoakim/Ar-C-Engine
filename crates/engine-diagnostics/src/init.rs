@@ -42,6 +42,7 @@ pub fn init(config: &DiagnosticsConfig) -> Result<FrameTimingHandle, Diagnostics
         .with(filter)
         .with(tracing_subscriber::fmt::layer().with_ansi(config.ansi))
         .with(layer)
+        .with(crate::crash::RecentLogLayer)
         .try_init()
         .map_err(|_| DiagnosticsError::AlreadyInitialized)?;
     Ok(handle)
