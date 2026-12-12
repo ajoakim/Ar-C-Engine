@@ -7,10 +7,10 @@ last_updated: "2026-12-11T00:00:00.000Z"
 last_activity: 2026-12-11
 progress:
   total_phases: 5
-  completed_phases: 1
-  total_plans: 2
-  completed_plans: 2
-  percent: 20
+  completed_phases: 2
+  total_plans: 4
+  completed_plans: 4
+  percent: 40
 ---
 
 # Project State
@@ -24,10 +24,10 @@ See: .planning/PROJECT.md (updated 2026-12-10 after v1.6 close)
 
 ## Current Position
 
-Phase: 36 complete (job counters, helping wait); next Phase 37
+Phase: 37 complete (typed events and update stages); next Phase 38
 Plan: -
-Status: Milestone v1.7 in progress (phases 37-40 not started)
-Last activity: 2026-12-11 - Phase 36 executed (ADR-0051)
+Status: Milestone v1.7 in progress (phases 38-40 not started)
+Last activity: 2026-12-11 - Phase 37 executed (ADR-0052)
 
 ## Performance Metrics
 
@@ -60,6 +60,7 @@ Last activity: 2026-12-11 - Phase 36 executed (ADR-0051)
 
 ### Decisions
 
+- 37: Typed events and stages (ADR-0052). `EventQueue<T>` double buffer plus `EventCursor` (exactly once if read each frame), `Events` TypeId registry in `SceneState`, `UpdateStage` order input, pre-sim, sim, post-sim, extract, render tracked by `Runtime`, one swap per frame on every exit path; `App::update` unchanged. Benchmark: queue about 1 percent of the world update at 20k entities. Per-entity typed data stays backlog.
 - 36: Job counters and helping wait (ADR-0051). `JobCounter` guard-on-drop, `wait_counter`/`wait_helping` run queued jobs on the caller (ignoring pause), `map` returns input order, `stats()`; no unsafe borrowed scope, thread budget vs rayon is policy only.
 - 35: End-to-end verdict (ADR-0050). Measured on the Arc B580, cube and real dataset, cold and warm, two passes: no GPU path lowers render-thread time or process CPU, dataset `all` +23 % CPU and 45 frames latency, nothing hitches or waits; every `--gpu-gen` path stays default off. Slow suites passed in release.
 - 34: GPU-built cells (ADR-0049). `--gpu-gen cell` writes uv and the geomorph target of cube cells from a kernel (own module, WARP-safe, origin-relative formulation, tolerances measured on Arc B580 and WARP: uv 4e-7, morph position 1.5e-7 of the cell extent, morph normal one snorm step); twins equal the CPU morph exactly; whole-vertex-buffer ledger test passes. Partial: the worker still builds the CPU mesh (inputs), so no cell is built without the CPU; CELL-04 has no consumer (the pack stores no quantised payload and the dataset height read is a CPU cross-tile bicubic), reason recorded. Phase 35 measured (ADR-0050).

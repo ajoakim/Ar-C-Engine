@@ -17,9 +17,9 @@ Scope note: the architecture review items promoted here are 999.21 (typed events
 - [x] **JOB-04**: `JobSystem::stats` reports submitted, completed, cancelled, panicked and helped job counts; the per-job trace span records priority and whether it was helped; ADR-0051 records the helping policy, the thread-budget rule against rayon and the limits; the SDK re-exports the new types; `docs/sdk-usage.md` and `docs/limitations.md` are updated
 
 ### EVT: Typed events and update stages (Phase 37, backlog 999.21 first slice)
-- [ ] **EVT-01**: A typed double-buffered `EventQueue<T>` value type in `engine-core` (send this frame, read last frame's and this frame's events, swap once per frame), no string keys and no callbacks
-- [ ] **EVT-02**: A declared stage order (input, pre-simulation, simulation, post-simulation, extract, render) and the last-frame-read rule are written in the SDK docs and an ADR, and `Runtime` exposes the stage a callback runs in without changing `App::update` behaviour
-- [ ] **EVT-03**: A game-shaped benchmark (many entities, per-frame events) records the cost of the queue and the world update as input to the ADR-0017 follow-up
+- [x] **EVT-01**: A typed double-buffered `EventQueue<T>` value type in `engine-core` (send this frame, read last frame's and this frame's events, swap once per frame), no string keys and no callbacks
+- [x] **EVT-02**: A declared stage order (input, pre-simulation, simulation, post-simulation, extract, render) and the last-frame-read rule are written in the SDK docs and an ADR, and `Runtime` exposes the stage a callback runs in without changing `App::update` behaviour
+- [x] **EVT-03**: A game-shaped benchmark (many entities, per-frame events) records the cost of the queue and the world update as input to the ADR-0017 follow-up
 
 ### ACT: Input actions (Phase 38, backlog 999.23)
 - [ ] **ACT-01**: An `ActionMap` in the SDK maps named actions and axes to bindings (key, mouse button, gamepad button and axis as plain enums, chords) with contexts, and consumes raw platform events without exposing winit
@@ -55,7 +55,7 @@ Scope note: the architecture review items promoted here are 999.21 (typed events
 | Requirement | Phase | Status |
 |-------------|-------|--------|
 | JOB-01 to JOB-04 | Phase 36 | Complete |
-| EVT-01 to EVT-03 | Phase 37 | Pending |
+| EVT-01 to EVT-03 | Phase 37 | Complete |
 | ACT-01 to ACT-03 | Phase 38 | Pending |
 | CRASH-01 to CRASH-03 | Phase 39 | Pending |
 | SPAN-01 to SPAN-03 | Phase 40 | Pending |

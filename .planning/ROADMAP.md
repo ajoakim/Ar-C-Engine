@@ -79,7 +79,7 @@ Phases 33-35, 11 plans, 10/12 requirements satisfied and 2 partial (CELL-03, CEL
 **Milestone Goal:** Make the general core useful beyond planets: a job system that can fan out and join without deadlock, typed events with a declared stage order, input actions, crash reports with CPU memory accounting, and an in-process profiler panel. Promoted from the architecture review backlog (999.21, 999.22, 999.23, 999.32, 999.33); 999.20 (clock and timeline) already shipped as ADR-0030. Requirements: `REQUIREMENTS.md`.
 
 - [x] **Phase 36: Job counters, scopes and work-helping wait** - JOB-01..04: `JobCounter`, `submit_counted`, helping wait, ordered `map`, stats, ADR-0051
-- [ ] **Phase 37: Typed events and update stages** - EVT-01..03: double-buffered `EventQueue<T>`, declared stage order and last-frame-read rule, game-shaped benchmark
+- [x] **Phase 37: Typed events and update stages** - EVT-01..03: double-buffered `EventQueue<T>`, declared stage order and last-frame-read rule, game-shaped benchmark
 - [ ] **Phase 38: Input actions** - ACT-01..03: action and axis maps, contexts, chords, dead zones, rebinding, ron, plain-value gamepad events
 - [ ] **Phase 39: Panic hook, crash report and CPU memory accounting** - CRASH-01..03
 - [ ] **Phase 40: Hierarchical profiler panel** - SPAN-01..03: span ring, emitters in jobs, streaming and passes, debug-ui timeline
@@ -485,7 +485,11 @@ Plans:
 ### Phase 37: Typed events and update stages
 **Goal**: Adopters can rely on a written stage order and typed per-frame events before they depend on `App::update`.
 **Requirements**: EVT-01, EVT-02, EVT-03
-**Plans**: TBD
+**Plans**: 2 plans
+
+Plans:
+- [x] 37-01-PLAN.md - `EventQueue<T>`, `Events`, `UpdateStage`, runtime stage wiring and per-frame swap (EVT-01, EVT-02)
+- [x] 37-02-PLAN.md - game-shaped benchmark, ADR-0052, docs (EVT-03)
 
 ### Phase 38: Input actions
 **Goal**: Named actions and axes over raw platform input, with contexts, chords, dead zones, rebinding and gamepad values, without leaking winit.
