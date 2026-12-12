@@ -20,14 +20,14 @@ progress:
 See: .planning/PROJECT.md (updated 2026-12-11 after v1.8 start)
 
 **Core value:** The engine core stays general-purpose and independent of any specialized capability (planetary, physics, scripting).
-**Current focus:** v1.8 Content and tooling, Phase 43 scene description format and save/load
+**Current focus:** v1.8 Content and tooling, Phase 44 asset dependency graph and lifetime classes
 
 ## Current Position
 
-Phase: 43 complete (phase 44 not yet planned)
+Phase: 44 complete (milestone v1.8 phases all done)
 Plan: -
-Status: Milestone v1.8 in progress (ADR-0058)
-Last activity: 2026-12-11 - Phase 43 executed
+Status: Milestone v1.8 in progress (ADR-0059)
+Last activity: 2026-12-11 - Phase 44 executed
 
 ## Performance Metrics
 

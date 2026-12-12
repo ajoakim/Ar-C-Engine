@@ -22,7 +22,7 @@ pub use actions::{
     PadEvent,
 };
 pub use app::{App, AppControl, FrameTimings, Resources, SceneState, StartupInfo};
-pub use engine_assets::{AssetError, AssetId, AssetRegistry, Handle};
+pub use engine_assets::{AssetError, AssetGraph, AssetId, AssetRegistry, Handle, Lifetime};
 pub use engine_core::{
     Engine, EngineConfig, EngineError, EnginePhase, FrameTime, Module, ModuleConfig, ModuleError,
     ScriptedClock, TimeSource, Timeline, TimelineConfig,

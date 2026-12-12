@@ -56,4 +56,15 @@ pub enum AssetError {
     /// Byte counter overflow.
     #[error("byte accounting overflow")]
     AccountingOverflow,
+    /// The dependency edge would close a cycle.
+    #[error("dependency {dependent} -> {dependency} would form a cycle")]
+    DependencyCycle {
+        /// Asset that needs the other.
+        dependent: AssetId,
+        /// Asset needed.
+        dependency: AssetId,
+    },
+    /// Another asset still depends on this one.
+    #[error("asset {0} still has dependents")]
+    HasDependents(AssetId),
 }

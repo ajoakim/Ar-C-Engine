@@ -28,10 +28,10 @@ Scope note: promoted from the architecture review backlog are 999.31 (Phase 41),
 - [x] **SCN-04**: The property schema decision (plain values now, derive-based schema later) is recorded in an ADR
 
 ### AST: Asset dependencies and lifetime classes (Phase 44, backlog 999.27)
-- [ ] **AST-01**: A dependency graph over `AssetId` (add, remove, cycle rejection, transitive closure in a stable order)
-- [ ] **AST-02**: Lifetime classes (global, level, transient) with release by class; a composite releases only when no live dependent remains
-- [ ] **AST-03**: A post-load hook runs once after a load completes, in dependency order
-- [ ] **AST-04**: ADR records the composite resource model; docs and limitations updated
+- [x] **AST-01**: A dependency graph over `AssetId` (add, remove, cycle rejection, transitive closure in a stable order)
+- [x] **AST-02**: Lifetime classes (global, level, transient) with release by class; a composite releases only when no live dependent remains
+- [x] **AST-03**: A post-load hook runs once after a load completes, in dependency order
+- [x] **AST-04**: ADR records the composite resource model; docs and limitations updated
 
 ## Future Requirements
 
@@ -54,6 +54,6 @@ Scope note: promoted from the architecture review backlog are 999.31 (Phase 41),
 | VAR-01 to VAR-04 | Phase 41 | Complete |
 | SHD-01 to SHD-03 | Phase 42 | Complete |
 | SCN-01 to SCN-04 | Phase 43 | Complete |
-| AST-01 to AST-04 | Phase 44 | Pending |
+| AST-01 to AST-04 | Phase 44 | Complete |
 
 **Coverage:** 15 requirements, each mapped to exactly one phase.

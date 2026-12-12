@@ -4,6 +4,7 @@
 //! `docs/architecture/dependency-direction.md`.
 
 mod error;
+mod graph;
 mod handle;
 mod id;
 mod loader;
@@ -18,6 +19,7 @@ pub use manager::{
 pub use residency::ResidencyState;
 
 pub use error::AssetError;
+pub use graph::{AssetGraph, Lifetime};
 pub use handle::Handle;
 pub use id::{ASSET_NAMESPACE, AssetId, normalize_key};
 pub use registry::AssetRegistry;

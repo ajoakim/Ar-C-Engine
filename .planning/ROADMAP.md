@@ -89,7 +89,7 @@ Phases 36-40, 10 plans, 14/16 requirements satisfied and 2 partial (CRASH-02, SP
 - [x] **Phase 41: Runtime variables and console commands** - VAR-01..04: typed registry, change observation, user and env layers, command interpreter, ADR-0056
 - [x] **Phase 42: Shader hot reload with error overlay** - SHD-01..03
 - [x] **Phase 43: Scene description format and save/load** - SCN-01..04
-- [ ] **Phase 44: Asset dependency graph and lifetime classes** - AST-01..04
+- [x] **Phase 44: Asset dependency graph and lifetime classes** - AST-01..04
 
 ## Phase Details
 
@@ -468,7 +468,8 @@ Plans:
 ### Phase 44: Asset dependency graph and lifetime classes
 **Goal**: Composite assets load and release together by class.
 **Requirements**: AST-01, AST-02, AST-03, AST-04
-**Plans**: TBD
+**Plans**: 1 plan
+- [x] 44-01-PLAN.md - `AssetGraph`, lifetime classes, post-load hook, ADR-0059 (AST-01..04)
 
 ## Progress
 
