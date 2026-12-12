@@ -569,6 +569,30 @@ fn scripted_trace_is_bit_stable() {
     println!("trace drift under a 1e-8 m nudge: max dp {dp:e} m, max dq {dq:e}");
     assert!(dp < 1.0e-3 * POS_QUANTUM, "position noise amplified: {dp}");
     assert!(dq < 1.0e-3 * ROT_QUANTUM, "rotation noise amplified: {dq}");
+    // Margin: how far (in quanta) the closest value of the trace sits from a rounding boundary.
+    // It must be far above the measured drift, or a libm that differs by a few ulps could flip a
+    // rounded value and the golden with it.
+    let (mut mp, mut mq) = (f64::MAX, f64::MAX);
+    for row in &base {
+        for (k, v) in row.iter().enumerate() {
+            let x = v / if k < 3 { POS_QUANTUM } else { ROT_QUANTUM };
+            let m = ((x - x.floor()) - 0.5).abs();
+            if k < 3 {
+                mp = mp.min(m);
+            } else {
+                mq = mq.min(m);
+            }
+        }
+    }
+    println!("closest rounding boundary: {mp:e} position quanta, {mq:e} rotation quanta");
+    assert!(
+        mp * POS_QUANTUM > 100.0 * dp,
+        "position margin {mp} quanta vs drift {dp} m"
+    );
+    assert!(
+        mq * ROT_QUANTUM > 100.0 * dq,
+        "rotation margin {mq} quanta vs drift {dq}"
+    );
     assert_eq!(trace_hash(&base), trace_hash(&nudged));
     assert_eq!(trace_hash(&base), GOLDEN);
 }

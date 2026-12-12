@@ -489,6 +489,7 @@ Scope rule: general crates and `extensions/conventional-3d` only (no planetary c
   6. (GPB-06) `free_flight.rs` has one golden for all platforms (quantised hash; measured drift far below the quantum).
   7. (GPB-07) Normal maps, height-map bump with strength, and optional parallax (per-material depth scale, default off) in the CPU and GPU passes; the sample sheet shows flat, normal, bump and parallax of one material.
 **Plans**: 1 plan (47-01-PLAN.md), complete
+**Deviation**: criterion 1 reused neither the lit nor the grade pipeline: the pass is a standalone compute program (`lab_pbr.wgsl`, ADR-0062) for parity by construction. Consequence for Phase 50: the live lab shows the output of a compute kernel, so render-pipeline hot reload cannot be exercised on the lab image unless the viewer's quad shader (the lit pipeline) is the one edited; re-scope HOT-03 when planning Phase 50.
 
 ### Phase 48: glTF/GLB models in the lab and assets convention
 **Goal**: A model authored in Blender exports to GLB, drops into `assets/`, and shows in the lab with a chosen material.

@@ -1,0 +1,30 @@
+// Harness: wgpu = "=30.0.2" (features dx12, wgsl), pollster 0.4. Run: harness min.wgsl vs_min fs_min fxc|<path to dxcompiler.dll>
+// Uses the Microsoft Basic Render Driver (force_fallback_adapter) and prints "pipeline ok" on success.
+// usage: dxcrepro <wgsl> <vs_entry> <fs_entry> <fxc|dxc path>
+fn main() {
+    let a: Vec<String> = std::env::args().collect();
+    let src = std::fs::read_to_string(&a[1]).unwrap();
+    let compiler = if a[4] == "fxc" { wgpu::Dx12Compiler::Fxc } else { wgpu::Dx12Compiler::DynamicDxc { dxc_path: a[4].clone() } };
+    let mut desc = wgpu::InstanceDescriptor::new_without_display_handle();
+    desc.backends = wgpu::Backends::DX12;
+    desc.backend_options.dx12.shader_compiler = compiler;
+    let instance = wgpu::Instance::new(desc);
+    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions { force_fallback_adapter: true, ..Default::default() })).expect("adapter");
+    println!("adapter {}", adapter.get_info().name);
+    let (device, _q) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).expect("device");
+    let desc = wgpu::ShaderModuleDescriptor { label: None, source: wgpu::ShaderSource::Wgsl(src.into()) };
+    let module = if std::env::var("TRUST").is_ok() { unsafe { device.create_shader_module_trusted(desc, wgpu::ShaderRuntimeChecks::unchecked()) } } else { device.create_shader_module(desc) };
+    println!("creating pipeline");
+    let _p = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: None,
+        layout: None,
+        vertex: wgpu::VertexState { module: &module, entry_point: Some(&a[2]), compilation_options: Default::default(), buffers: &[] },
+        primitive: wgpu::PrimitiveState::default(),
+        depth_stencil: None,
+        multisample: wgpu::MultisampleState::default(),
+        fragment: Some(wgpu::FragmentState { module: &module, entry_point: Some(&a[3]), compilation_options: Default::default(), targets: &[Some(wgpu::TextureFormat::Rgba8UnormSrgb.into())] }),
+        multiview_mask: None,
+        cache: None,
+    });
+    println!("pipeline ok");
+}

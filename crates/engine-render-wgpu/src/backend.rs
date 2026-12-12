@@ -188,20 +188,24 @@ fn ms_since(t: std::time::Instant) -> f64 {
     t.elapsed().as_secs_f64() * 1.0e3
 }
 
-/// Instance options shared by every device the engine opens. On DX12 the shader compiler is FXC
-/// unless `WGPU_DX12_COMPILER` names another: wgpu's default (`Auto`) takes whatever
-/// `dxcompiler.dll` is on the PATH, which made results depend on unrelated installed software
-/// (a DXC 1.8.2505 build crashed compiling the colour-morph lit pipeline, Phase 47). FXC is also
-/// what the hosted Windows runners use. `from_env` additionally reads `WGPU_BACKEND` and the other
-/// wgpu variables (the software-adapter constructor).
-pub(crate) fn instance_descriptor(from_env: bool) -> wgpu::InstanceDescriptor {
-    let mut d = if from_env {
+/// Instance options shared by every device the engine opens. `WGPU_DX12_COMPILER=fxc|dxc` is
+/// honoured everywhere. The software-adapter constructor (`software`) also reads `WGPU_BACKEND` and
+/// the other wgpu variables and defaults the DX12 compiler to FXC, the one the hosted Windows
+/// runners use: wgpu's `Auto` takes any `dxcompiler.dll` on the PATH, which made test results
+/// depend on unrelated installed software (a DXC 1.8.2505 build crashes compiling the colour-morph
+/// lit pipeline, Phase 47). Hardware and window devices keep wgpu's default, because FXC caps DX12
+/// at shader model 5.1 and drops the subgroup and ray query features there.
+pub(crate) fn instance_descriptor(software: bool) -> wgpu::InstanceDescriptor {
+    let mut d = if software {
         wgpu::InstanceDescriptor::new_without_display_handle_from_env()
     } else {
         wgpu::InstanceDescriptor::new_without_display_handle()
     };
-    d.backend_options.dx12.shader_compiler =
-        wgpu::Dx12Compiler::from_env().unwrap_or(wgpu::Dx12Compiler::Fxc);
+    if let Some(c) = wgpu::Dx12Compiler::from_env() {
+        d.backend_options.dx12.shader_compiler = c;
+    } else if software {
+        d.backend_options.dx12.shader_compiler = wgpu::Dx12Compiler::Fxc;
+    }
     d
 }
 

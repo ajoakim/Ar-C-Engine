@@ -7,9 +7,9 @@
 //! either written by the GPU and within its tolerance row of the CPU value, or declared CPU and
 //! bit-identical to the CPU bytes. Skirt vertices are never written and must equal the CPU bytes.
 //!
-//! The cell kernel part runs on the software and the hardware adapter; the detail kernel part
-//! (position, normal) needs hardware: it is skipped on WARP, whose shader compiler cannot build
-//! it, and those two fields are then CPU in the ledger (printed). Procedural cells use the palette
+//! Both kernels (cell, and the detail kernel for position and normal) run on the software and the
+//! hardware adapter; the detail kernel needed hardware until the FXC carry miscompile was fixed
+//! (Phase 47, `planetary-core/tests/fxc_carry_repro`). Procedural cells use the palette
 //! layout; a dataset planet with a colour layer uses the colour layout, where the colour words
 //! stay CPU in this test (the land colour is compared by `gpu_colour_draw`). Skips on paravirtual
 //! adapters and without compute.
@@ -63,7 +63,7 @@ fn snorm(w: u32) -> f64 {
 }
 
 /// GPU-written fields of a layout: (name, first word, words).
-fn fields(layout: VertexLayout, chain: bool) -> Vec<(&'static str, usize, usize)> {
+fn fields(layout: VertexLayout) -> Vec<(&'static str, usize, usize)> {
     let off = layout.attribute_offsets();
     let w = |a: usize| (off[a] / 4) as usize;
     let mnrm = if layout == VertexLayout::PosNormalUvMorphColor {
@@ -71,16 +71,14 @@ fn fields(layout: VertexLayout, chain: bool) -> Vec<(&'static str, usize, usize)
     } else {
         5
     };
-    let mut v = vec![
+    let v = vec![
         ("uv", w(2), 2),
         ("morph_position", w(3), 3),
         ("morph_uv", w(4), 2),
         ("morph_normal", w(mnrm), 2),
+        ("position", w(0), 3),
+        ("normal", w(1), 3),
     ];
-    if chain {
-        v.push(("position", w(0), 3));
-        v.push(("normal", w(1), 3));
-    }
     v
 }
 
@@ -99,10 +97,6 @@ fn ledger(
         println!("SKIP gpu_cell_vertex_buffer: paravirtual adapter or no compute host");
         return;
     }
-    let chain = !b.capabilities().software && !summary.contains("basic render");
-    if !chain {
-        println!("{label}: no hardware adapter, position and normal stay CPU in the ledger");
-    }
     let batch = CellBatch::new(terrain, model, ids).expect("cell batch");
     let host = b.compute_host().expect("host");
     let f = host
@@ -115,21 +109,19 @@ fn ledger(
         )
         .expect("cell submit");
     poll(b, f);
-    if chain {
-        let detail = PatchBatch::new(terrain, ids).expect("detail batch");
-        let f = b
-            .compute_host()
-            .expect("host")
-            .submit(
-                2,
-                "dispatch:terrain_detail",
-                &detail.buffers(),
-                &detail.passes(),
-                &[BUF_POS, BUF_NORMAL],
-            )
-            .expect("detail submit");
-        poll(b, f);
-    }
+    let detail = PatchBatch::new(terrain, ids).expect("detail batch");
+    let f = b
+        .compute_host()
+        .expect("host")
+        .submit(
+            2,
+            "dispatch:terrain_detail",
+            &detail.buffers(),
+            &detail.passes(),
+            &[BUF_POS, BUF_NORMAL],
+        )
+        .expect("detail submit");
+    poll(b, f);
 
     let mut worst: Vec<(String, f64, usize)> = Vec::new();
     let mut note = |name: &str, d: f64, bad: usize| {
@@ -158,7 +150,7 @@ fn ledger(
         layout_seen = Some(layout);
         let stride = (layout.stride() / 4) as usize;
         assert_eq!(cpu.len(), mesh.vertices.len() * stride);
-        let gpu_fields = fields(layout, chain);
+        let gpu_fields = fields(layout);
         // Seed: the CPU bytes with every GPU-written word of the grid replaced by a sentinel.
         let mut seed = cpu.clone();
         for v in 0..nv {
@@ -183,7 +175,7 @@ fn ledger(
             host.scatter(1, gpu_cell::BUF_OUT, vb, spec)
                 .expect("cell scatter");
         }
-        if chain {
+        {
             for (index, dst_offset) in [(BUF_POS, 0u32), (BUF_NORMAL, 3u32)] {
                 host.scatter(
                     2,
@@ -257,7 +249,7 @@ fn ledger(
         ids.len(),
         nv
     );
-    for (name, w0, c) in fields(layout, chain) {
+    for (name, w0, c) in fields(layout) {
         let (d, bad) = worst
             .iter()
             .find(|e| e.0 == name)
@@ -267,19 +259,10 @@ fn ledger(
             w0 + c
         );
     }
-    println!(
-        "  CPU every other word of the grid and all skirt vertices (bit identical, asserted){}",
-        if chain {
-            ""
-        } else {
-            "; position and normal included (no detail kernel on this adapter)"
-        }
-    );
+    println!("  CPU every other word of the grid and all skirt vertices (bit identical, asserted)");
     let host = b.compute_host().expect("host");
     assert!(host.release(1));
-    if chain {
-        assert!(host.release(2));
-    }
+    assert!(host.release(2));
 }
 
 fn procedural() -> (PlanetTerrain, LodModel, Vec<PatchId>) {

@@ -3,8 +3,8 @@
 //! coordinates. FXC (the DX12 shader compiler when `dxcompiler.dll` is absent, as on the hosted
 //! Windows runners) folded the carry test `(x + 1 + K) < (x + 1)` to false, dropping the carry of
 //! the u64 add in the second instance. Runs on the software adapter; skips only without one. The
-//! failure shows only under FXC: on a machine with DXC on the PATH run it with
-//! `WGPU_DX12_COMPILER=fxc` (the test passes vacuously under DXC).
+//! software constructor defaults the DX12 compiler to FXC, so the regression is live on every
+//! machine; `WGPU_DX12_COMPILER=dxc` runs it under DXC, where the test passes without the fix.
 
 use engine_render::{ComputeProgram, ProgramBinding, ProgramBuffer, ProgramPass};
 use engine_render_wgpu::WgpuBackend;

@@ -16,7 +16,7 @@
 - One shared CPU golden (platform independent renderer) plus per-OS software-adapter GPU goldens; no hardware goldens; macOS has no GPU golden (ADR-0032) (GPB-02).
 - `relief` enum plus `parallax_scale` in the material file; `Auto` keeps old files unchanged; bump slope per unit of texture coordinate (GPB-07).
 - The live viewer is an `App` showing the lab image on one quad through the lit pipeline at ambient 1; `Vars` pick sheet, material, renderer (GPB-03).
-- GPB-05: root cause found with the compiler matrix (DXC passes, FXC fails; the dev machine used DXC by accident via an unrelated PATH entry). FXC folds an unsigned wrap test.
+- GPB-05: root cause found with the compiler matrix (DXC passes, FXC fails; the dev machine used DXC by accident via an unrelated PATH entry). FXC folds an unsigned wrap test. Separately a DXC build on that PATH crashes on any loop in a render shader (six-line repro); the software constructor defaults to FXC, hardware and window keep wgpu's default.
 - GPB-06: quantised hash with a measured drift bound.
 </decisions>
 

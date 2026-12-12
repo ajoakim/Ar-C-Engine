@@ -193,7 +193,7 @@ jobs:
         run: cargo test -p planetary-app --locked --test terrain_relief -- --nocapture --test-threads=1
       # Material lab (Phase 47): CPU-versus-GPU parity (all OSes, hardware too) and goldens. The
       # CPU golden is shared by every OS (macOS included); the GPU golden needs a software adapter.
-      - name: Verify material lab GPU pass (FXC on Windows)
+      - name: Verify material lab GPU pass (FXC on Windows, explicit)
         if: github.event_name != 'workflow_dispatch' || !inputs.update_goldens
         env:
           ARC_REQUIRE_ADAPTER: ${{ matrix.require_adapter }}
