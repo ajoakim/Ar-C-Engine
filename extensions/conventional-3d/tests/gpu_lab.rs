@@ -96,10 +96,12 @@ fn delta(a: &RenderedImage, b: &RenderedImage) -> Delta {
 /// Scenes: shipped sheets at a small resolution (grid and look are the file's).
 /// `model` is the Phase 48 sheet: a sphere, the Blender sample GLB with its own material and with a
 /// starter material.
-const SCENES: [(&str, u32, u32); 3] = [
+const SCENES: [(&str, u32, u32); 4] = [
     ("starter", 288, 192),
     ("relief", 384, 192),
     ("model", 576, 192),
+    // Nine scans, the photo-rim preset and name labels (Phase 53); no golden, only this parity.
+    ("reference", 480, 480),
 ];
 
 /// GPU against CPU. The software adapters (WARP under FXC and DXC) measured bit-identical to the CPU
@@ -114,11 +116,27 @@ const MAX_DELTA: u8 = 2;
 const MAX_OVER1_FRACTION: f64 = 0.0002;
 const MAX_MEAN: f64 = 0.01;
 
+/// The `reference` sheet is full of one-pixel discontinuities (sphere silhouettes against black,
+/// sharp height steps of the scans, 14x rim light): on a hardware adapter a few dozen of its 230400
+/// pixels resolve a sub-sample differently (neighbours differ by 100 or more levels), which moves
+/// that pixel by up to about 30 levels. WARP is bit-identical (max 1). So this scene keeps the mean
+/// and the pixel-count bounds (twice the fraction) and allows 32 levels for those pixels; a wrong
+/// formula still moves whole regions (the negative control above).
+const EDGE_MAX_DELTA: u8 = 32;
+const EDGE_OVER1_FRACTION: f64 = 0.0004;
+
 fn assert_within(label: &str, d: &Delta) {
     println!("{label}: {d:?}");
-    assert!(d.max <= MAX_DELTA, "{label}: max channel delta {}", d.max);
+    let edgy = label.contains("reference");
+    let max = if edgy { EDGE_MAX_DELTA } else { MAX_DELTA };
+    let frac = if edgy {
+        EDGE_OVER1_FRACTION
+    } else {
+        MAX_OVER1_FRACTION
+    };
+    assert!(d.max <= max, "{label}: max channel delta {}", d.max);
     assert!(
-        (d.over1 as f64) <= MAX_OVER1_FRACTION * d.pixels as f64,
+        (d.over1 as f64) <= frac * d.pixels as f64,
         "{label}: {} of {} pixels off by more than 1",
         d.over1,
         d.pixels
@@ -330,7 +348,9 @@ fn cpu_image_matches_the_shared_golden() {
 #[test]
 fn gpu_image_matches_the_per_os_golden() {
     let Some(mut b) = software() else { return };
-    for (name, w, h) in SCENES {
+    // `reference` has a CPU golden and the parity bound above, but no per-OS golden: none can be
+    // made for Linux from a Windows machine and parity already pins the GPU image to the CPU's.
+    for (name, w, h) in SCENES.into_iter().filter(|s| s.0 != "reference") {
         let (sheet, mats) = load(name, w, h);
         let gpu = gpu_render(&mut b, &sheet, &mats);
         // Same tolerance as the image-diff suite: 2 of 255, a few pixels.

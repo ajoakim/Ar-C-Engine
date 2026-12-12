@@ -48,6 +48,9 @@ pub struct GpuSheet {
     meshes: Vec<u8>,
     width: u32,
     height: u32,
+    /// Grid and label text, composited over the readback so the pixels equal the CPU path's.
+    grid: (u32, u32),
+    labels: Vec<Vec<String>>,
 }
 
 fn words(v: &[u32]) -> Vec<u8> {
@@ -174,6 +177,8 @@ impl GpuSheet {
             meshes: words(&mesh_words),
             width: w,
             height: h,
+            grid: (sheet.columns, sheet.rows),
+            labels: crate::lab_label::label_lines(sheet, materials),
         })
     }
 
@@ -225,14 +230,13 @@ impl GpuSheet {
         for px in bytes.as_chunks::<4>().0 {
             rgb.extend_from_slice(&px[..3]);
         }
-        Ok((
-            RenderedImage {
-                width: self.width,
-                height: self.height,
-                rgb,
-            },
-            r,
-        ))
+        let mut img = RenderedImage {
+            width: self.width,
+            height: self.height,
+            rgb,
+        };
+        crate::lab_label::draw_labels(&mut img, self.grid.0, self.grid.1, &self.labels);
+        Ok((img, r))
     }
 }
 

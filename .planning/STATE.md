@@ -2,12 +2,12 @@
 gsd_state_version: 1.0
 milestone: v1.10
 milestone_name: Material lab II: photographic materials
-status: planning
+status: executing
 last_updated: "2026-12-12T00:00:00.000Z"
 last_activity: 2026-12-12
 progress:
   total_phases: 6
-  completed_phases: 0
+  completed_phases: 2
   total_plans: 0
   completed_plans: 0
   percent: 0
@@ -20,14 +20,14 @@ progress:
 See: .planning/PROJECT.md (updated 2026-12-12, v1.10 started)
 
 **Core value:** The engine core stays general-purpose and independent of any specialized capability (planetary, physics, scripting).
-**Current focus:** v1.10 Material lab II: photographic materials (phases 52-57); next: plan phase 52
+**Current focus:** v1.10 Material lab II: photographic materials (phases 52-57); phases 52 and 53 done; next: plan phase 54 (CPU renderer performance)
 
 ## Current Position
 
-Phase: Not started (roadmap defined, phases 52-57)
-Plan: -
-Status: Milestone v1.10 started, ready to plan phase 52
-Last activity: 2026-12-12 - Milestone v1.10 started
+Phase: 53 complete (52-57 defined)
+Plan: 53-01 done
+Status: Phases 52 and 53 shipped (nine CC0 scans at 512 px, importer, reference sheet, presets, labels, live switching); ready to plan phase 54
+Last activity: 2026-12-12 - Phases 52 and 53 executed
 
 ## Performance Metrics
 

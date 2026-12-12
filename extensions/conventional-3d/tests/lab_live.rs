@@ -253,3 +253,58 @@ fn shader_edits_reach_the_live_lab_and_bad_ones_are_listed() {
     assert!(title.contains("shader lit_textured.wgsl:"), "{title}");
     let _ = std::fs::remove_dir_all(&tmp);
 }
+
+/// Phase 53 (SHT-04): `lab.preset` and `lab.labels` and the keys P and Enter change the picture,
+/// and the window shows what the lab renders for the same preset.
+#[test]
+fn viewer_switches_preset_and_labels() {
+    let Ok(backend) = WgpuBackend::new_offscreen_software(W, W) else {
+        println!("SKIP lab_live: no software adapter");
+        return;
+    };
+    let cfg = LabViewConfig {
+        sheet: "reference".to_owned(),
+        width: W,
+        window: (W, W),
+        ..LabViewConfig::default()
+    };
+    let mut app = LabViewer::new(cfg);
+    let mut rt = Runtime::new(Engine::new(EngineConfig::default()), backend).expect("runtime");
+    rt.setup(&mut app).expect("setup");
+    frames(&mut rt, &mut app, 2);
+    let first = rt.backend().read_offscreen_rgba8().expect("read");
+    assert!(!app.status().starts_with("error"), "{}", app.status());
+    let key = |rt: &mut Runtime<WgpuBackend>, app: &mut LabViewer, key| {
+        rt.handle_input(app, &InputEvent::KeyPressed { key, repeat: false });
+    };
+    // P: first preset after the sheet's own (empty) one is `studio`.
+    key(&mut rt, &mut app, KeyCode::P);
+    frames(&mut rt, &mut app, 2);
+    assert_eq!(rt.scene().vars.get_text("lab.preset"), Some("studio"));
+    assert!(!app.status().starts_with("error"), "{}", app.status());
+    let studio = rt.backend().read_offscreen_rgba8().expect("read");
+    assert_ne!(first, studio, "the rig changed");
+    // The window equals the CPU lab image with that preset applied.
+    let cfg = LabViewConfig::default();
+    let path = cfg.sheets_dir.join("reference.sheet.ron");
+    let mut sheet = load_sheet(&path).unwrap();
+    sheet.apply_preset("studio").unwrap();
+    sheet.resolution = (W, W);
+    let mats = load_sheet_materials(&sheet, &sheet_materials_dir(&sheet, Some(&path))).unwrap();
+    let d = mean_diff(&studio, &lab::render_sheet(&sheet, &mats).unwrap());
+    assert!(d < 1.0, "window equals the lab image (mean diff {d})");
+    // Enter: labels go from the sheet's (name) to `off`... the first stop is the empty value.
+    key(&mut rt, &mut app, KeyCode::Enter);
+    frames(&mut rt, &mut app, 2);
+    assert_eq!(rt.scene().vars.get_text("lab.labels"), Some("off"));
+    let unlabelled = rt.backend().read_offscreen_rgba8().expect("read");
+    assert_ne!(studio, unlabelled, "labels switched off");
+    // A bad value is reported and keeps the picture.
+    rt.scene_mut().vars.set("lab.preset", "nope").unwrap();
+    frames(&mut rt, &mut app, 2);
+    assert!(app.status().starts_with("error"), "{}", app.status());
+    assert_eq!(
+        unlabelled,
+        rt.backend().read_offscreen_rgba8().expect("read")
+    );
+}

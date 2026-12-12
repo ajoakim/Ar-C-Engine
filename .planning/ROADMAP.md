@@ -112,7 +112,8 @@ Phases 45-51, 7 plans, 28 of 29 requirements satisfied (HOT-02 console text entr
   2. Caps for dimension and memory, optional downscale, documented in `docs/sdk-usage.md`; loader memory stays bounded for 2K sets.
   3. Every material folder carries source, CC0 licence and attribution; a test enforces it.
   4. About nine real materials fetched by curl (or, if the network blocks it, the exact commands and a stated gap) and rendered through the existing CPU sheet, images inspected.
-**Plans**: TBD
+**Plans**: 1/1 complete (2026-12-12); shipped at 512 px (ADR-0066)
+- [x] 52-01-PLAN.md - importer, sidecar, nine ambientCG materials
 
 ### Phase 53: Reference sheet, labels, presets and live switcher
 **Goal**: The photographic sheet layout: 3x3 on black, labels, camera and light presets, switchable live.
@@ -123,7 +124,8 @@ Phases 45-51, 7 plans, 28 of 29 requirements satisfied (HOT-02 console text entr
   2. Bitmap-font labels composited identically on both paths, off by default; goldens for existing sheets unchanged.
   3. Named presets (including a bright rim light with a dark side) selectable by sheet field and flag.
   4. `--live` switches material, preset and sheet; flags and keys documented.
-**Plans**: TBD
+**Plans**: 1/1 complete (2026-12-12), ADR-0067; reference sheet hardware parity bound is 32 levels on a few pixels (WARP bit-identical)
+- [x] 53-01-PLAN.md - presets, labels, reference sheet, live switching
 
 ### Phase 54: CPU renderer performance
 **Goal**: 2K sheets render in seconds, not minutes, with identical pixels.
@@ -563,8 +565,8 @@ Plans:
 | 49. Asset and scene wiring | v1.9 | 1/1 | Complete | 2026-12-12 |
 | 50. Render pipeline hot reload and console input | v1.9 | 1/1 | Complete (HOT-02 deferred) | 2026-12-12 |
 | 51. Review and VALIDATION for phases 36-44 | v1.9 | 1/1 | Complete | 2026-12-12 |
-| 52. CC0 texture import tool and starter set | v1.10 | 0/TBD | Not started | - |
-| 53. Reference sheet, labels, presets and live switcher | v1.10 | 0/TBD | Not started | - |
+| 52. CC0 texture import tool and starter set | v1.10 | 1/1 | Complete | 2026-12-12 |
+| 53. Reference sheet, labels, presets and live switcher | v1.10 | 1/1 | Complete | 2026-12-12 |
 | 54. CPU renderer performance | v1.10 | 0/TBD | Not started | - |
 | 55. Filtering, ambient occlusion and environment lighting | v1.10 | 0/TBD | Not started | - |
 | 56. Deep relief: parallax self-shadow and true displacement | v1.10 | 0/TBD | Not started | - |

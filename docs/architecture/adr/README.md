@@ -65,5 +65,7 @@ To add an ADR, copy `0000-template.md` to the next free number (4-digit zero-pad
 | [0063](0063-glb-models-in-the-material-lab.md) | GLB models in the material lab and the assets convention | accepted (unstable) |
 | [0064](0064-asset-and-scene-wiring.md) | Asset graph drives residency, scene asset check, lab wiring | accepted (unstable) |
 | [0065](0065-render-pipeline-hot-reload.md) | Render pipeline hot reload, multi-directory watch, lab live reload | accepted (unstable) |
+| [0066](0066-cc0-texture-import-and-starter-set.md) | CC0 texture import tool, source sidecar and the real starter set | accepted (unstable) |
+| [0067](0067-reference-sheet-presets-and-labels.md) | Reference sheet, presets, labels and the live switcher | accepted (unstable) |
 
 The LOD transition technique (WS-05) is the combination of [ADR-0010](0010-terrain-lod-skirts-and-shared-border-sampling.md) (skirts, shared-border sampling) and [ADR-0014](0014-vertex-morph-attribute-geomorphing.md) (geomorphing), extended by [ADR-0031](0031-appearance-morph.md) (appearance morph).

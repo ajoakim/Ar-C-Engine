@@ -155,6 +155,33 @@ fn default_lights() -> Vec<LightSpec> {
     ]
 }
 
+/// Names of the built-in presets ([`Sheet::apply_preset`]).
+pub const PRESETS: [&str; 3] = ["studio", "photo-rim", "overcast"];
+
+/// Which text is drawn under every sphere (ADR-0067).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Deserialize)]
+pub enum LabelMode {
+    /// No text (the default; existing sheets and goldens are unchanged).
+    #[default]
+    Off,
+    /// The material name.
+    Name,
+    /// The material name and, when its folder has a `source.ron`, credit and licence.
+    Source,
+}
+
+impl LabelMode {
+    /// Parse `off`, `name` or `source`.
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "off" => Some(Self::Off),
+            "name" => Some(Self::Name),
+            "source" => Some(Self::Source),
+            _ => None,
+        }
+    }
+}
+
 fn two() -> u32 {
     2
 }
@@ -223,6 +250,13 @@ pub struct Sheet {
     /// Model folder, relative to the sheet file; the repository's `assets/models` when absent.
     #[serde(default)]
     pub models_dir: Option<String>,
+    /// Named camera and light preset ([`PRESETS`]); replaces `camera`, `lights`, `sky`, `ambient`
+    /// and `exposure` when the sheet is parsed (ADR-0067).
+    #[serde(default)]
+    pub preset: Option<String>,
+    /// Text under each sphere; off by default.
+    #[serde(default)]
+    pub labels: LabelMode,
 }
 
 impl Sheet {
@@ -244,7 +278,77 @@ impl Sheet {
             materials_dir: None,
             models: Vec::new(),
             models_dir: None,
+            preset: None,
+            labels: LabelMode::Off,
         }
+    }
+
+    /// Replace the camera, lights, sky, ambient and exposure by the named preset and record its
+    /// name: `studio` (the default key and fill rig), `photo-rim` (a strong warm key from the
+    /// upper left, a very bright white rim light from behind on the right, near-black ambient, so
+    /// the front right of every sphere falls dark and a bright edge outlines it) and `overcast`
+    /// (one soft top light under a bright sky). Other sheet fields are kept.
+    ///
+    /// # Errors
+    /// [`LabError::BadValue`] for an unknown name.
+    pub fn apply_preset(&mut self, name: &str) -> Result<(), LabError> {
+        let light = |direction: [f32; 3], color: [f32; 3], intensity: f32| LightSpec {
+            direction,
+            color,
+            intensity,
+        };
+        let (camera, lights, sky, ambient, exposure) = match name {
+            "studio" => (
+                CameraSpec::default(),
+                default_lights(),
+                SkySpec::default(),
+                1.0,
+                1.0,
+            ),
+            "photo-rim" => (
+                CameraSpec {
+                    distance: 5.0,
+                    fill: 0.76,
+                },
+                vec![
+                    light([0.85, -0.45, -0.25], [1.0, 0.95, 0.88], 4.0),
+                    light([-0.9, -0.1, 0.42], [1.0, 1.0, 1.0], 14.0),
+                ],
+                SkySpec {
+                    top: [0.05, 0.06, 0.08],
+                    bottom: [0.01, 0.01, 0.01],
+                },
+                1.0,
+                1.0,
+            ),
+            "overcast" => (
+                CameraSpec {
+                    distance: 5.0,
+                    fill: 0.76,
+                },
+                vec![light([0.15, -1.0, -0.45], [1.0, 1.0, 1.0], 2.2)],
+                SkySpec {
+                    top: [0.55, 0.6, 0.68],
+                    bottom: [0.2, 0.19, 0.18],
+                },
+                1.0,
+                1.0,
+            ),
+            _ => {
+                return Err(LabError::BadValue(
+                    "unknown preset (studio, photo-rim, overcast)",
+                ));
+            }
+        };
+        (
+            self.camera,
+            self.lights,
+            self.sky,
+            self.ambient,
+            self.exposure,
+        ) = (camera, lights, sky, ambient, exposure);
+        self.preset = Some(name.to_owned());
+        Ok(())
     }
 
     /// Check every value.
@@ -316,6 +420,11 @@ impl Sheet {
         if self.models.len() > self.materials.len() {
             return bad("more models than materials");
         }
+        if let Some(p) = &self.preset
+            && !PRESETS.contains(&p.as_str())
+        {
+            return bad("unknown preset (studio, photo-rim, overcast)");
+        }
         Ok(())
     }
 }
@@ -340,8 +449,12 @@ pub fn parse_sheet(text: &str) -> Result<Sheet, LabError> {
             found: header.version,
         });
     }
-    let sheet: Sheet = ron::from_str(text).map_err(|e| LabError::Parse(e.to_string()))?;
+    let mut sheet: Sheet = ron::from_str(text).map_err(|e| LabError::Parse(e.to_string()))?;
     sheet.validate()?;
+    if let Some(p) = sheet.preset.clone() {
+        sheet.apply_preset(&p)?;
+        sheet.validate()?;
+    }
     Ok(sheet)
 }
 
@@ -889,11 +1002,18 @@ pub fn render_sheet(sheet: &Sheet, materials: &[MaterialData]) -> Result<Rendere
             }
         }
     }
-    Ok(RenderedImage {
+    let mut img = RenderedImage {
         width: w,
         height: h,
         rgb,
-    })
+    };
+    crate::lab_label::draw_labels(
+        &mut img,
+        sheet.columns,
+        sheet.rows,
+        &crate::lab_label::label_lines(sheet, materials),
+    );
+    Ok(img)
 }
 
 #[cfg(test)]

@@ -4,9 +4,11 @@
 //! the engine's lit pipeline set to ambient 1 and no light, so the window shows the lab image
 //! unchanged. Sheet and material selection go through [`Vars`](engine_sdk::Vars):
 //! `lab.sheet` (a name from the sheets folder), `lab.material` (empty for the whole sheet, else
-//! one sphere of that material), `lab.gpu`, `lab.exposure` and `lab.ambient`; they can be set
-//! with `ARC_VARS`, from the console and with the keys Up/Down (sheet), Left/Right (material),
-//! Space (CPU/GPU) and Esc (quit). The viewer renders on the frame thread when a variable changes.
+//! one sphere of that material), `lab.preset` (empty keeps the sheet's own rig, else a name from
+//! [`PRESETS`]), `lab.labels` (empty keeps the sheet's, else `off`, `name` or `source`), `lab.gpu`,
+//! `lab.exposure` and `lab.ambient`; they can be set with `ARC_VARS`, from the console and with the
+//! keys Up/Down (sheet), Left/Right (material), P (next preset), Enter (next label mode), Space
+//! (CPU/GPU) and Esc (quit). The viewer renders on the frame thread when a variable changes.
 
 use std::path::{Path, PathBuf};
 
@@ -16,7 +18,7 @@ use engine_sdk::{
     VarDef, VertexPosNormalUv, tracing,
 };
 
-use crate::lab::{self, Sheet};
+use crate::lab::{self, LabelMode, PRESETS, Sheet};
 use crate::lab_assets;
 use crate::lab_gpu::{GpuSheet, STORAGE_BUFFERS};
 
@@ -31,6 +33,10 @@ pub struct LabViewConfig {
     pub sheet: String,
     /// Material shown first as a single sphere; empty shows the sheet.
     pub material: String,
+    /// Preset applied first (empty keeps each sheet's own).
+    pub preset: String,
+    /// Label mode first (`off`, `name`, `source`; empty keeps each sheet's own).
+    pub labels: String,
     /// Render with the GPU pass first.
     pub gpu: bool,
     /// Image width in pixels; the height follows the grid (a single material is square).
@@ -49,6 +55,8 @@ impl Default for LabViewConfig {
             materials_dir: lab::default_materials_dir(),
             sheet: "starter".to_owned(),
             material: String::new(),
+            preset: String::new(),
+            labels: String::new(),
             gpu: false,
             width: 960,
             window: (1280, 720),
@@ -78,6 +86,7 @@ pub struct LabViewer {
     cfg: LabViewConfig,
     sheets: Vec<String>,
     materials: Vec<String>,
+    presets: Vec<String>,
     runner: Option<ComputeRunner>,
     dirty: bool,
     quit: bool,
@@ -104,6 +113,7 @@ impl LabViewer {
             cfg,
             sheets,
             materials,
+            presets: PRESETS.iter().map(|p| (*p).to_owned()).collect(),
             assets: None,
             runner: None,
             dirty: true,
@@ -149,6 +159,15 @@ impl LabViewer {
         let w = self.cfg.width.max(sheet.columns).max(16);
         let h = (w * sheet.rows / sheet.columns).max(sheet.rows).max(16);
         sheet.resolution = (w, h);
+        let preset = vars.get_text("lab.preset").unwrap_or("");
+        if !preset.is_empty() {
+            sheet.apply_preset(preset).map_err(|e| e.to_string())?;
+        }
+        let labels = vars.get_text("lab.labels").unwrap_or("");
+        if !labels.is_empty() {
+            sheet.labels =
+                LabelMode::parse(labels).ok_or("lab.labels must be off, name or source")?;
+        }
         sheet.exposure *= vars.get_float("lab.exposure").unwrap_or(1.0) as f32;
         sheet.ambient *= vars.get_float("lab.ambient").unwrap_or(1.0) as f32;
         sheet.validate().map_err(|e| e.to_string())?;
@@ -233,6 +252,22 @@ impl App for LabViewer {
         )?;
         reg(
             v,
+            VarDef::text(
+                "lab.preset",
+                "Camera and light preset (studio, photo-rim, overcast); empty keeps the sheet's",
+                &self.cfg.preset,
+            ),
+        )?;
+        reg(
+            v,
+            VarDef::text(
+                "lab.labels",
+                "Labels under the spheres (off, name, source); empty keeps the sheet's",
+                &self.cfg.labels,
+            ),
+        )?;
+        reg(
+            v,
             VarDef::boolean(
                 "lab.gpu",
                 "Render with the GPU PBR pass instead of the CPU",
@@ -294,6 +329,11 @@ impl App for LabViewer {
                 }
                 KeyCode::Right => {
                     Self::cycle(&mut scene.vars, "lab.material", &self.materials, 1, true)
+                }
+                KeyCode::P => Self::cycle(&mut scene.vars, "lab.preset", &self.presets, 1, true),
+                KeyCode::Enter => {
+                    let modes: Vec<String> = ["off", "name", "source"].map(str::to_owned).into();
+                    Self::cycle(&mut scene.vars, "lab.labels", &modes, 1, true);
                 }
                 KeyCode::Space => {
                     let on = scene.vars.get_bool("lab.gpu").unwrap_or(false);

@@ -1,0 +1,16 @@
+// Photographic reference sheet (ADR-0067): nine scanned CC0 materials, 3x3 on black, lit by the
+// `photo-rim` preset (strong warm key from the left, bright white rim light from behind on the
+// right, dark front right). The preset replaces camera, lights, sky, ambient and exposure; try
+// `--preset overcast` or `--labels source`.
+(
+    version: 1,
+    materials: ["rock030", "bricks059", "pavingstones070",
+                "clay002", "gravel023", "rock035",
+                "plaster003", "wood066", "ground037"],
+    columns: 3,
+    rows: 3,
+    resolution: (1200, 1200),
+    tiling: 1,
+    preset: Some("photo-rim"),
+    labels: Name,
+)

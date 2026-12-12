@@ -4,19 +4,23 @@
 //! `material_lab --sheet <file.sheet.ron> --out <file.png> [--materials <dir>] [--gpu]`
 //! `material_lab --material <name> --out <file.png> [--size <px>] [--materials <dir>] [--gpu]`
 //! `material_lab --live [--sheet <file.sheet.ron> | --material <name>] [--materials <dir>] [--gpu]`
+//! `--preset <studio|photo-rim|overcast>` replaces the sheet's camera, lights, sky, ambient and
+//! exposure by a named rig; `--labels <off|name|source>` draws the material name (and source) under
+//! every sphere (both are also `lab.preset` and `lab.labels` live).
 //! Exit codes: 0 success, 1 failure (bad sheet, material, adapter or write error), 2 usage error.
 //! `--gpu` never falls back to the CPU: without an adapter that can run compute it fails.
-//! Live keys: Up/Down sheet, Left/Right material, Space CPU/GPU, Esc quit; `ARC_VARS` sets
-//! `lab.sheet`, `lab.material`, `lab.gpu`, `lab.exposure`, `lab.ambient` at start.
+//! Live keys: Up/Down sheet, Left/Right material, P preset, Enter labels, Space CPU/GPU, Esc quit;
+//! `ARC_VARS` sets `lab.sheet`, `lab.material`, `lab.preset`, `lab.labels`, `lab.gpu`,
+//! `lab.exposure`, `lab.ambient` at start.
 
 use std::path::{Path, PathBuf};
 
-use conventional_3d::lab::{self, LabError, Sheet};
+use conventional_3d::lab::{self, LabError, LabelMode, Sheet};
 use conventional_3d::lab_gpu::{GpuSheet, STORAGE_BUFFERS};
 use conventional_3d::lab_live::{LabViewConfig, LabViewer};
 use engine_sdk::{AppConfig, ComputeRunner, WindowConfig, run_app};
 
-const USAGE: &str = "usage: material_lab (--sheet <file.sheet.ron> | --material <name> [--size <px>]) --out <file.png> [--materials <dir>] [--gpu]\n       material_lab --live [--sheet <file.sheet.ron> | --material <name>] [--materials <dir>] [--gpu]";
+const USAGE: &str = "usage: material_lab (--sheet <file.sheet.ron> | --material <name> [--size <px>]) --out <file.png> [--materials <dir>] [--gpu] [--preset <name>] [--labels <off|name|source>]\n       material_lab --live [--sheet <file.sheet.ron> | --material <name>] [--materials <dir>] [--gpu]";
 
 struct Args {
     sheet: Option<PathBuf>,
@@ -26,6 +30,8 @@ struct Args {
     size: u32,
     gpu: bool,
     live: bool,
+    preset: Option<String>,
+    labels: Option<LabelMode>,
 }
 
 fn parse(args: &[String]) -> Result<Args, String> {
@@ -37,6 +43,8 @@ fn parse(args: &[String]) -> Result<Args, String> {
         size: 512,
         gpu: false,
         live: false,
+        preset: None,
+        labels: None,
     };
     let mut it = args.iter();
     while let Some(flag) = it.next() {
@@ -50,6 +58,11 @@ fn parse(args: &[String]) -> Result<Args, String> {
                 a.size = value()?
                     .parse()
                     .map_err(|_| "--size needs an integer".to_owned())?;
+            }
+            "--preset" => a.preset = Some(value()?.clone()),
+            "--labels" => {
+                a.labels =
+                    Some(LabelMode::parse(value()?).ok_or("--labels needs off, name or source")?);
             }
             "--gpu" => a.gpu = true,
             "--live" => a.live = true,
@@ -116,6 +129,13 @@ fn run(a: &Args) -> Result<String, LabError> {
         }
         (None, None) => unreachable!("checked in parse"),
     };
+    let mut sheet = sheet;
+    if let Some(p) = &a.preset {
+        sheet.apply_preset(p)?;
+    }
+    if let Some(l) = a.labels {
+        sheet.labels = l;
+    }
     let materials = lab::load_sheet_slots(&sheet, &dir, &models)?;
     let (img, how) = if a.gpu {
         render_gpu(&sheet, &materials)?
@@ -151,6 +171,11 @@ fn live(a: &Args) -> Result<(), String> {
     if let Some(m) = &a.material {
         cfg.material = m.clone();
     }
+    cfg.preset = a.preset.clone().unwrap_or_default();
+    cfg.labels = a
+        .labels
+        .map(|l| format!("{l:?}").to_lowercase())
+        .unwrap_or_default();
     let window = cfg.window;
     run_app(
         LabViewer::new(cfg),

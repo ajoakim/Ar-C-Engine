@@ -11,17 +11,17 @@ Target look: a photographic PBR material-ball sheet (3x3 spheres on black, real 
 ## v1.10 Requirements
 
 ### TEX: CC0 texture import and starter set (Phase 52)
-- [ ] **TEX-01**: A documented tool (xtask subcommand or script) converts an ambientCG-style pack (Color, NormalGL, Roughness, AmbientOcclusion, Displacement, Metalness) into a `*.material.ron` plus PNG folder under `assets/materials/<name>/`, with map-to-slot mapping, 8 or 16 bit handling and a missing-map fallback
-- [ ] **TEX-02**: Size handling: 1K and 2K inputs accepted, a per-map dimension cap and a total memory cap give typed errors, an optional downscale to a target size; limits documented
-- [ ] **TEX-03**: Each imported material records source URL, licence (CC0) and attribution in a sidecar the loader and `assets/README.md` expose; a test fails if a material folder lacks it
-- [ ] **TEX-04**: A starter set of about 9 real CC0 materials (stone, brick, clay, gravel and others) is fetched with curl in the phase and checked in within a repository size budget; if the network blocks it the phase says so and records the exact commands instead
-- [ ] **TEX-05**: Flags and the tool are named in `docs/sdk-usage.md`; ADR records the pack mapping and the size policy
+- [x] **TEX-01**: A documented tool (xtask subcommand or script) converts an ambientCG-style pack (Color, NormalGL, Roughness, AmbientOcclusion, Displacement, Metalness) into a `*.material.ron` plus PNG folder under `assets/materials/<name>/`, with map-to-slot mapping, 8 or 16 bit handling and a missing-map fallback
+- [x] **TEX-02**: Size handling: 1K and 2K inputs accepted, a per-map dimension cap and a total memory cap give typed errors, an optional downscale to a target size; limits documented
+- [x] **TEX-03**: Each imported material records source URL, licence (CC0) and attribution in a sidecar the loader and `assets/README.md` expose; a test fails if a material folder lacks it
+- [x] **TEX-04**: A starter set of about 9 real CC0 materials (stone, brick, clay, gravel and others) is fetched with curl in the phase and checked in within a repository size budget; if the network blocks it the phase says so and records the exact commands instead
+- [x] **TEX-05**: Flags and the tool are named in `docs/sdk-usage.md`; ADR records the pack mapping and the size policy
 
 ### SHT: Reference sheet and sheet features (Phase 53)
-- [ ] **SHT-01**: A 3x3 reference sheet RON on black with the nine real materials renders on CPU and GPU
-- [ ] **SHT-02**: Text labels (material name, optional source) drawn on the sheet by a small built-in bitmap font, identical on CPU and GPU path (composited after the sphere pass), off by default
-- [ ] **SHT-03**: Named camera and light presets (for example `photo-rim`: bright rim light, dark side) selectable in the sheet and by flag; documented
-- [ ] **SHT-04**: `--live` switches material, preset and sheet with `Vars` and keys; documented
+- [x] **SHT-01**: A 3x3 reference sheet RON on black with the nine real materials renders on CPU and GPU
+- [x] **SHT-02**: Text labels (material name, optional source) drawn on the sheet by a small built-in bitmap font, identical on CPU and GPU path (composited after the sphere pass), off by default
+- [x] **SHT-03**: Named camera and light presets (for example `photo-rim`: bright rim light, dark side) selectable in the sheet and by flag; documented
+- [x] **SHT-04**: `--live` switches material, preset and sheet with `Vars` and keys; documented
 
 ### PERF: CPU renderer performance (Phase 54)
 - [ ] **PERF-01**: The CPU renderer splits work over `engine-jobs` threads with output byte-identical to the single-thread image, and a thread-count setting
@@ -58,8 +58,8 @@ Target look: a photographic PBR material-ball sheet (3x3 spheres on black, real 
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| TEX-01..05 | 52 | Pending |
-| SHT-01..04 | 53 | Pending |
+| TEX-01..05 | 52 | Complete (512 px set) |
+| SHT-01..04 | 53 | Complete |
 | PERF-01..03 | 54 | Pending |
 | FID-01..04 | 55 | Pending |
 | DSP-01..03 | 56 | Pending |
