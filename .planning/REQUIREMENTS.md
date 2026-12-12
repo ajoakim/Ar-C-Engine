@@ -17,9 +17,9 @@ Scope note: promoted from the architecture review backlog are 999.31 (Phase 41),
 - [x] **VAR-04**: A text command interpreter (`help`, `list [prefix]`, `get`, `set`, `reset`) returns plain text lines; `SceneState` carries a `Vars`, `Runtime` applies `ARC_VARS` at construction, and overlay notes can list non-default values; ADR-0056 revisits the read-only overlay rule (ADR-0018) and records that text entry waits for text input events
 
 ### SHD: Shader hot reload with error overlay (Phase 42, backlog 999.26)
-- [ ] **SHD-01**: WGSL validation with naga returns the error text with line information without creating a GPU object
-- [ ] **SHD-02**: A reload keeps the previous pipeline when the new source fails and reports the error; on success the pipeline is swapped
-- [ ] **SHD-03**: An opt-in file watch (off by default) reloads edited shaders and the error appears in the overlay
+- [x] **SHD-01**: WGSL validation with naga returns the error text with line information without creating a GPU object
+- [x] **SHD-02**: A reload keeps the previous pipeline when the new source fails and reports the error; on success the pipeline is swapped
+- [x] **SHD-03**: An opt-in file watch (off by default) reloads edited shaders and the error appears in the overlay
 
 ### SCN: Scene description format and save/load (Phase 43, backlog 999.30)
 - [ ] **SCN-01**: A versioned serde scene file (entities, names, transforms, parent links, plain properties, asset references by `AssetId`) with a size cap and typed errors
@@ -52,7 +52,7 @@ Scope note: promoted from the architecture review backlog are 999.31 (Phase 41),
 | Requirement | Phase | Status |
 |-------------|-------|--------|
 | VAR-01 to VAR-04 | Phase 41 | Complete |
-| SHD-01 to SHD-03 | Phase 42 | Pending |
+| SHD-01 to SHD-03 | Phase 42 | Complete |
 | SCN-01 to SCN-04 | Phase 43 | Pending |
 | AST-01 to AST-04 | Phase 44 | Pending |
 

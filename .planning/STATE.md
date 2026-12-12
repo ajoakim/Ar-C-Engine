@@ -7,10 +7,10 @@ last_updated: "2026-12-11T00:00:00.000Z"
 last_activity: 2026-12-11
 progress:
   total_phases: 4
-  completed_phases: 1
-  total_plans: 2
-  completed_plans: 2
-  percent: 25
+  completed_phases: 2
+  total_plans: 4
+  completed_plans: 4
+  percent: 50
 ---
 
 # Project State
@@ -20,14 +20,14 @@ progress:
 See: .planning/PROJECT.md (updated 2026-12-11 after v1.8 start)
 
 **Core value:** The engine core stays general-purpose and independent of any specialized capability (planetary, physics, scripting).
-**Current focus:** v1.8 Content and tooling, Phase 41 runtime variables and console commands
+**Current focus:** v1.8 Content and tooling, Phase 42 shader hot reload with error overlay
 
 ## Current Position
 
-Phase: 41 complete (phases 42-44 not yet planned)
+Phase: 42 complete (phases 43-44 not yet planned)
 Plan: -
-Status: Milestone v1.8 in progress (ADR-0056)
-Last activity: 2026-12-11 - Phase 41 executed
+Status: Milestone v1.8 in progress (ADR-0057)
+Last activity: 2026-12-11 - Phase 42 executed
 
 ## Performance Metrics
 
@@ -61,6 +61,7 @@ Last activity: 2026-12-11 - Phase 41 executed
 ### Decisions
 
 - 41: Runtime variables (ADR-0056). `engine_core::Vars` typed registry (bool, int, float, text; name rule, ranges, strict sets), `drain_changed`, per-user ron layer, `ARC_VARS` env layer with pending values validated at registration, text command interpreter (`help`, `list`, `get`, `set`, `reset`); `SceneState::vars`, `Runtime::scene_mut`. No console widget (no text input events), planetary flags not converted.
+- 42: Shader hot reload (ADR-0057). `ARC_SHADER_RELOAD` opt-in mtime polling every 30 frames, naga validation without a device, `Kernel::reload` builds inside a wgpu error scope and keeps the old pipeline on any error, errors via `RenderBackend::shader_notes` into `SceneState::shader_notes`. Partial: only single-file compute kernels from `KernelCache::get`; render pipelines need restart.
 - v1.8 scope: 999.31 variables, 999.26 shader hot reload, 999.30 scene file, 999.27 asset dependencies promoted; cook tool, asset sources, semver tooling and the collision trait deferred (external services or large design risk). Only Phase 41 is executed in the first run.
 - 40: Profiler panel (ADR-0055). `engine_diagnostics::spans` ring of closed `tracing` spans (name, depth, thread, start, duration; 8192, drops oldest), per-thread call-tree aggregation, `DiagnosticsSnapshot::profiler()`, debug-ui collapsing section; `ARC_PROFILER=1` turns it on (and lets job spans through). Release cost 68 ns disabled vs 91 ns baseline, 248 ns enabled per span. No Tracy export; render passes are not spans.
 - 39: Crash report and CPU memory (ADR-0054). Panic hook with report file, recent-log ring, named memory counters (`streaming.cpu` only), error policy, alloc baseline 7 allocations per headless frame.

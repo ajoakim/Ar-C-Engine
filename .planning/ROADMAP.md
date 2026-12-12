@@ -87,7 +87,7 @@ Phases 36-40, 10 plans, 14/16 requirements satisfied and 2 partial (CRASH-02, SP
 **Milestone Goal:** Make iteration and content handling general: live-tunable runtime variables with a command interpreter, shader hot reload with an error overlay, a versioned scene file with save/load, and asset dependencies with lifetime classes. Promoted from the architecture review backlog (999.31, 999.26, 999.30, 999.27). Requirements: `REQUIREMENTS.md`.
 
 - [x] **Phase 41: Runtime variables and console commands** - VAR-01..04: typed registry, change observation, user and env layers, command interpreter, ADR-0056
-- [ ] **Phase 42: Shader hot reload with error overlay** - SHD-01..03
+- [x] **Phase 42: Shader hot reload with error overlay** - SHD-01..03
 - [ ] **Phase 43: Scene description format and save/load** - SCN-01..04
 - [ ] **Phase 44: Asset dependency graph and lifetime classes** - AST-01..04
 
@@ -455,7 +455,9 @@ Plans:
 ### Phase 42: Shader hot reload with error overlay
 **Goal**: A shader edit shows up without restart and a broken edit keeps the old pipeline and shows the error.
 **Requirements**: SHD-01, SHD-02, SHD-03
-**Plans**: TBD
+**Plans**: 2 plans
+- [x] 42-01-PLAN.md - naga validation, kernel pipeline swap with error scope (SHD-01, SHD-02)
+- [x] 42-02-PLAN.md - opt-in watcher, backend wiring, overlay notes, ADR-0057, docs (SHD-03)
 
 ### Phase 43: Scene description format and save/load
 **Goal**: A world can be written to and read back from a versioned file.
@@ -504,7 +506,7 @@ Plans:
 | 39. Panic hook, crash report, CPU memory accounting | v1.7 | 2/2 | Complete (CRASH-02 partial) | 2026-12-11 |
 | 40. Hierarchical profiler panel | v1.7 | 2/2 | Complete (SPAN-02 partial) | 2026-12-11 |
 | 41. Runtime variables and console commands | v1.8 | 2/2 | Complete | 2026-12-11 |
-| 42. Shader hot reload with error overlay | v1.8 | 0/? | Not started | - |
+| 42. Shader hot reload with error overlay | v1.8 | 2/2 | Complete | 2026-12-11 |
 | 43. Scene description format and save/load | v1.8 | 0/? | Not started | - |
 | 44. Asset dependency graph and lifetime classes | v1.8 | 0/? | Not started | - |
 
