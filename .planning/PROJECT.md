@@ -16,9 +16,11 @@ Shipped v1.0 (2026-11-27), v1.1 (2026-12-05), v1.2, v1.3 and v1.4 (all 2026-12-0
 
 Synthesised colour reaches the drawn vertex buffer (vertex rate) and the uv and geomorph target of cube cells come from a kernel, each with a CPU twin, a per-field tolerance table and a mesh-level pair comparison; the whole GPU-built vertex buffer matches the CPU mesh word by word. One honest end-to-end measurement (cube and the real dataset, cold and warm, process CPU and working set) showed no win: render-thread time is equal or slightly higher, total CPU is equal or up to 23 % higher, so every `--gpu-gen` path stays default off (ADR-0050). 10 of 12 requirements are satisfied; CELL-03 (the CPU mesh is still built and drawn first) and CELL-04 (no decode consumer, reason in ADR-0049) are partial. Accepted tech debt: `.planning/milestones/v1.6-MILESTONE-AUDIT.md`, backlog 999.36. Previous: v1.5 GPU generation and streaming, v1.4 Lighting and atmosphere, v1.3 Renderer foundations and v1.2 Planet Generator. Design source: `.planning/research/advanced-engine-roadmap.md`.
 
-## Next Milestone Goals
+## Current Milestone: v1.7 Engine foundations (started 2026-12-11)
 
-Not yet chosen. Candidates: GPU cells that remove CPU work (999.36: drop the CPU mesh build, decode consumer, per-fragment colour, hardware handover run), v1.3 and v1.4 debt (GRAPH-02, AO-01, VOL-02, sky-view table), hex GPU kernels, virtual texturing, surface meshes and animation (999.x).
+**Goal:** Make the general core useful beyond planets with CPU-side runtime foundations promoted from the architecture review: job counters and a helping wait (Phase 36), typed events and a declared stage order (37), input actions (38), panic hook, crash report and CPU memory accounting (39) and a hierarchical profiler panel (40). The clock and timeline (999.20) already shipped as ADR-0030. No planetary code, ECS, physics or new GPU paths. Requirements: `.planning/REQUIREMENTS.md`.
+
+Candidates after v1.7: GPU cells that remove CPU work (999.36), GRAPH-02, AO-01, VOL-02, sky-view table, hex GPU kernels, virtual texturing, collision trait (999.24), shader hot reload (999.26).
 
 ## Requirements
 

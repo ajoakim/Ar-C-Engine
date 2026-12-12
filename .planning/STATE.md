@@ -1,16 +1,16 @@
 ---
 gsd_state_version: 1.0
-milestone: v1.6
-milestone_name: GPU cell completion and debt cleanup
-status: completed
-last_updated: "2026-12-10T00:00:00.000Z"
-last_activity: 2026-12-10
+milestone: v1.7
+milestone_name: Engine foundations
+status: executing
+last_updated: "2026-12-11T00:00:00.000Z"
+last_activity: 2026-12-11
 progress:
-  total_phases: 3
-  completed_phases: 3
-  total_plans: 11
-  completed_plans: 11
-  percent: 100
+  total_phases: 5
+  completed_phases: 0
+  total_plans: 2
+  completed_plans: 0
+  percent: 0
 ---
 
 # Project State
@@ -20,14 +20,14 @@ progress:
 See: .planning/PROJECT.md (updated 2026-12-10 after v1.6 close)
 
 **Core value:** The engine core stays general-purpose and independent of any specialized capability (planetary, physics, scripting).
-**Current focus:** v1.6 shipped (10/12 requirements, CELL-03 and CELL-04 partial); next milestone not yet chosen
+**Current focus:** v1.7 Engine foundations, Phase 36 (job counters, helping wait)
 
 ## Current Position
 
-Phase: 35 complete; milestone v1.6 shipped and tagged locally (v1.6)
-Plan: -
-Status: Milestone v1.6 complete (ADR-0048, ADR-0049, ADR-0050)
-Last activity: 2026-12-10 - Phase 35 executed, milestone v1.6 closed
+Phase: 36 (job counters, scopes and work-helping wait)
+Plan: 36-01
+Status: Milestone v1.7 started (phases 36-40); Phase 36 in execution
+Last activity: 2026-12-11 - milestone v1.7 started
 
 ## Performance Metrics
 

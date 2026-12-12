@@ -9,6 +9,7 @@
 - ✅ **v1.4 Lighting and atmosphere** — Phases 25-28 (shipped 2026-12-06, tech debt accepted) — [archive](milestones/v1.4-ROADMAP.md)
 - ✅ **v1.5 GPU generation and streaming** — Phases 29-32 (shipped 2026-12-08, tech debt accepted) — [archive](milestones/v1.5-ROADMAP.md)
 - ✅ **v1.6 GPU cell completion and debt cleanup** — Phases 33-35 (shipped 2026-12-10, tech debt accepted) — [archive](milestones/v1.6-ROADMAP.md)
+- 🚧 **v1.7 Engine foundations** — Phases 36-40 (started 2026-12-11)
 - ⭐ **Phase 14 Real Earth: dataset-backed planet** — user-prioritised next (decided 2026-11-28); see below
 - ⭐ **Phase 15 Atmosphere, lighting and post (photographic orbit look)** - user-prioritised (decided 2026-11-28, after the user could not see a credible orbit view); see below
 - ⭐ **Phase 16 GPU offload (profile, compute framework, GPU-driven draw, GPU tile generation spike)** - user-prioritised (decided 2026-11-29: "focus on offloading work to the GPU from the CPU"); see below
@@ -72,6 +73,16 @@ Phases 29-32, 20 plans, 28/30 requirements satisfied and 2 partial (TER-03, COL-
 Phases 33-35, 11 plans, 10/12 requirements satisfied and 2 partial (CELL-03, CELL-04): colour tiles reach the draw path at vertex rate with a mesh-level pair comparison, GPU-built cell attributes (uv and morph targets) verified word by word against the CPU mesh, the Phase 30 verification debt closed, and one honest end-to-end measurement and slow-suite run showing no win, so every `--gpu-gen` path stays default off (ADR-0050). Full details: [milestones/v1.6-ROADMAP.md](milestones/v1.6-ROADMAP.md).
 
 </details>
+
+### 🚧 v1.7 Engine foundations (Started 2026-12-11)
+
+**Milestone Goal:** Make the general core useful beyond planets: a job system that can fan out and join without deadlock, typed events with a declared stage order, input actions, crash reports with CPU memory accounting, and an in-process profiler panel. Promoted from the architecture review backlog (999.21, 999.22, 999.23, 999.32, 999.33); 999.20 (clock and timeline) already shipped as ADR-0030. Requirements: `REQUIREMENTS.md`.
+
+- [ ] **Phase 36: Job counters, scopes and work-helping wait** - JOB-01..04: `JobCounter`, `submit_counted`, helping wait, ordered `map`, stats, ADR-0051
+- [ ] **Phase 37: Typed events and update stages** - EVT-01..03: double-buffered `EventQueue<T>`, declared stage order and last-frame-read rule, game-shaped benchmark
+- [ ] **Phase 38: Input actions** - ACT-01..03: action and axis maps, contexts, chords, dead zones, rebinding, ron, plain-value gamepad events
+- [ ] **Phase 39: Panic hook, crash report and CPU memory accounting** - CRASH-01..03
+- [ ] **Phase 40: Hierarchical profiler panel** - SPAN-01..03: span ring, emitters in jobs, streaming and passes, debug-ui timeline
 
 ## Phase Details
 
@@ -452,6 +463,44 @@ Plans:
 | 33. Colour tiles reach the draw path, Phase 30 debt | v1.6 | 4/4 | Complete | 2026-12-09 |
 | 34. GPU-built cells | v1.6 | 4/4 | Complete (CELL-03, CELL-04 partial) | 2026-12-09 |
 | 35. End-to-end measurement and close | v1.6 | 3/3 | Complete | 2026-12-10 |
+| 36. Job counters, scopes and work-helping wait | v1.7 | 0/2 | In progress | - |
+| 37. Typed events and update stages | v1.7 | 0/0 | Not started | - |
+| 38. Input actions | v1.7 | 0/0 | Not started | - |
+| 39. Panic hook, crash report, CPU memory accounting | v1.7 | 0/0 | Not started | - |
+| 40. Hierarchical profiler panel | v1.7 | 0/0 | Not started | - |
+
+### Phase 36: Job counters, scopes and work-helping wait
+**Goal**: A caller (including a worker job) can fan work out, join it and collect results in a stable order without blocking a pool thread idle or deadlocking a small pool.
+**Depends on**: Nothing (engine-jobs only)
+**Requirements**: JOB-01, JOB-02, JOB-03, JOB-04
+**Success Criteria**:
+  1. A counter reaches zero exactly when every counted job has completed, been cancelled, panicked or been dropped.
+  2. A job on a one-worker pool that submits children and waits on their counter finishes (tested with a timeout).
+  3. `map` returns results in input order independent of completion order.
+  4. ADR-0051, docs and SDK re-exports are in place; fmt, clippy, check-deps and engine-jobs tests pass.
+**Plans**: 2 plans
+- [ ] 36-01-PLAN.md - counter, counted submit, helping wait, ordered map, stats in `engine-jobs` with tests
+- [ ] 36-02-PLAN.md - SDK re-exports, ADR-0051, `docs/sdk-usage.md`, `docs/limitations.md`, verification
+
+### Phase 37: Typed events and update stages
+**Goal**: Adopters can rely on a written stage order and typed per-frame events before they depend on `App::update`.
+**Requirements**: EVT-01, EVT-02, EVT-03
+**Plans**: TBD
+
+### Phase 38: Input actions
+**Goal**: Named actions and axes over raw platform input, with contexts, chords, dead zones, rebinding and gamepad values, without leaking winit.
+**Requirements**: ACT-01, ACT-02, ACT-03
+**Plans**: TBD
+
+### Phase 39: Panic hook, crash report and CPU memory accounting
+**Goal**: A crash leaves a useful report and subsystems report CPU memory.
+**Requirements**: CRASH-01, CRASH-02, CRASH-03
+**Plans**: TBD
+
+### Phase 40: Hierarchical profiler panel
+**Goal**: Jobs, streaming and render passes appear on one in-process timeline.
+**Requirements**: SPAN-01, SPAN-02, SPAN-03
+**Plans**: TBD
 
 ### Phase 16: GPU offload (USER-PRIORITISED)
 **Goal**: Move CPU work to the GPU where measurement says it pays, behind a capability negotiation with a CPU fallback, with the CPU function remaining the single source of truth for collision and gameplay (roadmap pillar GC).
@@ -595,28 +644,44 @@ Detail: `.planning/research/engine-architecture-review.md` (section 2.3)
 
 Theme: Runtime foundation
 
-### Phase 999.20: Engine clock and fixed-step timeline (BACKLOG)
+### Phase 999.20: Engine clock and fixed-step timeline (PROMOTED)
+
+Promoted 2026-12-11: already shipped as ADR-0030 (`engine_core::Timeline`); nothing left to promote.
+
+(original text follows)
 
 **Goal:** Plain value type: real vs game time, dt clamp, pause, single-step, slow motion, fixed-step accumulator with a step cap, integer ticks. P0, size S; unblocks physics, animation, replay and the debug camera (touches 999.13).
 **Requirements:** TBD
 **Plans:** 0 plans
 Detail: `.planning/research/engine-architecture-review.md` (section 3.1)
 
-### Phase 999.21: Update stages, typed events and entity data (BACKLOG)
+### Phase 999.21: Update stages, typed events and entity data (PROMOTED)
+
+Promoted 2026-12-11: promoted to milestone v1.7, Phase 37 (first slice; entity data stays backlog).
+
+(original text follows)
 
 **Goal:** Define stage order and the last-frame-read rule in the SDK, typed per-frame event queues and typed per-entity data, plus a game-shaped benchmark that feeds the ADR-0017 follow-up; revisit trigger becomes "before adopters depend on `App::update`". First slice of 999.13.
 **Requirements:** TBD
 **Plans:** 0 plans
 Detail: `.planning/research/engine-architecture-review.md` (section 3.2)
 
-### Phase 999.22: Job counters, scopes and work-helping wait (BACKLOG)
+### Phase 999.22: Job counters, scopes and work-helping wait (PROMOTED)
+
+Promoted 2026-12-11: promoted to milestone v1.7, Phase 36.
+
+(original text follows)
 
 **Goal:** Join counters, a scoped fan-out/fan-in API, a helping `wait` (today `JobHandle::wait` blocks) and a thread-budget policy against rayon; per-job spans for the profiler panel. Part of 999.13.
 **Requirements:** TBD
 **Plans:** 0 plans
 Detail: `.planning/research/engine-architecture-review.md` (section 3.3)
 
-### Phase 999.23: Input actions and gamepad (BACKLOG)
+### Phase 999.23: Input actions and gamepad (PROMOTED)
+
+Promoted 2026-12-11: promoted to milestone v1.7, Phase 38 (gamepad device backend stays backlog).
+
+(original text follows)
 
 **Goal:** Action and axis maps with contexts, rebinding, dead zones, chords and gamepad, consuming raw platform events without leaking winit. Part of 999.13.
 **Requirements:** TBD
@@ -683,14 +748,22 @@ Theme: Diagnostics
 **Plans:** 0 plans
 Detail: `.planning/research/engine-architecture-review.md` (section 5.1)
 
-### Phase 999.32: Panic hook, crash report and CPU memory accounting (BACKLOG)
+### Phase 999.32: Panic hook, crash report and CPU memory accounting (PROMOTED)
+
+Promoted 2026-12-11: promoted to milestone v1.7, Phase 39.
+
+(original text follows)
 
 **Goal:** Written error policy, a panic hook dumping recent logs, frame stats, adapter info and the last diagnostics snapshot, per-subsystem CPU memory counters, and a per-frame allocation measurement before any arena. Touches 999.15 (crash reporting).
 **Requirements:** TBD
 **Plans:** 0 plans
 Detail: `.planning/research/engine-architecture-review.md` (section 5.2)
 
-### Phase 999.33: In-process hierarchical profiler panel (BACKLOG)
+### Phase 999.33: In-process hierarchical profiler panel (PROMOTED)
+
+Promoted 2026-12-11: promoted to milestone v1.7, Phase 40.
+
+(original text follows)
 
 **Goal:** Span ring and timeline panel in debug-ui showing jobs, streaming and render passes together, optional Tracy or puffin export via the profiling facade; extends 999.3 and Phase 16-01 telemetry.
 **Requirements:** TBD
