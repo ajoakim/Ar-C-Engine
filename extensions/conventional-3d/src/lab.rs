@@ -913,6 +913,7 @@ mod tests {
             metallic: None,
             ao: None,
             height: None,
+            source: None,
             mesh: None,
         }
     }

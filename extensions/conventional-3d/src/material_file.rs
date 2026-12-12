@@ -19,6 +19,10 @@ pub const MAX_MATERIAL_FILE_BYTES: u64 = 64 * 1024;
 pub const MAX_MAP_DIMENSION: u32 = 4096;
 /// Largest single map file accepted.
 pub const MAX_MAP_FILE_BYTES: u64 = 16 * 1024 * 1024;
+/// Largest total of one material's decoded maps (RGBA8, 4 bytes per texel).
+pub const MAX_MATERIAL_BYTES: u64 = 256 * 1024 * 1024;
+/// Name of the licence sidecar inside a material's map folder (ADR-0066).
+pub const SOURCE_FILE: &str = "source.ron";
 
 /// Errors from loading a material.
 #[derive(Debug, thiserror::Error)]
@@ -50,6 +54,14 @@ pub enum MaterialError {
     /// A material or folder name is not a plain `[A-Za-z0-9_-]` name.
     #[error("bad material name {0:?}")]
     BadName(String),
+    /// The decoded maps of one material together exceed [`MAX_MATERIAL_BYTES`].
+    #[error("material maps need {bytes} bytes, limit {max}")]
+    MaterialTooLarge {
+        /// Bytes after the map that crossed the limit.
+        bytes: u64,
+        /// Limit.
+        max: u64,
+    },
     /// A map file is present but could not be decoded within the limits.
     #[error("map `{map}`: {source}")]
     Map {
@@ -124,6 +136,20 @@ fn default_height_scale() -> f32 {
     0.3
 }
 
+/// Where a material's maps came from and under which licence (`source.ron`, ADR-0066).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MaterialSource {
+    /// URL of the pack or the origin of the data.
+    pub source_url: String,
+    /// Licence identifier, for example `CC0-1.0` or `MIT OR Apache-2.0`.
+    pub licence: String,
+    /// Attribution or credit line (shown as the second label line of a sheet).
+    pub credit: String,
+    /// Pack id at the source (for example `Bricks059`).
+    pub pack: String,
+}
+
 /// A loaded material: factors plus decoded maps. Missing maps are `None` and the factors apply.
 #[derive(Debug, Clone)]
 pub struct MaterialData {
@@ -143,6 +169,8 @@ pub struct MaterialData {
     pub ao: Option<ImportedTexture>,
     /// Linear height in the red channel (1 = high).
     pub height: Option<ImportedTexture>,
+    /// The licence sidecar of the map folder, when it has one.
+    pub source: Option<MaterialSource>,
     /// A lab slot that shows this mesh instead of the sphere (ADR-0063); `None` for sphere slots.
     pub mesh: Option<std::sync::Arc<crate::lab_mesh::LabMesh>>,
 }
@@ -269,6 +297,7 @@ pub fn load_material(path: &Path) -> Result<MaterialData, MaterialError> {
         max_image_alloc: 128 * 1024 * 1024,
         ..ImportLimits::default()
     };
+    let used = std::cell::Cell::new(0u64);
     let map = |stem: &'static str| -> Result<Option<ImportedTexture>, MaterialError> {
         let p = folder.join(format!("{stem}.png"));
         match std::fs::metadata(&p) {
@@ -287,9 +316,30 @@ pub fn load_material(path: &Path) -> Result<MaterialData, MaterialError> {
         }
         let bytes =
             std::fs::read(&p).map_err(|e| MaterialError::Io(format!("{}: {e}", p.display())))?;
-        decode_image(&bytes, &limits)
-            .map(Some)
-            .map_err(|source| MaterialError::Map { map: stem, source })
+        let tex = decode_image(&bytes, &limits)
+            .map_err(|source| MaterialError::Map { map: stem, source })?;
+        used.set(used.get() + tex.rgba8.len() as u64);
+        if used.get() > MAX_MATERIAL_BYTES {
+            return Err(MaterialError::MaterialTooLarge {
+                bytes: used.get(),
+                max: MAX_MATERIAL_BYTES,
+            });
+        }
+        Ok(Some(tex))
+    };
+    let source = match std::fs::read_to_string(folder.join(SOURCE_FILE)) {
+        Ok(text) if text.len() as u64 <= MAX_MATERIAL_FILE_BYTES => Some(
+            ron::from_str(&text)
+                .map_err(|e| MaterialError::Parse(format!("{SOURCE_FILE}: {e}")))?,
+        ),
+        Ok(text) => {
+            return Err(MaterialError::FileTooLarge {
+                size: text.len() as u64,
+                max: MAX_MATERIAL_FILE_BYTES,
+            });
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(MaterialError::Io(format!("{SOURCE_FILE}: {e}"))),
     };
     Ok(MaterialData {
         name: name.to_owned(),
@@ -299,6 +349,7 @@ pub fn load_material(path: &Path) -> Result<MaterialData, MaterialError> {
         metallic: map("metallic")?,
         ao: map("ao")?,
         height: map("height")?,
+        source,
         mesh: None,
         file,
     })

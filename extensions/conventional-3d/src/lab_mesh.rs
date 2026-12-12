@@ -258,6 +258,7 @@ pub fn material_from_model(
         metallic: mr.map(|t| channel_to_red(t, 2)),
         ao: tex(m.occlusion_texture).cloned(),
         height: None,
+        source: None,
         mesh: None,
     })
 }

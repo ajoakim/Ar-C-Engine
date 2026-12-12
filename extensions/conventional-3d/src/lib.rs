@@ -18,6 +18,7 @@ pub mod lab_live;
 pub mod lab_mesh;
 pub mod loader;
 pub mod material_file;
+pub mod material_import;
 pub mod procedural;
 pub mod scene_builder;
 pub mod starter;

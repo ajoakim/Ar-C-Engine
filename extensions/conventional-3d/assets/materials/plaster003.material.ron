@@ -1,0 +1,9 @@
+// Imported from Plaster003 (CC0-1.0) by import_material; maps in plaster003/ (ADR-0066).
+(
+    version: 1,
+    base_color: (1.0, 1.0, 1.0),
+    roughness: 1.0,
+    metallic: 0.0,
+    height_scale: 0.6,
+    normal_strength: 1.2,
+)

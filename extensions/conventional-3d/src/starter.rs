@@ -305,6 +305,20 @@ pub fn write_starter_set(dir: &Path) -> Result<(), String> {
         std::fs::create_dir_all(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
         std::fs::write(dir.join(format!("{name}.material.ron")), m.ron)
             .map_err(|e| e.to_string())?;
+        // Licence sidecar (ADR-0066): the procedural set is original work of this repository.
+        std::fs::write(
+            folder.join(crate::material_file::SOURCE_FILE),
+            format!(
+                "(
+    source_url: \"https://github.com/ajoakim/Ar-c_engine\",
+    licence: \"MIT OR Apache-2.0\",
+    credit: \"Ar-c engine procedural starter set\",
+    pack: \"starter::{name}\",
+)
+"
+            ),
+        )
+        .map_err(|e| e.to_string())?;
         let rgb = |v: &[[u8; 3]]| v.iter().flatten().copied().collect::<Vec<u8>>();
         let gray = |v: &[f32]| {
             v.iter()
