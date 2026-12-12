@@ -1,33 +1,33 @@
 ---
 gsd_state_version: 1.0
-milestone: v1.8
-milestone_name: Content and tooling
-status: completed
-last_updated: "2026-12-11T00:00:00.000Z"
-last_activity: 2026-12-11
+milestone: v1.9
+milestone_name: Quality and material lab
+status: planning
+last_updated: "2026-12-12T00:00:00.000Z"
+last_activity: 2026-12-12
 progress:
-  total_phases: 4
-  completed_phases: 4
-  total_plans: 4
-  completed_plans: 4
-  percent: 100
+  total_phases: 7
+  completed_phases: 0
+  total_plans: 0
+  completed_plans: 0
+  percent: 0
 ---
 
 # Project State
 
 ## Project Reference
 
-See: .planning/PROJECT.md (updated 2026-12-11 after v1.8 milestone)
+See: .planning/PROJECT.md (updated 2026-12-12 after v1.9 start)
 
 **Core value:** The engine core stays general-purpose and independent of any specialized capability (planetary, physics, scripting).
-**Current focus:** Planning next milestone (v1.8 shipped; candidates in PROJECT.md and backlog 999.36, 999.37)
+**Current focus:** v1.9 Quality and material lab (Phase 45 next)
 
 ## Current Position
 
-Phase: none (milestone v1.8 complete, phases 41-44)
+Phase: none (milestone v1.9 defined, phases 45-51, not yet planned)
 Plan: -
-Status: Milestone v1.8 shipped, tech debt accepted (see milestones/v1.8-MILESTONE-AUDIT.md); tag v1.8 local, not pushed
-Last activity: 2026-12-11 - v1.8 audited and closed
+Status: Milestone v1.9 roadmap created; next step is planning Phase 45
+Last activity: 2026-12-12 - milestone v1.9 started
 
 ## Performance Metrics
 

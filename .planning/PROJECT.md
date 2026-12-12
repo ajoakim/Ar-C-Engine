@@ -1,5 +1,14 @@
 # General-Purpose 3D Engine
 
+## Current Milestone: v1.9 Quality and material lab
+
+**Goal:** A headless, golden-testable PBR material test sheet (grid of lit spheres, fixed camera and light rig) fed by RON materials, PBR texture folders and glTF/GLB models from Blender, plus paydown of v1.8 gaps and the review/VALIDATION debt for phases 36-44.
+
+**Target features:**
+- Material files and texture sets, CPU reference render to PNG, GPU PBR pass with software-adapter goldens and a live viewer, glTF/GLB import into the lab and an `assets/` convention (Phases 45-48)
+- Asset graph to residency, scene asset reference checks, render pipeline hot reload, optional console text entry (Phases 49-50)
+- Code review and VALIDATION for phases 36-44 (Phase 51)
+
 ## What This Is
 
 An open-source, general-purpose 3D engine written in Rust, designed to support applications ranging from conventional 3D games and simulations to planetary-scale visualization, scientific applications, and other specialized spatial environments. The initial development effort uses planetary-scale rendering and exploration as its primary reference implementation — an architectural stress test — while a conventional 3D scene serves as a secondary reference use case validating that the engine core remains useful without planetary systems.
@@ -62,7 +71,7 @@ Synthesised colour reaches the drawn vertex buffer (vertex rate) and the uv and 
 
 ### Active
 
-None defined (next milestone not chosen). Carried candidates: GPU-built cells and consumers for synthesised colour and decoded tiles (backlog 999.35), AO-01, VOL-02, sky-view table, GRAPH-02, planetary use of AO, probes and fog, GPU culling for planet patches, virtual shadow maps and dynamic GI, backlog 999.x.
+v1.9 (see REQUIREMENTS.md): material lab (MAT, LAB, GPB, IMP), asset and scene wiring (WIR), pipeline hot reload and console input (HOT), review and VALIDATION debt (QA). Carried candidates: GPU-built cells and consumers for synthesised colour and decoded tiles (backlog 999.35), AO-01, VOL-02, sky-view table, GRAPH-02, planetary use of AO, probes and fog, GPU culling for planet patches, virtual shadow maps and dynamic GI, backlog 999.x.
 
 ### Out of Scope (P0)
 
@@ -131,4 +140,4 @@ This document evolves at phase transitions and milestone boundaries.
 4. Update Context with current state
 
 ---
-*Last updated: 2026-12-11 after v1.8 milestone*
+*Last updated: 2026-12-12 after v1.9 milestone start*
