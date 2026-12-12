@@ -81,7 +81,7 @@ Phases 33-35, 11 plans, 10/12 requirements satisfied and 2 partial (CELL-03, CEL
 - [x] **Phase 36: Job counters, scopes and work-helping wait** - JOB-01..04: `JobCounter`, `submit_counted`, helping wait, ordered `map`, stats, ADR-0051
 - [x] **Phase 37: Typed events and update stages** - EVT-01..03: double-buffered `EventQueue<T>`, declared stage order and last-frame-read rule, game-shaped benchmark
 - [x] **Phase 38: Input actions** - ACT-01..03: action and axis maps, contexts, chords, dead zones, rebinding, ron, plain-value gamepad events
-- [ ] **Phase 39: Panic hook, crash report and CPU memory accounting** - CRASH-01..03
+- [x] **Phase 39: Panic hook, crash report and CPU memory accounting** - CRASH-01..03
 - [ ] **Phase 40: Hierarchical profiler panel** - SPAN-01..03: span ring, emitters in jobs, streaming and passes, debug-ui timeline
 
 ## Phase Details
@@ -503,7 +503,11 @@ Plans:
 ### Phase 39: Panic hook, crash report and CPU memory accounting
 **Goal**: A crash leaves a useful report and subsystems report CPU memory.
 **Requirements**: CRASH-01, CRASH-02, CRASH-03
-**Plans**: TBD
+**Plans**: 2 plans
+
+Plans:
+- [x] 39-01-PLAN.md - crash hook, recent-log ring and CPU memory counters in engine-diagnostics (CRASH-01, CRASH-02)
+- [x] 39-02-PLAN.md - SDK wiring, streaming feed, allocation baseline, ADR-0054, docs (CRASH-01..03)
 
 ### Phase 40: Hierarchical profiler panel
 **Goal**: Jobs, streaming and render passes appear on one in-process timeline.

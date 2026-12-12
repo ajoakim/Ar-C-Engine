@@ -53,5 +53,6 @@ To add an ADR, copy `0000-template.md` to the next free number (4-digit zero-pad
 | [0051](0051-job-counters-and-helping-wait.md) | Job counters, helping wait and ordered map | accepted |
 | [0052](0052-typed-events-and-update-stages.md) | Typed events and update stage order | accepted |
 | [0053](0053-input-actions.md) | Input actions and axes | accepted |
+| [0054](0054-crash-report-and-cpu-memory-accounting.md) | Crash report, CPU memory counters and error policy | accepted |
 
 The LOD transition technique (WS-05) is the combination of [ADR-0010](0010-terrain-lod-skirts-and-shared-border-sampling.md) (skirts, shared-border sampling) and [ADR-0014](0014-vertex-morph-attribute-geomorphing.md) (geomorphing), extended by [ADR-0031](0031-appearance-morph.md) (appearance morph).

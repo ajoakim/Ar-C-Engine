@@ -27,9 +27,9 @@ Scope note: the architecture review items promoted here are 999.21 (typed events
 - [x] **ACT-03**: The flight example drives its movement through an action map with unchanged default key bindings; gamepad events can be fed as plain values (no device backend in this milestone)
 
 ### CRASH: Panic hook, crash report and CPU memory accounting (Phase 39, backlog 999.32)
-- [ ] **CRASH-01**: A panic hook (installed by the SDK runtime, opt-out) writes a crash report file with the message, location, backtrace flag state, recent log lines, last frame stats and adapter info
-- [ ] **CRASH-02**: Per-subsystem CPU memory counters in `engine-diagnostics` (named byte counters fed by assets, streaming and jobs) are shown in the overlay snapshot
-- [ ] **CRASH-03**: The written error policy (library errors with `thiserror`, panics only for bugs) is in the docs and a per-frame allocation measurement is recorded before any arena
+- [x] **CRASH-01**: A panic hook (installed by the SDK runtime, opt-out) writes a crash report file with the message, location, backtrace flag state, recent log lines, last frame stats and adapter info
+- [x] **CRASH-02**: Per-subsystem CPU memory counters in `engine-diagnostics` (named byte counters fed by assets, streaming and jobs) are shown in the overlay snapshot
+- [x] **CRASH-03**: The written error policy (library errors with `thiserror`, panics only for bugs) is in the docs and a per-frame allocation measurement is recorded before any arena
 
 ### SPAN: Hierarchical profiler panel (Phase 40, backlog 999.33)
 - [ ] **SPAN-01**: A span ring in `engine-diagnostics` records named begin and end times per thread with a fixed capacity, off the hot path when disabled
@@ -57,7 +57,7 @@ Scope note: the architecture review items promoted here are 999.21 (typed events
 | JOB-01 to JOB-04 | Phase 36 | Complete |
 | EVT-01 to EVT-03 | Phase 37 | Complete |
 | ACT-01 to ACT-03 | Phase 38 | Complete |
-| CRASH-01 to CRASH-03 | Phase 39 | Pending |
+| CRASH-01 to CRASH-03 | Phase 39 | Complete |
 | SPAN-01 to SPAN-03 | Phase 40 | Pending |
 
 **Coverage:** 16 requirements, each mapped to exactly one phase.
