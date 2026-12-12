@@ -1,6 +1,6 @@
 //! Backend-generic frame driver shared by `run_app` and headless tests.
 
-use engine_core::{Engine, EnginePhase};
+use engine_core::{Engine, EnginePhase, UpdateStage};
 use engine_math::{FrameRegistry, WorldPos};
 use engine_platform::InputEvent;
 use engine_render::{
@@ -122,10 +122,12 @@ impl<B: RenderBackend> Runtime<B> {
         if let InputEvent::Resized { width, height } = *event {
             self.backend.resize(width, height);
         }
+        self.scene.stage = UpdateStage::Input;
         app.input(event, &mut self.scene);
     }
 
-    /// One frame: advance timeline -> update -> engine tick -> gpu_frame -> extract -> graph -> submit.
+    /// One frame: advance timeline -> update -> engine tick -> gpu_frame -> extract -> graph -> submit,
+    /// then swap the event queues (stage order: ADR-0052).
     ///
     /// # Errors
     /// Propagates engine, math and render errors.
@@ -145,16 +147,34 @@ impl<B: RenderBackend> Runtime<B> {
         dt: f64,
         before_submit: impl FnOnce(&mut B, &mut dyn App),
     ) -> Result<AppControl, SdkError> {
+        let result = self.run_stages(app, dt, before_submit);
+        // One swap per frame on every exit path (early exit, empty target, error): events of
+        // this frame become last frame's and last frame's are dropped (ADR-0052).
+        self.scene.events.swap();
+        self.scene.stage = UpdateStage::Input;
+        result
+    }
+
+    /// The stages of one frame, in the declared order.
+    fn run_stages(
+        &mut self,
+        app: &mut dyn App,
+        dt: f64,
+        before_submit: impl FnOnce(&mut B, &mut dyn App),
+    ) -> Result<AppControl, SdkError> {
         let ms = |t: std::time::Instant| t.elapsed().as_secs_f64() * 1.0e3;
         // The timeline turns the raw frame delta into the game delta (clamped, scaled, pausable).
         // With the default configuration this is the raw delta unchanged (ADR-0030).
+        self.scene.stage = UpdateStage::PreSimulation;
         let dt = self.scene.timeline.advance(dt).game_dt;
+        self.scene.stage = UpdateStage::Simulation;
         let t = std::time::Instant::now();
         let control = app.update(dt, &mut self.scene);
         let update_ms = ms(t);
         if control == AppControl::Exit {
             return Ok(AppControl::Exit);
         }
+        self.scene.stage = UpdateStage::PostSimulation;
         let t = std::time::Instant::now();
         self.engine.tick(dt)?;
         let tick_ms = ms(t);
@@ -170,6 +190,7 @@ impl<B: RenderBackend> Runtime<B> {
         if w == 0 || h == 0 {
             return Ok(AppControl::Continue);
         }
+        self.scene.stage = UpdateStage::Extract;
         let span = engine_diagnostics::tracing::info_span!("render_frame");
         let _guard = span.enter();
         self.scene.fog.validate()?;
@@ -187,6 +208,7 @@ impl<B: RenderBackend> Runtime<B> {
         scene.lights = extract_lights(&self.scene.frames, &self.scene.camera, &self.scene.lights)?;
         let extract_ms = ms(t);
         let t = std::time::Instant::now();
+        self.scene.stage = UpdateStage::Render;
         let mut packet =
             self.compiled
                 .build_frame_packet(&scene, &self.pipelines, self.scene.clear_color)?;
@@ -380,6 +402,11 @@ impl<B: RenderBackend> Runtime<B> {
     /// Take the window title the app requested, if any.
     pub fn take_window_title(&mut self) -> Option<String> {
         self.scene.take_window_title()
+    }
+
+    /// The update stage being run (`Input` between frames).
+    pub fn stage(&self) -> UpdateStage {
+        self.scene.stage
     }
 
     /// The frame timeline: configure the clamp, time scale or fixed step, pause, or single-step.

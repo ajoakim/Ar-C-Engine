@@ -114,6 +114,11 @@ pub struct SceneState {
     /// [`App::update`]; `update`'s `dt` is its game delta. Apps read fixed ticks, alpha and the
     /// paused flag from `timeline.last()` and may pause, step or rescale it (typically from input).
     pub timeline: engine_core::Timeline,
+    /// Typed per-frame event queues (ADR-0052). Send from any callback, read with an
+    /// `EventCursor` once per frame; the runtime swaps them once at the end of each frame.
+    pub events: engine_core::Events,
+    /// The update stage the runtime is in (`Input` outside a frame). Set before each callback.
+    pub stage: engine_core::UpdateStage,
     /// What the GPU backend can do, negotiated when the runtime was created (all false for
     /// backends without compute). Apps choose their GPU or CPU path from it.
     pub caps: engine_render::GpuCapabilities,
@@ -161,6 +166,8 @@ impl SceneState {
             window_title: None,
             timings: FrameTimings::default(),
             timeline: engine_core::Timeline::default(),
+            events: engine_core::Events::new(),
+            stage: engine_core::UpdateStage::Input,
             caps: engine_render::GpuCapabilities::default(),
             cull_frame: None,
             cull_bounds: Vec::new(),

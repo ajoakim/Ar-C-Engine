@@ -10,6 +10,7 @@
 mod config;
 mod engine;
 mod error;
+mod events;
 mod lifecycle;
 mod module;
 mod registry;
@@ -18,6 +19,7 @@ mod time;
 pub use config::{EngineConfig, EngineSection, MAX_CONFIG_BYTES, ModuleConfig};
 pub use engine::Engine;
 pub use error::{ConfigError, EngineError, LifecycleError, ModuleError, RegistryError};
+pub use events::{EventCursor, EventQueue, Events, UpdateStage};
 pub use lifecycle::{EnginePhase, Lifecycle, is_legal_transition};
 pub use module::Module;
 pub use registry::ModuleRegistry;
