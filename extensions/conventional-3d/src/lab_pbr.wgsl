@@ -7,7 +7,8 @@
 // that is uniform across the dispatch, and no unsigned wrap tests (FXC folds them, see GPB-05).
 //
 // Bindings: 0 params (u32 words, f32 as bit patterns), 1 materials (32 words each), 2 texels
-// (RGBA8 packed, r in the low byte), 3 sRGB table (256 f32), 4 output (r | g << 8 | b << 16).
+// (RGBA8 packed, r in the low byte), 3 sRGB table (256 f32), 4 output (r | g << 8 | b << 16),
+// 5 meshes (Phase 48, ADR-0063: triangles of 3 vertices x 12 words = position, normal, uv, tangent).
 //
 // params: 0 w  1 h  2 cols  3 rows  4 supersample  5 tiling  6 lights  7 materials
 //         8 exposure  9 half  10 camera distance  11 ambient
@@ -16,12 +17,14 @@
 //           9 normal_strength  10 parallax_scale  11 relief source (0 flat, 1 map, 2 bump)
 //           12 + 3 m: offset, width, height of map m (albedo, normal, roughness, metallic, ao,
 //           height); width 0 means the map is absent.
+//           30 triangle count (0 = analytic sphere)  31 first mesh word of its triangles
 
 @group(0) @binding(0) var<storage, read> params: array<u32>;
 @group(0) @binding(1) var<storage, read> mats: array<u32>;
 @group(0) @binding(2) var<storage, read> texels: array<u32>;
 @group(0) @binding(3) var<storage, read> srgb: array<f32>;
 @group(0) @binding(4) var<storage, read_write> out_px: array<u32>;
+@group(0) @binding(5) var<storage, read> meshes: array<u32>;
 
 const PI: f32 = 3.14159274;
 const PARALLAX_STEPS: u32 = 16u;
@@ -147,23 +150,113 @@ fn encode_srgb(x_in: f32) -> u32 {
     return lo;
 }
 
-fn shade(mb: u32, p: vec3<f32>, view: vec3<f32>) -> vec3<f32> {
-    let tiling = pf(5u);
-    let n_geo = p;
-    var u = (0.5 + atan2p(p.x, p.z) / (2.0 * PI)) * (2.0 * tiling);
+// What a ray hit (the CPU `Geo`): shading frame, texture coordinate and parallax scale.
+struct Geo {
+    n: vec3<f32>,
+    t: vec3<f32>,
+    b: vec3<f32>,
+    u: f32,
+    v: f32,
+    pnum: f32,
+    pden: f32,
+    hit: bool,
+}
+
+fn sphere_geo(p: vec3<f32>, tiling: f32) -> Geo {
+    var g: Geo;
+    g.u = (0.5 + atan2p(p.x, p.z) / (2.0 * PI)) * (2.0 * tiling);
     let ring = sqrt(max(1.0 - p.y * p.y, 0.0));
-    var v = (0.5 - atan2p(p.y, ring) / PI) * tiling;
+    g.v = (0.5 - atan2p(p.y, ring) / PI) * tiling;
     let t_raw = vec3<f32>(p.z, 0.0, -p.x);
-    var t = vec3<f32>(1.0, 0.0, 0.0);
+    g.t = vec3<f32>(1.0, 0.0, 0.0);
     if length(t_raw) >= 1.0e-4 {
-        t = normalize(t_raw);
+        g.t = normalize(t_raw);
     }
-    let b = cross(n_geo, t);
+    g.n = p;
+    g.b = cross(p, g.t);
+    g.pnum = tiling;
+    g.pden = PI;
+    g.hit = true;
+    return g;
+}
+
+fn mw(i: u32) -> f32 {
+    return bitcast<f32>(meshes[i]);
+}
+
+fn mw3(i: u32) -> vec3<f32> {
+    return vec3<f32>(mw(i), mw(i + 1u), mw(i + 2u));
+}
+
+// Closest triangle (Moller-Trumbore), the CPU `mesh_geo`, interpolated at the hit.
+fn mesh_geo(mb: u32, o: vec3<f32>, dir: vec3<f32>) -> Geo {
+    let count = mats[mb + 30u];
+    let off = mats[mb + 31u];
+    var best = 3.4028235e38;
+    var found = false;
+    var hit_i = 0u;
+    var hit_u = 0.0;
+    var hit_v = 0.0;
+    for (var i = 0u; i < count; i = i + 1u) {
+        let t0 = off + 36u * i;
+        let a = mw3(t0);
+        let e1 = mw3(t0 + 12u) - a;
+        let e2 = mw3(t0 + 24u) - a;
+        let pv = cross(dir, e2);
+        let det = dot(e1, pv);
+        if abs(det) >= 1.0e-12 {
+            let inv = 1.0 / det;
+            let tv = o - a;
+            let bu = dot(tv, pv) * inv;
+            if bu >= 0.0 && bu <= 1.0 {
+                let qv = cross(tv, e1);
+                let bv = dot(dir, qv) * inv;
+                if bv >= 0.0 && bu + bv <= 1.0 {
+                    let s = dot(e2, qv) * inv;
+                    if s > 1.0e-4 && s < best {
+                        best = s;
+                        found = true;
+                        hit_i = i;
+                        hit_u = bu;
+                        hit_v = bv;
+                    }
+                }
+            }
+        }
+    }
+    var g: Geo;
+    g.hit = found;
+    if found {
+        let t0 = off + 36u * hit_i;
+        let w0 = 1.0 - hit_u - hit_v;
+        let n = normalize(mw3(t0 + 3u) * w0 + mw3(t0 + 15u) * hit_u + mw3(t0 + 27u) * hit_v);
+        let t_raw = mw3(t0 + 8u) * w0 + mw3(t0 + 20u) * hit_u + mw3(t0 + 32u) * hit_v;
+        let t_ortho = t_raw - n * dot(n, t_raw);
+        g.t = vec3<f32>(1.0, 0.0, 0.0);
+        if length(t_ortho) >= 1.0e-4 {
+            g.t = normalize(t_ortho);
+        }
+        g.n = n;
+        g.b = cross(n, g.t) * mw(t0 + 11u);
+        g.u = mw(t0 + 6u) * w0 + mw(t0 + 18u) * hit_u + mw(t0 + 30u) * hit_v;
+        g.v = mw(t0 + 7u) * w0 + mw(t0 + 19u) * hit_u + mw(t0 + 31u) * hit_v;
+        g.pnum = 1.0;
+        g.pden = 1.0;
+    }
+    return g;
+}
+
+fn shade(mb: u32, geo: Geo, view: vec3<f32>) -> vec3<f32> {
+    let n_geo = geo.n;
+    let t = geo.t;
+    let b = geo.b;
+    var u = geo.u;
+    var v = geo.v;
 
     let psc = mf(mb, 10u);
     if psc > 0.0 && has_map(mb, 5u) {
         let vz = max(dot(view, n_geo), PARALLAX_MIN_VZ);
-        let k = psc * tiling / PI;
+        let k = psc * geo.pnum / geo.pden;
         let du = -dot(view, t) / vz * k;
         let dv = dot(view, b) / vz * k;
         let layer = 1.0 / f32(PARALLAX_STEPS);
@@ -331,8 +424,15 @@ fn lab_main(@builtin(global_invocation_id) gid: vec3<u32>) {
                 let bq = dot(origin, dir);
                 let disc = bq * bq - (d * d - 1.0);
                 if disc >= 0.0 {
-                    let p = origin + dir * (-bq - sqrt(disc));
-                    acc = acc + shade(mb, p, -dir) * pf(8u);
+                    var geo: Geo;
+                    if mats[mb + 30u] > 0u {
+                        geo = mesh_geo(mb, origin, dir);
+                    } else {
+                        geo = sphere_geo(origin + dir * (-bq - sqrt(disc)), pf(5u));
+                    }
+                    if geo.hit {
+                        acc = acc + shade(mb, geo, -dir) * pf(8u);
+                    }
                 }
             }
         }

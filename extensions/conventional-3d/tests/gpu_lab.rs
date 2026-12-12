@@ -13,7 +13,8 @@
 use std::path::{Path, PathBuf};
 
 use conventional_3d::lab::{
-    RenderedImage, Sheet, load_sheet, load_sheet_materials, render_sheet, sheet_materials_dir,
+    RenderedImage, Sheet, load_sheet, load_sheet_slots, render_sheet, sheet_materials_dir,
+    sheet_models_dir,
 };
 use conventional_3d::lab_gpu::{GpuSheet, STORAGE_BUFFERS};
 use engine_render::RenderBackend;
@@ -35,8 +36,12 @@ fn load(name: &str, w: u32, h: u32) -> (Sheet, Vec<conventional_3d::material_fil
     let mut sheet = load_sheet(&path).expect("sheet");
     sheet.resolution = (w, h);
     sheet.validate().expect("valid");
-    let mats =
-        load_sheet_materials(&sheet, &sheet_materials_dir(&sheet, Some(&path))).expect("materials");
+    let mats = load_sheet_slots(
+        &sheet,
+        &sheet_materials_dir(&sheet, Some(&path)),
+        &sheet_models_dir(&sheet, Some(&path)),
+    )
+    .expect("materials");
     (sheet, mats)
 }
 
@@ -89,7 +94,13 @@ fn delta(a: &RenderedImage, b: &RenderedImage) -> Delta {
 }
 
 /// Scenes: shipped sheets at a small resolution (grid and look are the file's).
-const SCENES: [(&str, u32, u32); 2] = [("starter", 288, 192), ("relief", 384, 192)];
+/// `model` is the Phase 48 sheet: a sphere, the Blender sample GLB with its own material and with a
+/// starter material.
+const SCENES: [(&str, u32, u32); 3] = [
+    ("starter", 288, 192),
+    ("relief", 384, 192),
+    ("model", 576, 192),
+];
 
 /// GPU against CPU. The software adapters (WARP under FXC and DXC) measured bit-identical to the CPU
 /// image and the hardware adapter (Intel Arc, Vulkan) differed by one level in a few hundredths of

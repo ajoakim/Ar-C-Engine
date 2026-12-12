@@ -1,6 +1,6 @@
 //! GPU twin of the material lab renderer (Phase 47, ADR-0062).
 //!
-//! [`GpuSheet`] packs a sheet and its materials into five storage buffers and describes one compute
+//! [`GpuSheet`] packs a sheet and its materials into six storage buffers and describes one compute
 //! pass (`lab_pbr.wgsl`) as a [`ComputeProgram`]; the caller runs it on any backend that offers
 //! blocking compute programs (`run_blocking` takes the run function, like the planetary kernels).
 //! Nothing here names a GPU type. The CPU renderer `lab::render_sheet` is the truth the GPU image
@@ -12,21 +12,23 @@ use engine_sdk::{
 
 use crate::import::ImportedTexture;
 use crate::lab::{LabError, RenderedImage, Scene, Sheet, half_extent, relief_source, srgb_table};
+use crate::lab_mesh::MAX_MESH_TRIANGLES;
 use crate::material_file::MaterialData;
 
 /// Storage buffers the program binds.
-pub const STORAGE_BUFFERS: u32 = 5;
+pub const STORAGE_BUFFERS: u32 = 6;
 /// Words per material record in the materials buffer.
 const MAT_STRIDE: usize = 32;
 /// Bytes of one storage binding the backend allows by default (wgpu's 128 MiB limit).
 const MAX_BINDING_BYTES: usize = 128 * 1024 * 1024;
 
-static BINDINGS: [ProgramBinding; 5] = [
+static BINDINGS: [ProgramBinding; 6] = [
     ProgramBinding::ReadOnly,
     ProgramBinding::ReadOnly,
     ProgramBinding::ReadOnly,
     ProgramBinding::ReadOnly,
     ProgramBinding::ReadWrite,
+    ProgramBinding::ReadOnly,
 ];
 
 /// The PBR pass: one thread per output pixel.
@@ -43,6 +45,7 @@ pub struct GpuSheet {
     mats: Vec<u8>,
     texels: Vec<u8>,
     srgb: Vec<u8>,
+    meshes: Vec<u8>,
     width: u32,
     height: u32,
 }
@@ -97,8 +100,25 @@ impl GpuSheet {
 
         let mut mats = vec![0u32; MAT_STRIDE * materials.len()];
         let mut texels: Vec<u32> = Vec::new();
+        let mut mesh_words: Vec<u32> = Vec::new();
         for (i, m) in materials.iter().enumerate() {
             let rec = &mut mats[i * MAT_STRIDE..(i + 1) * MAT_STRIDE];
+            if let Some(mesh) = &m.mesh {
+                if mesh.tris.len() > MAX_MESH_TRIANGLES {
+                    return Err(LabError::BadValue("mesh has too many triangles"));
+                }
+                rec[30] = mesh.tris.len() as u32;
+                rec[31] = mesh_words.len() as u32;
+                for v in mesh.tris.iter().flatten() {
+                    mesh_words.extend(
+                        v.p.iter()
+                            .chain(&v.n)
+                            .chain(&v.uv)
+                            .chain(&v.t)
+                            .map(|c| fbits(*c)),
+                    );
+                }
+            }
             let f = &m.file;
             for (k, c) in f.base_color.iter().enumerate() {
                 rec[k] = fbits(*c);
@@ -138,6 +158,9 @@ impl GpuSheet {
         if texels.is_empty() {
             texels.push(0);
         }
+        if mesh_words.is_empty() {
+            mesh_words.push(0);
+        }
         if texels.len() * 4 > MAX_BINDING_BYTES {
             return Err(LabError::BadValue(
                 "material maps do not fit one GPU storage binding",
@@ -148,19 +171,21 @@ impl GpuSheet {
             mats: words(&mats),
             texels: words(&texels),
             srgb: srgb_table().iter().flat_map(|v| v.to_le_bytes()).collect(),
+            meshes: words(&mesh_words),
             width: w,
             height: h,
         })
     }
 
-    /// The five program buffers: params, materials, texels, sRGB table, output.
-    pub fn buffers(&self) -> [ProgramBuffer<'_>; 5] {
+    /// The six program buffers: params, materials, texels, sRGB table, output, meshes.
+    pub fn buffers(&self) -> [ProgramBuffer<'_>; 6] {
         [
             ProgramBuffer::Input(&self.params),
             ProgramBuffer::Input(&self.mats),
             ProgramBuffer::Input(&self.texels),
             ProgramBuffer::Input(&self.srgb),
             ProgramBuffer::Output(u64::from(self.width) * u64::from(self.height) * 4),
+            ProgramBuffer::Input(&self.meshes),
         ]
     }
 
@@ -168,7 +193,7 @@ impl GpuSheet {
     pub fn passes(&self) -> Vec<ProgramPass> {
         vec![ProgramPass {
             program: &LAB_PROGRAM,
-            buffers: vec![0, 1, 2, 3, 4],
+            buffers: vec![0, 1, 2, 3, 4, 5],
             groups: [self.width.div_ceil(8), self.height.div_ceil(8), 1],
         }]
     }

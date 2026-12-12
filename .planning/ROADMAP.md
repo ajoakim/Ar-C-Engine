@@ -97,7 +97,7 @@ Phases 41-44, 6 plans, 15/15 requirements satisfied (SHD-02 and SHD-03 for singl
 - [x] **Phase 45: PBR material files and texture sets** - MAT-01..04
 - [x] **Phase 46: Material sheet and CPU reference render** - LAB-01..05 (first PNG)
 - [x] **Phase 47: GPU PBR pass, goldens and live viewer** - GPB-01..07
-- [ ] **Phase 48: glTF/GLB models in the lab and assets convention** - IMP-01..04
+- [x] **Phase 48: glTF/GLB models in the lab and assets convention** - IMP-01..04
 - [ ] **Phase 49: Asset and scene wiring** - WIR-01..03
 - [ ] **Phase 50: Render pipeline hot reload and console input** - HOT-01..03
 - [ ] **Phase 51: Review and VALIDATION for phases 36-44** - QA-01..03
@@ -500,7 +500,7 @@ Scope rule: general crates and `extensions/conventional-3d` only (no planetary c
   2. Checked-in `assets/README.md` states the layout (`assets/models`, `assets/materials/<name>/`), Blender export settings (GLB, +Y up, applied transforms, tangents), naming and licence rules.
   3. A tiny sample GLB renders in a golden sheet; import errors are typed and shown by the CLI.
   4. Scene file asset references use the same paths.
-**Plans**: TBD
+**Plans**: 1 plan (48-01-PLAN.md), complete (ADR-0063). Scene references are `AssetId`s of the path below `assets/` (`model_asset_id`); resolving them against files is Phase 49.
 
 ### Phase 49: Asset and scene wiring
 **Goal**: Close the ADR-0059 and ADR-0058 gaps so the asset graph drives residency and scenes fail early on missing assets.

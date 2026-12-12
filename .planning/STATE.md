@@ -20,20 +20,20 @@ progress:
 See: .planning/PROJECT.md (updated 2026-12-12 after v1.9 start)
 
 **Core value:** The engine core stays general-purpose and independent of any specialized capability (planetary, physics, scripting).
-**Current focus:** v1.9 Quality and material lab (Phase 48 next (45-47 done))
+**Current focus:** v1.9 Quality and material lab (Phase 49 next (45-48 done))
 
 ## Current Position
 
-Phase: 47 complete (v1.9 phases 45-47 done; 48-51 not yet planned)
+Phase: 48 complete (v1.9 phases 45-48 done; 49-51 not yet planned)
 Plan: -
-Status: Phases 45-47 shipped; next step is planning Phase 48
-Last activity: 2026-12-12 - phase 47 executed (GPU PBR pass, goldens, live viewer, FXC carry fix)
+Status: Phases 45-48 shipped; next step is planning Phase 49
+Last activity: 2026-12-12 - phase 48 executed (GLB meshes in the lab, assets convention, Blender sample)
 
 ## Performance Metrics
 
 **Velocity:**
 
-- Total plans completed: 86
+- Total plans completed: 87
 - Average duration: -
 - Total execution time: -
 

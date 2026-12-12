@@ -143,6 +143,8 @@ pub struct MaterialData {
     pub ao: Option<ImportedTexture>,
     /// Linear height in the red channel (1 = high).
     pub height: Option<ImportedTexture>,
+    /// A lab slot that shows this mesh instead of the sphere (ADR-0063); `None` for sphere slots.
+    pub mesh: Option<std::sync::Arc<crate::lab_mesh::LabMesh>>,
 }
 
 impl MaterialData {
@@ -297,6 +299,7 @@ pub fn load_material(path: &Path) -> Result<MaterialData, MaterialError> {
         metallic: map("metallic")?,
         ao: map("ao")?,
         height: map("height")?,
+        mesh: None,
         file,
     })
 }

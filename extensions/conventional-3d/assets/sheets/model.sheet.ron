@@ -1,0 +1,10 @@
+// Model sheet (ADR-0063): a sphere, the sample GLB with its own glTF material, and the same GLB
+// wearing the starter `brick` material. The model comes from the repository's `assets/models`.
+(
+    version: 1,
+    materials: ["stone", "sample", "brick"],
+    models: [None, Some((file: "rounded_cube.glb")), Some((file: "rounded_cube.glb", file_material: false))],
+    columns: 3,
+    rows: 1,
+    resolution: (900, 300),
+)

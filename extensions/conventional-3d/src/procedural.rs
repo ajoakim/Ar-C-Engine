@@ -48,6 +48,7 @@ pub fn cube_mesh(size: f32) -> ImportedMesh {
         vertices,
         indices,
         material: None,
+        tangents: None,
     }
 }
 
@@ -69,6 +70,7 @@ pub fn plane_mesh(half_extent: f32) -> ImportedMesh {
         ],
         indices: vec![0, 1, 2, 0, 2, 3],
         material: None,
+        tangents: None,
     }
 }
 
@@ -96,8 +98,8 @@ pub fn procedural_cube_model() -> ImportedModel {
     ImportedModel {
         meshes: vec![mesh],
         materials: vec![ImportedMaterial {
-            base_color: [1.0, 1.0, 1.0, 1.0],
             texture: Some(0),
+            ..ImportedMaterial::default()
         }],
         textures: vec![checker_texture(8, [230, 230, 230, 255], [40, 90, 200, 255])],
         nodes: vec![ImportedNode {

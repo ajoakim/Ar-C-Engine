@@ -93,14 +93,15 @@ fn render_gpu(
 
 fn run(a: &Args) -> Result<String, LabError> {
     let out = a.out.as_deref().expect("checked in parse");
-    let (sheet, dir) = match (&a.sheet, &a.material) {
+    let (sheet, dir, models) = match (&a.sheet, &a.material) {
         (Some(p), _) => {
             let s = lab::load_sheet(p)?;
             let dir = a
                 .materials
                 .clone()
                 .unwrap_or_else(|| lab::sheet_materials_dir(&s, Some(p)));
-            (s, dir)
+            let models = lab::sheet_models_dir(&s, Some(p));
+            (s, dir, models)
         }
         (None, Some(name)) => {
             let s = Sheet::single(name, a.size);
@@ -110,11 +111,12 @@ fn run(a: &Args) -> Result<String, LabError> {
                 a.materials
                     .clone()
                     .unwrap_or_else(lab::default_materials_dir),
+                lab::default_models_dir(),
             )
         }
         (None, None) => unreachable!("checked in parse"),
     };
-    let materials = lab::load_sheet_materials(&sheet, &dir)?;
+    let materials = lab::load_sheet_slots(&sheet, &dir, &models)?;
     let (img, how) = if a.gpu {
         render_gpu(&sheet, &materials)?
     } else {

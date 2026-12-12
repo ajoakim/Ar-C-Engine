@@ -118,15 +118,17 @@ impl LabViewer {
         let name = vars.get_text("lab.sheet").unwrap_or("").to_owned();
         let material = vars.get_text("lab.material").unwrap_or("").to_owned();
         let gpu = vars.get_bool("lab.gpu").unwrap_or(false);
-        let (mut sheet, dir) = if material.is_empty() {
+        let (mut sheet, dir, models) = if material.is_empty() {
             let path = self.cfg.sheets_dir.join(format!("{name}.sheet.ron"));
             let s = lab::load_sheet(&path).map_err(|e| e.to_string())?;
             let dir = lab::sheet_materials_dir(&s, Some(&path));
-            (s, dir)
+            let models = lab::sheet_models_dir(&s, Some(&path));
+            (s, dir, models)
         } else {
             (
                 Sheet::single(&material, self.cfg.width),
                 self.cfg.materials_dir.clone(),
+                lab::default_models_dir(),
             )
         };
         let w = self.cfg.width.max(sheet.columns).max(16);
@@ -135,7 +137,7 @@ impl LabViewer {
         sheet.exposure *= vars.get_float("lab.exposure").unwrap_or(1.0) as f32;
         sheet.ambient *= vars.get_float("lab.ambient").unwrap_or(1.0) as f32;
         sheet.validate().map_err(|e| e.to_string())?;
-        let mats = lab::load_sheet_materials(&sheet, &dir).map_err(|e| e.to_string())?;
+        let mats = lab::load_sheet_slots(&sheet, &dir, &models).map_err(|e| e.to_string())?;
         if gpu {
             if self.runner.is_none() {
                 self.runner = Some(ComputeRunner::new().map_err(|e| e.to_string())?);

@@ -14,7 +14,9 @@ use std::sync::OnceLock;
 
 use engine_sdk::Vec3;
 
+use crate::error::ImportError;
 use crate::import::ImportedTexture;
+use crate::lab_mesh::{LabMesh, load_model};
 use crate::material_file::{MaterialData, MaterialError, Relief, check_name, load_material_named};
 
 /// Current sheet file version.
@@ -58,6 +60,22 @@ pub enum LabError {
         name: String,
         /// Cause.
         source: MaterialError,
+    },
+    /// A slot model could not be imported (unsafe path, unreadable or malformed glTF).
+    #[error("model `{file}`: {source}")]
+    Model {
+        /// File name as written in the sheet.
+        file: String,
+        /// Cause.
+        source: ImportError,
+    },
+    /// A slot model imported but cannot be rendered.
+    #[error("model `{file}`: {reason}")]
+    BadModel {
+        /// File name as written in the sheet.
+        file: String,
+        /// What is wrong.
+        reason: &'static str,
     },
     /// The GPU pass could not run.
     #[error("gpu error: {0}")]
@@ -140,6 +158,21 @@ fn two() -> u32 {
 fn one() -> f32 {
     1.0
 }
+fn yes() -> bool {
+    true
+}
+
+/// A GLB mesh in a sheet slot (ADR-0063).
+#[derive(Debug, Clone, PartialEq, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ModelSlot {
+    /// Plain relative path of the `.glb` or `.gltf` inside the models folder.
+    pub file: String,
+    /// Use the glTF material of the file (its factors and maps); when `false`, or when the file
+    /// has no material, the slot's named material from `materials` applies.
+    #[serde(default = "yes")]
+    pub file_material: bool,
+}
 
 /// A material sheet: a grid of lit spheres on black.
 #[derive(Debug, Clone, PartialEq, serde::Deserialize)]
@@ -179,6 +212,14 @@ pub struct Sheet {
     /// Material folder, relative to the sheet file; the extension's starter set when absent.
     #[serde(default)]
     pub materials_dir: Option<String>,
+    /// Per slot (same order as `materials`): a GLB mesh instead of the sphere; slots past the end
+    /// of the list are spheres. The slot's `materials` entry is the name of its material unless
+    /// the model supplies one.
+    #[serde(default)]
+    pub models: Vec<Option<ModelSlot>>,
+    /// Model folder, relative to the sheet file; the repository's `assets/models` when absent.
+    #[serde(default)]
+    pub models_dir: Option<String>,
 }
 
 impl Sheet {
@@ -198,6 +239,8 @@ impl Sheet {
             tiling: 2,
             exposure: 1.0,
             materials_dir: None,
+            models: Vec::new(),
+            models_dir: None,
         }
     }
 
@@ -267,6 +310,9 @@ impl Sheet {
                 source,
             })?;
         }
+        if self.models.len() > self.materials.len() {
+            return bad("more models than materials");
+        }
         Ok(())
     }
 }
@@ -323,19 +369,59 @@ pub fn default_materials_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/materials")
 }
 
-/// Load every material a sheet names from `dir`.
+/// The model folder of a sheet loaded from `sheet_path` (`models_dir` is relative to it).
+pub fn sheet_models_dir(sheet: &Sheet, sheet_path: Option<&Path>) -> PathBuf {
+    match (&sheet.models_dir, sheet_path) {
+        (Some(d), Some(p)) => p.parent().unwrap_or(Path::new(".")).join(d),
+        (Some(d), None) => PathBuf::from(d),
+        (None, _) => default_models_dir(),
+    }
+}
+
+/// The repository's top-level `assets/models` (the convention in `assets/README.md`).
+pub fn default_models_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/models")
+}
+
+/// Load every material a sheet names from `dir`; model slots load from the default model folder.
 ///
 /// # Errors
-/// The first material that fails, with its name.
+/// The first material or model that fails.
 pub fn load_sheet_materials(sheet: &Sheet, dir: &Path) -> Result<Vec<MaterialData>, LabError> {
+    load_sheet_slots(sheet, dir, &default_models_dir())
+}
+
+/// Load the content of every slot: the named material from `materials_dir`, or for a model slot
+/// the mesh from `models_dir` with its own glTF material when the slot asks for it.
+///
+/// # Errors
+/// The first material or model that fails, with its name.
+pub fn load_sheet_slots(
+    sheet: &Sheet,
+    materials_dir: &Path,
+    models_dir: &Path,
+) -> Result<Vec<MaterialData>, LabError> {
+    let named = |n: &String| {
+        load_material_named(materials_dir, n).map_err(|source| LabError::Material {
+            name: n.clone(),
+            source,
+        })
+    };
     sheet
         .materials
         .iter()
-        .map(|n| {
-            load_material_named(dir, n).map_err(|source| LabError::Material {
-                name: n.clone(),
-                source,
-            })
+        .enumerate()
+        .map(|(i, n)| {
+            let Some(Some(slot)) = sheet.models.get(i) else {
+                return named(n);
+            };
+            let model = load_model(models_dir, &slot.file)?;
+            let mut m = match model.material {
+                Some(m) if slot.file_material => m,
+                _ => named(n)?,
+            };
+            m.mesh = Some(std::sync::Arc::new(model.mesh));
+            Ok(m)
         })
         .collect()
 }
@@ -559,19 +645,100 @@ pub(crate) const PARALLAX_MIN_VZ: f32 = 0.25;
 /// Map width the bump slope is normalised to (the Phase 45 design size).
 pub(crate) const BUMP_REF_WIDTH: f32 = 128.0;
 
-fn shade(scene: &Scene, m: &MaterialData, p: Vec3, view: Vec3) -> Vec3 {
-    let n_geo = p;
-    // Spherical coordinates: u around the y axis (east = +x at the front), v from the north pole.
-    let u = (0.5 + atan2(p.x, p.z) / (2.0 * PI)) * (2 * scene.sheet.tiling) as f32;
+/// What a ray hit: the shading frame (`b = n x t * w` points to decreasing `v`), the texture
+/// coordinate and the parallax scale `par_num / par_den` (texture units per unit of depth scale).
+pub(crate) struct Geo {
+    n: Vec3,
+    t: Vec3,
+    b: Vec3,
+    u: f32,
+    v: f32,
+    par_num: f32,
+    par_den: f32,
+}
+
+/// The sphere point `p`: spherical coordinates, u around the y axis (east = +x at the front), v
+/// from the north pole.
+fn sphere_geo(tiling: u32, p: Vec3) -> Geo {
+    let u = (0.5 + atan2(p.x, p.z) / (2.0 * PI)) * (2 * tiling) as f32;
     let ring = (1.0 - p.y * p.y).max(0.0).sqrt();
-    let v = (0.5 - atan2(p.y, ring) / PI) * scene.sheet.tiling as f32;
+    let v = (0.5 - atan2(p.y, ring) / PI) * tiling as f32;
     let t_raw = Vec3::new(p.z, 0.0, -p.x);
     let t = if t_raw.length() < 1e-4 {
         Vec3::X
     } else {
         t_raw.normalize()
     };
-    let b = n_geo.cross(t);
+    Geo {
+        n: p,
+        t,
+        b: p.cross(t),
+        u,
+        v,
+        par_num: tiling as f32,
+        par_den: PI,
+    }
+}
+
+/// Closest triangle hit of the ray `o + s * dir` (Moller-Trumbore, `s > 1e-4`), interpolated.
+/// Shortcut: every triangle is tested; a BVH is the upgrade when meshes grow past a few thousand
+/// triangles.
+fn mesh_geo(mesh: &LabMesh, o: Vec3, dir: Vec3) -> Option<Geo> {
+    let mut best = f32::MAX;
+    let mut hit = None;
+    for (i, tri) in mesh.tris.iter().enumerate() {
+        let a = Vec3::from(tri[0].p);
+        let e1 = Vec3::from(tri[1].p) - a;
+        let e2 = Vec3::from(tri[2].p) - a;
+        let pv = dir.cross(e2);
+        let det = e1.dot(pv);
+        if det.abs() < 1e-12 {
+            continue;
+        }
+        let inv = 1.0 / det;
+        let tv = o - a;
+        let bu = tv.dot(pv) * inv;
+        if !(0.0..=1.0).contains(&bu) {
+            continue;
+        }
+        let qv = tv.cross(e1);
+        let bv = dir.dot(qv) * inv;
+        if bv < 0.0 || bu + bv > 1.0 {
+            continue;
+        }
+        let s = e2.dot(qv) * inv;
+        if s > 1e-4 && s < best {
+            best = s;
+            hit = Some((i, bu, bv));
+        }
+    }
+    let (i, bu, bv) = hit?;
+    let tri = &mesh.tris[i];
+    let w0 = 1.0 - bu - bv;
+    let mix3 = |f: fn(&crate::lab_mesh::LabVertex) -> [f32; 3]| {
+        Vec3::from(f(&tri[0])) * w0 + Vec3::from(f(&tri[1])) * bu + Vec3::from(f(&tri[2])) * bv
+    };
+    let n = mix3(|v| v.n).normalize();
+    let t_raw = mix3(|v| [v.t[0], v.t[1], v.t[2]]);
+    let t_ortho = t_raw - n * n.dot(t_raw);
+    let t = if t_ortho.length() < 1e-4 {
+        Vec3::X
+    } else {
+        t_ortho.normalize()
+    };
+    Some(Geo {
+        n,
+        t,
+        b: n.cross(t) * tri[0].t[3],
+        u: tri[0].uv[0] * w0 + tri[1].uv[0] * bu + tri[2].uv[0] * bv,
+        v: tri[0].uv[1] * w0 + tri[1].uv[1] * bu + tri[2].uv[1] * bv,
+        par_num: 1.0,
+        par_den: 1.0,
+    })
+}
+
+fn shade(scene: &Scene, m: &MaterialData, geo: &Geo, view: Vec3) -> Vec3 {
+    let (n_geo, t, b, u, v) = (geo.n, geo.t, geo.b, geo.u, geo.v);
 
     let table = srgb_table();
     let f = &m.file;
@@ -582,7 +749,7 @@ fn shade(scene: &Scene, m: &MaterialData, p: Vec3, view: Vec3) -> Vec3 {
         // Steep parallax with a linear refinement: march the view ray through the height field in
         // 16 layers (depth = 1 - height) and interpolate the texture coordinate at the crossing.
         let vz = view.dot(n_geo).max(PARALLAX_MIN_VZ);
-        let k = f.parallax_scale * scene.sheet.tiling as f32 / PI;
+        let k = f.parallax_scale * geo.par_num / geo.par_den;
         let (du, dv) = (-view.dot(t) / vz * k, view.dot(b) / vz * k);
         let layer = 1.0 / PARALLAX_STEPS as f32;
         let (mut cu, mut cv, mut depth) = (u, v, 0.0f32);
@@ -721,8 +888,16 @@ pub fn render_sheet(sheet: &Sheet, materials: &[MaterialData]) -> Result<Rendere
                         if disc < 0.0 {
                             continue;
                         }
-                        let p = origin + dir * (-bq - disc.sqrt());
-                        acc += shade(&scene, m, p, -dir) * sheet.exposure;
+                        let geo = match &m.mesh {
+                            Some(mesh) => mesh_geo(mesh, origin, dir),
+                            None => {
+                                let p = origin + dir * (-bq - disc.sqrt());
+                                Some(sphere_geo(sheet.tiling, p))
+                            }
+                        };
+                        if let Some(geo) = geo {
+                            acc += shade(&scene, m, &geo, -dir) * sheet.exposure;
+                        }
                     }
                 }
                 acc /= (ss * ss) as f32;
@@ -757,6 +932,7 @@ mod tests {
             metallic: None,
             ao: None,
             height: None,
+            mesh: None,
         }
     }
 

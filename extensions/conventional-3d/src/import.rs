@@ -55,15 +55,48 @@ pub struct ImportedMesh {
     pub indices: Vec<u32>,
     /// Index into [`ImportedModel::materials`].
     pub material: Option<usize>,
+    /// Per-vertex tangents (`xyz`, handedness `w`) when the file carries a finite `TANGENT`
+    /// attribute of the right length; `None` otherwise.
+    pub tangents: Option<Vec<[f32; 4]>>,
 }
 
-/// Base-color material.
+/// glTF metallic-roughness material (TEXCOORD_0 maps only; alpha and extensions are ignored).
 #[derive(Debug, Clone, PartialEq)]
 pub struct ImportedMaterial {
     /// Linear RGBA base color factor.
     pub base_color: [f32; 4],
-    /// Index into [`ImportedModel::textures`].
+    /// Index into [`ImportedModel::textures`] (sRGB base colour).
     pub texture: Option<usize>,
+    /// Roughness factor.
+    pub roughness: f32,
+    /// Metallic factor.
+    pub metallic: f32,
+    /// Linear emissive factor.
+    pub emissive: [f32; 3],
+    /// Tangent-space normal map (linear, +Y up).
+    pub normal_texture: Option<usize>,
+    /// Normal-map scale.
+    pub normal_scale: f32,
+    /// Metallic-roughness map (roughness in green, metallic in blue; linear).
+    pub metallic_roughness_texture: Option<usize>,
+    /// Occlusion map (red; linear).
+    pub occlusion_texture: Option<usize>,
+}
+
+impl Default for ImportedMaterial {
+    fn default() -> Self {
+        Self {
+            base_color: [1.0; 4],
+            texture: None,
+            roughness: 1.0,
+            metallic: 1.0,
+            emissive: [0.0; 3],
+            normal_texture: None,
+            normal_scale: 1.0,
+            metallic_roughness_texture: None,
+            occlusion_texture: None,
+        }
+    }
 }
 
 /// Decoded RGBA8 texture.
@@ -278,14 +311,24 @@ pub fn import_gltf_slice_with(
     }
     let buffers = gltf::import_buffers(&document, base, blob)?;
 
-    // Textures: only base-color images on TEXCOORD_0 are decoded.
+    // Textures: images used by a material map on TEXCOORD_0 are decoded.
     let mut wanted: Vec<usize> = Vec::new();
     for material in document.materials() {
-        if let Some(info) = material.pbr_metallic_roughness().base_color_texture()
-            && info.tex_coord() == 0
-        {
-            let idx = info.texture().source().index();
-            if !wanted.contains(&idx) {
+        let pbr = material.pbr_metallic_roughness();
+        let maps = [
+            pbr.base_color_texture()
+                .map(|i| (i.tex_coord(), i.texture().source().index())),
+            pbr.metallic_roughness_texture()
+                .map(|i| (i.tex_coord(), i.texture().source().index())),
+            material
+                .normal_texture()
+                .map(|i| (i.tex_coord(), i.texture().source().index())),
+            material
+                .occlusion_texture()
+                .map(|i| (i.tex_coord(), i.texture().source().index())),
+        ];
+        for (coord, idx) in maps.into_iter().flatten() {
+            if coord == 0 && !wanted.contains(&idx) {
                 wanted.push(idx);
             }
         }
@@ -331,9 +374,37 @@ pub fn import_gltf_slice_with(
             .base_color_texture()
             .filter(|info| info.tex_coord() == 0)
             .and_then(|info| image_map.get(&info.texture().source().index()).copied());
+        let map = |coord: u32, image: usize| {
+            (coord == 0)
+                .then(|| image_map.get(&image).copied())
+                .flatten()
+        };
+        let emissive = material.emissive_factor();
+        let (roughness, metallic) = (pbr.roughness_factor(), pbr.metallic_factor());
+        if !emissive
+            .iter()
+            .chain(&[roughness, metallic])
+            .all(|c| c.is_finite())
+        {
+            return Err(ImportError::NonFinite("material factor"));
+        }
+        let normal = material.normal_texture();
         model.materials.push(ImportedMaterial {
             base_color,
             texture,
+            roughness,
+            metallic,
+            emissive,
+            normal_texture: normal
+                .as_ref()
+                .and_then(|i| map(i.tex_coord(), i.texture().source().index())),
+            normal_scale: normal.as_ref().map_or(1.0, |i| i.scale()),
+            metallic_roughness_texture: pbr
+                .metallic_roughness_texture()
+                .and_then(|i| map(i.tex_coord(), i.texture().source().index())),
+            occlusion_texture: material
+                .occlusion_texture()
+                .and_then(|i| map(i.tex_coord(), i.texture().source().index())),
         });
     }
 
@@ -431,11 +502,16 @@ pub fn import_gltf_slice_with(
                     uv: *uv,
                 })
                 .collect();
+            let tangents = reader.read_tangents().and_then(|it| {
+                let v: Vec<[f32; 4]> = it.collect();
+                (v.len() == n && v.iter().flatten().all(|c| c.is_finite())).then_some(v)
+            });
             mapped.push(model.meshes.len());
             model.meshes.push(ImportedMesh {
                 vertices,
                 indices,
                 material: primitive.material().index(),
+                tangents,
             });
         }
         mesh_map.push(mapped);

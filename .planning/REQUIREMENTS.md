@@ -31,10 +31,10 @@ Scope rule: general crates and `extensions/conventional-3d` only, no planetary c
 - [x] **GPB-07**: The PBR pass and its CPU twin support tangent-space normal maps, bump mapping from a height map with a strength factor, and optional parallax mapping (per-material depth scale, off by default); an explicit `relief` selector lets one material be shown flat, normal-mapped, bumped and parallax-mapped in one sheet; CPU/GPU parity test, ADR note, docs
 
 ### IMP: glTF/GLB in the lab and assets convention (Phase 48)
-- [ ] **IMP-01**: A lab slot can hold a GLB mesh; glTF PBR factors and maps map onto the lab material
-- [ ] **IMP-02**: `assets/README.md` documents layout, Blender export settings, naming and licences
-- [ ] **IMP-03**: A small sample GLB is in a golden sheet; import errors are typed and shown by the CLI
-- [ ] **IMP-04**: Scene file asset references use the same paths
+- [x] **IMP-01**: A lab slot can hold a GLB mesh; glTF PBR factors and maps map onto the lab material
+- [x] **IMP-02**: `assets/README.md` documents layout, Blender export settings, naming and licences
+- [x] **IMP-03**: A small sample GLB is in a golden sheet; import errors are typed and shown by the CLI
+- [x] **IMP-04**: Scene file asset references use the same paths
 
 ### WIR: Asset and scene wiring (Phase 49)
 - [ ] **WIR-01**: `AssetGraph` closure and release drive `ResidencyManager` (ADR-0059 gap)
