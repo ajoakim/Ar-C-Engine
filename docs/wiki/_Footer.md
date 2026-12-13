@@ -1,0 +1,1 @@
+Ar-C-Engine, dual-licensed MIT OR Apache-2.0. This wiki is published from `docs/wiki/` in the [repository](https://github.com/ajoakim/Ar-C-Engine); do not edit it in the web UI, the next sync overwrites it.
