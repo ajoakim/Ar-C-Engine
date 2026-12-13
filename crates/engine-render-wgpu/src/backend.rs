@@ -1570,10 +1570,9 @@ impl WgpuBackend {
             let _ = tx.send(r);
         });
         self.device
-            .poll(wgpu::PollType::Wait {
-                submission_index: None,
-                timeout: Some(std::time::Duration::from_secs(10)),
-            })
+            // Waits for every frame still queued ahead of the copy, so no fixed cap fits: a slow
+            // software adapter can legitimately be many seconds behind. The CI job timeout is the hang guard.
+            .poll(wgpu::PollType::wait_indefinitely())
             .map_err(backend_err)?;
         rx.recv().map_err(backend_err)?.map_err(backend_err)?;
         let mut out = Vec::with_capacity(unpadded as usize * h as usize);
