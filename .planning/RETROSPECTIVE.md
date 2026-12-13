@@ -286,6 +286,26 @@
 
 ---
 
+## Milestone: v1.11 - Physics foundations
+
+**Shipped:** 2026-12-12
+**Phases:** 6 | **Plans:** 6
+
+### What Was Built
+- A deterministic physics extension, a pool table demonstration with pictures and a live window, and replay, picture and cost gates (ADR-0073 to ADR-0079)
+
+### What Worked
+- Reading the rendered PNGs after each change found a corner-pocket mouth that rejected most shots, an inverted sphere winding and a camera that cut off a scene; numbers alone showed none of it
+- Hash-per-step replay traces turned determinism into a file diff, and the controls proved each parameter is covered
+
+### What Was Inefficient
+- The first design of the allocation check ran into the workspace-wide `unsafe` ban; moving the counter into the spike's library fixed it late
+- A 26 s golden in debug nearly pushed it out of `cargo test`; an optimised dev profile solved it without skipping
+
+### Key Lessons
+1. A gate is only worth what its negative controls reject; write the controls first.
+2. Keep ball identity out of the hash and record it separately in the trace.
+
 ## Milestone: v1.10 - Material lab II: photographic materials
 
 **Shipped:** 2026-12-12
@@ -334,6 +354,7 @@
 | v1.8 | n/a | 4 | Requirements worded for the shipped slice (no partial ticks); limits recorded as ADR Consequences; features still islands |
 | v1.9 | n/a | 7 | Islands wired (assets, scenes, hot reload) and consumed by a lab; review and VALIDATION finally done, with real bugs found |
 | v1.10 | n/a | 6 | Opt-in features with old behaviour as default; measured noise floors instead of loosened bounds; a visual gate with negative controls |
+| v1.11 | n/a | 6 | Replay traces and a picture gate with negative controls; looked at every picture; benches recorded not asserted |
 
 ### Top Lessons (Verified Across Milestones)
 

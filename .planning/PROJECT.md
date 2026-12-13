@@ -34,13 +34,17 @@ The engine core must remain general-purpose and independent of any specialized c
 
 ## Current State
 
-Shipped v1.0 (2026-11-27), v1.1 (2026-12-05), v1.2, v1.3 and v1.4 (all 2026-12-06), v1.5 (2026-12-08), v1.6 (2026-12-10), v1.7 and v1.8 (both 2026-12-11) and v1.9 and v1.10 (both 2026-12-12). v1.0: about 55,300 lines of Rust across a tiered Cargo workspace (core, platform, render, world/spatial/assets, jobs/streaming/procedural, SDK, debug-ui, planetary extension), two SDK-only reference apps (conventional-3d, planetary-app) and ADRs 0001-0019. All 45 v1 requirements are complete; milestone accepted with tech debt (see `.planning/v1.0-MILESTONE-AUDIT.md`). The planetary reference runs on an H3-inspired hex topology with the cube-sphere kept as oracle.
+Shipped v1.0 (2026-11-27), v1.1 (2026-12-05), v1.2, v1.3 and v1.4 (all 2026-12-06), v1.5 (2026-12-08), v1.6 (2026-12-10), v1.7 and v1.8 (both 2026-12-11) and v1.9, v1.10 and v1.11 (all 2026-12-12). v1.0: about 55,300 lines of Rust across a tiered Cargo workspace (core, platform, render, world/spatial/assets, jobs/streaming/procedural, SDK, debug-ui, planetary extension), two SDK-only reference apps (conventional-3d, planetary-app) and ADRs 0001-0019. All 45 v1 requirements are complete; milestone accepted with tech debt (see `.planning/v1.0-MILESTONE-AUDIT.md`). The planetary reference runs on an H3-inspired hex topology with the cube-sphere kept as oracle.
 
-## Milestone gap note: none between v1.10 and the next (v1.10 shipped 2026-12-12)
+## Milestone gap note: none between v1.11 and the next (v1.11 shipped 2026-12-12)
 
-Next milestone not chosen. Candidates: 1K-2K scans in the GPU pass (packing or several texel bindings), anisotropic filtering, subsurface and clearcoat, an HDRI environment, a Linux golden regeneration and a CI run of v1.10, console text entry (HOT-02, needs platform text input), reload for the remaining render pipelines, input to events wiring, GPU cells that remove CPU work (999.36), 999.37 remainder, GRAPH-02, AO-01, VOL-02, sky-view table, hex GPU kernels, cook tool (999.28), asset sources (999.29), semver tooling (999.25), collision trait (999.24).
+Next milestone not chosen. Candidates: 1K-2K scans in the GPU pass (packing or several texel bindings), anisotropic filtering, subsurface and clearcoat, an HDRI environment, a Linux golden regeneration and a CI run of v1.10, console text entry (HOT-02, needs platform text input), reload for the remaining render pipelines, input to events wiring, GPU cells that remove CPU work (999.36), 999.37 remainder, GRAPH-02, AO-01, VOL-02, sky-view table, hex GPU kernels, cook tool (999.28), asset sources (999.29), semver tooling (999.25), a cue and squirt model, a pool aiming UI, a zero-allocation step, joints and convex hulls.
 
-## Previous Milestone: v1.10 Material lab II: photographic materials (shipped 2026-12-12)
+## Previous Milestone: v1.11 Physics foundations (shipped 2026-12-12)
+
+A deterministic in-house rigid-body extension (`extensions/physics`: world, collision, solver, friction, spin, materials), a pool table with cue strike, pockets, PNG sequences and a live window, replay traces, a picture gate with negative controls, benches and an allocation check (ADR-0073 to ADR-0079). No squirt or cue model; the step still allocates temporaries.
+
+## Earlier Milestone: v1.10 Material lab II: photographic materials (shipped 2026-12-12)
 
 A photographic 3x3 sheet of nine CC0 scans on CPU and GPU: importer and licence sidecars, presets, labels and a live switcher, an exact-silhouette parity fix, a threaded renderer with a BVH, mips, AO and procedural environment lighting, deep parallax with self-shadow and true displacement, sinusoidal poles, metered exposure, and a visual regression gate with negative controls (ADR-0066 to ADR-0072). Scans are 512 px; no anisotropy, subsurface, clearcoat or bloom.
 
@@ -166,4 +170,4 @@ This document evolves at phase transitions and milestone boundaries.
 4. Update Context with current state
 
 ---
-*Last updated: 2026-12-12 after v1.10 milestone*
+*Last updated: 2026-12-12 after v1.11 milestone*

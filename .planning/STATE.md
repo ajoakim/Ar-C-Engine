@@ -2,7 +2,7 @@
 gsd_state_version: 1.0
 milestone: v1.11
 milestone_name: Physics foundations
-status: ready_to_plan
+status: milestone_complete
 last_updated: "2026-12-12T00:00:00.000Z"
 last_activity: 2026-12-12
 progress:
@@ -26,8 +26,8 @@ See: .planning/PROJECT.md (updated 2026-12-12, v1.11 started)
 
 Phase: 63 (complete)
 Plan: -
-Status: Phases 58 to 63 complete (world, collision, solver, materials, ball dynamics, pool table and live window; ADR-0073 to 0078); Phase 63 complete (ADR-0079); milestone audit and close next
-Last activity: 2026-12-12 - Phase 62 complete
+Status: Phases 58 to 63 complete (world, collision, solver, materials, ball dynamics, pool table and live window; ADR-0073 to 0078); Milestone v1.11 shipped and tagged; next milestone not chosen
+Last activity: 2026-12-12 - v1.11 closed
 
 ## Performance Metrics
 

@@ -1,5 +1,22 @@
 # Milestones
 
+## v1.11 Physics foundations (Shipped: 2026-12-12)
+
+**Delivered:** A small deterministic rigid-body physics extension (`extensions/physics`) and a pool table that exercises it: fixed-step f64 world, spheres, planes and boxes, broadphase, narrow phase, ray and overlap queries, sphere time of impact, a sequential-impulse solver with friction, spin, rolling and material pairs, a table with cushions, six pockets and a rack, a cue strike API, ray traced PNG sequences, a live window on the engine wgpu path, replay traces, a picture gate with negative controls, benches and an allocation check. The core stays free of any physics assumption.
+
+**Phases completed:** 6 phases (58-63), 6 plans, 24 of 24 requirements satisfied
+
+**Key accomplishments:**
+
+1. In-house deterministic solver chosen over wrapping rapier; state hash over every body; a 200-body golden (ADR-0073, ADR-0076).
+2. Collision detection, queries and speculative sphere time of impact (ADR-0075); ball dynamics with sliding to rolling and spin (ADR-0077).
+3. Pool table, rack, cue strike, six pockets, ray traced frames (break, spin, pocket) and a live window (ADR-0078).
+4. Replay traces with 13 negative controls, a picture gate with 12, step benches and an allocation test (ADR-0079).
+
+**Known gaps (tech debt):** no squirt or cue model; the step allocates temporaries; CI steps not yet run on a runner. See `milestones/v1.11-MILESTONE-AUDIT.md`.
+
+---
+
 ## v1.10 Material lab II: photographic materials (Shipped: 2026-12-12)
 
 **Delivered:** The material lab renders a photographic 3x3 sheet of nine real CC0 scans on the CPU and the GPU: an importer and a licence sidecar per material, presets, labels and a live switcher, an exact-silhouette parity fix and a threaded renderer with a BVH, mip filtering, AO and procedural image-based lighting, deep parallax with height self-shadow and true displacement, sinusoidal poles and metered exposure, and a visual regression gate with negative controls and a golden-regeneration command that writes a contact sheet. No planetary code in the general crates, no new dependency.
