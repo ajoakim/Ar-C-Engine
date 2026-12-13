@@ -138,7 +138,7 @@ Phases 64-67, 4 plans, 14/14 requirements satisfied: PBR surfaces in the engine'
 **Goal**: A predictor plays the shot ahead on a clone of the game and returns the paths and the interactions, bit-identical to the played shot, in bounded slices.
 **Requirements**: PRD-01, PRD-02, PRD-03, PRD-04
 **Plans**: 1 plan
-- [ ] 69-01-PLAN.md - `World` contact log, `predict::Predictor`, tests and bench (ADR-0085)
+- [x] 69-01-PLAN.md - `World` contact log, `predict::Predictor`, tests and bench (ADR-0085)
 
 ### Phase 70: Prediction in the window and milestone gate
 **Goal**: The window draws the prediction (ghost ring, markers, coloured paths), with keys and a flag, pictures inspected; milestone closed.
@@ -557,7 +557,7 @@ Plans:
 | 66. Cue, aiming and ball in hand | v1.12 | 1/1 | Complete | 2026-12-13 |
 | 67. Session replay and milestone gate | v1.12 | 1/1 | Complete | 2026-12-13 |
 | 68. Force control | v1.13 | 1/1 | Complete | 2026-12-13 |
-| 69. Shot prediction engine | v1.13 | 0/1 | Not started | - |
+| 69. Shot prediction engine | v1.13 | 1/1 | Complete | 2026-12-13 |
 | 70. Prediction in the window and milestone gate | v1.13 | 0/1 | Not started | - |
 
 ### Phase 16: GPU offload (USER-PRIORITISED)

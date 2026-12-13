@@ -257,3 +257,49 @@ fn an_impulse_at_a_point_gives_velocity_and_spin_by_the_closed_form() {
             .is_err()
     );
 }
+
+#[test]
+fn the_contact_log_sees_a_collision_inside_a_step_and_changes_nothing() {
+    // Two balls head for each other fast enough to meet and part inside one step; contacts()
+    // after the step sees nothing, the log has the touch.
+    let scene = || {
+        let mut w = World::new(WorldConfig {
+            gravity: DVec3::ZERO,
+            ..WorldConfig::default()
+        });
+        let a = w
+            .add(BodyDesc {
+                linear_velocity: DVec3::new(30.0, 0.0, 0.0),
+                ..ball(DVec3::new(-0.52, 0.0, 0.0))
+            })
+            .unwrap();
+        let b = w.add(ball(DVec3::new(0.52, 0.0, 0.0))).unwrap();
+        (w, a, b)
+    };
+    let (mut plain, ..) = scene();
+    let (mut logged, a, b) = scene();
+    assert!(logged.contact_log().is_empty());
+    logged.set_contact_log(true);
+    for _ in 0..3 {
+        plain.step();
+        logged.step();
+        assert_eq!(
+            plain.state_hash(),
+            logged.state_hash(),
+            "logging is observation only"
+        );
+    }
+    let log = logged.contact_log();
+    assert!(!log.is_empty());
+    assert!(log.iter().all(|l| (l.contact.a, l.contact.b) == (a, b)));
+    assert!(log[0].substep < 64);
+    assert!(
+        logged.contacts().is_empty(),
+        "the balls are apart again by the end of the step"
+    );
+    logged.clear_contact_log();
+    assert!(logged.contact_log().is_empty());
+    logged.set_contact_log(false);
+    logged.step();
+    assert!(logged.contact_log().is_empty());
+}

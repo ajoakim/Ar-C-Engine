@@ -28,4 +28,4 @@ pub use narrow::{ContactPoint, Manifold, Pose, collide, collide_margin};
 pub use query::{Ray, RayHit, ray_shape};
 pub use shape::Shape;
 pub use toi::{Toi, toi_sphere};
-pub use world::{Contact, World, WorldConfig};
+pub use world::{Contact, LoggedContact, World, WorldConfig};

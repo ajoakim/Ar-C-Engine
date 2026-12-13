@@ -7,10 +7,10 @@ last_updated: "2026-12-13T00:00:00.000Z"
 last_activity: 2026-12-13
 progress:
   total_phases: 3
-  completed_phases: 1
+  completed_phases: 2
   total_plans: 3
-  completed_plans: 1
-  percent: 33
+  completed_plans: 2
+  percent: 67
 ---
 
 # Project State
@@ -24,10 +24,10 @@ See: .planning/PROJECT.md (updated 2026-12-12, v1.11 started)
 
 ## Current Position
 
-Phase: 68 (complete), 69 next
+Phase: 69 (complete), 70 next
 Plan: -
 Status: Milestone v1.13 started 2026-12-13 (phases 68 to 70, force control and shot prediction, ADR-0084 to 0086); Milestone v1.12 shipped and tagged locally (phases 64 to 67, ADR-0080 to 0083); earlier: phases 58 to 63 complete (world, collision, solver, materials, ball dynamics, pool table and live window; ADR-0073 to 0078); Milestone v1.11 shipped and tagged; next milestone not chosen
-Last activity: 2026-12-13 - Phase 68 force control done
+Last activity: 2026-12-13 - Phase 69 shot prediction engine done
 
 ## Performance Metrics
 
@@ -59,6 +59,8 @@ Last activity: 2026-12-13 - Phase 68 force control done
 - Phase 07.1 inserted after Phase 7: Hex-Grid Planet Topology & Descent Performance (user flight found detail not streaming in, descent crash/stutter, no telemetry; H3-inspired hex topology chosen) (URGENT)
 
 ### Decisions
+
+- 69: Shot prediction (ADR-0085). `predict::Predictor` plays the shot on a clone with the real strike and step; `World::set_contact_log` (observation only) because collisions are over inside one step; touch points from the straight lines at the start of the step; slices of 40 steps; bit-for-bit test against the played shot.
 
 - v1.13 scope (2026-12-13): force control and shot prediction in the pool window, phases 68-70. The prediction is the real solver on a clone (no approximate model); physics-core gets a contact log (observation only) because a collision inside one step is over before `contacts()` can see it.
 - 68: Force control (ADR-0084). `cue::Drag` (0.6 m of pull is full power, click without pull shoots, right button cancels), fine (Shift) and coarse rates, meter on the near rail, title with percent and m/s.

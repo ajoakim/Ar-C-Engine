@@ -200,32 +200,23 @@ fn bad_strikes_are_rejected_with_a_message() {
     for bad in [
         Shot {
             aim: (0.0, 0.0),
-            ..s.clone()
+            ..s
         },
         Shot {
             aim: (f64::NAN, 1.0),
-            ..s.clone()
+            ..s
         },
-        Shot {
-            speed: 0.0,
-            ..s.clone()
-        },
-        Shot {
-            speed: 99.0,
-            ..s.clone()
-        },
+        Shot { speed: 0.0, ..s },
+        Shot { speed: 99.0, ..s },
         Shot {
             offset: (0.5, 0.5),
-            ..s.clone()
+            ..s
         },
         Shot {
             elevation: -0.1,
-            ..s.clone()
+            ..s
         },
-        Shot {
-            ball: 9,
-            ..s.clone()
-        },
+        Shot { ball: 9, ..s },
     ] {
         assert!(g.strike(&bad).is_err(), "{bad:?}");
     }

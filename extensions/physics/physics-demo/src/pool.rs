@@ -451,7 +451,7 @@ pub enum Layout {
 }
 
 /// A cue strike scripted as data (no scripting language, POL-02).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Shot {
     /// Which ball is struck: its index in the scene's ball list (0, the cue ball of a rack,

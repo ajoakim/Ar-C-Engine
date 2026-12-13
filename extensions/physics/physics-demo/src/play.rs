@@ -96,6 +96,11 @@ impl PlaySession {
         }
     }
 
+    /// The shot `fire` would strike now: the cue state with the pending ball-in-hand placement.
+    pub fn next_shot(&self) -> Shot {
+        self.cue.shot(self.placed)
+    }
+
     /// Take the cue ball in hand (while aiming): it can then be moved with `move_hand`.
     pub fn take_in_hand(&mut self) {
         if self.cue.phase == Phase::Aiming {

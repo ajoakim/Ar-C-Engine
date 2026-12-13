@@ -11,6 +11,7 @@ pub mod looks;
 pub mod play;
 pub mod pool;
 pub mod pool_render;
+pub mod predict;
 pub mod replay;
 
 use physics_core::{DQuat, DVec3, DebugDraw, DebugLine};

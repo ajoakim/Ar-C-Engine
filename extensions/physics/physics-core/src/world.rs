@@ -75,6 +75,18 @@ pub struct World {
     cache: Vec<Cached>,
     /// Dynamic-dynamic contacts of the last substep (sleep islands).
     links: Vec<(usize, usize)>,
+    /// Contacts the solver used, kept when `set_contact_log` is on (observation only).
+    trace_on: bool,
+    trace: Vec<LoggedContact>,
+    last_substeps: u32,
+}
+
+/// A contact the solver used in one substep of a step (see `World::set_contact_log`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct LoggedContact {
+    /// Substep of the step, from 0.
+    pub substep: u32,
+    pub contact: Contact,
 }
 
 impl World {
@@ -87,7 +99,34 @@ impl World {
             pairs: ResolvedPairs::default(),
             cache: Vec::new(),
             links: Vec::new(),
+            trace_on: false,
+            trace: Vec::new(),
+            last_substeps: 0,
         }
+    }
+
+    /// Keep the contacts the solver uses, per substep, until `clear_contact_log` (default off).
+    /// They are what an observer needs to see a collision that is resolved inside one step, which
+    /// `contacts()` after the step cannot. Logging does not touch the simulation or its hash.
+    pub fn set_contact_log(&mut self, on: bool) {
+        self.trace_on = on;
+        if !on {
+            self.trace.clear();
+        }
+    }
+
+    /// The contacts used since the log was last cleared, in substep order.
+    pub fn contact_log(&self) -> &[LoggedContact] {
+        &self.trace
+    }
+
+    /// Substeps the last `step` took (the log's `substep` runs below it).
+    pub fn last_substeps(&self) -> u32 {
+        self.last_substeps
+    }
+
+    pub fn clear_contact_log(&mut self) {
+        self.trace.clear();
     }
 
     /// Replace the material table (do it before adding bodies that use its ids).
@@ -210,8 +249,9 @@ impl World {
         let dt = self.step_seconds();
         let n = self.substeps(dt);
         let h = dt / f64::from(n);
-        for _ in 0..n {
-            self.substep(h);
+        self.last_substeps = n;
+        for k in 0..n {
+            self.substep(h, k);
         }
         self.update_sleep(dt);
         self.steps += 1;
@@ -314,7 +354,7 @@ impl World {
         })
     }
 
-    fn substep(&mut self, h: f64) {
+    fn substep(&mut self, h: f64, index: u32) {
         let mut contacts = self.contacts_within(self.config.contact_margin);
         for c in &mut contacts {
             self.touch_fix(c);
@@ -339,6 +379,12 @@ impl World {
             .iter()
             .filter(|c| self.awake_dynamic(c.a.0 as usize) || self.awake_dynamic(c.b.0 as usize))
             .collect();
+        if self.trace_on {
+            self.trace.extend(live.iter().map(|c| LoggedContact {
+                substep: index,
+                contact: (*c).clone(),
+            }));
+        }
         // Remove penetration beyond the slop by moving bodies (no velocity change, no energy).
         for c in &live {
             let depth = c.manifold.depth() - self.config.contact_slop;
