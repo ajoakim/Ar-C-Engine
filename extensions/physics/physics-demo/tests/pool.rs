@@ -15,6 +15,7 @@ fn shot(aim: (f64, f64), speed: f64) -> Shot {
         offset: (0.0, 0.0),
         elevation: 0.0,
         settle_steps: 1500,
+        place: None,
     }
 }
 
@@ -363,4 +364,78 @@ fn the_break_keeps_every_ball_and_ends_at_rest_and_replays_identically() {
     })
     .unwrap();
     assert_ne!(other.balls, a.balls);
+}
+
+fn balls_with_squirt(squirt: f64, list: &[(u8, f64, f64)]) -> PoolGame {
+    let desc = SceneDesc {
+        layout: Layout::Balls(
+            list.iter()
+                .map(|&(number, x, z)| BallSpec { number, at: (x, z) })
+                .collect(),
+        ),
+        squirt,
+        ..SceneDesc::default()
+    };
+    PoolGame::new(&desc).unwrap()
+}
+
+#[test]
+fn squirt_turns_a_side_strike_away_from_the_side_struck_and_is_off_by_default() {
+    let velocity = |squirt: f64, side: f64| {
+        let mut g = balls_with_squirt(squirt, &[(0, 0.0, 0.0)]);
+        g.strike(&Shot {
+            offset: (side, 0.0),
+            ..shot((1.0, 0.0), 2.0)
+        })
+        .unwrap();
+        g.world.body(g.ball(0).unwrap()).unwrap().linear_velocity
+    };
+    // Off (the default): the ball leaves along the aim whatever the side.
+    let v = velocity(0.0, 0.4);
+    assert!((v - DVec3::new(2.0, 0.0, 0.0)).length() < 1e-12);
+    // On: aim +x, right of the cue (looking along +x) is +z. A hit on the right sends the ball
+    // to the left (-z) with slope squirt * side, and the speed is unchanged.
+    let v = velocity(0.05, 0.4);
+    assert!((v.length() - 2.0).abs() < 1e-12);
+    assert!((v.z / v.x + 0.05 * 0.4).abs() < 1e-12, "{v:?}");
+    let v = velocity(0.05, -0.4);
+    assert!((v.z / v.x - 0.05 * 0.4).abs() < 1e-12);
+    // A centre hit and a follow hit do not squirt.
+    assert!(velocity(0.05, 0.0).z.abs() < 1e-15);
+}
+
+#[test]
+fn a_ball_can_be_placed_in_hand_and_the_placement_is_part_of_the_shot() {
+    let mut g = balls_with_squirt(0.0, &[(0, -0.5, 0.0), (1, 0.3, 0.0)]);
+    // Refused: on another ball, over a pocket, outside the cushions, not finite.
+    assert!(g.place_ball(0, 0.3, 0.01).is_err());
+    let hx = g.table.half_length;
+    let hz = g.table.half_width;
+    assert!(g.place_ball(0, hx, hz).is_err());
+    assert!(g.place_ball(0, hx + 0.5, 0.0).is_err());
+    assert!(g.place_ball(0, f64::NAN, 0.0).is_err());
+    assert!(g.place_ball(7, 0.0, 0.0).is_err());
+    g.place_ball(0, -0.2, 0.1).unwrap();
+    let b = g.world.body(g.ball(0).unwrap()).unwrap();
+    assert_eq!(
+        (b.position.x, b.position.y, b.position.z),
+        (-0.2, physics_demo::pool::BALL_RADIUS, 0.1)
+    );
+    // A scratched ball comes back, and `Shot::place` does it before the strike.
+    let id = g.ball(0).unwrap();
+    g.world.teleport(id, DVec3::new(0.0, -0.3, 0.0)).unwrap();
+    g.pocketed[0] = Some(physics_demo::pool::Pocketed { pocket: 0, step: 1 });
+    let mut s = shot((1.0, 0.0), 1.0);
+    s.place = Some((-0.6, 0.0));
+    g.strike(&s).unwrap();
+    assert!(g.pocketed[0].is_none());
+    let b = g.world.body(id).unwrap();
+    assert!((b.position - DVec3::new(-0.6, physics_demo::pool::BALL_RADIUS, 0.0)).length() < 1e-12);
+    assert!(b.linear_velocity.x > 0.9);
+    // The placement is data: it survives the scene file.
+    let text = ron::to_string(&s).unwrap();
+    assert!(text.contains("place"));
+    assert_eq!(ron::from_str::<Shot>(&text).unwrap(), s);
+    let plain = ron::to_string(&shot((1.0, 0.0), 1.0)).unwrap();
+    assert!(!plain.contains("place"), "{plain}");
 }

@@ -113,6 +113,27 @@ impl World {
         &self.config
     }
 
+    /// Move a dynamic body to `position` with no velocity (a game placing a ball in hand, a
+    /// respawn); orientation is kept and the body is woken. Static bodies and unknown ids are
+    /// ignored; a non-finite position is an error.
+    pub fn teleport(&mut self, id: BodyId, position: DVec3) -> Result<(), PhysicsError> {
+        if !position.is_finite() {
+            return Err(PhysicsError::NotFinite("position"));
+        }
+        let Some(b) = self.bodies.get_mut(id.0 as usize) else {
+            return Ok(());
+        };
+        if b.kind != BodyKind::Dynamic {
+            return Ok(());
+        }
+        b.position = position;
+        b.linear_velocity = DVec3::ZERO;
+        b.angular_velocity = DVec3::ZERO;
+        b.last_disp = DVec3::ZERO;
+        self.wake(id);
+        Ok(())
+    }
+
     /// Apply an instantaneous impulse `impulse` (N s) at the world-space `point` of a dynamic
     /// body: changes its linear velocity by `J / m` and its angular velocity by `I^-1 (r x J)`
     /// (a cue strike, a hammer blow). Wakes the body. Static bodies and unknown ids are ignored;

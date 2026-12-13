@@ -5,8 +5,10 @@
 //! projected on top. It needs no GPU and depends only on `physics-core` and `png`, so it runs in
 //! CI everywhere and respects the rule that extension families do not depend on each other.
 
+pub mod cue;
 pub mod live;
 pub mod looks;
+pub mod play;
 pub mod pool;
 pub mod pool_render;
 pub mod replay;

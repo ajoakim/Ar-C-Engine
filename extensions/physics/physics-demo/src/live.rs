@@ -9,11 +9,14 @@
 
 #![allow(clippy::result_large_err)] // `SdkError` is the SDK's own error type, the `App` trait's result
 
+use crate::cue::{CUE_LENGTH, Phase, aim_line, cursor_on_cloth};
 use crate::looks::{self, FELT_TILE_M, SurfaceMaps, WOOD_TILE_M};
-use crate::pool::{PoolGame, Shot, Surface};
+use crate::play::PlaySession;
+use crate::pool::{BALL_RADIUS, PoolGame, SceneDesc, Shot, Surface};
 use engine_sdk::prelude::*;
 use engine_sdk::{
-    AppConfig, AppControl, MeshHandle, PbrMap, PbrMaterialDesc, ShadowSettings, Timeline, run_app,
+    AppConfig, AppControl, MeshHandle, MouseButton, PbrMap, PbrMaterialDesc, ShadowSettings,
+    Timeline, run_app,
 };
 use physics_core::{DVec3 as PVec, Shape, World};
 use std::collections::HashMap;
@@ -24,6 +27,8 @@ pub enum LiveContent {
     Pool(Box<PoolGame>, Vec<Shot>),
     /// Any world with one colour per body (the bouncing-balls scene).
     Bodies(Box<World>, Vec<[u8; 3]>),
+    /// A pool game played with the cue (`--aim`, Phase 66): the player's shots are recorded.
+    Play(Box<PlaySession>),
 }
 
 /// Camera placement of the window: eye, target and the tangent of the half vertical field of view.
@@ -49,6 +54,82 @@ pub struct PhysicsLive {
     next_shot: usize,
     quit: bool,
     steps: u64,
+    ui: Ui,
+}
+
+/// Input state and drawing resources of the aiming window.
+struct Ui {
+    held: Vec<KeyCode>,
+    cursor: Option<(f64, f64)>,
+    window: (f64, f64),
+    /// Where the session trace is written after every shot (`--save-session`).
+    save: Option<std::path::PathBuf>,
+    saved_shots: usize,
+    title: String,
+    fx: Option<CueFx>,
+}
+
+/// Meshes and materials of the cue, the aim line and the markers.
+struct CueFx {
+    /// Cue segments along +x from the tip: `(mesh, material)`.
+    segments: Vec<(MeshHandle, MaterialId)>,
+    guide: MaterialId,
+    bad: MaterialId,
+    marker: MaterialId,
+    cue_ball: MaterialId,
+}
+
+/// The shaft of the cue between two distances from the tip (metres), along +x, as a cone frustum
+/// with end caps; the radius grows linearly from 6.2 mm at the tip to 14.5 mm at the butt.
+fn cue_mesh(a: f64, b: f64, tile: f64) -> (Vec<VertexPosNormalUv>, Vec<u32>) {
+    let radius = |x: f64| 0.0062 + (0.0145 - 0.0062) * x / CUE_LENGTH;
+    let n = 24_u32;
+    let slope = (0.0145 - 0.0062) / CUE_LENGTH;
+    let mut v = Vec::new();
+    let mut idx = Vec::new();
+    for i in 0..=n {
+        let th = std::f64::consts::TAU * f64::from(i) / f64::from(n);
+        let (s, c) = th.sin_cos();
+        let nl = (1.0 + slope * slope).sqrt();
+        for x in [a, b] {
+            let r = radius(x);
+            v.push(VertexPosNormalUv {
+                position: [x as f32, (r * c) as f32, (r * s) as f32],
+                normal: [(-slope / nl) as f32, (c / nl) as f32, (s / nl) as f32],
+                uv: [(x / tile) as f32, (th / std::f64::consts::TAU) as f32],
+            });
+        }
+    }
+    for i in 0..n {
+        let k = i * 2;
+        idx.extend([k, k + 2, k + 1, k + 1, k + 2, k + 3]);
+    }
+    for (x, nx) in [(a, -1.0_f32), (b, 1.0_f32)] {
+        let base = v.len() as u32;
+        v.push(VertexPosNormalUv {
+            position: [x as f32, 0.0, 0.0],
+            normal: [nx, 0.0, 0.0],
+            uv: [(x / tile) as f32, 0.5],
+        });
+        for i in 0..=n {
+            let th = std::f64::consts::TAU * f64::from(i) / f64::from(n);
+            let (s, c) = th.sin_cos();
+            let r = radius(x);
+            v.push(VertexPosNormalUv {
+                position: [x as f32, (r * c) as f32, (r * s) as f32],
+                normal: [nx, 0.0, 0.0],
+                uv: [(x / tile) as f32, (th / std::f64::consts::TAU) as f32],
+            });
+        }
+        for i in 0..n {
+            if nx > 0.0 {
+                idx.extend([base, base + 1 + i, base + 2 + i]);
+            } else {
+                idx.extend([base, base + 2 + i, base + 1 + i]);
+            }
+        }
+    }
+    (v, idx)
 }
 
 fn sphere_mesh() -> (Vec<VertexPosNormalUv>, Vec<u32>) {
@@ -186,6 +267,7 @@ impl PhysicsLive {
         let start = match &content {
             LiveContent::Pool(g, s) => Some(LiveContent::Pool(g.clone(), s.clone())),
             LiveContent::Bodies(w, c) => Some(LiveContent::Bodies(w.clone(), c.clone())),
+            LiveContent::Play(_) => None,
         };
         Self {
             content,
@@ -199,6 +281,47 @@ impl PhysicsLive {
             next_shot: 0,
             quit: false,
             steps: 0,
+            ui: Ui {
+                held: Vec::new(),
+                cursor: None,
+                window: (1280.0, 720.0),
+                save: None,
+                saved_shots: 0,
+                title: String::new(),
+                fx: None,
+            },
+        }
+    }
+
+    /// A window for playing: the table and layout of `desc` (its scripted shots are ignored), the
+    /// cue and the aiming keys; with `save` the session trace is written there after every shot
+    /// (`pool_demo --verify` reproduces it).
+    ///
+    /// # Errors
+    /// The scene does not describe a valid game.
+    pub fn play(
+        desc: &SceneDesc,
+        cam: LiveCamera,
+        save: Option<std::path::PathBuf>,
+    ) -> Result<Self, crate::pool::PoolError> {
+        let mut app = Self::new(LiveContent::Play(Box::new(PlaySession::new(desc)?)), cam);
+        app.ui.save = save;
+        Ok(app)
+    }
+
+    /// The played session, when the window is one.
+    pub fn session(&self) -> Option<&PlaySession> {
+        match &self.content {
+            LiveContent::Play(s) => Some(s),
+            _ => None,
+        }
+    }
+
+    /// Mutable access to the played session (tests and tools drive it directly).
+    pub fn session_mut(&mut self) -> Option<&mut PlaySession> {
+        match &mut self.content {
+            LiveContent::Play(s) => Some(s),
+            _ => None,
         }
     }
 
@@ -206,6 +329,7 @@ impl PhysicsLive {
         match &self.content {
             LiveContent::Pool(g, _) => &g.world,
             LiveContent::Bodies(w, _) => w,
+            LiveContent::Play(s) => &s.game.world,
         }
     }
 
@@ -218,6 +342,7 @@ impl PhysicsLive {
     pub fn game(&self) -> Option<&PoolGame> {
         match &self.content {
             LiveContent::Pool(g, _) => Some(g),
+            LiveContent::Play(s) => Some(&s.game),
             LiveContent::Bodies(..) => None,
         }
     }
@@ -239,14 +364,170 @@ impl PhysicsLive {
     }
 
     fn reset(&mut self) {
+        if let LiveContent::Play(s) = &mut self.content {
+            if let Err(e) = s.reset() {
+                engine_sdk::tracing::warn!(error = %e, "reset failed");
+            }
+            self.ui.saved_shots = 0;
+            self.steps = 0;
+            return;
+        }
         if let Some(s) = &self.start {
             self.content = match s {
                 LiveContent::Pool(g, sh) => LiveContent::Pool(g.clone(), sh.clone()),
                 LiveContent::Bodies(w, c) => LiveContent::Bodies(w.clone(), c.clone()),
+                LiveContent::Play(_) => return,
             };
         }
         self.next_shot = 0;
         self.steps = 0;
+    }
+}
+
+impl PhysicsLive {
+    fn fire(&mut self) {
+        if let LiveContent::Play(s) = &mut self.content
+            && let Err(e) = s.fire()
+        {
+            engine_sdk::tracing::warn!(error = %e, "not allowed");
+        }
+    }
+
+    fn point_at_cursor(&mut self) {
+        let Some(c) = self.ui.cursor else {
+            return;
+        };
+        let Some((x, z)) = cursor_on_cloth(
+            self.cam.eye,
+            self.cam.target,
+            self.cam.tan_half_fov,
+            self.ui.window,
+            c,
+        ) else {
+            return;
+        };
+        if let LiveContent::Play(s) = &mut self.content {
+            match s.phase() {
+                Phase::Aiming => {
+                    let from = s.cue_position();
+                    s.cue.aim_at(from, (x, z));
+                }
+                Phase::InHand => {
+                    s.move_hand(x, z);
+                }
+                Phase::Rolling => {}
+            }
+        }
+    }
+
+    /// Keys and mouse of the aiming window: Space or the left button shoots (or puts the ball
+    /// down), the mouse points the cue (or moves the ball in hand), Left and Right turn it, Up and
+    /// Down and the wheel set the power, W, A, S and D move the strike point, Q and E raise and
+    /// lower the butt, Z centres, P takes the ball in hand, Enter racks again, Esc quits.
+    fn play_input(&mut self, event: &InputEvent) {
+        match event {
+            InputEvent::CloseRequested => self.quit = true,
+            InputEvent::Resized { width, height } => {
+                self.ui.window = (f64::from(*width), f64::from(*height));
+            }
+            InputEvent::KeyPressed { key, repeat } => {
+                if !self.ui.held.contains(key) {
+                    self.ui.held.push(*key);
+                }
+                if *repeat {
+                    return;
+                }
+                match key {
+                    KeyCode::Escape => self.quit = true,
+                    KeyCode::Space => self.fire(),
+                    KeyCode::Enter => self.reset(),
+                    KeyCode::P => {
+                        if let LiveContent::Play(s) = &mut self.content {
+                            s.take_in_hand();
+                        }
+                    }
+                    KeyCode::Z => {
+                        if let LiveContent::Play(s) = &mut self.content {
+                            s.cue.centre();
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            InputEvent::KeyReleased { key } => self.ui.held.retain(|k| k != key),
+            InputEvent::MouseButtonPressed(MouseButton::Left) => self.fire(),
+            InputEvent::CursorMoved { x, y } => {
+                self.ui.cursor = Some((*x, *y));
+                self.point_at_cursor();
+            }
+            InputEvent::MouseWheel { lines_y, .. } => {
+                if let LiveContent::Play(s) = &mut self.content {
+                    s.cue.add_power(0.05 * f64::from(*lines_y));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Advance the session by the timeline's ticks, apply the held keys for `dt` seconds, write
+    /// the trace after a finished shot and keep the title current.
+    fn play_update(&mut self, ticks: u32, dt: f64, scene: &mut SceneState) {
+        let LiveContent::Play(s) = &mut self.content else {
+            return;
+        };
+        for _ in 0..ticks {
+            if s.phase() == Phase::Rolling {
+                self.steps += 1;
+            }
+            s.tick();
+        }
+        if s.phase() == Phase::Aiming {
+            let down = |k: KeyCode| f64::from(u8::from(self.ui.held.contains(&k)));
+            let fine = if self.ui.held.contains(&KeyCode::ShiftLeft) {
+                0.2
+            } else {
+                1.0
+            };
+            let turn = (down(KeyCode::Right) - down(KeyCode::Left)) * 0.9 * fine * dt;
+            if turn != 0.0 {
+                s.cue.rotate(turn);
+            }
+            s.cue
+                .add_power((down(KeyCode::Up) - down(KeyCode::Down)) * 0.5 * dt);
+            s.cue.move_offset(
+                (down(KeyCode::D) - down(KeyCode::A)) * 0.5 * dt,
+                (down(KeyCode::W) - down(KeyCode::S)) * 0.5 * dt,
+            );
+            s.cue
+                .add_elevation((down(KeyCode::E) - down(KeyCode::Q)) * 0.2 * dt);
+        }
+        let done = s.replay().scene.shots.len();
+        if done != self.ui.saved_shots {
+            self.ui.saved_shots = done;
+            if let Some(path) = &self.ui.save {
+                match std::fs::write(path, s.replay().to_ron()) {
+                    Ok(()) => engine_sdk::tracing::info!(shots = done, "session saved"),
+                    Err(e) => engine_sdk::tracing::warn!(error = %e, "session not saved"),
+                }
+            }
+        }
+        let pocketed = s.game.pocketed.iter().filter(|p| p.is_some()).count();
+        let state = match s.phase() {
+            Phase::Aiming => "aiming",
+            Phase::InHand => "ball in hand",
+            Phase::Rolling => "rolling",
+        };
+        let title = format!(
+            "pool - {state} | power {:.0}% spin ({:+.2}, {:+.2}) elevation {:.2} | shots {done}, pocketed {pocketed} | Space shoot, mouse aim, arrows, WASD spin, Q/E raise, P hand, Enter rack, Esc quit",
+            s.cue.power * 100.0,
+            s.cue.offset.0,
+            s.cue.offset.1,
+            s.cue.elevation,
+        );
+        if title != self.ui.title {
+            scene.window_title = Some(title.clone());
+            self.ui.title = title;
+        }
     }
 }
 
@@ -270,8 +551,13 @@ impl App for PhysicsLive {
         };
         let mut mats = Vec::new();
         let mut meshes: Vec<Option<MeshHandle>> = Vec::new();
-        match &self.content {
-            LiveContent::Pool(game, _) => {
+        let pool_game = match &self.content {
+            LiveContent::Pool(g, _) => Some(&**g),
+            LiveContent::Play(s) => Some(&s.game),
+            LiveContent::Bodies(..) => None,
+        };
+        match pool_game {
+            Some(game) => {
                 let felt = looks::felt(512, [15, 88, 58], 11);
                 let cloth = pbr(res, scene, "pool-cloth", &felt, 1.0, 0.2, (0.0, 0.1), 1.0)?;
                 let rubber_maps = looks::cushion(256, [14, 84, 58]);
@@ -402,8 +688,46 @@ impl App for PhysicsLive {
                     resolution: 1024,
                     ..engine_sdk::LocalShadowSettings::default()
                 };
+                if matches!(self.content, LiveContent::Play(_)) {
+                    let mut segments = Vec::new();
+                    let maple = flat(res, scene, [222, 190, 140], 0.45)?;
+                    let chalk = flat(res, scene, [40, 96, 170], 1.0)?;
+                    let ferrule = pbr(
+                        res,
+                        scene,
+                        "cue-ferrule",
+                        &looks::flat([236, 232, 222], 0.3),
+                        1.0,
+                        0.5,
+                        (0.6, 0.1),
+                        1.0,
+                    )?;
+                    for (a, b, mat, tile) in [
+                        (0.0, 0.004, chalk, 1.0),
+                        (0.004, 0.030, ferrule, 1.0),
+                        (0.030, 0.78, maple, 0.5),
+                        (0.78, CUE_LENGTH, wood, 0.5),
+                    ] {
+                        let (v, i) = cue_mesh(a, b, tile);
+                        segments.push((res.create_lit_mesh("cue", &v, &i)?, mat));
+                    }
+                    let guide = flat(res, scene, [235, 235, 225], 0.5)?;
+                    let bad = flat(res, scene, [200, 40, 30], 0.5)?;
+                    let marker = flat(res, scene, [190, 30, 30], 0.4)?;
+                    let cue_ball = *mats.get(game.pieces.len()).unwrap_or(&guide);
+                    self.ui.fx = Some(CueFx {
+                        segments,
+                        guide,
+                        bad,
+                        marker,
+                        cue_ball,
+                    });
+                }
             }
-            LiveContent::Bodies(w, colors) => {
+            None => {
+                let LiveContent::Bodies(w, colors) = &self.content else {
+                    unreachable!("a pool game was handled above");
+                };
                 for &c in colors.iter().take(w.bodies().len()) {
                     mats.push(flat(res, scene, c, 0.5)?);
                     meshes.push(None);
@@ -418,7 +742,7 @@ impl App for PhysicsLive {
         self.body_materials = mats;
         self.body_meshes = meshes;
         scene.timeline = Timeline::new(self.world().timeline_config());
-        let pool = matches!(self.content, LiveContent::Pool(..));
+        let pool = matches!(self.content, LiveContent::Pool(..) | LiveContent::Play(_));
         scene.light = DirectionalLight {
             direction: Vec3::new(-0.4, -1.0, -0.3).normalize(),
             color: [1.0, 0.96, 0.88],
@@ -448,6 +772,10 @@ impl App for PhysicsLive {
     }
 
     fn input(&mut self, event: &InputEvent, _scene: &mut SceneState) {
+        if matches!(self.content, LiveContent::Play(_)) {
+            self.play_input(event);
+            return;
+        }
         match event {
             InputEvent::KeyPressed { key, repeat: false } => match key {
                 KeyCode::Escape => self.quit = true,
@@ -464,12 +792,18 @@ impl App for PhysicsLive {
         if self.quit {
             return AppControl::Exit;
         }
-        for _ in 0..scene.timeline.last().fixed_ticks {
-            match &mut self.content {
-                LiveContent::Pool(g, _) => g.step(),
-                LiveContent::Bodies(w, _) => w.step(),
+        let ticks = scene.timeline.last().fixed_ticks;
+        if matches!(self.content, LiveContent::Play(_)) {
+            self.play_update(ticks, _dt, scene);
+        } else {
+            for _ in 0..ticks {
+                match &mut self.content {
+                    LiveContent::Pool(g, _) => g.step(),
+                    LiveContent::Bodies(w, _) => w.step(),
+                    LiveContent::Play(_) => {}
+                }
+                self.steps += 1;
             }
-            self.steps += 1;
         }
         let (Some(sphere), Some(cube)) = (self.sphere, self.cube) else {
             return AppControl::Continue;
@@ -487,12 +821,19 @@ impl App for PhysicsLive {
                 scene.items.push(item);
             }
         };
-        let world = match &self.content {
-            LiveContent::Pool(g, _) => &g.world,
-            LiveContent::Bodies(w, _) => w,
+        let world = self.world();
+        // While the cue ball is in hand its body (in a pocket shaft) is not drawn.
+        let hidden = match &self.content {
+            LiveContent::Play(s) if s.phase() == Phase::InHand => {
+                Some(s.game.balls[s.cue.ball].1.0 as usize)
+            }
+            _ => None,
         };
         for (k, (b, &mat)) in world.bodies().iter().zip(&self.body_materials).enumerate() {
             let rot = to_f32(b.orientation);
+            if hidden == Some(k) {
+                continue;
+            }
             if let Some(Some(mesh)) = self.body_meshes.get(k) {
                 put(*mesh, b.position, rot, Vec3::ONE, mat);
                 continue;
@@ -519,6 +860,85 @@ impl App for PhysicsLive {
                 Vec3::new(size.x as f32, size.y as f32, size.z as f32),
                 mat,
             );
+        }
+        if let (LiveContent::Play(s), Some(fx)) = (&self.content, &self.ui.fx) {
+            let ball = s.cue.ball;
+            let flat = |v: PVec| Vec3::new(v.x as f32, v.y as f32, v.z as f32);
+            let dot = |put: &mut dyn FnMut(MeshHandle, PVec, Quat, Vec3, MaterialId),
+                       x: f64,
+                       z: f64,
+                       mat| {
+                put(
+                    cube,
+                    PVec::new(x, 0.0007, z),
+                    Quat::IDENTITY,
+                    Vec3::new(0.007, 0.0012, 0.007),
+                    mat,
+                );
+            };
+            match s.phase() {
+                Phase::Rolling => {}
+                Phase::InHand => {
+                    let (x, z) = s.cue.hand;
+                    put(
+                        sphere,
+                        PVec::new(x, BALL_RADIUS, z),
+                        Quat::IDENTITY,
+                        Vec3::splat(BALL_RADIUS as f32),
+                        fx.cue_ball,
+                    );
+                    let mat = if s.game.placeable(x, z, ball) {
+                        fx.guide
+                    } else {
+                        fx.bad
+                    };
+                    for k in 0..16 {
+                        let a = std::f64::consts::TAU * f64::from(k) / 16.0;
+                        dot(
+                            &mut put,
+                            x + 1.5 * BALL_RADIUS * a.cos(),
+                            z + 1.5 * BALL_RADIUS * a.sin(),
+                            mat,
+                        );
+                    }
+                }
+                Phase::Aiming => {
+                    let center = world.bodies()[s.game.balls[ball].1.0 as usize].position;
+                    let pose = s.cue.pose(center);
+                    let q = Quat::from_rotation_arc(Vec3::X, flat(-pose.dir));
+                    for &(mesh, mat) in &fx.segments {
+                        put(mesh, pose.tip, q, Vec3::ONE, mat);
+                    }
+                    put(
+                        sphere,
+                        pose.strike - pose.dir * 0.0004,
+                        Quat::IDENTITY,
+                        Vec3::splat(0.0028),
+                        fx.marker,
+                    );
+                    let (end, _hit) = aim_line(&s.game, ball, s.cue.aim);
+                    let len = ((end.0 - center.x).powi(2) + (end.1 - center.z).powi(2)).sqrt();
+                    let mut d = 2.4 * BALL_RADIUS;
+                    while d < len - 0.5 * BALL_RADIUS && d < 3.2 {
+                        dot(
+                            &mut put,
+                            center.x + s.cue.aim.0 * d,
+                            center.z + s.cue.aim.1 * d,
+                            fx.guide,
+                        );
+                        d += 0.04;
+                    }
+                    for k in 0..16 {
+                        let a = std::f64::consts::TAU * f64::from(k) / 16.0;
+                        dot(
+                            &mut put,
+                            end.0 + BALL_RADIUS * a.cos(),
+                            end.1 + BALL_RADIUS * a.sin(),
+                            fx.guide,
+                        );
+                    }
+                }
+            }
         }
         // Camera: yaw then pitch from the look direction (-z forward).
         let f = (self.cam.target - self.cam.eye).normalize();
@@ -559,6 +979,36 @@ pub fn run_window(content: LiveContent, cam: LiveCamera) -> Result<(), SdkError>
         AppConfig {
             window: engine_sdk::WindowConfig {
                 title: "physics".into(),
+                width: 1280,
+                height: 720,
+            },
+            ..Default::default()
+        },
+    )
+}
+
+/// Open the aiming window on a pool scene (blocks until it closes); `save` receives the session
+/// trace after every shot.
+pub fn run_play_window(
+    desc: &SceneDesc,
+    cam: &crate::Camera,
+    save: Option<std::path::PathBuf>,
+) -> Result<(), SdkError> {
+    let app = PhysicsLive::play(
+        desc,
+        LiveCamera {
+            eye: cam.eye,
+            target: cam.target,
+            tan_half_fov: cam.tan_half_fov,
+        },
+        save,
+    )
+    .map_err(|e| SdkError::App(e.to_string()))?;
+    run_app(
+        app,
+        AppConfig {
+            window: engine_sdk::WindowConfig {
+                title: "pool".into(),
                 width: 1280,
                 height: 720,
             },

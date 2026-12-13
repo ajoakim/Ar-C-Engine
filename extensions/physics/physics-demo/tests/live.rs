@@ -122,3 +122,112 @@ fn a_close_view_shows_glossy_balls_felt_and_wood() {
         &rt.backend().read_offscreen_rgba8().unwrap(),
     );
 }
+
+fn key(rt: &mut Runtime<WgpuBackend>, app: &mut PhysicsLive, key: KeyCode) {
+    rt.handle_input(app, &InputEvent::KeyPressed { key, repeat: false });
+    rt.handle_input(app, &InputEvent::KeyReleased { key });
+}
+
+#[test]
+fn a_session_played_with_the_cue_in_the_window_replays_bit_for_bit() {
+    let Ok(backend) = WgpuBackend::new_offscreen_software(SIZE.0, SIZE.1) else {
+        println!("SKIP live: no software adapter");
+        return;
+    };
+    let desc = SceneDesc::from_ron(physics_demo::pool::BREAK_SCENE).unwrap();
+    let cam = physics_demo::pool::scene_camera("break");
+    let file = std::env::temp_dir().join("arc_physics_session_test.replay.ron");
+    let _ = std::fs::remove_file(&file);
+    let mut app = PhysicsLive::play(
+        &desc,
+        LiveCamera {
+            eye: cam.eye,
+            target: cam.target,
+            tan_half_fov: cam.tan_half_fov,
+        },
+        Some(file.clone()),
+    )
+    .unwrap();
+    let mut rt = Runtime::new(Engine::new(EngineConfig::default()), backend).unwrap();
+    rt.setup(&mut app).unwrap();
+    rt.handle_input(
+        &mut app,
+        &InputEvent::Resized {
+            width: SIZE.0,
+            height: SIZE.1,
+        },
+    );
+    for _ in 0..3 {
+        rt.frame(&mut app, 1.0 / 60.0).unwrap();
+    }
+    save(
+        "live_aim.png",
+        &rt.backend().read_offscreen_rgba8().unwrap(),
+    );
+    // Point the cue with the mouse at the middle of the window, raise the power, add side spin.
+    rt.handle_input(
+        &mut app,
+        &InputEvent::CursorMoved {
+            x: f64::from(SIZE.0) * 0.8,
+            y: f64::from(SIZE.1) * 0.52,
+        },
+    );
+    let aim = app.session().unwrap().cue.aim;
+    assert!(aim.0 > 0.9, "the cue points down the table: {aim:?}");
+    rt.handle_input(
+        &mut app,
+        &InputEvent::KeyPressed {
+            key: KeyCode::Up,
+            repeat: false,
+        },
+    );
+    rt.handle_input(
+        &mut app,
+        &InputEvent::KeyPressed {
+            key: KeyCode::D,
+            repeat: false,
+        },
+    );
+    for _ in 0..30 {
+        rt.frame(&mut app, 1.0 / 60.0).unwrap();
+    }
+    rt.handle_input(&mut app, &InputEvent::KeyReleased { key: KeyCode::Up });
+    rt.handle_input(&mut app, &InputEvent::KeyReleased { key: KeyCode::D });
+    let cue = app.session().unwrap().cue;
+    assert!(cue.power > 0.6 && cue.offset.0 > 0.1, "{cue:?}");
+    key(&mut rt, &mut app, KeyCode::Space);
+    assert_eq!(app.session().unwrap().shots().len(), 1);
+    let mut frames = 0;
+    while app.session().unwrap().phase() == physics_demo::cue::Phase::Rolling {
+        rt.frame(&mut app, 1.0 / 60.0).unwrap();
+        frames += 1;
+        if frames == 20 {
+            save(
+                "live_aim_rolling.png",
+                &rt.backend().read_offscreen_rgba8().unwrap(),
+            );
+        }
+        assert!(frames < 2000, "the shot never settled");
+    }
+    rt.frame(&mut app, 1.0 / 60.0).unwrap();
+    // The file written by the window verifies and holds the shot that was played.
+    let text = std::fs::read_to_string(&file).unwrap();
+    let replay = physics_demo::replay::Replay::from_ron(&text).unwrap();
+    assert_eq!(replay.scene.shots.len(), 1);
+    assert_eq!(replay.scene.shots[0].offset, cue.offset);
+    replay.verify().unwrap();
+    // Take the ball in hand with P, then rack again with Enter.
+    key(&mut rt, &mut app, KeyCode::P);
+    assert_eq!(
+        app.session().unwrap().phase(),
+        physics_demo::cue::Phase::InHand
+    );
+    rt.frame(&mut app, 1.0 / 60.0).unwrap();
+    save(
+        "live_inhand.png",
+        &rt.backend().read_offscreen_rgba8().unwrap(),
+    );
+    key(&mut rt, &mut app, KeyCode::Enter);
+    assert!(app.session().unwrap().shots().is_empty());
+    let _ = std::fs::remove_file(&file);
+}

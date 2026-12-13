@@ -472,6 +472,10 @@ pub struct Shot {
     /// The next shot waits for the balls to rest or this many steps.
     #[serde(default = "default_settle")]
     pub settle_steps: u32,
+    /// Put the struck ball here `(x, z)` before the strike (ball in hand after a scratch, or a
+    /// practice placement); validated by `PoolGame::place_ball`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<(f64, f64)>,
 }
 
 fn default_settle() -> u32 {
@@ -487,6 +491,16 @@ pub struct SceneDesc {
     pub table: Table,
     pub layout: Layout,
     pub shots: Vec<Shot>,
+    /// Cue-tip squirt: a side strike sends the ball off the aim line, away from the side struck,
+    /// by `squirt * side` as a slope (`side` is the strike offset in radii, so 0.03 with half a
+    /// radius of side is a deflection of 0.015, about 0.9 degrees). 0 (the default) is the
+    /// ADR-0078 strike. A linear stand-in for the end mass of a real cue, not a cue model.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub squirt: f64,
+}
+
+fn is_zero(v: &f64) -> bool {
+    *v == 0.0
 }
 
 impl Default for SceneDesc {
@@ -496,6 +510,7 @@ impl Default for SceneDesc {
             table: Table::default(),
             layout: Layout::Rack,
             shots: Vec::new(),
+            squirt: 0.0,
         }
     }
 }
@@ -597,6 +612,8 @@ pub struct PoolGame {
     pub pocketed: Vec<Option<Pocketed>>,
     pub materials: MaterialTable,
     pub seed: u64,
+    /// `SceneDesc::squirt`.
+    pub squirt: f64,
 }
 
 /// Pool world settings: the default step, and sleeping after a short rest so a finished shot is
@@ -672,6 +689,7 @@ impl PoolGame {
             pocketed,
             materials,
             seed: desc.seed,
+            squirt: desc.squirt,
         })
     }
 
@@ -708,12 +726,64 @@ impl PoolGame {
             .all(|(&(_, id), pk)| pk.is_some() || self.world.bodies()[id.0 as usize].asleep)
     }
 
+    /// Whether a ball centre may rest at `(x, z)`: inside the nose lines, outside every pocket
+    /// hole and clear of every other ball on the table (`except` is the ball being placed).
+    pub fn placeable(&self, x: f64, z: f64, except: usize) -> bool {
+        let t = &self.table;
+        let m = BALL_RADIUS + 1e-3;
+        if !(x.is_finite() && z.is_finite())
+            || x.abs() > t.half_length - m
+            || z.abs() > t.half_width - m
+        {
+            return false;
+        }
+        // The pocket mouths cut into the cushions, so a ball just inside a pocket's square would
+        // overhang the hole.
+        let r = BALL_RADIUS;
+        if self
+            .table
+            .pockets()
+            .iter()
+            .any(|p| (x - p.center.0).abs() <= p.half + r && (z - p.center.1).abs() <= p.half + r)
+        {
+            return false;
+        }
+        self.balls.iter().enumerate().all(|(j, &(_, id))| {
+            if j == except || self.pocketed[j].is_some() {
+                return true;
+            }
+            let p = self.world.bodies()[id.0 as usize].position;
+            let (dx, dz) = (p.x - x, p.z - z);
+            dx * dx + dz * dz >= (2.0 * BALL_RADIUS + 1e-4).powi(2)
+        })
+    }
+
+    /// Put ball `i` on the cloth at `(x, z)` with no motion (ball in hand), clearing its pocketed
+    /// state.
+    pub fn place_ball(&mut self, i: usize, x: f64, z: f64) -> Result<(), PoolError> {
+        if i >= self.balls.len() {
+            return bad(format!("ball index {i} is not in the scene"));
+        }
+        if !self.placeable(x, z, i) {
+            return bad(format!("ball cannot be placed at ({x:.3}, {z:.3})"));
+        }
+        let id = self.balls[i].1;
+        self.world
+            .teleport(id, DVec3::new(x, BALL_RADIUS, z))
+            .map_err(|e| PoolError::Invalid(e.to_string()))?;
+        self.pocketed[i] = None;
+        Ok(())
+    }
+
     /// Strike a ball: an impulse of `m * speed` along the cue at the offset point (POL-02). The
-    /// ball must be on the table.
+    /// ball must be on the table (or be placed by `shot.place` first).
     pub fn strike(&mut self, shot: &Shot) -> Result<(), PoolError> {
         let i = shot.ball;
         if i >= self.balls.len() {
             return bad(format!("ball index {i} is not in the scene"));
+        }
+        if let Some((px, pz)) = shot.place {
+            self.place_ball(i, px, pz)?;
         }
         if self.pocketed[i].is_some() {
             return bad(format!("ball {} is pocketed", shot.ball));
@@ -735,7 +805,13 @@ impl PoolGame {
         if !(shot.elevation.is_finite() && (0.0..=2.0).contains(&shot.elevation)) {
             return bad("elevation slope must be in [0, 2]");
         }
-        let flat = DVec3::new(ax / len, 0.0, az / len);
+        let mut flat = DVec3::new(ax / len, 0.0, az / len);
+        if self.squirt != 0.0 {
+            // Away from the side struck: a hit to the right of centre (+side) goes left of the aim.
+            let right = DVec3::new(-flat.z, 0.0, flat.x);
+            let bent = flat - right * (self.squirt * side);
+            flat = bent / bent.length();
+        }
         let dir_raw = DVec3::new(flat.x, -shot.elevation, flat.z);
         let dir = dir_raw / dir_raw.length();
         // Seen from behind the ball: right is flat x up-axis (cross of aim and +y), up is right x dir.

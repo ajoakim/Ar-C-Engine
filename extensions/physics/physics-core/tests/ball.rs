@@ -657,3 +657,32 @@ fn a_rail_first_shot_hits_the_object_ball_along_the_line_of_centres() {
     let p = c.linear_velocity + o.linear_velocity;
     assert!((p - v1).length() < 1e-9, "momentum {p:?}");
 }
+
+#[test]
+fn teleport_moves_a_dynamic_body_at_rest_and_ignores_static_and_unknown_ones() {
+    let mut w = space_world(PairProps::default());
+    let id = w
+        .add(ball(
+            DVec3::ZERO,
+            DVec3::new(1.0, 0.0, 0.0),
+            DVec3::new(0.0, 5.0, 0.0),
+        ))
+        .unwrap();
+    let fixed = w.add(BodyDesc::fixed(Shape::Plane, DVec3::ZERO)).unwrap();
+    w.teleport(id, DVec3::new(2.0, 3.0, 4.0)).unwrap();
+    let b = &w.bodies()[id.0 as usize];
+    assert_eq!(b.position, DVec3::new(2.0, 3.0, 4.0));
+    assert_eq!(
+        (b.linear_velocity, b.angular_velocity),
+        (DVec3::ZERO, DVec3::ZERO)
+    );
+    w.step();
+    assert_eq!(
+        w.bodies()[id.0 as usize].position,
+        DVec3::new(2.0, 3.0, 4.0)
+    );
+    assert!(w.teleport(id, DVec3::new(f64::NAN, 0.0, 0.0)).is_err());
+    w.teleport(fixed, DVec3::new(9.0, 9.0, 9.0)).unwrap();
+    assert_eq!(w.bodies()[fixed.0 as usize].position, DVec3::ZERO);
+    w.teleport(BodyId(99), DVec3::ZERO).unwrap();
+}

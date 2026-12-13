@@ -5,9 +5,10 @@ use physics_demo::pool::{PoolGame, SceneDesc};
 use physics_demo::pool_render::pool_frames;
 use physics_demo::{Image, pool};
 
-const USAGE: &str = "usage: pool_demo [--scene break|spin|pocket|<file.ron>] [--out <dir>] [--frames <1..60>] [--every <steps>] [--size <w>x<h>] [--seed <n>] [--camera <ex,ey,ez,tx,ty,tz,fov>] [--live] [--record <file.replay.ron>]
+const USAGE: &str = "usage: pool_demo [--scene break|spin|pocket|<file.ron>] [--out <dir>] [--frames <1..60>] [--every <steps>] [--size <w>x<h>] [--seed <n>] [--camera <ex,ey,ez,tx,ty,tz,fov>] [--live] [--aim] [--save-session <file.replay.ron>] [--record <file.replay.ron>]
        pool_demo --verify <file.replay.ron>";
 // With `--live` a window opens instead (Space plays the next shot, Enter resets, Esc quits).
+// With `--aim` the window is played with a cue (ADR-0082) and `--save-session` writes the shots played.
 
 fn scene_text(name: &str) -> Result<String, String> {
     match name {
@@ -34,11 +35,17 @@ fn run() -> Result<(), String> {
     let (mut frames, mut every, mut size, mut seed) = (12_u32, 20_u32, (640_u32, 360_u32), None);
     let mut camera = None;
     let mut live = false;
+    let mut aim = false;
+    let mut save = None;
     let mut record = None;
     let mut args = std::env::args().skip(1);
     while let Some(flag) = args.next() {
         if flag == "--live" {
             live = true;
+            continue;
+        }
+        if flag == "--aim" {
+            aim = true;
             continue;
         }
         let value = args.next().ok_or(USAGE)?;
@@ -72,12 +79,20 @@ fn run() -> Result<(), String> {
                 });
             }
             "--record" => record = Some(value),
+            "--save-session" => save = Some(std::path::PathBuf::from(value)),
             "--verify" => return verify(&value),
             "--seed" => seed = Some(value.parse::<u64>().map_err(|_| USAGE)?),
             _ => return Err(USAGE.to_owned()),
         }
     }
-    let mut desc = SceneDesc::from_ron(&scene_text(&scene)?).map_err(|e| e.to_string())?;
+    let text = scene_text(&scene)?;
+    // A saved session is a scene too: its table and layout (and, played, its shots).
+    let mut desc = match SceneDesc::from_ron(&text) {
+        Ok(d) => d,
+        Err(e) => physics_demo::replay::Replay::from_ron(&text)
+            .map(|r| r.scene)
+            .map_err(|_| e.to_string())?,
+    };
     if let Some(s) = seed {
         desc.seed = s;
     }
@@ -93,6 +108,9 @@ fn run() -> Result<(), String> {
     }
     let mut game = PoolGame::new(&desc).map_err(|e| e.to_string())?;
     let cam = camera.unwrap_or_else(|| pool::scene_camera(&scene));
+    if aim {
+        return physics_demo::live::run_play_window(&desc, &cam, save).map_err(|e| e.to_string());
+    }
     if live {
         return physics_demo::live::run_pool_window(game, desc.shots, &cam)
             .map_err(|e| e.to_string());
