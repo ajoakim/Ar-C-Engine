@@ -1,15 +1,15 @@
 ---
 gsd_state_version: 1.0
-milestone: v1.11
-milestone_name: Physics foundations
+milestone: v1.12
+milestone_name: Pool game: look and play
 status: milestone_complete
-last_updated: "2026-12-12T00:00:00.000Z"
-last_activity: 2026-12-12
+last_updated: "2026-12-13T00:00:00.000Z"
+last_activity: 2026-12-13
 progress:
-  total_phases: 6
-  completed_phases: 6
-  total_plans: 6
-  completed_plans: 6
+  total_phases: 4
+  completed_phases: 4
+  total_plans: 4
+  completed_plans: 4
   percent: 100
 ---
 
@@ -26,8 +26,8 @@ See: .planning/PROJECT.md (updated 2026-12-12, v1.11 started)
 
 Phase: 63 (complete)
 Plan: -
-Status: Phases 58 to 63 complete (world, collision, solver, materials, ball dynamics, pool table and live window; ADR-0073 to 0078); Milestone v1.11 shipped and tagged; next milestone not chosen
-Last activity: 2026-12-12 - v1.11 closed
+Status: Milestone v1.12 shipped and tagged locally (phases 64 to 67, ADR-0080 to 0083); earlier: phases 58 to 63 complete (world, collision, solver, materials, ball dynamics, pool table and live window; ADR-0073 to 0078); Milestone v1.11 shipped and tagged; next milestone not chosen
+Last activity: 2026-12-13 - v1.12 closed
 
 ## Performance Metrics
 

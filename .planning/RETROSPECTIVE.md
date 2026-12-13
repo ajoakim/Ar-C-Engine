@@ -286,6 +286,26 @@
 
 ---
 
+## Milestone: v1.12 - Pool game: look and play
+
+**Shipped:** 2026-12-13
+**Phases:** 4 | **Plans:** 4
+
+### What Was Built
+- PBR in the lit path with a CPU reference and parity test, a pool look built on it, a cue with aiming, ball in hand and recorded sessions (ADR-0080 to ADR-0083)
+
+### What Worked
+- Rendering PNGs and looking found a mirrored normal-map tangent (the parity test caught the number, the picture showed why), an overexposed flat felt, and wrong memory numbers in an ADR
+- Making a strike and a placement plain data meant a played game needed no new replay machinery
+
+### What Was Inefficient
+- A full disk (a 116 GB target dir) stopped a build mid-phase; incremental builds are now off for long runs
+
+### Lessons
+- A window's look has no golden here; say so in the gate doc rather than imply coverage
+
+---
+
 ## Milestone: v1.11 - Physics foundations
 
 **Shipped:** 2026-12-12
@@ -355,6 +375,7 @@
 | v1.9 | n/a | 7 | Islands wired (assets, scenes, hot reload) and consumed by a lab; review and VALIDATION finally done, with real bugs found |
 | v1.10 | n/a | 6 | Opt-in features with old behaviour as default; measured noise floors instead of loosened bounds; a visual gate with negative controls |
 | v1.11 | n/a | 6 | Replay traces and a picture gate with negative controls; looked at every picture; benches recorded not asserted |
+| v1.12 | n/a | 4 | Extended the engine's lit path instead of promoting lab code; played input is data, so sessions reuse the replay gate |
 
 ### Top Lessons (Verified Across Milestones)
 

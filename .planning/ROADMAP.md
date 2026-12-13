@@ -14,6 +14,7 @@
 - ✅ **v1.9 Quality and material lab** — Phases 45-51 (shipped 2026-12-12, tech debt accepted) — [archive](milestones/v1.9-ROADMAP.md)
 - ✅ **v1.10 Material lab II: photographic materials** — Phases 52-57 (shipped 2026-12-12, tech debt accepted) — [archive](milestones/v1.10-ROADMAP.md)
 - ✅ **v1.11 Physics foundations** — Phases 58-63 (shipped 2026-12-12, tech debt accepted) — [archive](milestones/v1.11-ROADMAP.md)
+- ✅ **v1.12 Pool game: look and play** — Phases 64-67 (shipped 2026-12-13, tech debt accepted) — [archive](milestones/v1.12-ROADMAP.md)
 - ⭐ **Phase 14 Real Earth: dataset-backed planet** — user-prioritised next (decided 2026-11-28); see below
 - ⭐ **Phase 15 Atmosphere, lighting and post (photographic orbit look)** - user-prioritised (decided 2026-11-28, after the user could not see a credible orbit view); see below
 - ⭐ **Phase 16 GPU offload (profile, compute framework, GPU-driven draw, GPU tile generation spike)** - user-prioritised (decided 2026-11-29: "focus on offloading work to the GPU from the CPU"); see below
@@ -110,6 +111,13 @@ Phases 52-57, 6 plans, 22/22 requirements satisfied (the nine CC0 scans are 512 
 <summary>✅ v1.11 Physics foundations (Phases 58-63) — SHIPPED 2026-12-12</summary>
 
 Phases 58-63, 6 plans, 24/24 requirements satisfied: a deterministic in-house rigid-body extension (fixed step, spheres, planes and boxes, broadphase and narrow phase, queries, sequential-impulse solver with friction, spin and material pairs), ball dynamics, a pool table with cue strike, pockets, PNG sequences and a live window, replay traces, a picture gate with negative controls, benches and an allocation check (ADR-0073 to ADR-0079). Details: [milestones/v1.11-ROADMAP.md](milestones/v1.11-ROADMAP.md).
+
+</details>
+
+<details>
+<summary>✅ v1.12 Pool game: look and play (Phases 64-67) — SHIPPED 2026-12-13</summary>
+
+Phases 64-67, 4 plans, 14/14 requirements satisfied: PBR surfaces in the engine's lit path with a CPU reference and GPU parity, a pool window with felt, scanned walnut and glossy numbered balls under shadowed lamps, a cue with mouse and key aiming, ball in hand, squirt and replayable played sessions (ADR-0080 to ADR-0083). Details: [milestones/v1.12-ROADMAP.md](milestones/v1.12-ROADMAP.md).
 
 </details>
 
@@ -520,6 +528,10 @@ Plans:
 | 61. Ball dynamics | v1.11 | 1/1 | Complete | 2026-12-12 |
 | 62. Pool table demonstration | v1.11 | 1/1 | Complete | 2026-12-12 |
 | 63. Replay, regression gate and milestone gate | v1.11 | 1/1 | Complete | 2026-12-12 |
+| 64. Lit PBR surface path | v1.12 | 1/1 | Complete | 2026-12-13 |
+| 65. Pool materials, lamps and look | v1.12 | 1/1 | Complete | 2026-12-13 |
+| 66. Cue, aiming and ball in hand | v1.12 | 1/1 | Complete | 2026-12-13 |
+| 67. Session replay and milestone gate | v1.12 | 1/1 | Complete | 2026-12-13 |
 
 ### Phase 16: GPU offload (USER-PRIORITISED)
 **Goal**: Move CPU work to the GPU where measurement says it pays, behind a capability negotiation with a CPU fallback, with the CPU function remaining the single source of truth for collision and gameplay (roadmap pillar GC).

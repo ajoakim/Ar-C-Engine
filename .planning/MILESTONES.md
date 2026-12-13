@@ -1,5 +1,15 @@
 # Milestones
 
+## v1.12 Pool game: look and play (Shipped: 2026-12-13)
+
+**Delivered:** PBR surfaces in the engine's lit path (GGX, clear coat, normal and ORM maps, CPU reference, GPU parity on hardware and the software adapter) and a pool window that uses them (felt, scanned walnut, numbered phenolic balls, three shadowed lamps), plus a playable cue: mouse and key aiming, power and spin, cue stick and aim line drawn in the scene, ball in hand after a scratch, optional squirt, and played sessions written as replay traces that `--verify` reproduces.
+
+**Phases completed:** 4 phases (64-67), 14 of 14 requirements satisfied (ADR-0080 to ADR-0083)
+
+**Known gaps (tech debt):** window pictures are checked by looking, not by golden; squirt is linear; no camera control in the aiming window. See `milestones/v1.12-MILESTONE-AUDIT.md`.
+
+---
+
 ## v1.11 Physics foundations (Shipped: 2026-12-12)
 
 **Delivered:** A small deterministic rigid-body physics extension (`extensions/physics`) and a pool table that exercises it: fixed-step f64 world, spheres, planes and boxes, broadphase, narrow phase, ray and overlap queries, sphere time of impact, a sequential-impulse solver with friction, spin, rolling and material pairs, a table with cushions, six pockets and a rack, a cue strike API, ray traced PNG sequences, a live window on the engine wgpu path, replay traces, a picture gate with negative controls, benches and an allocation check. The core stays free of any physics assumption.
