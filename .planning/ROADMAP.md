@@ -147,7 +147,8 @@ Phases 45-51, 7 plans, 28 of 29 requirements satisfied (HOT-02 console text entr
   2. AO map applied on both paths, per-material switch.
   3. Procedural or CC0 HDR environment with diffuse irradiance and specular prefilter (or documented approximation) plus BRDF term on CPU twin and GPU, parity bound measured, no banned float ops in the twin.
   4. Environment off by default, old goldens unchanged; ADR with limits; before/after images inspected.
-**Plans**: TBD
+**Plans**: 1 plan
+- [x] 55-01-PLAN.md - mips, AO switch, procedural environment lighting (ADR-0070)
 
 ### Phase 56: Deep relief: parallax self-shadow and true displacement
 **Goal**: Strong relief that holds up at grazing angles and on the silhouette.

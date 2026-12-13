@@ -40,6 +40,28 @@ pub(crate) fn tri_hit(tri: &[LabVertex; 3], o: Vec3, dir: Vec3) -> Option<(f32, 
     (s > 1e-4).then_some((s, bu, bv))
 }
 
+/// Texture coordinate where the ray meets the plane of `tri` (barycentrics unchecked, so it also
+/// extends past the triangle), `None` for a ray parallel to it.
+pub(crate) fn tri_plane_uv(tri: &[LabVertex; 3], o: Vec3, dir: Vec3) -> Option<[f32; 2]> {
+    let a = Vec3::from(tri[0].p);
+    let e1 = Vec3::from(tri[1].p) - a;
+    let e2 = Vec3::from(tri[2].p) - a;
+    let pv = dir.cross(e2);
+    let det = e1.dot(pv);
+    if det.abs() < 1e-12 {
+        return None;
+    }
+    let inv = 1.0 / det;
+    let tv = o - a;
+    let bu = tv.dot(pv) * inv;
+    let bv = dir.dot(tv.cross(e1)) * inv;
+    let w0 = 1.0 - bu - bv;
+    Some([
+        tri[0].uv[0] * w0 + tri[1].uv[0] * bu + tri[2].uv[0] * bv,
+        tri[0].uv[1] * w0 + tri[1].uv[1] * bu + tri[2].uv[1] * bv,
+    ])
+}
+
 #[derive(Debug, Clone, PartialEq)]
 struct Node {
     lo: [f32; 3],
@@ -111,7 +133,9 @@ impl Bvh {
             .unwrap_or(0);
         let mid = order.len() / 2;
         let centre = |i: u32| boxes[i as usize].0[axis] + boxes[i as usize].1[axis];
-        order.select_nth_unstable_by(mid, |&x, &y| centre(x).total_cmp(&centre(y)).then(x.cmp(&y)));
+        order.select_nth_unstable_by(mid, |&x, &y| {
+            centre(x).total_cmp(&centre(y)).then(x.cmp(&y))
+        });
         let (left, right) = order.split_at_mut(mid);
         self.split(left, base, boxes);
         let r = self.split(right, base + mid, boxes);
@@ -123,11 +147,6 @@ impl Bvh {
     /// Bytes of nodes and triangle order.
     pub(crate) fn bytes(&self) -> usize {
         self.nodes.len() * std::mem::size_of::<Node>() + self.order.len() * 4
-    }
-
-    #[cfg(test)]
-    pub(crate) fn node_count(&self) -> usize {
-        self.nodes.len()
     }
 
     pub(crate) fn closest(

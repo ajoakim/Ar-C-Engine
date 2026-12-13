@@ -7,6 +7,7 @@ use conventional_3d::lab::{
     LabelMode, PRESETS, RenderedImage, Sheet, load_sheet, load_sheet_slots, parse_sheet,
     render_sheet, sheet_materials_dir, sheet_models_dir,
 };
+use conventional_3d::lab_env::EnvMode;
 
 fn reference(w: u32) -> (Sheet, Vec<conventional_3d::MaterialData>) {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/sheets/reference.sheet.ron");
@@ -34,7 +35,7 @@ fn luma(img: &RenderedImage, x0: u32, x1: u32, y0: u32, y1: u32) -> f64 {
 
 #[test]
 fn reference_sheet_is_nine_scans_under_the_rim_preset() {
-    let (sheet, mats) = reference(240);
+    let (mut sheet, mats) = reference(240);
     assert_eq!(
         (sheet.columns, sheet.rows, sheet.materials.len()),
         (3, 3, 9)
@@ -47,10 +48,18 @@ fn reference_sheet_is_nine_scans_under_the_rim_preset() {
         mats.iter()
             .all(|m| m.albedo.is_some() && m.normal.is_some())
     );
-    let img = render_sheet(&sheet, &mats).unwrap();
-    // Bright left, dark right on the white plaster sphere (cell 6: x 0..80, y 160..240).
-    let left = luma(&img, 14, 30, 184, 212);
-    let right = luma(&img, 48, 62, 190, 215);
+    // Bright left, dark right on the white plaster sphere (cell 6: x 0..80, y 160..240). With the
+    // sheet's studio environment the dark side gets a soft fill (Phase 55), so the contrast is
+    // lower than under the lights alone.
+    let sides = |img: &RenderedImage| (luma(img, 14, 30, 184, 212), luma(img, 48, 62, 190, 215));
+    assert_ne!(sheet.environment, EnvMode::Off);
+    let (left, right) = sides(&render_sheet(&sheet, &mats).unwrap());
+    assert!(
+        left > 1.15 * right,
+        "key from the left, with fill: {left} vs {right}"
+    );
+    sheet.environment = EnvMode::Off;
+    let (left, right) = sides(&render_sheet(&sheet, &mats).unwrap());
     assert!(left > 1.4 * right, "key from the left: {left} vs {right}");
 }
 

@@ -17,9 +17,9 @@ use std::path::Path;
 use engine_sdk::{AssetError, AssetId, Vec3};
 
 use crate::error::ImportError;
-use crate::lab_bvh::{Bvh, tri_hit};
 use crate::import::{ImportedModel, ImportedTexture, check_uri, import_gltf_path};
 use crate::lab::LabError;
+use crate::lab_bvh::{Bvh, tri_hit};
 use crate::material_file::{MaterialData, MaterialFile, Relief};
 
 /// Most triangles in a lab mesh (the GPU pass tests every triangle for every ray; the CPU BVH would
@@ -298,6 +298,7 @@ pub fn material_from_model(
             normal_strength: m.normal_scale.clamp(0.0, 4.0),
             relief: Relief::Auto,
             parallax_scale: 0.0,
+            use_ao: true,
             maps: None,
         },
         albedo: tex(m.texture).cloned(),
@@ -308,6 +309,7 @@ pub fn material_from_model(
         height: None,
         source: None,
         mesh: None,
+        mips: Default::default(),
     })
 }
 

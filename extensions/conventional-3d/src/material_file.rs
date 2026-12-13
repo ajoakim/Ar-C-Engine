@@ -121,11 +121,18 @@ pub struct MaterialFile {
     /// texture coordinate is shifted along the view ray by a fixed 16-step search (ADR-0062).
     #[serde(default)]
     pub parallax_scale: f32,
+    /// Apply the ambient occlusion map (to the ambient light; with an environment also as specular
+    /// occlusion). `false` ignores the map. Default `true`.
+    #[serde(default = "yes")]
+    pub use_ao: bool,
     /// Map folder relative to the file; default is the file stem.
     #[serde(default)]
     pub maps: Option<String>,
 }
 
+fn yes() -> bool {
+    true
+}
 fn one() -> f32 {
     1.0
 }
@@ -173,6 +180,8 @@ pub struct MaterialData {
     pub source: Option<MaterialSource>,
     /// A lab slot that shows this mesh instead of the sphere (ADR-0063); `None` for sphere slots.
     pub mesh: Option<std::sync::Arc<crate::lab_mesh::LabMesh>>,
+    /// Mip chains of the maps, built on the first trilinear render (ADR-0070).
+    pub mips: crate::lab_mips::MipCache,
 }
 
 impl MaterialData {
@@ -351,6 +360,7 @@ pub fn load_material(path: &Path) -> Result<MaterialData, MaterialError> {
         height: map("height")?,
         source,
         mesh: None,
+        mips: Default::default(),
         file,
     })
 }

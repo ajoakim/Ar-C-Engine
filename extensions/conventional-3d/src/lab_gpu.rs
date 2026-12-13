@@ -12,17 +12,19 @@ use engine_sdk::{
 
 use crate::import::ImportedTexture;
 use crate::lab::{
-    LabError, RenderedImage, Scene, Sheet, cell_cover, half_extent, relief_source, srgb_table,
+    FilterMode, LabError, RenderedImage, Scene, Sheet, cell_cover, half_extent, relief_source,
+    srgb_table,
 };
+use crate::lab_env::env_data;
 use crate::lab_mesh::MAX_MESH_TRIANGLES;
 use crate::material_file::MaterialData;
 
 /// Storage buffers the program binds.
 pub const STORAGE_BUFFERS: u32 = 6;
 /// Words per material record in the materials buffer.
-const MAT_STRIDE: usize = 32;
+const MAT_STRIDE: usize = 40;
 /// First params word of the per-cell coverage limits (three words per cell).
-const COVER_BASE: usize = 50;
+const COVER_BASE: usize = 56;
 /// Bytes of one storage binding the backend allows by default (wgpu's 128 MiB limit).
 const MAX_BINDING_BYTES: usize = 128 * 1024 * 1024;
 
@@ -114,6 +116,12 @@ impl GpuSheet {
             let at = COVER_BASE + 3 * cell as usize;
             (p[at], p[at + 1], p[at + 2]) = (c.t_int as u32, fbits(c.frac), fbits(c.inv_t));
         }
+        let trilinear = sheet.filter == FilterMode::Trilinear;
+        p[50] = u32::from(trilinear);
+        if let Some(env) = env_data(sheet.environment) {
+            p[51] = p.len() as u32;
+            p.extend(env.words());
+        }
 
         let mut mats = vec![0u32; MAT_STRIDE * materials.len()];
         let mut texels: Vec<u32> = Vec::new();
@@ -124,8 +132,8 @@ impl GpuSheet {
                 if mesh.tris.len() > MAX_MESH_TRIANGLES {
                     return Err(LabError::BadValue("mesh has too many triangles"));
                 }
-                rec[30] = mesh.tris.len() as u32;
-                rec[31] = mesh_words.len() as u32;
+                rec[38] = mesh.tris.len() as u32;
+                rec[39] = mesh_words.len() as u32;
                 for v in mesh.tris.iter().flatten() {
                     mesh_words.extend(
                         v.p.iter()
@@ -149,6 +157,7 @@ impl GpuSheet {
             rec[9] = fbits(f.normal_strength);
             rec[10] = fbits(f.parallax_scale);
             rec[11] = relief_source(m) as u32;
+            rec[36] = u32::from(f.use_ao);
             let maps: [&Option<ImportedTexture>; 6] = [
                 &m.albedo,
                 &m.normal,
@@ -157,18 +166,28 @@ impl GpuSheet {
                 &m.ao,
                 &m.height,
             ];
+            let chains = trilinear.then(|| m.mips.get(m));
+            let pack = |texels: &mut Vec<u32>, rgba8: &[u8]| {
+                texels.extend(
+                    rgba8
+                        .as_chunks::<4>()
+                        .0
+                        .iter()
+                        .map(|px| u32::from_le_bytes(*px)),
+                );
+            };
             for (k, tex) in maps.into_iter().enumerate() {
                 if let Some(t) = tex {
-                    rec[12 + 3 * k] = texels.len() as u32;
-                    rec[13 + 3 * k] = t.width;
-                    rec[14 + 3 * k] = t.height;
-                    texels.extend(
-                        t.rgba8
-                            .as_chunks::<4>()
-                            .0
-                            .iter()
-                            .map(|px| u32::from_le_bytes(*px)),
-                    );
+                    rec[12 + 4 * k] = texels.len() as u32;
+                    rec[13 + 4 * k] = t.width;
+                    rec[14 + 4 * k] = t.height;
+                    pack(&mut texels, &t.rgba8);
+                    if let Some(chain) = chains.and_then(|c| c.maps[k].as_ref()) {
+                        rec[15 + 4 * k] = chain.levels.len() as u32;
+                        for level in &chain.levels {
+                            pack(&mut texels, &level.rgba8);
+                        }
+                    }
                 }
             }
         }

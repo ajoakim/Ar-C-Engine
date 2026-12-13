@@ -13,11 +13,17 @@
 // params: 0 w  1 h  2 cols  3 rows  4 supersample  5 tiling  6 lights  7 materials
 //         8 exposure  9 half  10 camera distance  11 ambient
 //         12..14 sky top  15..17 sky bottom  18 + 8 k: light k direction (to light), +4 radiance
+//         50 filter (1 = trilinear)  51 first word of the environment block (0 = none)
+//         56 + 3 cell: integer coverage limit of the cell (lab.rs CellCover), fraction, 1 / T
+//         environment block (lab_env.rs): +0 ground  +3 horizon  +6 ceiling  +9 + 8 k lobe k (axis,
+//         inner, outer, radiance)  +41 SH L00 L1-1 L10 L11 L2-2 L2-1 L20 L21 L22  +68 prefiltered
+//         cubes (levels of 32, 16, 16, 16 texels per face edge, 6 faces, RGB f32)
 // material: 0..2 base colour  3 roughness  4 metallic  5..7 emissive  8 height_scale
 //           9 normal_strength  10 parallax_scale  11 relief source (0 flat, 1 map, 2 bump)
-//           12 + 3 m: offset, width, height of map m (albedo, normal, roughness, metallic, ao,
-//           height); width 0 means the map is absent.
-//           30 triangle count (0 = analytic sphere)  31 first mesh word of its triangles
+//           12 + 4 m: offset, width, height, mip levels below the base of map m (albedo, normal,
+//           roughness, metallic, ao, height); width 0 means the map is absent. The levels follow
+//           the base in the texel buffer.
+//           36 use the ao map  38 triangle count (0 = analytic sphere)  39 first mesh word
 
 @group(0) @binding(0) var<storage, read> params: array<u32>;
 @group(0) @binding(1) var<storage, read> mats: array<u32>;
@@ -90,12 +96,8 @@ fn texel(off: u32, w: i32, h: i32, i: i32, j: i32) -> vec3<f32> {
     return vec3<f32>(f32(p & 255u), f32((p >> 8u) & 255u), f32((p >> 16u) & 255u));
 }
 
-// Wrapped bilinear fetch, channels in 0..1 (the CPU `sample`).
-fn smp(mb: u32, m: u32, u: f32, v: f32) -> vec3<f32> {
-    let b = mb + 12u + 3u * m;
-    let off = mats[b];
-    let w = i32(mats[b + 1u]);
-    let h = i32(mats[b + 2u]);
+// Wrapped bilinear fetch of one level, channels in 0..1 (the CPU `bilerp`).
+fn bil(off: u32, w: i32, h: i32, u: f32, v: f32) -> vec3<f32> {
     let x = u * f32(w) - 0.5;
     let y = v * f32(h) - 0.5;
     let xf = floor(x);
@@ -113,8 +115,54 @@ fn smp(mb: u32, m: u32, u: f32, v: f32) -> vec3<f32> {
     return (top + (bot - top) * fy) / 255.0;
 }
 
+// log2 from the bits and the same minimax polynomial as the CPU `log2_approx`.
+fn log2p(x: f32) -> f32 {
+    let bits = bitcast<u32>(max(x, 1.0e-30));
+    let e = f32(i32(bits >> 23u) - 127);
+    let t = bitcast<f32>((bits & 0x007fffffu) | 0x3f800000u) - 1.0;
+    return e + t * (1.4387257 + t * (-0.6777838 + t * (0.3211887 + t * -0.08213059)));
+}
+
+// Fetch of map m: the base level, or trilinear between the levels around the footprint `fp`
+// (du/dx, dv/dx, du/dy, dv/dy) when the map has levels (the CPU `Map::fetch`).
+fn smp(mb: u32, m: u32, u: f32, v: f32, fp: vec4<f32>) -> vec3<f32> {
+    let b = mb + 12u + 4u * m;
+    let off = mats[b];
+    let w = i32(mats[b + 1u]);
+    let h = i32(mats[b + 2u]);
+    let lv = mats[b + 3u];
+    if lv == 0u {
+        return bil(off, w, h, u, v);
+    }
+    let fw = f32(w);
+    let fh = f32(h);
+    let rx = (fp.x * fw) * (fp.x * fw) + (fp.y * fh) * (fp.y * fh);
+    let ry = (fp.z * fw) * (fp.z * fw) + (fp.w * fh) * (fp.w * fh);
+    let lod = clamp(0.5 * log2p(max(rx, ry)), 0.0, f32(lv));
+    let l0f = floor(lod);
+    let fr = lod - l0f;
+    let l0 = u32(l0f);
+    var o0 = off;
+    var lw = w;
+    var lh = h;
+    for (var i = 0u; i < 16u; i = i + 1u) {
+        if i < l0 {
+            o0 = o0 + u32(lw * lh);
+            lw = max(lw / 2, 1);
+            lh = max(lh / 2, 1);
+        }
+    }
+    let a = bil(o0, lw, lh, u, v);
+    if fr == 0.0 || l0 >= lv {
+        return a;
+    }
+    let o1 = o0 + u32(lw * lh);
+    let c = bil(o1, max(lw / 2, 1), max(lh / 2, 1), u, v);
+    return a + (c - a) * fr;
+}
+
 fn has_map(mb: u32, m: u32) -> bool {
-    return mats[mb + 12u + 3u * m + 1u] > 0u;
+    return mats[mb + 12u + 4u * m + 1u] > 0u;
 }
 
 fn lerp3(a: vec3<f32>, b: vec3<f32>, t: f32) -> vec3<f32> {
@@ -159,14 +207,43 @@ struct Geo {
     v: f32,
     pnum: f32,
     pden: f32,
+    fp: vec4<f32>,
     hit: bool,
 }
 
-fn sphere_geo(p: vec3<f32>, tiling: f32) -> Geo {
-    var g: Geo;
-    g.u = (0.5 + atan2p(p.x, p.z) / (2.0 * PI)) * (2.0 * tiling);
+const FOOT_HUGE: f32 = 1.0;
+
+fn sphere_uv(p: vec3<f32>, tiling: f32) -> vec2<f32> {
+    let u = (0.5 + atan2p(p.x, p.z) / (2.0 * PI)) * (2.0 * tiling);
     let ring = sqrt(max(1.0 - p.y * p.y, 0.0));
-    g.v = (0.5 - atan2p(p.y, ring) / PI) * tiling;
+    let v = (0.5 - atan2p(p.y, ring) / PI) * tiling;
+    return vec2<f32>(u, v);
+}
+
+// Change of (u, v) where the neighbouring ray `d` meets the tangent plane at p (CPU `sphere_geo`).
+fn sphere_step(p: vec3<f32>, o: vec3<f32>, d: vec3<f32>, tiling: f32, uv: vec2<f32>) -> vec2<f32> {
+    let nd = dot(p, d);
+    if nd > -1.0e-3 {
+        return vec2<f32>(FOOT_HUGE, FOOT_HUGE);
+    }
+    let x = o + d * (dot(p, p - o) / nd);
+    let uv2 = sphere_uv(normalize(x), tiling);
+    let period = 2.0 * tiling;
+    let du = uv2.x - uv.x;
+    return vec2<f32>(du - period * floor(du / period + 0.5), uv2.y - uv.y);
+}
+
+fn sphere_geo(p: vec3<f32>, tiling: f32, o: vec3<f32>, dx: vec3<f32>, dy: vec3<f32>, tri: bool) -> Geo {
+    var g: Geo;
+    let uv = sphere_uv(p, tiling);
+    g.u = uv.x;
+    g.v = uv.y;
+    g.fp = vec4<f32>(0.0);
+    if tri {
+        let a = sphere_step(p, o, dx, tiling, uv);
+        let c = sphere_step(p, o, dy, tiling, uv);
+        g.fp = vec4<f32>(a.x, a.y, c.x, c.y);
+    }
     let t_raw = vec3<f32>(p.z, 0.0, -p.x);
     g.t = vec3<f32>(1.0, 0.0, 0.0);
     if length(t_raw) >= 1.0e-4 {
@@ -188,10 +265,34 @@ fn mw3(i: u32) -> vec3<f32> {
     return vec3<f32>(mw(i), mw(i + 1u), mw(i + 2u));
 }
 
+// Texture coordinate where the ray meets the plane of the triangle at word t0 (CPU `tri_plane_uv`),
+// (u, v, 1), or (0, 0, 0) for a ray parallel to it.
+fn tri_plane_uv(t0: u32, o: vec3<f32>, dir: vec3<f32>) -> vec3<f32> {
+    let a = mw3(t0);
+    let e1 = mw3(t0 + 12u) - a;
+    let e2 = mw3(t0 + 24u) - a;
+    let pv = cross(dir, e2);
+    let det = dot(e1, pv);
+    var r = vec3<f32>(0.0);
+    if abs(det) >= 1.0e-12 {
+        let inv = 1.0 / det;
+        let tv = o - a;
+        let bu = dot(tv, pv) * inv;
+        let bv = dot(dir, cross(tv, e1)) * inv;
+        let w0 = 1.0 - bu - bv;
+        r = vec3<f32>(
+            mw(t0 + 6u) * w0 + mw(t0 + 18u) * bu + mw(t0 + 30u) * bv,
+            mw(t0 + 7u) * w0 + mw(t0 + 19u) * bu + mw(t0 + 31u) * bv,
+            1.0,
+        );
+    }
+    return r;
+}
+
 // Closest triangle (Moller-Trumbore), the CPU `mesh_geo`, interpolated at the hit.
-fn mesh_geo(mb: u32, o: vec3<f32>, dir: vec3<f32>) -> Geo {
-    let count = mats[mb + 30u];
-    let off = mats[mb + 31u];
+fn mesh_geo(mb: u32, o: vec3<f32>, dir: vec3<f32>, dx: vec3<f32>, dy: vec3<f32>, tri: bool) -> Geo {
+    let count = mats[mb + 38u];
+    let off = mats[mb + 39u];
     var best = 3.4028235e38;
     var found = false;
     var hit_i = 0u;
@@ -240,10 +341,156 @@ fn mesh_geo(mb: u32, o: vec3<f32>, dir: vec3<f32>) -> Geo {
         g.b = cross(n, g.t) * mw(t0 + 11u);
         g.u = mw(t0 + 6u) * w0 + mw(t0 + 18u) * hit_u + mw(t0 + 30u) * hit_v;
         g.v = mw(t0 + 7u) * w0 + mw(t0 + 19u) * hit_u + mw(t0 + 31u) * hit_v;
+        g.fp = vec4<f32>(0.0);
+        if tri {
+            let a = tri_plane_uv(t0, o, dx);
+            let c = tri_plane_uv(t0, o, dy);
+            var d1 = vec2<f32>(FOOT_HUGE, FOOT_HUGE);
+            if a.z > 0.5 {
+                d1 = vec2<f32>(a.x - g.u, a.y - g.v);
+            }
+            var d2 = vec2<f32>(FOOT_HUGE, FOOT_HUGE);
+            if c.z > 0.5 {
+                d2 = vec2<f32>(c.x - g.u, c.y - g.v);
+            }
+            g.fp = vec4<f32>(d1.x, d1.y, d2.x, d2.y);
+        }
         g.pnum = 1.0;
         g.pden = 1.0;
     }
     return g;
+}
+
+// ---- image-based lighting (CPU lab_env.rs) ---------------------------------------------------
+
+fn smoothstep3(e0: f32, e1: f32, x: f32) -> f32 {
+    let t = clamp((x - e0) / (e1 - e0), 0.0, 1.0);
+    return t * t * (3.0 - 2.0 * t);
+}
+
+fn ep3(i: u32) -> vec3<f32> {
+    return vec3<f32>(pf(i), pf(i + 1u), pf(i + 2u));
+}
+
+fn env_radiance(e: u32, d: vec3<f32>) -> vec3<f32> {
+    let low = lerp3(ep3(e), ep3(e + 3u), smoothstep3(-0.35, 0.0, d.y));
+    var c = lerp3(low, ep3(e + 6u), smoothstep3(0.0, 0.9, d.y));
+    for (var k = 0u; k < 4u; k = k + 1u) {
+        let l = e + 9u + 8u * k;
+        c = c + ep3(l + 5u) * smoothstep3(pf(l + 4u), pf(l + 3u), dot(d, ep3(l)));
+    }
+    return c;
+}
+
+fn irradiance(e: u32, n: vec3<f32>) -> vec3<f32> {
+    let s = e + 41u;
+    let c1 = 0.429043;
+    let c2 = 0.511664;
+    let c3 = 0.743125;
+    let c4 = 0.886227;
+    let c5 = 0.247708;
+    let x = n.x;
+    let y = n.y;
+    let z = n.z;
+    return ep3(s + 24u) * (c1 * (x * x - y * y))
+        + ep3(s + 18u) * (c3 * z * z)
+        + ep3(s) * c4
+        - ep3(s + 18u) * c5
+        + (ep3(s + 12u) * (x * y) + ep3(s + 21u) * (x * z) + ep3(s + 15u) * (y * z)) * (2.0 * c1)
+        + (ep3(s + 9u) * x + ep3(s + 3u) * y + ep3(s + 6u) * z) * (2.0 * c2);
+}
+
+// Bilinear fetch of prefiltered level k (0..3) along d.
+fn cube_fetch(e: u32, k: u32, d: vec3<f32>) -> vec3<f32> {
+    var n = 16i;
+    var lvl_off = 18432u;
+    if k == 0u {
+        n = 32i;
+        lvl_off = 0u;
+    } else {
+        lvl_off = 18432u + (k - 1u) * 4608u;
+    }
+    let ax = abs(d.x);
+    let ay = abs(d.y);
+    let az = abs(d.z);
+    var face = 0i;
+    var sc = 0.0;
+    var tc = 0.0;
+    var ma = 1.0;
+    if ax >= ay && ax >= az {
+        ma = ax;
+        tc = -d.y;
+        if d.x >= 0.0 {
+            face = 0;
+            sc = -d.z;
+        } else {
+            face = 1;
+            sc = d.z;
+        }
+    } else if ay >= az {
+        ma = ay;
+        sc = d.x;
+        if d.y >= 0.0 {
+            face = 2;
+            tc = d.z;
+        } else {
+            face = 3;
+            tc = -d.z;
+        }
+    } else {
+        ma = az;
+        tc = -d.y;
+        if d.z >= 0.0 {
+            face = 4;
+            sc = d.x;
+        } else {
+            face = 5;
+            sc = -d.x;
+        }
+    }
+    let nf = f32(n);
+    let fx = (sc / ma + 1.0) * 0.5 * nf - 0.5;
+    let fy = (tc / ma + 1.0) * 0.5 * nf - 0.5;
+    let xf = floor(fx);
+    let yf = floor(fy);
+    let tx = fx - xf;
+    let ty = fy - yf;
+    let x0 = i32(xf);
+    let y0 = i32(yf);
+    let base = e + 68u + lvl_off;
+    let i0 = u32(clamp(x0, 0, n - 1));
+    let i1 = u32(clamp(x0 + 1, 0, n - 1));
+    let j0 = u32(clamp(y0, 0, n - 1));
+    let j1 = u32(clamp(y0 + 1, 0, n - 1));
+    let nu = u32(n);
+    let f = u32(face);
+    let o00 = base + ((f * nu + j0) * nu + i0) * 3u;
+    let o10 = base + ((f * nu + j0) * nu + i1) * 3u;
+    let o01 = base + ((f * nu + j1) * nu + i0) * 3u;
+    let o11 = base + ((f * nu + j1) * nu + i1) * 3u;
+    let top = lerp3(ep3(o00), ep3(o10), tx);
+    let bot = lerp3(ep3(o01), ep3(o11), tx);
+    return lerp3(top, bot, ty);
+}
+
+// Specular environment radiance along d: the function at roughness 0, four prefiltered cubes above.
+fn env_specular(e: u32, d: vec3<f32>, rough: f32) -> vec3<f32> {
+    let rf = clamp(rough, 0.0, 1.0) * 4.0;
+    let l = min(u32(floor(rf)), 3u);
+    let t = rf - f32(l);
+    var a: vec3<f32>;
+    if l == 0u {
+        a = env_radiance(e, d);
+    } else {
+        a = cube_fetch(e, l - 1u, d);
+    }
+    let b = cube_fetch(e, l, d);
+    return lerp3(a, b, t);
+}
+
+fn spec_occlusion(ao: f32, nv: f32, rough: f32) -> f32 {
+    let smooth_so = saturate1(sqrt(nv + ao) - 1.0 + ao);
+    return smooth_so + (ao - smooth_so) * saturate1(rough * 4.0);
 }
 
 fn shade(mb: u32, geo: Geo, view: vec3<f32>) -> vec3<f32> {
@@ -252,6 +499,7 @@ fn shade(mb: u32, geo: Geo, view: vec3<f32>) -> vec3<f32> {
     let b = geo.b;
     var u = geo.u;
     var v = geo.v;
+    let fp = geo.fp;
 
     let psc = mf(mb, 10u);
     if psc > 0.0 && has_map(mb, 5u) {
@@ -263,7 +511,7 @@ fn shade(mb: u32, geo: Geo, view: vec3<f32>) -> vec3<f32> {
         var cu = u;
         var cv = v;
         var depth = 0.0;
-        var surf = 1.0 - smp(mb, 5u, cu, cv).x;
+        var surf = 1.0 - smp(mb, 5u, cu, cv, fp).x;
         var pu = cu;
         var pv = cv;
         var pdepth = depth;
@@ -277,7 +525,7 @@ fn shade(mb: u32, geo: Geo, view: vec3<f32>) -> vec3<f32> {
                 cu = cu + du * layer;
                 cv = cv + dv * layer;
                 depth = depth + layer;
-                surf = 1.0 - smp(mb, 5u, cu, cv).x;
+                surf = 1.0 - smp(mb, 5u, cu, cv, fp).x;
             }
         }
         let after = surf - depth;
@@ -293,41 +541,41 @@ fn shade(mb: u32, geo: Geo, view: vec3<f32>) -> vec3<f32> {
 
     var albedo = mv3(mb, 0u);
     if has_map(mb, 0u) {
-        let c = smp(mb, 0u, u, v);
+        let c = smp(mb, 0u, u, v, fp);
         albedo = albedo * vec3<f32>(srgb_linear(c.x), srgb_linear(c.y), srgb_linear(c.z));
     }
     var rough_f = mf(mb, 3u);
     if has_map(mb, 2u) {
-        rough_f = rough_f * smp(mb, 2u, u, v).x;
+        rough_f = rough_f * smp(mb, 2u, u, v, fp).x;
     }
     let rough = clamp(rough_f, 0.045, 1.0);
     var metal_f = mf(mb, 4u);
     if has_map(mb, 3u) {
-        metal_f = metal_f * smp(mb, 3u, u, v).x;
+        metal_f = metal_f * smp(mb, 3u, u, v, fp).x;
     }
     let metallic = clamp(metal_f, 0.0, 1.0);
     var ao = 1.0;
-    if has_map(mb, 4u) {
-        ao = smp(mb, 4u, u, v).x;
+    if has_map(mb, 4u) && mats[mb + 36u] != 0u {
+        ao = smp(mb, 4u, u, v, fp).x;
     }
 
     var n_ts = vec3<f32>(0.0, 0.0, 1.0);
     let src = mats[mb + 11u];
     if src == 1u {
-        let c = smp(mb, 1u, u, v);
+        let c = smp(mb, 1u, u, v, fp);
         let ns = mf(mb, 9u);
         let x = (c.x * 2.0 - 1.0) * ns;
         let y = (c.y * 2.0 - 1.0) * ns;
         let z = max(c.z * 2.0 - 1.0, 0.05);
         n_ts = normalize(vec3<f32>(x, y, z));
     } else if src == 2u {
-        let wd = mats[mb + 12u + 15u + 1u];
-        let ht = mats[mb + 12u + 15u + 2u];
+        let wd = mats[mb + 12u + 20u + 1u];
+        let ht = mats[mb + 12u + 20u + 2u];
         let du = 1.0 / f32(wd);
         let dv = 1.0 / f32(ht);
         let k = mf(mb, 8u) * 8.0 * f32(wd) / BUMP_REF_WIDTH;
-        let dx = smp(mb, 5u, u + du, v).x - smp(mb, 5u, u - du, v).x;
-        let dy_up = smp(mb, 5u, u, v - dv).x - smp(mb, 5u, u, v + dv).x;
+        let dx = smp(mb, 5u, u + du, v, fp).x - smp(mb, 5u, u - du, v, fp).x;
+        let dy_up = smp(mb, 5u, u, v - dv, fp).x - smp(mb, 5u, u, v + dv, fp).x;
         n_ts = normalize(vec3<f32>(-dx * k, -dy_up * k, 1.0));
     }
     let n = normalize(t * n_ts.x + b * n_ts.y + n_geo * n_ts.z);
@@ -373,7 +621,17 @@ fn shade(mb: u32, geo: Geo, view: vec3<f32>) -> vec3<f32> {
     let ab_x = -1.04 * a004 + r2;
     let ab_y = 1.04 * a004 + r3;
     let spec_amb = f0 * ab_x + vec3<f32>(ab_y);
-    let amb = (env_at(n, 1.0) * diffuse_color + env_at(refl, rough) * spec_amb) * (ao * pf(11u));
+    var amb: vec3<f32>;
+    let ebase = params[51u];
+    if ebase != 0u {
+        // Image-based: SH irradiance for the diffuse part, the prefiltered environment for the
+        // specular part, each with its own occlusion (CPU `shade`).
+        let diff = irradiance(ebase, n) * diffuse_color * (1.0 / PI);
+        let spec = env_specular(ebase, refl, rough) * spec_amb;
+        amb = (diff * ao + spec * spec_occlusion(ao, nv, rough)) * pf(11u);
+    } else {
+        amb = (env_at(n, 1.0) * diffuse_color + env_at(refl, rough) * spec_amb) * (ao * pf(11u));
+    }
     return lo + amb + mv3(mb, 5u);
 }
 
@@ -416,9 +674,9 @@ fn lab_main(@builtin(global_invocation_id) gid: vec3<u32>) {
         let half_ext = pf(9u);
         let origin = vec3<f32>(0.0, 0.0, d);
         let ss = params[4u];
-        let mb = cell * 32u;
+        let mb = cell * 40u;
         // Integer silhouette test and cancellation-free discriminant (CellCover in lab.rs).
-        let cov = 50u + 3u * cell;
+        let cov = 56u + 3u * cell;
         let t_int = bitcast<i32>(params[cov]);
         let t_frac = pf(cov + 1u);
         let inv_t = pf(cov + 2u);
@@ -435,12 +693,17 @@ fn lab_main(@builtin(global_invocation_id) gid: vec3<u32>) {
                     let v = vec3<f32>((fx - cx) / scale * half_ext, (cy - fy) / scale * half_ext, -1.0);
                     let dir = normalize(v);
                     let bq = dot(origin, dir);
+                    // Neighbouring rays one sample to the right and down, for the mip footprint.
+                    let step = 1.0 / f32(ss);
+                    let dxr = normalize(vec3<f32>((fx + step - cx) / scale * half_ext, (cy - fy) / scale * half_ext, -1.0));
+                    let dyr = normalize(vec3<f32>((fx - cx) / scale * half_ext, (cy - (fy + step)) / scale * half_ext, -1.0));
+                    let tri = params[50u] != 0u;
                     var geo: Geo;
-                    if mats[mb + 30u] > 0u {
-                        geo = mesh_geo(mb, origin, dir);
+                    if mats[mb + 38u] > 0u {
+                        geo = mesh_geo(mb, origin, dir, dxr, dyr, tri);
                     } else {
                         let disc = (f32(dn) + t_frac) * inv_t / dot(v, v);
-                        geo = sphere_geo(origin + dir * (-bq - sqrt(disc)), pf(5u));
+                        geo = sphere_geo(origin + dir * (-bq - sqrt(disc)), pf(5u), origin, dxr, dyr, tri);
                     }
                     if geo.hit {
                         acc = acc + shade(mb, geo, -dir) * pf(8u);

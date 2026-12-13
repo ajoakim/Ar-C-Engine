@@ -58,7 +58,13 @@ fn soup(n: usize) -> LabMesh {
     let tris = (0..n)
         .map(|_| {
             let c = [next() * 0.8, next() * 0.8, next() * 0.8];
-            let mut p = || [c[0] + next() * 0.1, c[1] + next() * 0.1, c[2] + next() * 0.1];
+            let mut p = || {
+                [
+                    c[0] + next() * 0.1,
+                    c[1] + next() * 0.1,
+                    c[2] + next() * 0.1,
+                ]
+            };
             [v(p()), v(p()), v(p())]
         })
         .collect();
@@ -96,7 +102,11 @@ fn bvh_matches_brute_force_on_a_soup_and_stays_small() {
     assert!(hits > 500, "the rays hit the soup: {hits}");
     // At most 2 nodes of 32 bytes and one 4-byte order entry per triangle: 68 bytes, in practice
     // about 20 (leaves of 2 to 4 triangles).
-    assert!(mesh.bvh_bytes() <= 68 * mesh.tris.len(), "{}", mesh.bvh_bytes());
+    assert!(
+        mesh.bvh_bytes() <= 68 * mesh.tris.len(),
+        "{}",
+        mesh.bvh_bytes()
+    );
 }
 
 #[test]

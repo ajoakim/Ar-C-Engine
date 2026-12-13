@@ -6,7 +6,9 @@
 //! `lab.sheet` (a name from the sheets folder), `lab.material` (empty for the whole sheet, else
 //! one sphere of that material), `lab.preset` (empty keeps the sheet's own rig, else a name from
 //! [`PRESETS`]), `lab.labels` (empty keeps the sheet's, else `off`, `name` or `source`), `lab.gpu`,
-//! `lab.threads` (CPU render threads, 0 = all cores), `lab.exposure` and `lab.ambient`; they can be set with `ARC_VARS`, from the console and with the
+//! `lab.threads` (CPU render threads, 0 = all cores), `lab.filter` (empty keeps the sheet's, else
+//! `bilinear` or `trilinear`), `lab.environment` (empty keeps the sheet's, else `off`, `studio` or
+//! `daylight`), `lab.exposure` and `lab.ambient`; they can be set with `ARC_VARS`, from the console and with the
 //! keys Up/Down (sheet), Left/Right (material), P (next preset), Enter (next label mode), Space
 //! (CPU/GPU) and Esc (quit). The viewer renders on the frame thread when a variable changes.
 
@@ -20,8 +22,9 @@ use engine_sdk::{
 
 use std::sync::Arc;
 
-use crate::lab::{self, LabelMode, PRESETS, Sheet};
+use crate::lab::{self, FilterMode, LabelMode, PRESETS, Sheet};
 use crate::lab_assets;
+use crate::lab_env::EnvMode;
 use crate::lab_gpu::{GpuSheet, STORAGE_BUFFERS};
 
 /// What the viewer shows at start.
@@ -39,6 +42,10 @@ pub struct LabViewConfig {
     pub preset: String,
     /// Label mode first (`off`, `name`, `source`; empty keeps each sheet's own).
     pub labels: String,
+    /// Texture filter first (`bilinear`, `trilinear`; empty keeps each sheet's own).
+    pub filter: String,
+    /// Environment first (`off`, `studio`, `daylight`; empty keeps each sheet's own).
+    pub environment: String,
     /// Render with the GPU pass first.
     pub gpu: bool,
     /// Image width in pixels; the height follows the grid (a single material is square).
@@ -59,6 +66,8 @@ impl Default for LabViewConfig {
             material: String::new(),
             preset: String::new(),
             labels: String::new(),
+            filter: String::new(),
+            environment: String::new(),
             gpu: false,
             width: 960,
             window: (1280, 720),
@@ -174,6 +183,16 @@ impl LabViewer {
             sheet.labels =
                 LabelMode::parse(labels).ok_or("lab.labels must be off, name or source")?;
         }
+        let filter = vars.get_text("lab.filter").unwrap_or("");
+        if !filter.is_empty() {
+            sheet.filter =
+                FilterMode::parse(filter).ok_or("lab.filter must be bilinear or trilinear")?;
+        }
+        let environment = vars.get_text("lab.environment").unwrap_or("");
+        if !environment.is_empty() {
+            sheet.environment = EnvMode::parse(environment)
+                .ok_or("lab.environment must be off, studio or daylight")?;
+        }
         sheet.exposure *= vars.get_float("lab.exposure").unwrap_or(1.0) as f32;
         sheet.ambient *= vars.get_float("lab.ambient").unwrap_or(1.0) as f32;
         sheet.validate().map_err(|e| e.to_string())?;
@@ -206,13 +225,26 @@ impl LabViewer {
                     lab::render_sheet(&sheet, &mats)
                 } else {
                     if self.jobs.as_ref().is_none_or(|(n, _)| *n != threads) {
-                        self.jobs = Some((threads, lab::render_jobs(threads).map_err(|e| e.to_string())?));
+                        self.jobs = Some((
+                            threads,
+                            lab::render_jobs(threads).map_err(|e| e.to_string())?,
+                        ));
                     }
                     let jobs = &self.jobs.as_ref().ok_or("no jobs")?.1;
                     lab::render_sheet_jobs(jobs, &Arc::new(sheet.clone()), &mats)
                 }
                 .map_err(|e| e.to_string())?;
-                Ok((img, format!("cpu, {} thread(s)", if threads == 0 { "all".to_owned() } else { threads.to_string() })))
+                Ok((
+                    img,
+                    format!(
+                        "cpu, {} thread(s)",
+                        if threads == 0 {
+                            "all".to_owned()
+                        } else {
+                            threads.to_string()
+                        }
+                    ),
+                ))
             }
         })();
         self.assets = Some(loaded);
@@ -279,6 +311,22 @@ impl App for LabViewer {
                 "lab.labels",
                 "Labels under the spheres (off, name, source); empty keeps the sheet's",
                 &self.cfg.labels,
+            ),
+        )?;
+        reg(
+            v,
+            VarDef::text(
+                "lab.filter",
+                "Texture filter (bilinear, trilinear); empty keeps the sheet's",
+                &self.cfg.filter,
+            ),
+        )?;
+        reg(
+            v,
+            VarDef::text(
+                "lab.environment",
+                "Image-based lighting (off, studio, daylight); empty keeps the sheet's",
+                &self.cfg.environment,
             ),
         )?;
         reg(

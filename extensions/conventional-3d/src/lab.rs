@@ -16,6 +16,7 @@ use engine_sdk::{JobSystem, Priority, Vec3};
 
 use crate::error::ImportError;
 use crate::import::ImportedTexture;
+use crate::lab_env::{self, EnvData, EnvMode};
 use crate::lab_mesh::LabMesh;
 use crate::material_file::{MaterialData, MaterialError, Relief, check_name};
 
@@ -182,6 +183,28 @@ impl LabelMode {
     }
 }
 
+/// Texture filtering of the lab maps (ADR-0070).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Deserialize)]
+pub enum FilterMode {
+    /// Bilinear fetch of the base level (the default; existing sheets and goldens are unchanged).
+    #[default]
+    Bilinear,
+    /// Trilinear fetch between two mip levels chosen from the screen-space footprint of the
+    /// sample (ray differentials), so minified maps average instead of aliasing.
+    Trilinear,
+}
+
+impl FilterMode {
+    /// Parse `bilinear` or `trilinear`.
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "bilinear" => Some(Self::Bilinear),
+            "trilinear" => Some(Self::Trilinear),
+            _ => None,
+        }
+    }
+}
+
 fn two() -> u32 {
     2
 }
@@ -257,6 +280,13 @@ pub struct Sheet {
     /// Text under each sphere; off by default.
     #[serde(default)]
     pub labels: LabelMode,
+    /// Texture filtering; bilinear by default.
+    #[serde(default)]
+    pub filter: FilterMode,
+    /// Image-based lighting replacing the two-colour sky; off by default (ADR-0070). `ambient`
+    /// scales it.
+    #[serde(default)]
+    pub environment: EnvMode,
 }
 
 impl Sheet {
@@ -280,6 +310,8 @@ impl Sheet {
             models_dir: None,
             preset: None,
             labels: LabelMode::Off,
+            filter: FilterMode::Bilinear,
+            environment: EnvMode::Off,
         }
     }
 
@@ -576,7 +608,7 @@ pub(crate) fn srgb_table() -> &'static [f32; 256] {
     })
 }
 
-fn encode_srgb(x: f32) -> u8 {
+pub(crate) fn encode_srgb(x: f32) -> u8 {
     let t = srgb_table();
     let x = x.clamp(0.0, 1.0);
     // First entry whose midpoint to the next is above x.
@@ -628,16 +660,16 @@ fn lerp3(a: Vec3, b: Vec3, t: f32) -> Vec3 {
 // ---------------------------------------------------------------------------------------------
 // Texture sampling
 
-/// Bilinear wrapped fetch of a texture; channels in `0..=1` (no colour conversion).
-fn sample(tex: &ImportedTexture, u: f32, v: f32) -> [f32; 3] {
-    let (w, h) = (tex.width as i32, tex.height as i32);
+/// Bilinear wrapped fetch of a `w` x `h` RGBA8 level; channels in `0..=1` (no colour conversion).
+fn bilerp(w: u32, h: u32, rgba8: &[u8], u: f32, v: f32) -> [f32; 3] {
+    let (w, h) = (w as i32, h as i32);
     let (x, y) = (u * w as f32 - 0.5, v * h as f32 - 0.5);
     let (xf, yf) = (x.floor(), y.floor());
     let (fx, fy) = (x - xf, y - yf);
     let (x0, y0) = (xf as i32, yf as i32);
     let px = |i: i32, j: i32| {
         let o = ((j.rem_euclid(h) * w + i.rem_euclid(w)) * 4) as usize;
-        [tex.rgba8[o], tex.rgba8[o + 1], tex.rgba8[o + 2]]
+        [rgba8[o], rgba8[o + 1], rgba8[o + 2]]
     };
     let (a, b, c, d) = (
         px(x0, y0),
@@ -652,6 +684,68 @@ fn sample(tex: &ImportedTexture, u: f32, v: f32) -> [f32; 3] {
         out[k] = (top + (bot - top) * fy) / 255.0;
     }
     out
+}
+
+/// `log2` from the float's bits and a minimax polynomial for the mantissa (error about 1e-4, no
+/// libm; the GPU pass has the same function). Only used for mip selection, and only for `x > 0`.
+pub(crate) fn log2_approx(x: f32) -> f32 {
+    let bits = x.max(1e-30).to_bits();
+    let e = ((bits >> 23) as i32 - 127) as f32;
+    let t = f32::from_bits((bits & 0x007f_ffff) | 0x3f80_0000) - 1.0;
+    e + t * (1.438_725_7 + t * (-0.677_783_8 + t * (0.321_188_7 + t * -0.082_130_59)))
+}
+
+/// Footprint of one sample on the map in uv units: `[du/dx, dv/dx, du/dy, dv/dy]` for a step of one
+/// sample in screen x and y.
+type Footprint = [f32; 4];
+
+/// A map and the levels below it.
+struct Map<'a> {
+    base: &'a ImportedTexture,
+    mips: &'a [crate::lab_mips::Level],
+}
+
+impl Map<'_> {
+    fn level(&self, l: usize) -> (u32, u32, &[u8]) {
+        match l.checked_sub(1) {
+            None => (self.base.width, self.base.height, &self.base.rgba8),
+            Some(i) => (self.mips[i].width, self.mips[i].height, &self.mips[i].rgba8),
+        }
+    }
+
+    /// Bilinear fetch of the base level.
+    fn base(&self, u: f32, v: f32) -> [f32; 3] {
+        bilerp(self.base.width, self.base.height, &self.base.rgba8, u, v)
+    }
+
+    /// Fetch: the base level, or with `fp` trilinear between the two levels around the footprint.
+    fn fetch(&self, u: f32, v: f32, fp: Option<&Footprint>) -> [f32; 3] {
+        let Some(fp) = fp.filter(|_| !self.mips.is_empty()) else {
+            return self.base(u, v);
+        };
+        let (w, h) = (self.base.width as f32, self.base.height as f32);
+        let rx = (fp[0] * w) * (fp[0] * w) + (fp[1] * h) * (fp[1] * h);
+        let ry = (fp[2] * w) * (fp[2] * w) + (fp[3] * h) * (fp[3] * h);
+        let top = self.mips.len() as f32;
+        let lod = (0.5 * log2_approx(rx.max(ry))).clamp(0.0, top);
+        let l0 = lod.floor();
+        let f = lod - l0;
+        let l0 = l0 as usize;
+        let at = |l: usize| {
+            let (w, h, d) = self.level(l);
+            bilerp(w, h, d, u, v)
+        };
+        let a = at(l0);
+        if f == 0.0 || l0 >= self.mips.len() {
+            return a;
+        }
+        let b = at(l0 + 1);
+        [
+            a[0] + (b[0] - a[0]) * f,
+            a[1] + (b[1] - a[1]) * f,
+            a[2] + (b[2] - a[2]) * f,
+        ]
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -683,6 +777,8 @@ fn aces(x: f32) -> f32 {
 pub(crate) struct Scene<'a> {
     pub(crate) sheet: &'a Sheet,
     env: Env,
+    /// The image-based environment, when the sheet asks for one.
+    ibl: Option<&'static EnvData>,
     /// (unit direction to the light, radiance) per light.
     pub(crate) lights: Vec<(Vec3, Vec3)>,
 }
@@ -691,6 +787,7 @@ impl<'a> Scene<'a> {
     pub(crate) fn new(sheet: &'a Sheet) -> Self {
         Self {
             sheet,
+            ibl: lab_env::env_data(sheet.environment),
             env: Env {
                 top: Vec3::from(sheet.sky.top),
                 bottom: Vec3::from(sheet.sky.bottom),
@@ -762,7 +859,7 @@ impl CellCover {
         let ix = 2 * ss * px as i32 + 2 * sx as i32 + 1 - ss * cw as i32;
         let iy = 2 * ss * py as i32 + 2 * sy as i32 + 1 - ss * ch as i32;
         let d = self.t_int - (ix * ix + iy * iy);
-        (d >= 0).then(|| d as f32 + self.frac)
+        (d >= 0).then_some(d as f32 + self.frac)
     }
 }
 
@@ -798,7 +895,8 @@ pub(crate) const PARALLAX_MIN_VZ: f32 = 0.25;
 pub(crate) const BUMP_REF_WIDTH: f32 = 128.0;
 
 /// What a ray hit: the shading frame (`b = n x t * w` points to decreasing `v`), the texture
-/// coordinate and the parallax scale `par_num / par_den` (texture units per unit of depth scale).
+/// coordinate, the parallax scale `par_num / par_den` (texture units per unit of depth scale) and,
+/// for trilinear filtering, the footprint of the sample on the map.
 pub(crate) struct Geo {
     n: Vec3,
     t: Vec3,
@@ -807,20 +905,48 @@ pub(crate) struct Geo {
     v: f32,
     par_num: f32,
     par_den: f32,
+    fp: Option<Footprint>,
 }
 
-/// The sphere point `p`: spherical coordinates, u around the y axis (east = +x at the front), v
-/// from the north pole.
-fn sphere_geo(tiling: u32, p: Vec3) -> Geo {
+/// Footprint used where the neighbouring sample's ray runs parallel to the surface (or away from
+/// it): a full texture repeat, so the coarsest level is chosen.
+const FOOT_HUGE: f32 = 1.0;
+
+/// Spherical texture coordinates of the unit-sphere point `p`: u around the y axis (east = +x at
+/// the front), v from the north pole.
+fn sphere_uv(tiling: u32, p: Vec3) -> (f32, f32) {
     let u = (0.5 + atan2(p.x, p.z) / (2.0 * PI)) * (2 * tiling) as f32;
     let ring = (1.0 - p.y * p.y).max(0.0).sqrt();
     let v = (0.5 - atan2(p.y, ring) / PI) * tiling as f32;
+    (u, v)
+}
+
+/// The sphere point `p` seen from `origin`; `steps` are the unit directions of the rays one sample
+/// to the right and one sample down, used for the footprint (`None` skips it).
+fn sphere_geo(tiling: u32, p: Vec3, origin: Vec3, steps: Option<[Vec3; 2]>) -> Geo {
+    let (u, v) = sphere_uv(tiling, p);
     let t_raw = Vec3::new(p.z, 0.0, -p.x);
     let t = if t_raw.length() < 1e-4 {
         Vec3::X
     } else {
         t_raw.normalize()
     };
+    // Where a neighbouring ray meets the tangent plane at `p`, moved back onto the sphere.
+    let period = (2 * tiling) as f32;
+    let step = |d: Vec3| -> (f32, f32) {
+        let nd = p.dot(d);
+        if nd > -1e-3 {
+            return (FOOT_HUGE, FOOT_HUGE);
+        }
+        let x = origin + d * (p.dot(p - origin) / nd);
+        let (u2, v2) = sphere_uv(tiling, x.normalize());
+        let du = u2 - u;
+        (du - period * (du / period + 0.5).floor(), v2 - v)
+    };
+    let fp = steps.map(|[dx, dy]| {
+        let (a, b) = (step(dx), step(dy));
+        [a.0, a.1, b.0, b.1]
+    });
     Geo {
         n: p,
         t,
@@ -829,13 +955,15 @@ fn sphere_geo(tiling: u32, p: Vec3) -> Geo {
         v,
         par_num: tiling as f32,
         par_den: PI,
+        fp,
     }
 }
 
 /// Closest triangle hit of the ray `o + s * dir` (Moller-Trumbore, `s > 1e-4`), interpolated.
 /// The search runs through the mesh's BVH (ADR-0069), which returns exactly the hit of testing
-/// every triangle in order.
-fn mesh_geo(mesh: &LabMesh, o: Vec3, dir: Vec3) -> Option<Geo> {
+/// every triangle in order. `steps` as for [`sphere_geo`]: the neighbouring rays meet the plane of
+/// the same triangle.
+fn mesh_geo(mesh: &LabMesh, o: Vec3, dir: Vec3, steps: Option<[Vec3; 2]>) -> Option<Geo> {
     let hit = mesh.closest(o, dir);
     let (i, bu, bv) = hit?;
     let tri = &mesh.tris[i];
@@ -851,14 +979,27 @@ fn mesh_geo(mesh: &LabMesh, o: Vec3, dir: Vec3) -> Option<Geo> {
     } else {
         t_ortho.normalize()
     };
+    let (u, v) = (
+        tri[0].uv[0] * w0 + tri[1].uv[0] * bu + tri[2].uv[0] * bv,
+        tri[0].uv[1] * w0 + tri[1].uv[1] * bu + tri[2].uv[1] * bv,
+    );
+    let fp = steps.map(|[dx, dy]| {
+        let step = |d: Vec3| {
+            crate::lab_bvh::tri_plane_uv(tri, o, d)
+                .map_or((FOOT_HUGE, FOOT_HUGE), |uv| (uv[0] - u, uv[1] - v))
+        };
+        let (a, b) = (step(dx), step(dy));
+        [a.0, a.1, b.0, b.1]
+    });
     Some(Geo {
         n,
         t,
         b: n.cross(t) * tri[0].t[3],
-        u: tri[0].uv[0] * w0 + tri[1].uv[0] * bu + tri[2].uv[0] * bv,
-        v: tri[0].uv[1] * w0 + tri[1].uv[1] * bu + tri[2].uv[1] * bv,
+        u,
+        v,
         par_num: 1.0,
         par_den: 1.0,
+        fp,
     })
 }
 
@@ -867,9 +1008,30 @@ fn shade(scene: &Scene, m: &MaterialData, geo: &Geo, view: Vec3) -> Vec3 {
 
     let table = srgb_table();
     let f = &m.file;
+    // Maps in the order albedo, normal, roughness, metallic, ao, height with their mip levels.
+    let chains = geo.fp.is_some().then(|| m.mips.get(m));
+    let maps = [
+        &m.albedo,
+        &m.normal,
+        &m.roughness,
+        &m.metallic,
+        &m.ao,
+        &m.height,
+    ];
+    let map = |k: usize| {
+        maps[k].as_ref().map(|base| Map {
+            base,
+            mips: chains
+                .and_then(|c| c.maps[k].as_ref())
+                .map_or(&[][..], |c| &c.levels[..]),
+        })
+    };
+    let (albedo_map, normal_map, rough_map, metal_map, ao_map, height_map) =
+        (map(0), map(1), map(2), map(3), map(4), map(5));
+    let fp = geo.fp.as_ref();
     let (mut u, mut v) = (u, v);
     if f.parallax_scale > 0.0
-        && let Some(ht) = &m.height
+        && let Some(ht) = &height_map
     {
         // Steep parallax with a linear refinement: march the view ray through the height field in
         // 16 layers (depth = 1 - height) and interpolate the texture coordinate at the crossing.
@@ -878,7 +1040,7 @@ fn shade(scene: &Scene, m: &MaterialData, geo: &Geo, view: Vec3) -> Vec3 {
         let (du, dv) = (-view.dot(t) / vz * k, view.dot(b) / vz * k);
         let layer = 1.0 / PARALLAX_STEPS as f32;
         let (mut cu, mut cv, mut depth) = (u, v, 0.0f32);
-        let mut surf = 1.0 - sample(ht, cu, cv)[0];
+        let mut surf = 1.0 - ht.fetch(cu, cv, fp)[0];
         let (mut pu, mut pv, mut pdepth, mut psurf) = (cu, cv, depth, surf);
         for _ in 0..PARALLAX_STEPS {
             if depth < surf {
@@ -886,7 +1048,7 @@ fn shade(scene: &Scene, m: &MaterialData, geo: &Geo, view: Vec3) -> Vec3 {
                 cu += du * layer;
                 cv += dv * layer;
                 depth += layer;
-                surf = 1.0 - sample(ht, cu, cv)[0];
+                surf = 1.0 - ht.fetch(cu, cv, fp)[0];
             }
         }
         let (after, before) = (surf - depth, psurf - pdepth);
@@ -900,36 +1062,40 @@ fn shade(scene: &Scene, m: &MaterialData, geo: &Geo, view: Vec3) -> Vec3 {
         v = pv * w + cv * (1.0 - w);
     }
     let mut albedo = Vec3::from(f.base_color);
-    if let Some(tex) = &m.albedo {
-        let c = sample(tex, u, v);
+    if let Some(tex) = &albedo_map {
+        let c = tex.fetch(u, v, fp);
         albedo *= Vec3::new(
             table[(c[0] * 255.0 + 0.5) as usize],
             table[(c[1] * 255.0 + 0.5) as usize],
             table[(c[2] * 255.0 + 0.5) as usize],
         );
     }
-    let scalar = |tex: &Option<ImportedTexture>, factor: f32| {
-        factor * tex.as_ref().map_or(1.0, |t| sample(t, u, v)[0])
+    let scalar = |tex: &Option<Map>, factor: f32| {
+        factor * tex.as_ref().map_or(1.0, |t| t.fetch(u, v, fp)[0])
     };
-    let rough = scalar(&m.roughness, f.roughness).clamp(0.045, 1.0);
-    let metallic = scalar(&m.metallic, f.metallic).clamp(0.0, 1.0);
-    let ao = m.ao.as_ref().map_or(1.0, |t| sample(t, u, v)[0]);
+    let rough = scalar(&rough_map, f.roughness).clamp(0.045, 1.0);
+    let metallic = scalar(&metal_map, f.metallic).clamp(0.0, 1.0);
+    let ao = if f.use_ao {
+        ao_map.as_ref().map_or(1.0, |t| t.fetch(u, v, fp)[0])
+    } else {
+        1.0
+    };
 
     // Tangent-space normal: the normal map, a bump from the height-map gradient, or flat.
     let src = relief_source(m);
-    let n_ts = if let (Src::Map, Some(tex)) = (&src, &m.normal) {
-        let c = sample(tex, u, v);
+    let n_ts = if let (Src::Map, Some(tex)) = (&src, &normal_map) {
+        let c = tex.fetch(u, v, fp);
         let (x, y) = (
             (c[0] * 2.0 - 1.0) * f.normal_strength,
             (c[1] * 2.0 - 1.0) * f.normal_strength,
         );
         let z = (c[2] * 2.0 - 1.0).max(0.05);
         Vec3::new(x, y, z).normalize()
-    } else if let (Src::Bump, Some(tex)) = (&src, &m.height) {
-        let (du, dv) = (1.0 / tex.width as f32, 1.0 / tex.height as f32);
-        let k = f.height_scale * 8.0 * tex.width as f32 / BUMP_REF_WIDTH;
-        let dx = sample(tex, u + du, v)[0] - sample(tex, u - du, v)[0];
-        let dy_up = sample(tex, u, v - dv)[0] - sample(tex, u, v + dv)[0];
+    } else if let (Src::Bump, Some(tex)) = (&src, &height_map) {
+        let (du, dv) = (1.0 / tex.base.width as f32, 1.0 / tex.base.height as f32);
+        let k = f.height_scale * 8.0 * tex.base.width as f32 / BUMP_REF_WIDTH;
+        let dx = tex.fetch(u + du, v, fp)[0] - tex.fetch(u - du, v, fp)[0];
+        let dy_up = tex.fetch(u, v - dv, fp)[0] - tex.fetch(u, v + dv, fp)[0];
         Vec3::new(-dx * k, -dy_up * k, 1.0).normalize()
     } else {
         Vec3::Z
@@ -967,10 +1133,26 @@ fn shade(scene: &Scene, m: &MaterialData, geo: &Geo, view: Vec3) -> Vec3 {
     let a004 = (r[0] * r[0]).min(pow5(1.0 - nv)) * r[0] + r[1];
     let (ab_x, ab_y) = (-1.04 * a004 + r[2], 1.04 * a004 + r[3]);
     let spec_amb = f0 * ab_x + Vec3::splat(ab_y);
-    let amb = (scene.env.at(n, 1.0) * diffuse_color + scene.env.at(refl, rough) * spec_amb)
-        * (ao * scene.sheet.ambient);
+    let amb = if let Some(ibl) = scene.ibl {
+        // Image-based: SH irradiance for the diffuse part, the prefiltered environment for the
+        // specular part, each with its own occlusion (ADR-0070).
+        let diff = lab_env::irradiance(&ibl.sh, n) * diffuse_color * (1.0 / PI);
+        let spec = lab_env::specular(ibl, refl, rough) * spec_amb;
+        (diff * ao + spec * spec_occlusion(ao, nv, rough)) * scene.sheet.ambient
+    } else {
+        (scene.env.at(n, 1.0) * diffuse_color + scene.env.at(refl, rough) * spec_amb)
+            * (ao * scene.sheet.ambient)
+    };
 
     lo + amb + Vec3::from(f.emissive)
+}
+
+/// Specular occlusion from the ambient occlusion `ao`: Lagarde's `(nv + ao)^k - 1 + ao` with the
+/// exponent `k = 2^(-16 rough - 1)` replaced by its two ends (`k = 0.5` at roughness 0, `k = 0`
+/// from 0.25 up, where it is `ao`), blended linearly: no `pow`, `exp2` or `log2` (ADR-0070).
+pub(crate) fn spec_occlusion(ao: f32, nv: f32, rough: f32) -> f32 {
+    let smooth = saturate((nv + ao).sqrt() - 1.0 + ao);
+    smooth + (ao - smooth) * saturate(rough * 4.0)
 }
 
 /// Rows of one cell rendered by one job; `render_sheet` and `render_sheet_jobs` cut the image into
@@ -1021,6 +1203,7 @@ fn render_band(sheet: &Sheet, scene: &Scene, m: &MaterialData, band: Band) -> Ve
     let half = half_extent(sheet);
     let origin = Vec3::new(0.0, 0.0, d);
     let ss = sheet.supersample;
+    let trilinear = sheet.filter == FilterMode::Trilinear;
     let (x0, x1, cy0, cy1) = cell_rect(sheet, band.cell);
     let (cw, ch) = ((x1 - x0) as f32, (cy1 - cy0) as f32);
     let (cx, cy, scale) = (cw * 0.5, ch * 0.5, cw.min(ch) * 0.5);
@@ -1037,15 +1220,26 @@ fn render_band(sheet: &Sheet, scene: &Scene, m: &MaterialData, band: Band) -> Ve
                     let Some(disc_num) = cover.test(ss, px, py, sx, sy, x1 - x0, cy1 - cy0) else {
                         continue;
                     };
-                    let v = Vec3::new((fx - cx) / scale * half, (cy - fy) / scale * half, -1.0);
+                    let ray = |dx: f32, dy: f32| {
+                        Vec3::new(
+                            (fx + dx - cx) / scale * half,
+                            (cy - (fy + dy)) / scale * half,
+                            -1.0,
+                        )
+                    };
+                    let v = ray(0.0, 0.0);
                     let dir = v.normalize();
                     let bq = origin.dot(dir);
+                    // Neighbouring rays one sample to the right and down, for the mip footprint.
+                    let step = 1.0 / ss as f32;
+                    let steps =
+                        trilinear.then(|| [ray(step, 0.0).normalize(), ray(0.0, step).normalize()]);
                     let geo = match &m.mesh {
-                        Some(mesh) => mesh_geo(mesh, origin, dir),
+                        Some(mesh) => mesh_geo(mesh, origin, dir, steps),
                         None => {
                             let disc = disc_num * cover.inv_t / v.dot(v);
                             let p = origin + dir * (-bq - disc.sqrt());
-                            Some(sphere_geo(sheet.tiling, p))
+                            Some(sphere_geo(sheet.tiling, p, origin, steps))
                         }
                     };
                     if let Some(geo) = geo {
@@ -1179,6 +1373,7 @@ mod tests {
             height: None,
             source: None,
             mesh: None,
+            mips: Default::default(),
         }
     }
 

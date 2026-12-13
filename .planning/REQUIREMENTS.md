@@ -29,10 +29,10 @@ Target look: a photographic PBR material-ball sheet (3x3 spheres on black, real 
 - [x] **PERF-03**: A 2K nine-material sheet renders within a stated budget; timing is measured in a `*_bench.rs` file and recorded, not asserted in unit tests
 
 ### FID: Filtering, AO and environment lighting (Phase 55)
-- [ ] **FID-01**: Mip chains for every map with trilinear (or footprint-based) sampling on CPU and GPU so 2K maps do not alias on small spheres; sRGB-correct downsampling
-- [ ] **FID-02**: The AO map is used (ambient and specular occlusion) on CPU and GPU, switchable per material
-- [ ] **FID-03**: Image-based lighting from a small procedural or checked-in CC0 HDR environment: diffuse irradiance (SH or small map) and a specular prefilter or a documented cheap approximation, with a BRDF term, on both CPU twin and GPU
-- [ ] **FID-04**: The environment is selected by flag and sheet field, with a black default keeping old goldens unchanged; CPU/GPU parity test within a measured bound; ADR names the approximation and its limits
+- [x] **FID-01**: Mip chains for every map with trilinear (or footprint-based) sampling on CPU and GPU so 2K maps do not alias on small spheres; sRGB-correct downsampling
+- [x] **FID-02**: The AO map is used (ambient and specular occlusion) on CPU and GPU, switchable per material
+- [x] **FID-03**: Image-based lighting from a small procedural or checked-in CC0 HDR environment: diffuse irradiance (SH or small map) and a specular prefilter or a documented cheap approximation, with a BRDF term, on both CPU twin and GPU
+- [x] **FID-04**: The environment is selected by flag and sheet field, with a black default keeping old goldens unchanged; CPU/GPU parity test within a measured bound; ADR names the approximation and its limits
 
 ### DSP: Deep relief (Phase 56)
 - [ ] **DSP-01**: Better parallax (steeper, with relief-safe step count, optional self-shadowing from the height map) on CPU and GPU with parity
@@ -61,7 +61,7 @@ Target look: a photographic PBR material-ball sheet (3x3 spheres on black, real 
 | TEX-01..05 | 52 | Complete (512 px set) |
 | SHT-01..04 | 53 | Complete |
 | PERF-01..03 | 54 | Complete |
-| FID-01..04 | 55 | Pending |
+| FID-01..04 | 55 | Complete |
 | DSP-01..03 | 56 | Pending |
 | REG-01..03 | 57 | Pending |
 

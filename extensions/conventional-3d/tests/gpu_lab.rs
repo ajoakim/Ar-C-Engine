@@ -13,9 +13,10 @@
 use std::path::{Path, PathBuf};
 
 use conventional_3d::lab::{
-    RenderedImage, Sheet, load_sheet, load_sheet_slots, render_sheet, sheet_materials_dir,
-    sheet_models_dir,
+    FilterMode, RenderedImage, Sheet, load_sheet, load_sheet_slots, render_sheet,
+    sheet_materials_dir, sheet_models_dir,
 };
+use conventional_3d::lab_env::EnvMode;
 use conventional_3d::lab_gpu::{GpuSheet, STORAGE_BUFFERS};
 use engine_render::RenderBackend;
 use engine_render_wgpu::WgpuBackend;
@@ -158,6 +159,92 @@ fn parity(label: &str, b: &mut WgpuBackend) {
     }
 }
 
+/// Phase 55 variants of the shipped sheets: trilinear mips and the two environments, on spheres
+/// (normal map, bump, parallax) and on the mesh path.
+const FIDELITY: [(&str, &str, u32, u32, FilterMode, EnvMode); 5] = [
+    (
+        "relief-trilinear",
+        "relief",
+        384,
+        192,
+        FilterMode::Trilinear,
+        EnvMode::Off,
+    ),
+    (
+        "relief-studio",
+        "relief",
+        384,
+        192,
+        FilterMode::Bilinear,
+        EnvMode::Studio,
+    ),
+    (
+        "model-trilinear-daylight",
+        "model",
+        576,
+        192,
+        FilterMode::Trilinear,
+        EnvMode::Daylight,
+    ),
+    (
+        "reference-trilinear-studio",
+        "reference",
+        480,
+        480,
+        FilterMode::Trilinear,
+        EnvMode::Studio,
+    ),
+    (
+        "reference-trilinear-daylight",
+        "reference",
+        480,
+        480,
+        FilterMode::Trilinear,
+        EnvMode::Daylight,
+    ),
+];
+
+fn fidelity(label: &str, b: &mut WgpuBackend) {
+    for (name, sheet_name, w, h, filter, env) in FIDELITY {
+        let (mut sheet, mats) = load(sheet_name, w, h);
+        sheet.filter = filter;
+        sheet.environment = env;
+        let cpu = render_sheet(&sheet, &mats).expect("cpu");
+        let gpu = gpu_render(b, &sheet, &mats);
+        assert_within(&format!("{label} {name} {w}x{h}"), &delta(&cpu, &gpu));
+        if let Ok(dir) = std::env::var("ARC_LAB_PNG_DIR") {
+            std::fs::create_dir_all(&dir).expect("dir");
+            gpu.write_png(&Path::new(&dir).join(format!("{label}_{name}_gpu.png")))
+                .expect("png");
+            cpu.write_png(&Path::new(&dir).join(format!("{label}_{name}_cpu.png")))
+                .expect("png");
+        }
+    }
+}
+
+#[test]
+fn fidelity_variants_match_on_the_software_adapter() {
+    if let Some(mut b) = software() {
+        fidelity("software", &mut b);
+    }
+}
+
+#[test]
+fn fidelity_variants_match_on_the_hardware_adapter() {
+    let Ok(mut b) = WgpuBackend::new_offscreen(16, 16) else {
+        println!("SKIP gpu_lab: no hardware adapter");
+        return;
+    };
+    if b.capabilities().software
+        || b.adapter_summary().to_lowercase().contains("paravirtual")
+        || !b.program_supported(STORAGE_BUFFERS)
+    {
+        println!("SKIP gpu_lab: no suitable hardware adapter");
+        return;
+    }
+    fidelity("hardware", &mut b);
+}
+
 fn software() -> Option<WgpuBackend> {
     match WgpuBackend::new_offscreen_software(16, 16) {
         Ok(b) if b.program_supported(STORAGE_BUFFERS) => Some(b),
@@ -206,7 +293,11 @@ fn full_reference(b: &mut WgpuBackend, label: &str) {
     );
     println!("{label} reference 1200x1200: {d:?}");
     assert!(d.max <= FULL_MAX_DELTA, "{label}: max delta {}", d.max);
-    assert!(d.over2 <= FULL_MAX_BAD, "{label}: {} pixels over 2", d.over2);
+    assert!(
+        d.over2 <= FULL_MAX_BAD,
+        "{label}: {} pixels over 2",
+        d.over2
+    );
     assert!(d.mean <= MAX_MEAN, "{label}: mean delta {}", d.mean);
 }
 

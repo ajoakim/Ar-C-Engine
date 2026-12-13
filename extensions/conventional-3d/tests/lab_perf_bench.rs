@@ -28,7 +28,10 @@ fn two_k_reference_sheet_by_thread_count() {
     println!("2048x2048 nine-material reference sheet, {cores} logical cores");
     let t = Instant::now();
     let single = render_sheet(&sheet, &mats).unwrap();
-    println!("  1 thread (render_sheet): {:.2} s", t.elapsed().as_secs_f64());
+    println!(
+        "  1 thread (render_sheet): {:.2} s",
+        t.elapsed().as_secs_f64()
+    );
     let (sheet, mats) = (Arc::new(sheet), Arc::new(mats));
     for threads in [2, 4, cores.max(2)] {
         let jobs = render_jobs(threads).unwrap();
