@@ -405,8 +405,10 @@ fn lab_main(@builtin(global_invocation_id) gid: vec3<u32>) {
         let x1 = (col + 1u) * w / cols;
         let y0 = row * h / rows;
         let y1 = (row + 1u) * h / rows;
-        let cw = f32(x1 - x0);
-        let ch = f32(y1 - y0);
+        let cwi = x1 - x0;
+        let chi = y1 - y0;
+        let cw = f32(cwi);
+        let ch = f32(chi);
         let cx = cw * 0.5;
         let cy = ch * 0.5;
         let scale = min(cw, ch) * 0.5;
@@ -415,19 +417,29 @@ fn lab_main(@builtin(global_invocation_id) gid: vec3<u32>) {
         let origin = vec3<f32>(0.0, 0.0, d);
         let ss = params[4u];
         let mb = cell * 32u;
+        // Integer silhouette test and cancellation-free discriminant (CellCover in lab.rs).
+        let cov = 50u + 3u * cell;
+        let t_int = bitcast<i32>(params[cov]);
+        let t_frac = pf(cov + 1u);
+        let inv_t = pf(cov + 2u);
+        let iss = i32(ss);
         var acc = vec3<f32>(0.0);
         for (var sy = 0u; sy < ss; sy = sy + 1u) {
             for (var sx = 0u; sx < ss; sx = sx + 1u) {
-                let fx = f32(gid.x - x0) + (f32(sx) + 0.5) / f32(ss);
-                let fy = f32(gid.y - y0) + (f32(sy) + 0.5) / f32(ss);
-                let dir = normalize(vec3<f32>((fx - cx) / scale * half_ext, (cy - fy) / scale * half_ext, -1.0));
-                let bq = dot(origin, dir);
-                let disc = bq * bq - (d * d - 1.0);
-                if disc >= 0.0 {
+                let ix = 2 * iss * i32(gid.x - x0) + 2 * i32(sx) + 1 - iss * i32(cwi);
+                let iy = 2 * iss * i32(gid.y - y0) + 2 * i32(sy) + 1 - iss * i32(chi);
+                let dn = t_int - (ix * ix + iy * iy);
+                if dn >= 0 {
+                    let fx = f32(gid.x - x0) + (f32(sx) + 0.5) / f32(ss);
+                    let fy = f32(gid.y - y0) + (f32(sy) + 0.5) / f32(ss);
+                    let v = vec3<f32>((fx - cx) / scale * half_ext, (cy - fy) / scale * half_ext, -1.0);
+                    let dir = normalize(v);
+                    let bq = dot(origin, dir);
                     var geo: Geo;
                     if mats[mb + 30u] > 0u {
                         geo = mesh_geo(mb, origin, dir);
                     } else {
+                        let disc = (f32(dn) + t_frac) * inv_t / dot(v, v);
                         geo = sphere_geo(origin + dir * (-bq - sqrt(disc)), pf(5u));
                     }
                     if geo.hit {

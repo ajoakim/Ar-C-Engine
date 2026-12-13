@@ -11,7 +11,9 @@ use engine_sdk::{
 };
 
 use crate::import::ImportedTexture;
-use crate::lab::{LabError, RenderedImage, Scene, Sheet, half_extent, relief_source, srgb_table};
+use crate::lab::{
+    LabError, RenderedImage, Scene, Sheet, cell_cover, half_extent, relief_source, srgb_table,
+};
 use crate::lab_mesh::MAX_MESH_TRIANGLES;
 use crate::material_file::MaterialData;
 
@@ -19,6 +21,8 @@ use crate::material_file::MaterialData;
 pub const STORAGE_BUFFERS: u32 = 6;
 /// Words per material record in the materials buffer.
 const MAT_STRIDE: usize = 32;
+/// First params word of the per-cell coverage limits (three words per cell).
+const COVER_BASE: usize = 50;
 /// Bytes of one storage binding the backend allows by default (wgpu's 128 MiB limit).
 const MAX_BINDING_BYTES: usize = 128 * 1024 * 1024;
 
@@ -76,7 +80,7 @@ impl GpuSheet {
         }
         let scene = Scene::new(sheet);
         let (w, h) = sheet.resolution;
-        let mut p = vec![0u32; 50];
+        let mut p = vec![0u32; COVER_BASE + 3 * (sheet.columns * sheet.rows) as usize];
         p[0] = w;
         p[1] = h;
         p[2] = sheet.columns;
@@ -99,6 +103,16 @@ impl GpuSheet {
             for (i, c) in [radiance.x, radiance.y, radiance.z].into_iter().enumerate() {
                 p[22 + 8 * k + i] = fbits(c);
             }
+        }
+
+        // Per cell: the integer coverage limit (`lab::CellCover`) of its pixel size.
+        for cell in 0..sheet.columns * sheet.rows {
+            let (col, row) = (cell % sheet.columns, cell / sheet.columns);
+            let cw = (col + 1) * w / sheet.columns - col * w / sheet.columns;
+            let ch = (row + 1) * h / sheet.rows - row * h / sheet.rows;
+            let c = cell_cover(sheet, cw, ch);
+            let at = COVER_BASE + 3 * cell as usize;
+            (p[at], p[at + 1], p[at + 2]) = (c.t_int as u32, fbits(c.frac), fbits(c.inv_t));
         }
 
         let mut mats = vec![0u32; MAT_STRIDE * materials.len()];

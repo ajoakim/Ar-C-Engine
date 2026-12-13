@@ -708,6 +708,63 @@ impl<'a> Scene<'a> {
     }
 }
 
+/// Integer coverage test of a cell's samples (ADR-0068). The ray `(X, Y, -1)` from `(0, 0, d)` hits
+/// the unit sphere exactly when `(d^2 - 1)(X^2 + Y^2) <= 1`; with `X = I / (2 ss) / scale * half`
+/// for an integer `I` that is `Ix^2 + Iy^2 <= T`, a comparison of integers with the limit
+/// `T = (2 ss scale / half)^2 / (d^2 - 1)`. Evaluated this way the CPU and the GPU decide the
+/// silhouette identically (a float discriminant flips on a sample that sits on the edge to within
+/// rounding, which the symmetric sample positions of a square cell produce: 124 levels of error on
+/// one pixel). The same numbers give the discriminant without cancellation:
+/// `disc = (T - S) / (T * (X^2 + Y^2 + 1))`.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct CellCover {
+    /// `floor(T)` (clamped to `i32::MAX`).
+    pub(crate) t_int: i32,
+    /// `T - floor(T)`.
+    pub(crate) frac: f32,
+    /// `1 / T`.
+    pub(crate) inv_t: f32,
+}
+
+/// The coverage limit of a `cw` x `ch` cell.
+pub(crate) fn cell_cover(sheet: &Sheet, cw: u32, ch: u32) -> CellCover {
+    let (d, half) = (
+        f64::from(sheet.camera.distance),
+        f64::from(half_extent(sheet)),
+    );
+    let scale = f64::from(cw.min(ch) as f32 * 0.5);
+    let k = 2.0 * f64::from(sheet.supersample) * scale / half;
+    let t = k * k / (d * d - 1.0);
+    let t_int = t.floor().min(f64::from(i32::MAX));
+    CellCover {
+        t_int: t_int as i32,
+        frac: (t - t_int) as f32,
+        inv_t: (1.0 / t) as f32,
+    }
+}
+
+impl CellCover {
+    /// `T - S` (the discriminant numerator) when sample `(sx, sy)` of pixel `(px, py)` of the cell
+    /// hits the sphere, `None` otherwise.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn test(
+        &self,
+        ss: u32,
+        px: u32,
+        py: u32,
+        sx: u32,
+        sy: u32,
+        cw: u32,
+        ch: u32,
+    ) -> Option<f32> {
+        let ss = ss as i32;
+        let ix = 2 * ss * px as i32 + 2 * sx as i32 + 1 - ss * cw as i32;
+        let iy = 2 * ss * py as i32 + 2 * sy as i32 + 1 - ss * ch as i32;
+        let d = self.t_int - (ix * ix + iy * iy);
+        (d >= 0).then(|| d as f32 + self.frac)
+    }
+}
+
 /// Which relief source a material resolves to (`Relief` plus the maps it has).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Src {
@@ -967,6 +1024,7 @@ pub fn render_sheet(sheet: &Sheet, materials: &[MaterialData]) -> Result<Rendere
         let (y0, y1) = (row * h / sheet.rows, (row + 1) * h / sheet.rows);
         let (cw, ch) = ((x1 - x0) as f32, (y1 - y0) as f32);
         let (cx, cy, scale) = (cw * 0.5, ch * 0.5, cw.min(ch) * 0.5);
+        let cover = cell_cover(sheet, x1 - x0, y1 - y0);
         for y in y0..y1 {
             for x in x0..x1 {
                 let mut acc = Vec3::ZERO;
@@ -974,17 +1032,17 @@ pub fn render_sheet(sheet: &Sheet, materials: &[MaterialData]) -> Result<Rendere
                     for sx in 0..ss {
                         let fx = (x - x0) as f32 + (sx as f32 + 0.5) / ss as f32;
                         let fy = (y - y0) as f32 + (sy as f32 + 0.5) / ss as f32;
-                        let dir =
-                            Vec3::new((fx - cx) / scale * half, (cy - fy) / scale * half, -1.0)
-                                .normalize();
-                        let bq = origin.dot(dir);
-                        let disc = bq * bq - (d * d - 1.0);
-                        if disc < 0.0 {
+                        let Some(disc_num) = cover.test(ss, x - x0, y - y0, sx, sy, x1 - x0, y1 - y0)
+                        else {
                             continue;
-                        }
+                        };
+                        let v = Vec3::new((fx - cx) / scale * half, (cy - fy) / scale * half, -1.0);
+                        let dir = v.normalize();
+                        let bq = origin.dot(dir);
                         let geo = match &m.mesh {
                             Some(mesh) => mesh_geo(mesh, origin, dir),
                             None => {
+                                let disc = disc_num * cover.inv_t / v.dot(v);
                                 let p = origin + dir * (-bq - disc.sqrt());
                                 Some(sphere_geo(sheet.tiling, p))
                             }

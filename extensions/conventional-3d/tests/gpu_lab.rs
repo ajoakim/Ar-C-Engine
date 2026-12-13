@@ -63,12 +63,14 @@ struct Delta {
     mean: f64,
     /// Pixels whose largest channel delta is above 1.
     over1: usize,
+    /// Pixels whose largest channel delta is above 2.
+    over2: usize,
     pixels: usize,
 }
 
 fn delta(a: &RenderedImage, b: &RenderedImage) -> Delta {
     assert_eq!((a.width, a.height), (b.width, b.height));
-    let (mut max, mut sum, mut over1) = (0u8, 0u64, 0usize);
+    let (mut max, mut sum, mut over1, mut over2) = (0u8, 0u64, 0usize, 0usize);
     for (pa, pb) in a
         .rgb
         .as_chunks::<3>()
@@ -84,11 +86,13 @@ fn delta(a: &RenderedImage, b: &RenderedImage) -> Delta {
             .map(|(x, y)| u64::from(x.abs_diff(*y)))
             .sum::<u64>();
         over1 += usize::from(d > 1);
+        over2 += usize::from(d > 2);
     }
     Delta {
         max,
         mean: sum as f64 / a.rgb.len() as f64,
         over1,
+        over2,
         pixels: a.rgb.len() / 3,
     }
 }
@@ -100,7 +104,7 @@ const SCENES: [(&str, u32, u32); 4] = [
     ("starter", 288, 192),
     ("relief", 384, 192),
     ("model", 576, 192),
-    // Nine scans, the photo-rim preset and name labels (Phase 53); no golden, only this parity.
+    // Nine scans, the photo-rim preset and name labels (Phase 53).
     ("reference", 480, 480),
 ];
 
@@ -116,27 +120,21 @@ const MAX_DELTA: u8 = 2;
 const MAX_OVER1_FRACTION: f64 = 0.0002;
 const MAX_MEAN: f64 = 0.01;
 
-/// The `reference` sheet is full of one-pixel discontinuities (sphere silhouettes against black,
-/// sharp height steps of the scans, 14x rim light): on a hardware adapter a few dozen of its 230400
-/// pixels resolve a sub-sample differently (neighbours differ by 100 or more levels), which moves
-/// that pixel by up to about 30 levels. WARP is bit-identical (max 1). So this scene keeps the mean
-/// and the pixel-count bounds (twice the fraction) and allows 32 levels for those pixels; a wrong
-/// formula still moves whole regions (the negative control above).
-const EDGE_MAX_DELTA: u8 = 32;
-const EDGE_OVER1_FRACTION: f64 = 0.0004;
+/// The `reference` sheet at its shipped 1200 x 1200 is checked against a measured noise floor instead
+/// (ADR-0068). Its remaining GPU/CPU differences are not rounding of the shading: a parallax march
+/// that grazes a height step to within one ulp takes the other branch. The CPU renderer does the
+/// same against itself: moving the camera distance by 1 to 3 ulp changes 2 to 3 of its 1.44 million
+/// pixels by 8 to 57 levels (always parallax materials; the same pixel, (491, 650), is the one the
+/// Intel Arc differs on by 8). So: at most 8 pixels may differ by more than 2 levels (floor 3),
+/// none by more than 64 (floor 57), and the mean bound stays.
+const FULL_MAX_BAD: usize = 8;
+const FULL_MAX_DELTA: u8 = 64;
 
 fn assert_within(label: &str, d: &Delta) {
     println!("{label}: {d:?}");
-    let edgy = label.contains("reference");
-    let max = if edgy { EDGE_MAX_DELTA } else { MAX_DELTA };
-    let frac = if edgy {
-        EDGE_OVER1_FRACTION
-    } else {
-        MAX_OVER1_FRACTION
-    };
-    assert!(d.max <= max, "{label}: max channel delta {}", d.max);
+    assert!(d.max <= MAX_DELTA, "{label}: max channel delta {}", d.max);
     assert!(
-        (d.over1 as f64) <= frac * d.pixels as f64,
+        (d.over1 as f64) <= MAX_OVER1_FRACTION * d.pixels as f64,
         "{label}: {} of {} pixels off by more than 1",
         d.over1,
         d.pixels
@@ -197,6 +195,33 @@ fn gpu_matches_cpu_on_the_hardware_adapter() {
         return;
     }
     parity("hardware", &mut b);
+}
+
+/// The reference sheet at its shipped size against the measured noise floor (see `FULL_MAX_BAD`).
+fn full_reference(b: &mut WgpuBackend, label: &str) {
+    let (sheet, mats) = load("reference", 1200, 1200);
+    let d = delta(
+        &render_sheet(&sheet, &mats).expect("cpu"),
+        &gpu_render(b, &sheet, &mats),
+    );
+    println!("{label} reference 1200x1200: {d:?}");
+    assert!(d.max <= FULL_MAX_DELTA, "{label}: max delta {}", d.max);
+    assert!(d.over2 <= FULL_MAX_BAD, "{label}: {} pixels over 2", d.over2);
+    assert!(d.mean <= MAX_MEAN, "{label}: mean delta {}", d.mean);
+}
+
+#[test]
+fn reference_sheet_at_full_size_stays_within_the_noise_floor() {
+    if let Some(mut b) = software() {
+        full_reference(&mut b, "software");
+    }
+    if let Ok(mut b) = WgpuBackend::new_offscreen(16, 16)
+        && !b.capabilities().software
+        && !b.adapter_summary().to_lowercase().contains("paravirtual")
+        && b.program_supported(STORAGE_BUFFERS)
+    {
+        full_reference(&mut b, "hardware");
+    }
 }
 
 /// The comparison is not vacuous: the GPU image of a sheet with 3 percent more exposure, a

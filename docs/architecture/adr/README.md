@@ -67,5 +67,6 @@ To add an ADR, copy `0000-template.md` to the next free number (4-digit zero-pad
 | [0065](0065-render-pipeline-hot-reload.md) | Render pipeline hot reload, multi-directory watch, lab live reload | accepted (unstable) |
 | [0066](0066-cc0-texture-import-and-starter-set.md) | CC0 texture import tool, source sidecar and the real starter set | accepted (unstable) |
 | [0067](0067-reference-sheet-presets-and-labels.md) | Reference sheet, presets, labels and the live switcher | accepted (unstable) |
+| [0068](0068-exact-silhouette-coverage.md) | Exact silhouette coverage and the GPU/CPU noise floor | accepted (unstable) |
 
 The LOD transition technique (WS-05) is the combination of [ADR-0010](0010-terrain-lod-skirts-and-shared-border-sampling.md) (skirts, shared-border sampling) and [ADR-0014](0014-vertex-morph-attribute-geomorphing.md) (geomorphing), extended by [ADR-0031](0031-appearance-morph.md) (appearance morph).

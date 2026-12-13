@@ -32,3 +32,5 @@ The goal sheet is nine real materials as spheres on black with a bright rim ligh
 ## Evidence
 
 `tests/lab_reference.rs`, `tests/gpu_lab.rs` (`reference` parity and CPU golden), `tests/lab_live.rs` (`viewer_switches_preset_and_labels`), `docs/images/material-sheet-reference*.png`.
+
+Update (ADR-0068): the 32-level bound was a tolerance over a real divergence; the cause was found and fixed and the reference scene is back to the common 2-level bound.
