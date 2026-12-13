@@ -158,7 +158,8 @@ Phases 45-51, 7 plans, 28 of 29 requirements satisfied (HOT-02 console text entr
   1. Improved parallax with optional height self-shadow on CPU and GPU, parity measured.
   2. Opt-in true displacement for silhouettes with documented cap and cost.
   3. Relief selector per material and sheet, defaults leave goldens unchanged; ADR, docs and inspected images.
-**Plans**: TBD
+**Plans**: 1 plan
+- [x] 56-01-PLAN.md - deep parallax, self-shadow, displacement, sinusoidal poles, metered exposure (ADR-0071)
 
 ### Phase 57: Visual regression gate and milestone gate
 **Goal**: A standing guard that the photographic sheet keeps looking right.
@@ -569,9 +570,9 @@ Plans:
 | 51. Review and VALIDATION for phases 36-44 | v1.9 | 1/1 | Complete | 2026-12-12 |
 | 52. CC0 texture import tool and starter set | v1.10 | 1/1 | Complete | 2026-12-12 |
 | 53. Reference sheet, labels, presets and live switcher | v1.10 | 1/1 | Complete | 2026-12-12 |
-| 54. CPU renderer performance | v1.10 | 0/TBD | Not started | - |
-| 55. Filtering, ambient occlusion and environment lighting | v1.10 | 0/TBD | Not started | - |
-| 56. Deep relief: parallax self-shadow and true displacement | v1.10 | 0/TBD | Not started | - |
+| 54. CPU renderer performance | v1.10 | 1/1 | Complete | 2026-12-12 |
+| 55. Filtering, ambient occlusion and environment lighting | v1.10 | 1/1 | Complete | 2026-12-12 |
+| 56. Deep relief: parallax self-shadow and true displacement | v1.10 | 1/1 | Complete | 2026-12-12 |
 | 57. Visual regression gate and milestone gate | v1.10 | 0/TBD | Not started | - |
 
 ### Phase 16: GPU offload (USER-PRIORITISED)

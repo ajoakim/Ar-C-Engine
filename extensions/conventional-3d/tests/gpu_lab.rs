@@ -13,8 +13,8 @@
 use std::path::{Path, PathBuf};
 
 use conventional_3d::lab::{
-    FilterMode, RenderedImage, Sheet, load_sheet, load_sheet_slots, render_sheet,
-    sheet_materials_dir, sheet_models_dir,
+    Depth, FilterMode, Projection, RenderedImage, Sheet, load_sheet, load_sheet_slots,
+    render_sheet, sheet_materials_dir, sheet_models_dir,
 };
 use conventional_3d::lab_env::EnvMode;
 use conventional_3d::lab_gpu::{GpuSheet, STORAGE_BUFFERS};
@@ -44,6 +44,15 @@ fn load(name: &str, w: u32, h: u32) -> (Sheet, Vec<conventional_3d::material_fil
     )
     .expect("materials");
     (sheet, mats)
+}
+
+/// The shipped reference sheet turns the Phase 56 options on; the older parity scenes below keep
+/// their strict bound by pinning the Phase 55 look (the shipped look is `deep_relief`'s).
+fn pin_phase55(sheet: &mut Sheet) {
+    sheet.depth = Depth::Standard;
+    sheet.self_shadow = false;
+    sheet.projection = Projection::LatLong;
+    sheet.auto_exposure = false;
 }
 
 fn gpu_render(
@@ -143,10 +152,34 @@ fn assert_within(label: &str, d: &Delta) {
     assert!(d.mean <= MAX_MEAN, "{label}: mean delta {}", d.mean);
 }
 
+/// Deep relief variants (ADR-0071). Same as `assert_within` except for the branch flips of
+/// ADR-0068 (4): at the shipped sheet's 480 x 480 one pixel of the hardware image differs by 13
+/// levels, and the CPU renderer differs from itself on that very pixel by 13 when the camera
+/// distance moves by one ulp (`lab_reference::branch_flips_are_the_cpu_noise_floor`). So up to two
+/// pixels may exceed 2 levels, none 32, and the mean bound stays.
+const RELIEF_MAX_BAD: usize = 2;
+const RELIEF_MAX_DELTA: u8 = 32;
+
+fn assert_within_relief(label: &str, d: &Delta) {
+    println!("{label}: {d:?}");
+    assert!(
+        d.max <= RELIEF_MAX_DELTA,
+        "{label}: max channel delta {}",
+        d.max
+    );
+    assert!(
+        d.over2 <= RELIEF_MAX_BAD,
+        "{label}: {} pixels over 2",
+        d.over2
+    );
+    assert!(d.mean <= MAX_MEAN, "{label}: mean delta {}", d.mean);
+}
+
 fn parity(label: &str, b: &mut WgpuBackend) {
     println!("{label}: adapter {}", b.adapter_summary());
     for (name, w, h) in SCENES {
-        let (sheet, mats) = load(name, w, h);
+        let (mut sheet, mats) = load(name, w, h);
+        pin_phase55(&mut sheet);
         let cpu = render_sheet(&sheet, &mats).expect("cpu");
         let gpu = gpu_render(b, &sheet, &mats);
         assert_within(&format!("{label} {name} {w}x{h}"), &delta(&cpu, &gpu));
@@ -207,6 +240,7 @@ const FIDELITY: [(&str, &str, u32, u32, FilterMode, EnvMode); 5] = [
 fn fidelity(label: &str, b: &mut WgpuBackend) {
     for (name, sheet_name, w, h, filter, env) in FIDELITY {
         let (mut sheet, mats) = load(sheet_name, w, h);
+        pin_phase55(&mut sheet);
         sheet.filter = filter;
         sheet.environment = env;
         let cpu = render_sheet(&sheet, &mats).expect("cpu");
@@ -220,6 +254,76 @@ fn fidelity(label: &str, b: &mut WgpuBackend) {
                 .expect("png");
         }
     }
+}
+
+/// Phase 56 variants (ADR-0071): deep parallax with self-shadow, true displacement, the sinusoidal
+/// projection and metered exposure, on spheres, on the mesh path (displacement falls back to deep
+/// parallax) and on the shipped reference sheet (which turns them all on).
+const DEEP: [(&str, &str, u32, u32, &str); 5] = [
+    ("relief-deep-shadow", "relief", 384, 192, "deep+shadow"),
+    ("relief-displace", "relief", 384, 192, "displace"),
+    ("starter-sinusoidal", "starter", 288, 192, "sinusoidal"),
+    (
+        "model-displace-shadow",
+        "model",
+        576,
+        192,
+        "displace+shadow",
+    ),
+    ("reference-shipped", "reference", 480, 480, "shipped"),
+];
+
+fn apply_depth_variant(sheet: &mut Sheet, how: &str) {
+    for part in how.split('+') {
+        match part {
+            "deep" => sheet.depth = Depth::Deep,
+            "displace" => sheet.depth = Depth::Displace,
+            "shadow" => sheet.self_shadow = true,
+            "sinusoidal" => sheet.projection = Projection::Sinusoidal,
+            "shipped" => {}
+            other => panic!("unknown variant {other}"),
+        }
+    }
+}
+
+fn deep_relief(label: &str, b: &mut WgpuBackend) {
+    for (name, sheet_name, w, h, how) in DEEP {
+        let (mut sheet, mats) = load(sheet_name, w, h);
+        apply_depth_variant(&mut sheet, how);
+        let cpu = render_sheet(&sheet, &mats).expect("cpu");
+        let gpu = gpu_render(b, &sheet, &mats);
+        assert_within_relief(&format!("{label} {name} {w}x{h}"), &delta(&cpu, &gpu));
+        if let Ok(dir) = std::env::var("ARC_LAB_PNG_DIR") {
+            std::fs::create_dir_all(&dir).expect("dir");
+            gpu.write_png(&Path::new(&dir).join(format!("{label}_{name}_gpu.png")))
+                .expect("png");
+            cpu.write_png(&Path::new(&dir).join(format!("{label}_{name}_cpu.png")))
+                .expect("png");
+        }
+    }
+}
+
+#[test]
+fn deep_relief_variants_match_on_the_software_adapter() {
+    if let Some(mut b) = software() {
+        deep_relief("software", &mut b);
+    }
+}
+
+#[test]
+fn deep_relief_variants_match_on_the_hardware_adapter() {
+    let Ok(mut b) = WgpuBackend::new_offscreen(16, 16) else {
+        println!("SKIP gpu_lab: no hardware adapter");
+        return;
+    };
+    if b.capabilities().software
+        || b.adapter_summary().to_lowercase().contains("paravirtual")
+        || !b.program_supported(STORAGE_BUFFERS)
+    {
+        println!("SKIP gpu_lab: no suitable hardware adapter");
+        return;
+    }
+    deep_relief("hardware", &mut b);
 }
 
 #[test]
@@ -339,6 +443,18 @@ fn comparison_fails_on_small_differences() {
     let d = delta(&cpu, &gpu_render(&mut b, &sheet, &flat));
     println!("parallax off: {d:?}");
     assert!(d.max > MAX_DELTA || d.mean > MAX_MEAN);
+    // The Phase 56 switches are not vacuous either: a GPU image with self-shadow, or with
+    // displacement, is far from the CPU image without it.
+    for (what, depth, shadow) in [
+        ("self-shadow", Depth::Standard, true),
+        ("displacement", Depth::Displace, false),
+    ] {
+        let mut other = sheet.clone();
+        (other.depth, other.self_shadow) = (depth, shadow);
+        let d = delta(&cpu, &gpu_render(&mut b, &other, &mats));
+        println!("{what} only on the GPU: {d:?}");
+        assert!(d.max > MAX_DELTA || d.mean > MAX_MEAN, "{what}");
+    }
 }
 
 /// GPB-07 on both renderers: flat, normal-map, bump and parallax cells of one material differ

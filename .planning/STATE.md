@@ -7,7 +7,7 @@ last_updated: "2026-12-12T00:00:00.000Z"
 last_activity: 2026-12-12
 progress:
   total_phases: 6
-  completed_phases: 2
+  completed_phases: 5
   total_plans: 0
   completed_plans: 0
   percent: 0
@@ -20,14 +20,14 @@ progress:
 See: .planning/PROJECT.md (updated 2026-12-12, v1.10 started)
 
 **Core value:** The engine core stays general-purpose and independent of any specialized capability (planetary, physics, scripting).
-**Current focus:** v1.10 Material lab II: photographic materials (phases 52-57); phases 52-55 done; next: plan phase 56 (deep relief)
+**Current focus:** v1.10 Material lab II: photographic materials (phases 52-57); phases 52-56 done; next: phase 57 (visual regression gate)
 
 ## Current Position
 
-Phase: 55 complete (52-57 defined)
-Plan: 55-01 done
-Status: Phases 52 and 53 shipped (nine CC0 scans at 512 px, importer, reference sheet, presets, labels, live switching); parity debt fixed (ADR-0068), threaded CPU renderer and BVH (ADR-0069); mips, AO switch and procedural environment lighting on both renderers (ADR-0070); ready to plan phase 56
-Last activity: 2026-12-12 - Phase 55 executed
+Phase: 56 complete (52-57 defined)
+Plan: 56-01 done
+Status: Phases 52 and 53 shipped (nine CC0 scans at 512 px, importer, reference sheet, presets, labels, live switching); parity debt fixed (ADR-0068), threaded CPU renderer and BVH (ADR-0069); mips, AO switch and procedural environment lighting on both renderers (ADR-0070); deep parallax, height self-shadow, displaced silhouettes, sinusoidal poles and metered exposure (ADR-0071); ready for phase 57
+Last activity: 2026-12-12 - Phase 56 executed
 
 ## Performance Metrics
 

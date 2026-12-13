@@ -35,9 +35,9 @@ Target look: a photographic PBR material-ball sheet (3x3 spheres on black, real 
 - [x] **FID-04**: The environment is selected by flag and sheet field, with a black default keeping old goldens unchanged; CPU/GPU parity test within a measured bound; ADR names the approximation and its limits
 
 ### DSP: Deep relief (Phase 56)
-- [ ] **DSP-01**: Better parallax (steeper, with relief-safe step count, optional self-shadowing from the height map) on CPU and GPU with parity
-- [ ] **DSP-02**: An opt-in true displacement mode (tessellated or ray-marched sphere) gives correct silhouettes at a documented cost and cap
-- [ ] **DSP-03**: Relief mode is a per-material and per-sheet selector; defaults leave existing goldens unchanged; ADR and docs
+- [x] **DSP-01**: Better parallax (steeper, with relief-safe step count, optional self-shadowing from the height map) on CPU and GPU with parity
+- [x] **DSP-02**: An opt-in true displacement mode (tessellated or ray-marched sphere) gives correct silhouettes at a documented cost and cap
+- [x] **DSP-03**: Relief mode is a per-material and per-sheet selector; defaults leave existing goldens unchanged; ADR and docs
 
 ### REG: Visual regression gate (Phase 57)
 - [ ] **REG-01**: A standing test renders the reference sheet on the software adapter and compares with a per-OS golden or a tolerance-based reference, with a negative control
@@ -62,7 +62,7 @@ Target look: a photographic PBR material-ball sheet (3x3 spheres on black, real 
 | SHT-01..04 | 53 | Complete |
 | PERF-01..03 | 54 | Complete |
 | FID-01..04 | 55 | Complete |
-| DSP-01..03 | 56 | Pending |
+| DSP-01..03 | 56 | Complete |
 | REG-01..03 | 57 | Pending |
 
 **Coverage:** 22 requirements, 22 mapped.

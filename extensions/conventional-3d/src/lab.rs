@@ -18,6 +18,7 @@ use crate::error::ImportError;
 use crate::import::ImportedTexture;
 use crate::lab_env::{self, EnvData, EnvMode};
 use crate::lab_mesh::LabMesh;
+pub use crate::material_file::Depth;
 use crate::material_file::{MaterialData, MaterialError, Relief, check_name};
 
 /// Current sheet file version.
@@ -205,6 +206,31 @@ impl FilterMode {
     }
 }
 
+/// How the sphere's texture coordinates are laid out (ADR-0071).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Deserialize)]
+pub enum Projection {
+    /// Longitude and latitude (the default, unchanged): the texture is stretched sideways towards
+    /// the poles, where every texel row converges.
+    #[default]
+    LatLong,
+    /// Sinusoidal: u is multiplied by `cos(latitude)`, so a texel keeps its width all the way to
+    /// the poles (no pinching). The texture shears with the longitude instead, most at the limb at
+    /// high latitudes; the seam moves to the back of the sphere. Identical to `LatLong` on the
+    /// equator.
+    Sinusoidal,
+}
+
+impl Projection {
+    /// Parse `latlong` or `sinusoidal`.
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "latlong" => Some(Self::LatLong),
+            "sinusoidal" => Some(Self::Sinusoidal),
+            _ => None,
+        }
+    }
+}
+
 fn two() -> u32 {
     2
 }
@@ -287,6 +313,20 @@ pub struct Sheet {
     /// scales it.
     #[serde(default)]
     pub environment: EnvMode,
+    /// How height maps become depth for materials that do not choose (ADR-0071); `Standard`
+    /// (the Phase 47 parallax) by default.
+    #[serde(default)]
+    pub depth: Depth,
+    /// Height-field self-shadowing of the lights for materials that do not choose; off by default.
+    #[serde(default)]
+    pub self_shadow: bool,
+    /// Texture coordinates of spheres; `LatLong` by default.
+    #[serde(default)]
+    pub projection: Projection,
+    /// Scale `exposure` so the bright end of the picture lands just below clipping (metered on a
+    /// small CPU render, the same number for the CPU and GPU images); off by default.
+    #[serde(default)]
+    pub auto_exposure: bool,
 }
 
 impl Sheet {
@@ -312,6 +352,10 @@ impl Sheet {
             labels: LabelMode::Off,
             filter: FilterMode::Bilinear,
             environment: EnvMode::Off,
+            depth: Depth::Standard,
+            self_shadow: false,
+            projection: Projection::LatLong,
+            auto_exposure: false,
         }
     }
 
@@ -380,6 +424,36 @@ impl Sheet {
             self.exposure,
         ) = (camera, lights, sky, ambient, exposure);
         self.preset = Some(name.to_owned());
+        Ok(())
+    }
+
+    /// Set one of the ADR-0071 options by its flag name: `depth` (`standard`, `deep`, `displace`),
+    /// `self-shadow` and `auto-exposure` (`on`, `off`) or `projection` (`latlong`, `sinusoidal`).
+    /// Used by `material_lab --<name> <value>` and the live `lab.<name>` variables.
+    ///
+    /// # Errors
+    /// [`LabError::BadValue`] for an unknown name or value.
+    pub fn set_option(&mut self, name: &str, value: &str) -> Result<(), LabError> {
+        let flag = |v: &str| match v {
+            "on" => Ok(true),
+            "off" => Ok(false),
+            _ => Err(LabError::BadValue("expected on or off")),
+        };
+        match name {
+            "depth" => {
+                self.depth = Depth::parse(value).ok_or(LabError::BadValue(
+                    "depth must be standard, deep or displace",
+                ))?;
+            }
+            "projection" => {
+                self.projection = Projection::parse(value).ok_or(LabError::BadValue(
+                    "projection must be latlong or sinusoidal",
+                ))?;
+            }
+            "self-shadow" => self.self_shadow = flag(value)?,
+            "auto-exposure" => self.auto_exposure = flag(value)?,
+            _ => return Err(LabError::BadValue("unknown sheet option")),
+        }
         Ok(())
     }
 
@@ -906,6 +980,10 @@ pub(crate) struct Geo {
     par_num: f32,
     par_den: f32,
     fp: Option<Footprint>,
+    /// Half the length of the ray's chord through the unit sphere (spheres only; displacement).
+    half_chord: f32,
+    /// Depth of the shaded point below the top of the relief, `0..=1` of `parallax_scale`.
+    depth: f32,
 }
 
 /// Footprint used where the neighbouring sample's ray runs parallel to the surface (or away from
@@ -914,17 +992,30 @@ const FOOT_HUGE: f32 = 1.0;
 
 /// Spherical texture coordinates of the unit-sphere point `p`: u around the y axis (east = +x at
 /// the front), v from the north pole.
-fn sphere_uv(tiling: u32, p: Vec3) -> (f32, f32) {
-    let u = (0.5 + atan2(p.x, p.z) / (2.0 * PI)) * (2 * tiling) as f32;
+fn sphere_uv(tiling: u32, proj: Projection, p: Vec3) -> (f32, f32) {
     let ring = (1.0 - p.y * p.y).max(0.0).sqrt();
+    let lon = atan2(p.x, p.z) / (2.0 * PI);
+    let lon = if proj == Projection::Sinusoidal {
+        lon * ring
+    } else {
+        lon
+    };
+    let u = (0.5 + lon) * (2 * tiling) as f32;
     let v = (0.5 - atan2(p.y, ring) / PI) * tiling as f32;
     (u, v)
 }
 
 /// The sphere point `p` seen from `origin`; `steps` are the unit directions of the rays one sample
 /// to the right and one sample down, used for the footprint (`None` skips it).
-fn sphere_geo(tiling: u32, p: Vec3, origin: Vec3, steps: Option<[Vec3; 2]>) -> Geo {
-    let (u, v) = sphere_uv(tiling, p);
+fn sphere_geo(
+    tiling: u32,
+    proj: Projection,
+    p: Vec3,
+    origin: Vec3,
+    steps: Option<[Vec3; 2]>,
+    half_chord: f32,
+) -> Geo {
+    let (u, v) = sphere_uv(tiling, proj, p);
     let t_raw = Vec3::new(p.z, 0.0, -p.x);
     let t = if t_raw.length() < 1e-4 {
         Vec3::X
@@ -939,7 +1030,7 @@ fn sphere_geo(tiling: u32, p: Vec3, origin: Vec3, steps: Option<[Vec3; 2]>) -> G
             return (FOOT_HUGE, FOOT_HUGE);
         }
         let x = origin + d * (p.dot(p - origin) / nd);
-        let (u2, v2) = sphere_uv(tiling, x.normalize());
+        let (u2, v2) = sphere_uv(tiling, proj, x.normalize());
         let du = u2 - u;
         (du - period * (du / period + 0.5).floor(), v2 - v)
     };
@@ -956,6 +1047,8 @@ fn sphere_geo(tiling: u32, p: Vec3, origin: Vec3, steps: Option<[Vec3; 2]>) -> G
         par_num: tiling as f32,
         par_den: PI,
         fp,
+        half_chord,
+        depth: 0.0,
     }
 }
 
@@ -1000,12 +1093,124 @@ fn mesh_geo(mesh: &LabMesh, o: Vec3, dir: Vec3, steps: Option<[Vec3; 2]>) -> Opt
         par_num: 1.0,
         par_den: 1.0,
         fp,
+        half_chord: 0.0,
+        depth: 0.0,
     })
 }
 
-fn shade(scene: &Scene, m: &MaterialData, geo: &Geo, view: Vec3) -> Vec3 {
-    let (n_geo, t, b, u, v) = (geo.n, geo.t, geo.b, geo.u, geo.v);
+/// Steps of the deep parallax search and of its bisection refinement (ADR-0071).
+pub(crate) const DEEP_STEPS: u32 = 32;
+pub(crate) const DEEP_REFINE: u32 = 6;
+/// Smallest `n . v` of the deep parallax (the standard one uses [`PARALLAX_MIN_VZ`]).
+pub(crate) const DEEP_MIN_VZ: f32 = 0.1;
+/// Steps of the displacement march through the shell and of its bisection.
+pub(crate) const DISPLACE_STEPS: u32 = 48;
+pub(crate) const DISPLACE_REFINE: u32 = 8;
+/// Samples of the self-shadow ray, penumbra gain and smallest `n . l` of its slope.
+pub(crate) const SHADOW_STEPS: u32 = 16;
+pub(crate) const SHADOW_GAIN: f32 = 6.0;
+pub(crate) const SHADOW_MIN_LZ: f32 = 0.1;
 
+/// The depth mode and self-shadow switch of a material: its own choice, else the sheet's.
+pub(crate) fn relief_mode(sheet: &Sheet, m: &MaterialData) -> (Depth, bool) {
+    (
+        m.file.depth.unwrap_or(sheet.depth),
+        m.file.self_shadow.unwrap_or(sheet.self_shadow),
+    )
+}
+
+/// Height-field shadow of one light at the point `(u, v)` lying `depth0` (0..1 of the depth scale)
+/// below the top of the relief: the ray towards the light rises by `depth0` while its texture
+/// coordinate moves by `k` per unit of rise over `n . l`; every sample below the height field
+/// counts by how far below it is relative to its distance from the point, so the edge is soft
+/// (`SHADOW_GAIN`). Returns the light's visibility, 1 = unshadowed.
+#[allow(clippy::too_many_arguments)]
+fn self_shadow(
+    ht: &Map,
+    fp: Option<&Footprint>,
+    (u, v): (f32, f32),
+    depth0: f32,
+    l: Vec3,
+    (t, b, n): (Vec3, Vec3, Vec3),
+    k: f32,
+) -> f32 {
+    if depth0 < 1e-3 {
+        return 1.0;
+    }
+    let lz = l.dot(n).max(SHADOW_MIN_LZ);
+    let (su, sv) = (l.dot(t) / lz * k, -l.dot(b) / lz * k);
+    let mut worst = 0.0f32;
+    for i in 1..=SHADOW_STEPS {
+        let rise = depth0 * (i as f32 / SHADOW_STEPS as f32);
+        let surf = 1.0 - ht.fetch(u + su * rise, v + sv * rise, fp)[0];
+        worst = worst.max((depth0 - rise - surf) / rise);
+    }
+    1.0 - saturate(worst * SHADOW_GAIN)
+}
+
+/// True displacement of a sphere (ADR-0071): the surface lies at `1 - shell * (1 - height)` of the
+/// radius. The ray is marched through the shell between the unit sphere and the part of it
+/// ending at the inner sphere of radius `1 - shell` (or at the far side of the unit sphere for a
+/// ray that misses the inner one) in `DISPLACE_STEPS` steps, then refined by bisection. `geo` is
+/// the hit of the unit sphere; `dir` the unit view ray. `None` when the ray leaves the shell
+/// without touching the surface: the silhouette follows the height map.
+fn displace(scene: &Scene, ht: &Map, shell: f32, geo: &Geo, dir: Vec3) -> Option<Geo> {
+    let sheet = scene.sheet;
+    let o = Vec3::new(0.0, 0.0, sheet.camera.distance);
+    let bq = o.dot(dir);
+    let s_in = -bq - geo.half_chord;
+    let ri = 1.0 - shell;
+    let disc = bq * bq - (o.dot(o) - ri * ri);
+    let s_end = if disc > 0.0 {
+        -bq - disc.sqrt()
+    } else {
+        -bq + geo.half_chord
+    };
+    let fp = geo.fp.as_ref();
+    let height = |s: f32| {
+        let q = o + dir * s;
+        let len = q.length();
+        let (u, v) = sphere_uv(sheet.tiling, sheet.projection, q / len);
+        len - (1.0 - shell * (1.0 - ht.fetch(u, v, fp)[0]))
+    };
+    let (mut lo, mut hi, mut found) = (s_in, s_in, false);
+    for i in 1..=DISPLACE_STEPS {
+        if !found {
+            let s = s_in + (s_end - s_in) * (i as f32 / DISPLACE_STEPS as f32);
+            if height(s) <= 0.0 {
+                (hi, found) = (s, true);
+            } else {
+                lo = s;
+            }
+        }
+    }
+    if !found {
+        return None;
+    }
+    for _ in 0..DISPLACE_REFINE {
+        let mid = (lo + hi) * 0.5;
+        if height(mid) <= 0.0 {
+            hi = mid;
+        } else {
+            lo = mid;
+        }
+    }
+    let q = o + dir * hi;
+    let len = q.length();
+    let mut g = sphere_geo(
+        sheet.tiling,
+        sheet.projection,
+        q / len,
+        o,
+        None,
+        geo.half_chord,
+    );
+    g.fp = geo.fp;
+    g.depth = saturate((1.0 - len) / shell);
+    Some(g)
+}
+
+fn shade(scene: &Scene, m: &MaterialData, geo: &Geo, view: Vec3) -> Option<Vec3> {
     let table = srgb_table();
     let f = &m.file;
     // Maps in the order albedo, normal, roughness, metallic, ao, height with their mip levels.
@@ -1029,8 +1234,56 @@ fn shade(scene: &Scene, m: &MaterialData, geo: &Geo, view: Vec3) -> Vec3 {
     let (albedo_map, normal_map, rough_map, metal_map, ao_map, height_map) =
         (map(0), map(1), map(2), map(3), map(4), map(5));
     let fp = geo.fp.as_ref();
+    let (mode, shadow) = relief_mode(scene.sheet, m);
+    let deep = f.parallax_scale > 0.0 && height_map.is_some();
+    let mode = if m.mesh.is_some() && mode == Depth::Displace {
+        Depth::Deep
+    } else {
+        mode
+    };
+    let displaced;
+    let geo = match &height_map {
+        Some(ht) if deep && mode == Depth::Displace => {
+            displaced = displace(scene, ht, f.parallax_scale, geo, -view)?;
+            &displaced
+        }
+        _ => geo,
+    };
+    let (n_geo, t, b, u, v) = (geo.n, geo.t, geo.b, geo.u, geo.v);
     let (mut u, mut v) = (u, v);
-    if f.parallax_scale > 0.0
+    let mut depth0 = geo.depth;
+    if deep
+        && mode == Depth::Deep
+        && let Some(ht) = &height_map
+    {
+        // Relief-safe parallax: 32 layers, then bisection on the crossing of the ray and the
+        // height field (depth = 1 - height).
+        let vz = view.dot(n_geo).max(DEEP_MIN_VZ);
+        let k = f.parallax_scale * geo.par_num / geo.par_den;
+        let (du, dv) = (-view.dot(t) / vz * k, view.dot(b) / vz * k);
+        let below = |d: f32| d >= 1.0 - ht.fetch(u + du * d, v + dv * d, fp)[0];
+        let (mut lo, mut hi, mut found) = (0.0f32, 1.0f32, false);
+        for i in 1..=DEEP_STEPS {
+            if !found {
+                let d = i as f32 / DEEP_STEPS as f32;
+                if below(d) {
+                    (hi, found) = (d, true);
+                } else {
+                    lo = d;
+                }
+            }
+        }
+        for _ in 0..DEEP_REFINE {
+            let mid = (lo + hi) * 0.5;
+            if below(mid) {
+                hi = mid;
+            } else {
+                lo = mid;
+            }
+        }
+        (u, v, depth0) = (u + du * hi, v + dv * hi, hi);
+    } else if deep
+        && mode == Depth::Standard
         && let Some(ht) = &height_map
     {
         // Steep parallax with a linear refinement: march the view ray through the height field in
@@ -1060,6 +1313,7 @@ fn shade(scene: &Scene, m: &MaterialData, geo: &Geo, view: Vec3) -> Vec3 {
         };
         u = pu * w + cu * (1.0 - w);
         v = pv * w + cv * (1.0 - w);
+        depth0 = pdepth * w + depth * (1.0 - w);
     }
     let mut albedo = Vec3::from(f.base_color);
     if let Some(tex) = &albedo_map {
@@ -1110,12 +1364,17 @@ fn shade(scene: &Scene, m: &MaterialData, geo: &Geo, view: Vec3) -> Vec3 {
     let k = (rough + 1.0) * (rough + 1.0) / 8.0;
     let g1 = |x: f32| x / (x * (1.0 - k) + k);
 
+    let shadow_map = height_map.as_ref().filter(|_| shadow && deep);
+    let shadow_k = f.parallax_scale * geo.par_num / geo.par_den;
     let mut lo = Vec3::ZERO;
     for &(l, radiance) in &scene.lights {
         let nl = n.dot(l);
         if nl <= 0.0 || n_geo.dot(l) < -0.1 {
             continue;
         }
+        let vis = shadow_map.map_or(1.0, |ht| {
+            self_shadow(ht, fp, (u, v), depth0, l, (t, b, n_geo), shadow_k)
+        });
         let h = (l + view).normalize();
         let (nh, vh) = (n.dot(h).max(0.0), view.dot(h).max(0.0));
         let d = nh * nh * (a2 - 1.0) + 1.0;
@@ -1123,7 +1382,7 @@ fn shade(scene: &Scene, m: &MaterialData, geo: &Geo, view: Vec3) -> Vec3 {
         let fres = f0 + (Vec3::ONE - f0) * pow5(1.0 - vh);
         let spec = fres * (dist * g1(nv) * g1(nl) / (4.0 * nv * nl));
         let diff = (Vec3::ONE - fres) * diffuse_color / PI;
-        lo += (diff + spec) * radiance * nl;
+        lo += (diff + spec) * radiance * (nl * vis);
     }
 
     // Ambient: diffuse from the blurred sky, specular from the sky along the reflection.
@@ -1144,7 +1403,7 @@ fn shade(scene: &Scene, m: &MaterialData, geo: &Geo, view: Vec3) -> Vec3 {
             * (ao * scene.sheet.ambient)
     };
 
-    lo + amb + Vec3::from(f.emissive)
+    Some(lo + amb + Vec3::from(f.emissive))
 }
 
 /// Specular occlusion from the ambient occlusion `ao`: Lagarde's `(nv + ao)^k - 1 + ao` with the
@@ -1199,6 +1458,25 @@ fn bands(sheet: &Sheet, cells: usize) -> Vec<Band> {
 
 /// Render one band to tightly packed RGB8 (`(x1 - x0) * rows * 3` bytes, top row first).
 fn render_band(sheet: &Sheet, scene: &Scene, m: &MaterialData, band: Band) -> Vec<u8> {
+    let (x0, x1, _, _) = cell_rect(sheet, band.cell);
+    let mut rgb = Vec::with_capacity(((x1 - x0) * (band.y1 - band.y0) * 3) as usize);
+    band_linear(sheet, scene, m, band, |c| {
+        for c in [c.x, c.y, c.z] {
+            rgb.push(encode_srgb(aces(c)));
+        }
+    });
+    rgb
+}
+
+/// Run one band and hand every pixel's exposed linear colour (before the tone curve) to `emit`,
+/// row by row.
+fn band_linear(
+    sheet: &Sheet,
+    scene: &Scene,
+    m: &MaterialData,
+    band: Band,
+    mut emit: impl FnMut(Vec3),
+) {
     let d = sheet.camera.distance;
     let half = half_extent(sheet);
     let origin = Vec3::new(0.0, 0.0, d);
@@ -1208,7 +1486,6 @@ fn render_band(sheet: &Sheet, scene: &Scene, m: &MaterialData, band: Band) -> Ve
     let (cw, ch) = ((x1 - x0) as f32, (cy1 - cy0) as f32);
     let (cx, cy, scale) = (cw * 0.5, ch * 0.5, cw.min(ch) * 0.5);
     let cover = cell_cover(sheet, x1 - x0, cy1 - cy0);
-    let mut rgb = Vec::with_capacity(((x1 - x0) * (band.y1 - band.y0) * 3) as usize);
     for y in band.y0..band.y1 {
         for x in x0..x1 {
             let (px, py) = (x - x0, y - cy0);
@@ -1237,23 +1514,72 @@ fn render_band(sheet: &Sheet, scene: &Scene, m: &MaterialData, band: Band) -> Ve
                     let geo = match &m.mesh {
                         Some(mesh) => mesh_geo(mesh, origin, dir, steps),
                         None => {
-                            let disc = disc_num * cover.inv_t / v.dot(v);
-                            let p = origin + dir * (-bq - disc.sqrt());
-                            Some(sphere_geo(sheet.tiling, p, origin, steps))
+                            let disc = (disc_num * cover.inv_t / v.dot(v)).sqrt();
+                            let p = origin + dir * (-bq - disc);
+                            Some(sphere_geo(
+                                sheet.tiling,
+                                sheet.projection,
+                                p,
+                                origin,
+                                steps,
+                                disc,
+                            ))
                         }
                     };
-                    if let Some(geo) = geo {
-                        acc += shade(scene, m, &geo, -dir) * sheet.exposure;
+                    if let Some(c) = geo.and_then(|geo| shade(scene, m, &geo, -dir)) {
+                        acc += c * sheet.exposure;
                     }
                 }
             }
             acc /= (ss * ss) as f32;
-            for c in [acc.x, acc.y, acc.z] {
-                rgb.push(encode_srgb(aces(c)));
-            }
+            emit(acc);
         }
     }
-    rgb
+}
+
+/// Pixels per cell edge of the metering render of `auto_exposure`.
+const METER_SIZE: u32 = 64;
+/// The metered brightness: the 99th percentile of the luminance of the lit pixels is scaled to
+/// this (the tone curve gives 0.88 there, so detail in bright materials survives).
+const METER_TARGET: f32 = 1.5;
+/// Range of the automatic exposure factor.
+const METER_RANGE: (f32, f32) = (0.1, 4.0);
+
+/// The sheet to render: itself, or with `auto_exposure` a copy whose `exposure` is scaled so that
+/// the 99th percentile of the luminance of the lit pixels (metered on a `METER_SIZE` render with
+/// one sample per pixel, on the calling thread, the same on every platform) reaches
+/// `METER_TARGET`. The CPU and the GPU pass both call this, so both use the same number.
+pub(crate) fn metered<'a>(
+    sheet: &'a Sheet,
+    materials: &[MaterialData],
+) -> std::borrow::Cow<'a, Sheet> {
+    use std::borrow::Cow;
+    if !sheet.auto_exposure {
+        return Cow::Borrowed(sheet);
+    }
+    let mut small = sheet.clone();
+    small.auto_exposure = false;
+    small.labels = LabelMode::Off;
+    small.supersample = 1;
+    small.resolution = (METER_SIZE * sheet.columns, METER_SIZE * sheet.rows);
+    let scene = Scene::new(&small);
+    let mut lum = Vec::new();
+    for b in bands(&small, materials.len()) {
+        band_linear(&small, &scene, &materials[b.cell], b, |c| {
+            let l = 0.2126 * c.x + 0.7152 * c.y + 0.0722 * c.z;
+            if l > 0.0 {
+                lum.push(l);
+            }
+        });
+    }
+    if lum.is_empty() {
+        return Cow::Borrowed(sheet);
+    }
+    lum.sort_by(f32::total_cmp);
+    let p = lum[(lum.len() - 1) * 99 / 100];
+    let mut out = sheet.clone();
+    out.exposure *= (METER_TARGET / p).clamp(METER_RANGE.0, METER_RANGE.1);
+    Cow::Owned(out)
 }
 
 /// Put the bands (in `bands` order) into an image and draw the labels.
@@ -1304,6 +1630,7 @@ fn check_inputs(sheet: &Sheet, materials: &[MaterialData]) -> Result<(), LabErro
 /// An invalid sheet, or a material count different from `sheet.materials`.
 pub fn render_sheet(sheet: &Sheet, materials: &[MaterialData]) -> Result<RenderedImage, LabError> {
     check_inputs(sheet, materials)?;
+    let sheet = &*metered(sheet, materials);
     let scene = Scene::new(sheet);
     let bands = bands(sheet, materials.len());
     let parts: Vec<Vec<u8>> = bands
@@ -1326,6 +1653,10 @@ pub fn render_sheet_jobs(
     materials: &Arc<Vec<MaterialData>>,
 ) -> Result<RenderedImage, LabError> {
     check_inputs(sheet, materials)?;
+    let sheet = &match metered(sheet, materials) {
+        std::borrow::Cow::Borrowed(_) => Arc::clone(sheet),
+        std::borrow::Cow::Owned(s) => Arc::new(s),
+    };
     let bands = bands(sheet, materials.len());
     let (s, m) = (Arc::clone(sheet), Arc::clone(materials));
     let parts = jobs.map(Priority::Normal, bands.clone(), move |b| {

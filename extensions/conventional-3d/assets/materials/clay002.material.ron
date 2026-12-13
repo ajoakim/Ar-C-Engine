@@ -6,4 +6,5 @@
     metallic: 0.0,
     height_scale: 0.6,
     normal_strength: 1.2,
+    parallax_scale: 0.03,
 )

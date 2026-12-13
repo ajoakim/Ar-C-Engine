@@ -14,6 +14,7 @@
 //         8 exposure  9 half  10 camera distance  11 ambient
 //         12..14 sky top  15..17 sky bottom  18 + 8 k: light k direction (to light), +4 radiance
 //         50 filter (1 = trilinear)  51 first word of the environment block (0 = none)
+//         52 sphere projection (1 = sinusoidal)
 //         56 + 3 cell: integer coverage limit of the cell (lab.rs CellCover), fraction, 1 / T
 //         environment block (lab_env.rs): +0 ground  +3 horizon  +6 ceiling  +9 + 8 k lobe k (axis,
 //         inner, outer, radiance)  +41 SH L00 L1-1 L10 L11 L2-2 L2-1 L20 L21 L22  +68 prefiltered
@@ -23,7 +24,8 @@
 //           12 + 4 m: offset, width, height, mip levels below the base of map m (albedo, normal,
 //           roughness, metallic, ao, height); width 0 means the map is absent. The levels follow
 //           the base in the texel buffer.
-//           36 use the ao map  38 triangle count (0 = analytic sphere)  39 first mesh word
+//           36 use the ao map  37 depth mode (0 standard, 1 deep, 2 displace) | self-shadow << 8
+//           38 triangle count (0 = analytic sphere)  39 first mesh word
 
 @group(0) @binding(0) var<storage, read> params: array<u32>;
 @group(0) @binding(1) var<storage, read> mats: array<u32>;
@@ -36,6 +38,14 @@ const PI: f32 = 3.14159274;
 const PARALLAX_STEPS: u32 = 16u;
 const PARALLAX_MIN_VZ: f32 = 0.25;
 const BUMP_REF_WIDTH: f32 = 128.0;
+const DEEP_STEPS: u32 = 32u;
+const DEEP_REFINE: u32 = 6u;
+const DEEP_MIN_VZ: f32 = 0.1;
+const DISPLACE_STEPS: u32 = 48u;
+const DISPLACE_REFINE: u32 = 8u;
+const SHADOW_STEPS: u32 = 16u;
+const SHADOW_GAIN: f32 = 6.0;
+const SHADOW_MIN_LZ: f32 = 0.1;
 
 fn pf(i: u32) -> f32 {
     return bitcast<f32>(params[i]);
@@ -209,13 +219,19 @@ struct Geo {
     pden: f32,
     fp: vec4<f32>,
     hit: bool,
+    chord: f32,
+    depth: f32,
 }
 
 const FOOT_HUGE: f32 = 1.0;
 
 fn sphere_uv(p: vec3<f32>, tiling: f32) -> vec2<f32> {
-    let u = (0.5 + atan2p(p.x, p.z) / (2.0 * PI)) * (2.0 * tiling);
     let ring = sqrt(max(1.0 - p.y * p.y, 0.0));
+    var lon = atan2p(p.x, p.z) / (2.0 * PI);
+    if params[52u] != 0u {
+        lon = lon * ring;
+    }
+    let u = (0.5 + lon) * (2.0 * tiling);
     let v = (0.5 - atan2p(p.y, ring) / PI) * tiling;
     return vec2<f32>(u, v);
 }
@@ -233,8 +249,10 @@ fn sphere_step(p: vec3<f32>, o: vec3<f32>, d: vec3<f32>, tiling: f32, uv: vec2<f
     return vec2<f32>(du - period * floor(du / period + 0.5), uv2.y - uv.y);
 }
 
-fn sphere_geo(p: vec3<f32>, tiling: f32, o: vec3<f32>, dx: vec3<f32>, dy: vec3<f32>, tri: bool) -> Geo {
+fn sphere_geo(p: vec3<f32>, tiling: f32, o: vec3<f32>, dx: vec3<f32>, dy: vec3<f32>, tri: bool, chord: f32) -> Geo {
     var g: Geo;
+    g.chord = chord;
+    g.depth = 0.0;
     let uv = sphere_uv(p, tiling);
     g.u = uv.x;
     g.v = uv.y;
@@ -327,6 +345,8 @@ fn mesh_geo(mb: u32, o: vec3<f32>, dir: vec3<f32>, dx: vec3<f32>, dy: vec3<f32>,
     }
     var g: Geo;
     g.hit = found;
+    g.chord = 0.0;
+    g.depth = 0.0;
     if found {
         let t0 = off + 36u * hit_i;
         let w0 = 1.0 - hit_u - hit_v;
@@ -493,16 +513,138 @@ fn spec_occlusion(ao: f32, nv: f32, rough: f32) -> f32 {
     return smooth_so + (ao - smooth_so) * saturate1(rough * 4.0);
 }
 
-fn shade(mb: u32, geo: Geo, view: vec3<f32>) -> vec3<f32> {
+// Height-field shadow of one light (CPU `self_shadow`): visibility 0..1.
+fn self_shadow(mb: u32, fp: vec4<f32>, u: f32, v: f32, depth0: f32, l: vec3<f32>, t: vec3<f32>, b: vec3<f32>, n: vec3<f32>, k: f32) -> f32 {
+    if depth0 < 1.0e-3 {
+        return 1.0;
+    }
+    let lz = max(dot(l, n), SHADOW_MIN_LZ);
+    let su = dot(l, t) / lz * k;
+    let sv = -dot(l, b) / lz * k;
+    var worst = 0.0;
+    for (var i = 1u; i <= SHADOW_STEPS; i = i + 1u) {
+        let rise = depth0 * (f32(i) / f32(SHADOW_STEPS));
+        let surf = 1.0 - smp(mb, 5u, u + su * rise, v + sv * rise, fp).x;
+        worst = max(worst, (depth0 - rise - surf) / rise);
+    }
+    return 1.0 - saturate1(worst * SHADOW_GAIN);
+}
+
+// Height of the displaced surface above the ray point at distance s (CPU `displace`).
+fn disp_height(mb: u32, fp: vec4<f32>, o: vec3<f32>, dir: vec3<f32>, s: f32, shell: f32, tiling: f32) -> f32 {
+    let q = o + dir * s;
+    let len = length(q);
+    let uv = sphere_uv(q / len, tiling);
+    return len - (1.0 - shell * (1.0 - smp(mb, 5u, uv.x, uv.y, fp).x));
+}
+
+// True displacement of a sphere (CPU `displace`); `g.hit` is false when the ray misses the surface.
+fn displace(mb: u32, shell: f32, geo: Geo, dir: vec3<f32>) -> Geo {
+    let tiling = pf(5u);
+    let o = vec3<f32>(0.0, 0.0, pf(10u));
+    let bq = dot(o, dir);
+    let s_in = -bq - geo.chord;
+    let ri = 1.0 - shell;
+    let disc = bq * bq - (dot(o, o) - ri * ri);
+    var s_end = -bq + geo.chord;
+    if disc > 0.0 {
+        s_end = -bq - sqrt(disc);
+    }
+    var lo = s_in;
+    var hi = s_in;
+    var found = false;
+    for (var i = 1u; i <= DISPLACE_STEPS; i = i + 1u) {
+        if !found {
+            let s = s_in + (s_end - s_in) * (f32(i) / f32(DISPLACE_STEPS));
+            if disp_height(mb, geo.fp, o, dir, s, shell, tiling) <= 0.0 {
+                hi = s;
+                found = true;
+            } else {
+                lo = s;
+            }
+        }
+    }
+    var g = geo;
+    g.hit = found;
+    if found {
+        for (var i = 0u; i < DISPLACE_REFINE; i = i + 1u) {
+            let mid = (lo + hi) * 0.5;
+            if disp_height(mb, geo.fp, o, dir, mid, shell, tiling) <= 0.0 {
+                hi = mid;
+            } else {
+                lo = mid;
+            }
+        }
+        let q = o + dir * hi;
+        let len = length(q);
+        let gs = sphere_geo(q / len, tiling, o, dir, dir, false, geo.chord);
+        g.n = gs.n;
+        g.t = gs.t;
+        g.b = gs.b;
+        g.u = gs.u;
+        g.v = gs.v;
+        g.depth = saturate1((1.0 - len) / shell);
+    }
+    return g;
+}
+
+// Colour of the sample, w = 0 when a displaced surface is missed.
+fn shade(mb: u32, geo_in: Geo, view: vec3<f32>) -> vec4<f32> {
+    var geo = geo_in;
+    let fp = geo.fp;
+    let psc = mf(mb, 10u);
+    let deep = psc > 0.0 && has_map(mb, 5u);
+    var mode = mats[mb + 37u] & 255u;
+    let shadow = (mats[mb + 37u] >> 8u) != 0u;
+    if mats[mb + 38u] > 0u && mode == 2u {
+        mode = 1u;
+    }
+    if deep && mode == 2u {
+        geo = displace(mb, psc, geo_in, -view);
+        if !geo.hit {
+            return vec4<f32>(0.0);
+        }
+    }
     let n_geo = geo.n;
     let t = geo.t;
     let b = geo.b;
     var u = geo.u;
     var v = geo.v;
-    let fp = geo.fp;
+    var depth0 = geo.depth;
 
-    let psc = mf(mb, 10u);
-    if psc > 0.0 && has_map(mb, 5u) {
+    if deep && mode == 1u {
+        let vz = max(dot(view, n_geo), DEEP_MIN_VZ);
+        let k = psc * geo.pnum / geo.pden;
+        let du = -dot(view, t) / vz * k;
+        let dv = dot(view, b) / vz * k;
+        var lo = 0.0;
+        var hi = 1.0;
+        var found = false;
+        let u0 = u;
+        let v0 = v;
+        for (var i = 1u; i <= DEEP_STEPS; i = i + 1u) {
+            if !found {
+                let d = f32(i) / f32(DEEP_STEPS);
+                if d >= 1.0 - smp(mb, 5u, u0 + du * d, v0 + dv * d, fp).x {
+                    hi = d;
+                    found = true;
+                } else {
+                    lo = d;
+                }
+            }
+        }
+        for (var i = 0u; i < DEEP_REFINE; i = i + 1u) {
+            let mid = (lo + hi) * 0.5;
+            if mid >= 1.0 - smp(mb, 5u, u0 + du * mid, v0 + dv * mid, fp).x {
+                hi = mid;
+            } else {
+                lo = mid;
+            }
+        }
+        u = u0 + du * hi;
+        v = v0 + dv * hi;
+        depth0 = hi;
+    } else if deep && mode == 0u {
         let vz = max(dot(view, n_geo), PARALLAX_MIN_VZ);
         let k = psc * geo.pnum / geo.pden;
         let du = -dot(view, t) / vz * k;
@@ -537,6 +679,7 @@ fn shade(mb: u32, geo: Geo, view: vec3<f32>) -> vec3<f32> {
         }
         u = pu * w + cu * (1.0 - w);
         v = pv * w + cv * (1.0 - w);
+        depth0 = pdepth * w + depth * (1.0 - w);
     }
 
     var albedo = mv3(mb, 0u);
@@ -588,6 +731,7 @@ fn shade(mb: u32, geo: Geo, view: vec3<f32>) -> vec3<f32> {
     let kk = (rough + 1.0) * (rough + 1.0) / 8.0;
     let g1v = nv / (nv * (1.0 - kk) + kk);
 
+    let shadow_k = psc * geo.pnum / geo.pden;
     var lo = vec3<f32>(0.0);
     let nl_count = params[6u];
     for (var i = 0u; i < 4u; i = i + 1u) {
@@ -605,7 +749,11 @@ fn shade(mb: u32, geo: Geo, view: vec3<f32>) -> vec3<f32> {
                 let g1l = nl / (nl * (1.0 - kk) + kk);
                 let spec = fres * (dist * g1v * g1l / (4.0 * nv * nl));
                 let diff = (vec3<f32>(1.0) - fres) * diffuse_color / PI;
-                lo = lo + (diff + spec) * radiance * nl;
+                var vis = 1.0;
+                if shadow && deep {
+                    vis = self_shadow(mb, fp, u, v, depth0, l, t, b, n_geo, shadow_k);
+                }
+                lo = lo + (diff + spec) * radiance * (nl * vis);
             }
         }
     }
@@ -632,7 +780,7 @@ fn shade(mb: u32, geo: Geo, view: vec3<f32>) -> vec3<f32> {
     } else {
         amb = (env_at(n, 1.0) * diffuse_color + env_at(refl, rough) * spec_amb) * (ao * pf(11u));
     }
-    return lo + amb + mv3(mb, 5u);
+    return vec4<f32>(lo + amb + mv3(mb, 5u), 1.0);
 }
 
 @compute @workgroup_size(8, 8)
@@ -703,10 +851,12 @@ fn lab_main(@builtin(global_invocation_id) gid: vec3<u32>) {
                         geo = mesh_geo(mb, origin, dir, dxr, dyr, tri);
                     } else {
                         let disc = (f32(dn) + t_frac) * inv_t / dot(v, v);
-                        geo = sphere_geo(origin + dir * (-bq - sqrt(disc)), pf(5u), origin, dxr, dyr, tri);
+                        let chord = sqrt(disc);
+                        geo = sphere_geo(origin + dir * (-bq - chord), pf(5u), origin, dxr, dyr, tri, chord);
                     }
                     if geo.hit {
-                        acc = acc + shade(mb, geo, -dir) * pf(8u);
+                        let c = shade(mb, geo, -dir);
+                        acc = acc + c.xyz * pf(8u);
                     }
                 }
             }

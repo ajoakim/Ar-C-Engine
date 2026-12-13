@@ -8,6 +8,9 @@
 //! image is identical for any value).
 //! `--filter <bilinear|trilinear>` and `--environment <off|studio|daylight>` override the sheet's
 //! texture filtering (mip maps) and image-based lighting.
+//! `--depth <standard|deep|displace>`, `--self-shadow <on|off>`, `--projection <latlong|sinusoidal>`
+//! and `--auto-exposure <on|off>` override the sheet's relief depth, height-field self-shadowing,
+//! sphere texture layout and metered exposure (ADR-0071).
 //! `--preset <studio|photo-rim|overcast>` replaces the sheet's camera, lights, sky, ambient and
 //! exposure by a named rig; `--labels <off|name|source>` draws the material name (and source) under
 //! every sphere (both are also `lab.preset` and `lab.labels` live).
@@ -15,7 +18,8 @@
 //! `--gpu` never falls back to the CPU: without an adapter that can run compute it fails.
 //! Live keys: Up/Down sheet, Left/Right material, P preset, Enter labels, Space CPU/GPU, Esc quit;
 //! `ARC_VARS` sets `lab.sheet`, `lab.material`, `lab.preset`, `lab.labels`, `lab.gpu`,
-//! `lab.threads`, `lab.filter`, `lab.environment`, `lab.exposure`, `lab.ambient` at start.
+//! `lab.threads`, `lab.filter`, `lab.environment`, `lab.depth`, `lab.self_shadow`,
+//! `lab.projection`, `lab.auto_exposure`, `lab.exposure`, `lab.ambient` at start.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -26,7 +30,7 @@ use conventional_3d::lab_gpu::{GpuSheet, STORAGE_BUFFERS};
 use conventional_3d::lab_live::{LabViewConfig, LabViewer};
 use engine_sdk::{AppConfig, ComputeRunner, WindowConfig, run_app};
 
-const USAGE: &str = "usage: material_lab (--sheet <file.sheet.ron> | --material <name> [--size <px>]) --out <file.png> [--materials <dir>] [--gpu] [--threads <n>] [--filter <bilinear|trilinear>] [--environment <off|studio|daylight>] [--preset <name>] [--labels <off|name|source>]\n       material_lab --live [--sheet <file.sheet.ron> | --material <name>] [--materials <dir>] [--gpu]";
+const USAGE: &str = "usage: material_lab (--sheet <file.sheet.ron> | --material <name> [--size <px>]) --out <file.png> [--materials <dir>] [--gpu] [--threads <n>] [--filter <bilinear|trilinear>] [--environment <off|studio|daylight>] [--depth <standard|deep|displace>] [--self-shadow <on|off>] [--projection <latlong|sinusoidal>] [--auto-exposure <on|off>] [--preset <name>] [--labels <off|name|source>]\n       material_lab --live [--sheet <file.sheet.ron> | --material <name>] [--materials <dir>] [--gpu]";
 
 struct Args {
     sheet: Option<PathBuf>,
@@ -42,6 +46,8 @@ struct Args {
     threads: usize,
     filter: Option<FilterMode>,
     environment: Option<EnvMode>,
+    /// `--depth`, `--self-shadow`, `--projection`, `--auto-exposure` as (name, value).
+    options: Vec<(&'static str, String)>,
 }
 
 fn parse(args: &[String]) -> Result<Args, String> {
@@ -58,6 +64,7 @@ fn parse(args: &[String]) -> Result<Args, String> {
         threads: 0,
         filter: None,
         environment: None,
+        options: Vec::new(),
     };
     let mut it = args.iter();
     while let Some(flag) = it.next() {
@@ -92,6 +99,18 @@ fn parse(args: &[String]) -> Result<Args, String> {
                     EnvMode::parse(value()?)
                         .ok_or("--environment needs off, studio or daylight")?,
                 );
+            }
+            "--depth" | "--self-shadow" | "--projection" | "--auto-exposure" => {
+                let name = &flag[2..];
+                let name = ["depth", "self-shadow", "projection", "auto-exposure"]
+                    .into_iter()
+                    .find(|n| *n == name)
+                    .ok_or("unreachable option")?;
+                let value = value()?.clone();
+                Sheet::single("x", 16)
+                    .set_option(name, &value)
+                    .map_err(|e| format!("--{name}: {e}"))?;
+                a.options.push((name, value));
             }
             "--gpu" => a.gpu = true,
             "--live" => a.live = true,
@@ -171,6 +190,9 @@ fn run(a: &Args) -> Result<String, LabError> {
     if let Some(e) = a.environment {
         sheet.environment = e;
     }
+    for (name, value) in &a.options {
+        sheet.set_option(name, value)?;
+    }
     let materials = lab::load_sheet_slots(&sheet, &dir, &models)?;
     let (img, how) = if a.gpu {
         render_gpu(&sheet, &materials)?
@@ -224,6 +246,14 @@ fn live(a: &Args) -> Result<(), String> {
         .environment
         .map(|e| e.name().to_owned())
         .unwrap_or_default();
+    for (name, value) in &a.options {
+        match *name {
+            "depth" => cfg.depth.clone_from(value),
+            "self-shadow" => cfg.self_shadow.clone_from(value),
+            "projection" => cfg.projection.clone_from(value),
+            _ => cfg.auto_exposure.clone_from(value),
+        }
+    }
     cfg.labels = a
         .labels
         .map(|l| format!("{l:?}").to_lowercase())

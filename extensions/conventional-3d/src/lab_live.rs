@@ -8,7 +8,8 @@
 //! [`PRESETS`]), `lab.labels` (empty keeps the sheet's, else `off`, `name` or `source`), `lab.gpu`,
 //! `lab.threads` (CPU render threads, 0 = all cores), `lab.filter` (empty keeps the sheet's, else
 //! `bilinear` or `trilinear`), `lab.environment` (empty keeps the sheet's, else `off`, `studio` or
-//! `daylight`), `lab.exposure` and `lab.ambient`; they can be set with `ARC_VARS`, from the console and with the
+//! `daylight`), `lab.depth`, `lab.self_shadow`, `lab.projection`, `lab.auto_exposure` (empty keeps
+//! the sheet's; ADR-0071), `lab.exposure` and `lab.ambient`; they can be set with `ARC_VARS`, from the console and with the
 //! keys Up/Down (sheet), Left/Right (material), P (next preset), Enter (next label mode), Space
 //! (CPU/GPU) and Esc (quit). The viewer renders on the frame thread when a variable changes.
 
@@ -46,6 +47,15 @@ pub struct LabViewConfig {
     pub filter: String,
     /// Environment first (`off`, `studio`, `daylight`; empty keeps each sheet's own).
     pub environment: String,
+    /// Relief depth, self-shadow, sphere projection and auto exposure first (`standard|deep|
+    /// displace`, `on|off`, `latlong|sinusoidal`, `on|off`; empty keeps each sheet's own).
+    pub depth: String,
+    /// See `depth`.
+    pub self_shadow: String,
+    /// See `depth`.
+    pub projection: String,
+    /// See `depth`.
+    pub auto_exposure: String,
     /// Render with the GPU pass first.
     pub gpu: bool,
     /// Image width in pixels; the height follows the grid (a single material is square).
@@ -68,6 +78,10 @@ impl Default for LabViewConfig {
             labels: String::new(),
             filter: String::new(),
             environment: String::new(),
+            depth: String::new(),
+            self_shadow: String::new(),
+            projection: String::new(),
+            auto_exposure: String::new(),
             gpu: false,
             width: 960,
             window: (1280, 720),
@@ -192,6 +206,19 @@ impl LabViewer {
         if !environment.is_empty() {
             sheet.environment = EnvMode::parse(environment)
                 .ok_or("lab.environment must be off, studio or daylight")?;
+        }
+        for (var, name) in [
+            ("lab.depth", "depth"),
+            ("lab.self_shadow", "self-shadow"),
+            ("lab.projection", "projection"),
+            ("lab.auto_exposure", "auto-exposure"),
+        ] {
+            let value = vars.get_text(var).unwrap_or("");
+            if !value.is_empty() {
+                sheet
+                    .set_option(name, value)
+                    .map_err(|e| format!("{var}: {e}"))?;
+            }
         }
         sheet.exposure *= vars.get_float("lab.exposure").unwrap_or(1.0) as f32;
         sheet.ambient *= vars.get_float("lab.ambient").unwrap_or(1.0) as f32;
@@ -329,6 +356,30 @@ impl App for LabViewer {
                 &self.cfg.environment,
             ),
         )?;
+        for (name, help, value) in [
+            (
+                "lab.depth",
+                "Relief depth (standard, deep, displace); empty keeps the sheet's",
+                &self.cfg.depth,
+            ),
+            (
+                "lab.self_shadow",
+                "Height-field self-shadowing (on, off); empty keeps the sheet's",
+                &self.cfg.self_shadow,
+            ),
+            (
+                "lab.projection",
+                "Sphere texture layout (latlong, sinusoidal); empty keeps the sheet's",
+                &self.cfg.projection,
+            ),
+            (
+                "lab.auto_exposure",
+                "Metered exposure (on, off); empty keeps the sheet's",
+                &self.cfg.auto_exposure,
+            ),
+        ] {
+            reg(v, VarDef::text(name, help, value))?;
+        }
         reg(
             v,
             VarDef::boolean(

@@ -87,6 +87,43 @@ pub enum Relief {
     Bump,
 }
 
+/// How a height map becomes depth (ADR-0071). The sheet sets the default, a material can override.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Deserialize)]
+pub enum Depth {
+    /// The Phase 47 parallax: 16 linear layers with one interpolation (the default; every older
+    /// picture and golden is unchanged).
+    #[default]
+    Standard,
+    /// Relief-safe parallax: 32 layers, then 6 bisection steps on the crossing, and the shear is
+    /// capped at `n . v >= 0.1` instead of 0.25.
+    Deep,
+    /// True displacement of a sphere: the surface is pushed in by `parallax_scale * (1 - height)`
+    /// of the radius and ray-marched (48 steps and 8 bisection steps through the shell), so the
+    /// silhouette changes. Spheres only (a mesh slot falls back to `Deep`).
+    Displace,
+}
+
+impl Depth {
+    /// Parse `standard`, `deep` or `displace`.
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "standard" => Some(Self::Standard),
+            "deep" => Some(Self::Deep),
+            "displace" => Some(Self::Displace),
+            _ => None,
+        }
+    }
+
+    /// Lower-case name, the inverse of [`Depth::parse`].
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Standard => "standard",
+            Self::Deep => "deep",
+            Self::Displace => "displace",
+        }
+    }
+}
+
 /// On-disk material description. All fields have defaults except `version`.
 #[derive(Debug, Clone, PartialEq, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -125,6 +162,14 @@ pub struct MaterialFile {
     /// occlusion). `false` ignores the map. Default `true`.
     #[serde(default = "yes")]
     pub use_ao: bool,
+    /// How the height map is turned into depth for this material; `None` (the default) takes the
+    /// sheet's `depth`. Needs `parallax_scale > 0` and a height map.
+    #[serde(default)]
+    pub depth: Option<Depth>,
+    /// Height-field self-shadowing of the lights for this material; `None` takes the sheet's
+    /// `self_shadow`. Needs `parallax_scale > 0` and a height map.
+    #[serde(default)]
+    pub self_shadow: Option<bool>,
     /// Map folder relative to the file; default is the file stem.
     #[serde(default)]
     pub maps: Option<String>,

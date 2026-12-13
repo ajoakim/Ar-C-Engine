@@ -3,7 +3,11 @@
 // right, dark front right). The preset replaces camera, lights, sky, ambient and exposure; try
 // `--preset overcast`, `--labels source`, `--environment daylight` or `--filter bilinear`. Phase 55
 // turns on trilinear mip filtering and the procedural `studio` environment (soft fill on the dark
-// side, softbox reflections); `--environment off --filter bilinear` is the Phase 53 picture.
+// side, softbox reflections); `--environment off --filter bilinear` is the Phase 53 picture. Phase 56
+// (ADR-0071) adds true displacement with height-field self-shadowing, the sinusoidal sphere
+// projection (no pinching at the poles) and metered exposure (bright plaster and gravel keep their
+// detail); `--depth standard --self-shadow off --projection latlong --auto-exposure off` is the
+// Phase 55 picture.
 (
     version: 1,
     materials: ["rock030", "bricks059", "pavingstones070",
@@ -17,4 +21,8 @@
     labels: Name,
     filter: Trilinear,
     environment: Studio,
+    depth: Displace,
+    self_shadow: true,
+    projection: Sinusoidal,
+    auto_exposure: true,
 )

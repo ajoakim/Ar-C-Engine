@@ -12,8 +12,8 @@ use engine_sdk::{
 
 use crate::import::ImportedTexture;
 use crate::lab::{
-    FilterMode, LabError, RenderedImage, Scene, Sheet, cell_cover, half_extent, relief_source,
-    srgb_table,
+    FilterMode, LabError, Projection, RenderedImage, Scene, Sheet, cell_cover, half_extent,
+    metered, relief_mode, relief_source, srgb_table,
 };
 use crate::lab_env::env_data;
 use crate::lab_mesh::MAX_MESH_TRIANGLES;
@@ -80,6 +80,7 @@ impl GpuSheet {
                 "material count does not match the sheet",
             ));
         }
+        let sheet = &*metered(sheet, materials);
         let scene = Scene::new(sheet);
         let (w, h) = sheet.resolution;
         let mut p = vec![0u32; COVER_BASE + 3 * (sheet.columns * sheet.rows) as usize];
@@ -118,6 +119,7 @@ impl GpuSheet {
         }
         let trilinear = sheet.filter == FilterMode::Trilinear;
         p[50] = u32::from(trilinear);
+        p[52] = u32::from(sheet.projection == Projection::Sinusoidal);
         if let Some(env) = env_data(sheet.environment) {
             p[51] = p.len() as u32;
             p.extend(env.words());
@@ -158,6 +160,9 @@ impl GpuSheet {
             rec[10] = fbits(f.parallax_scale);
             rec[11] = relief_source(m) as u32;
             rec[36] = u32::from(f.use_ao);
+            // Depth mode (0 standard, 1 deep, 2 displace) and the self-shadow switch.
+            let (depth, shadow) = relief_mode(sheet, m);
+            rec[37] = depth as u32 | (u32::from(shadow) << 8);
             let maps: [&Option<ImportedTexture>; 6] = [
                 &m.albedo,
                 &m.normal,
@@ -276,7 +281,10 @@ impl GpuSheet {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::lab::{BUMP_REF_WIDTH, PARALLAX_MIN_VZ, PARALLAX_STEPS};
+    use crate::lab::{
+        BUMP_REF_WIDTH, DEEP_MIN_VZ, DEEP_REFINE, DEEP_STEPS, DISPLACE_REFINE, DISPLACE_STEPS,
+        PARALLAX_MIN_VZ, PARALLAX_STEPS, SHADOW_GAIN, SHADOW_MIN_LZ, SHADOW_STEPS,
+    };
 
     /// The WGSL constants are copies of the CPU ones; a drift would only show as a parity failure
     /// on parallax or bump materials, so pin them here.
@@ -287,6 +295,14 @@ mod tests {
             ("PARALLAX_STEPS: u32", format!("{PARALLAX_STEPS}u")),
             ("PARALLAX_MIN_VZ: f32", format!("{PARALLAX_MIN_VZ:?}")),
             ("BUMP_REF_WIDTH: f32", format!("{BUMP_REF_WIDTH:?}")),
+            ("DEEP_STEPS: u32", format!("{DEEP_STEPS}u")),
+            ("DEEP_REFINE: u32", format!("{DEEP_REFINE}u")),
+            ("DEEP_MIN_VZ: f32", format!("{DEEP_MIN_VZ:?}")),
+            ("DISPLACE_STEPS: u32", format!("{DISPLACE_STEPS}u")),
+            ("DISPLACE_REFINE: u32", format!("{DISPLACE_REFINE}u")),
+            ("SHADOW_STEPS: u32", format!("{SHADOW_STEPS}u")),
+            ("SHADOW_GAIN: f32", format!("{SHADOW_GAIN:?}")),
+            ("SHADOW_MIN_LZ: f32", format!("{SHADOW_MIN_LZ:?}")),
         ] {
             let want = format!("const {name} = {value};");
             assert!(src.contains(&want), "missing `{want}`");

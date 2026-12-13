@@ -299,6 +299,8 @@ pub fn material_from_model(
             relief: Relief::Auto,
             parallax_scale: 0.0,
             use_ao: true,
+            depth: None,
+            self_shadow: None,
             maps: None,
         },
         albedo: tex(m.texture).cloned(),
