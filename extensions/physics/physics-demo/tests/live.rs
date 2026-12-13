@@ -377,3 +377,184 @@ fn the_power_meter_and_readout_follow_the_power() {
         "{coarse} {fine}"
     );
 }
+
+/// A window on a table with the listed balls (the first is the cue ball), ready to aim.
+fn aim_app(balls: &[(u8, f64, f64)], squirt: f64) -> PhysicsLive {
+    let desc = SceneDesc {
+        layout: physics_demo::pool::Layout::Balls(
+            balls
+                .iter()
+                .map(|&(number, x, z)| physics_demo::pool::BallSpec { number, at: (x, z) })
+                .collect(),
+        ),
+        squirt,
+        ..SceneDesc::default()
+    };
+    let cam = physics_demo::pool::scene_camera("break");
+    PhysicsLive::play(
+        &desc,
+        LiveCamera {
+            eye: cam.eye,
+            target: cam.target,
+            tan_half_fov: cam.tan_half_fov,
+        },
+        None,
+    )
+    .unwrap()
+}
+
+/// Aim at a cloth point with the given power and strike offset, run frames until the prediction
+/// for that shot is complete, and return the picture.
+fn aim_and_look(
+    rt: &mut Runtime<WgpuBackend>,
+    app: &mut PhysicsLive,
+    at: (f64, f64),
+    power: f64,
+    offset: (f64, f64),
+) -> Vec<u8> {
+    let s = app.session_mut().unwrap();
+    let from = s.cue_position();
+    assert!(s.cue.aim_at(from, at));
+    s.cue.power = power;
+    s.cue.offset = offset;
+    app.finish_prediction();
+    assert!(app.prediction().is_some_and(|p| p.done));
+    rt.frame(app, 1.0 / 60.0).unwrap();
+    rt.backend().read_offscreen_rgba8().unwrap()
+}
+
+/// A point on the cue ball's line that passes `side` metres to the left of the object ball's centre
+/// (seen along the line), so the shot is a cut.
+fn cut_point(cue: (f64, f64), obj: (f64, f64), side: f64) -> (f64, f64) {
+    let (dx, dz) = (obj.0 - cue.0, obj.1 - cue.1);
+    let l = dx.hypot(dz);
+    (obj.0 + dz / l * side, obj.1 - dx / l * side)
+}
+
+/// Name, balls (the first is the cue ball), aim point, power and strike offset.
+type Case = (
+    &'static str,
+    &'static [(u8, f64, f64)],
+    (f64, f64),
+    f64,
+    (f64, f64),
+);
+
+#[test]
+fn predicted_paths_are_drawn_for_a_straight_hit_a_cut_a_bank_and_spin() {
+    let Ok(backend) = WgpuBackend::new_offscreen_software(SIZE.0, SIZE.1) else {
+        println!("SKIP live: no software adapter");
+        return;
+    };
+    let mut rt = Runtime::new(Engine::new(EngineConfig::default()), backend).unwrap();
+    let cases: [Case; 4] = [
+        (
+            "straight",
+            &[(0, -0.7, 0.0), (1, 0.2, 0.0), (2, 0.9, 0.25)],
+            (0.2, 0.0),
+            0.5,
+            (0.0, 0.0),
+        ),
+        (
+            "cut",
+            &[
+                (0, -0.7, -0.15),
+                (1, 0.15, 0.05),
+                (2, 0.9, 0.3),
+                (3, 0.9, -0.3),
+            ],
+            cut_point((-0.7, -0.15), (0.15, 0.05), 0.03),
+            0.5,
+            (0.0, 0.0),
+        ),
+        (
+            "bank",
+            &[(0, -0.6, 0.3), (1, 0.9, 0.1), (2, 1.0, -0.35)],
+            (0.3, -0.635),
+            0.55,
+            (0.0, 0.0),
+        ),
+        (
+            "spin",
+            &[(0, -0.7, -0.15), (1, 0.15, 0.05), (2, 0.9, 0.3)],
+            cut_point((-0.7, -0.15), (0.15, 0.05), 0.03),
+            0.55,
+            (0.25, -0.3),
+        ),
+    ];
+    for (name, balls, at, power, offset) in cases {
+        let mut app = aim_app(balls, if name == "spin" { 0.03 } else { 0.0 });
+        rt.setup(&mut app).unwrap();
+        rt.handle_input(
+            &mut app,
+            &InputEvent::Resized {
+                width: SIZE.0,
+                height: SIZE.1,
+            },
+        );
+        let img = aim_and_look(&mut rt, &mut app, at, power, offset);
+        save(&format!("predict_{name}.png"), &img);
+        let p = app.prediction().unwrap();
+        assert!(
+            p.events.iter().any(|e| e.stage == 1),
+            "{name}: a first interaction"
+        );
+        assert!(p.legs.len() >= 2, "{name}");
+    }
+}
+
+#[test]
+fn the_prediction_in_the_window_is_the_shot_that_is_then_played() {
+    let Ok(backend) = WgpuBackend::new_offscreen_software(SIZE.0, SIZE.1) else {
+        println!("SKIP live: no software adapter");
+        return;
+    };
+    let mut rt = Runtime::new(Engine::new(EngineConfig::default()), backend).unwrap();
+    let mut app = aim_app(&[(0, -0.7, -0.15), (1, 0.15, 0.05), (2, 0.9, 0.3)], 0.03);
+    rt.setup(&mut app).unwrap();
+    aim_and_look(&mut rt, &mut app, (0.15, 0.05), 0.55, (0.25, -0.3));
+    let pred = app.prediction().unwrap().clone();
+    // The keys: F hides it, X switches the depth (the predictor restarts with it).
+    key(&mut rt, &mut app, KeyCode::F);
+    assert!(app.prediction().is_none());
+    key(&mut rt, &mut app, KeyCode::F);
+    key(&mut rt, &mut app, KeyCode::X);
+    rt.frame(&mut app, 1.0 / 60.0).unwrap();
+    app.finish_prediction();
+    let one = app.prediction().unwrap();
+    assert!(one.done && one.depth == 1 && one.legs.len() == 1 && one.events.len() == 1);
+    key(&mut rt, &mut app, KeyCode::X);
+    rt.frame(&mut app, 1.0 / 60.0).unwrap();
+    app.finish_prediction();
+    assert_eq!(
+        app.prediction().unwrap(),
+        &pred,
+        "same shot, same depth, same prediction"
+    );
+    // Shoot and follow the real balls: every predicted point is where the ball then is.
+    key(&mut rt, &mut app, KeyCode::Space);
+    let last = pred
+        .legs
+        .iter()
+        .map(|l| l.start_step as usize + l.points.len() - 1)
+        .max()
+        .unwrap();
+    let s = app.session_mut().unwrap();
+    for step in 1..=last {
+        s.tick();
+        for leg in &pred.legs {
+            let k = step as i64 - i64::from(leg.start_step);
+            if k < 0 || k as usize >= leg.points.len() {
+                continue;
+            }
+            let b = &s.game.world.bodies()[s.game.balls[leg.ball].1.0 as usize];
+            let want = leg.points[k as usize];
+            assert_eq!(
+                (want.0.to_bits(), want.1.to_bits()),
+                (b.position.x.to_bits(), b.position.z.to_bits()),
+                "ball {} step {step}",
+                leg.ball
+            );
+        }
+    }
+}

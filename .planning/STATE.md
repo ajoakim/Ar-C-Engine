@@ -2,15 +2,15 @@
 gsd_state_version: 1.0
 milestone: v1.13
 milestone_name: Pool game: force and prediction
-status: in_progress
+status: milestone_complete
 last_updated: "2026-12-13T00:00:00.000Z"
 last_activity: 2026-12-13
 progress:
   total_phases: 3
-  completed_phases: 2
+  completed_phases: 3
   total_plans: 3
-  completed_plans: 2
-  percent: 67
+  completed_plans: 3
+  percent: 100
 ---
 
 # Project State
@@ -24,10 +24,10 @@ See: .planning/PROJECT.md (updated 2026-12-12, v1.11 started)
 
 ## Current Position
 
-Phase: 69 (complete), 70 next
+Phase: 70 (complete)
 Plan: -
-Status: Milestone v1.13 started 2026-12-13 (phases 68 to 70, force control and shot prediction, ADR-0084 to 0086); Milestone v1.12 shipped and tagged locally (phases 64 to 67, ADR-0080 to 0083); earlier: phases 58 to 63 complete (world, collision, solver, materials, ball dynamics, pool table and live window; ADR-0073 to 0078); Milestone v1.11 shipped and tagged; next milestone not chosen
-Last activity: 2026-12-13 - Phase 69 shot prediction engine done
+Status: Milestone v1.13 shipped and tagged locally 2026-12-13 (phases 68 to 70, force control and shot prediction, ADR-0084 to 0086), next milestone not chosen; Milestone v1.12 shipped and tagged locally (phases 64 to 67, ADR-0080 to 0083); earlier: phases 58 to 63 complete (world, collision, solver, materials, ball dynamics, pool table and live window; ADR-0073 to 0078); Milestone v1.11 shipped and tagged; next milestone not chosen
+Last activity: 2026-12-13 - v1.13 closed
 
 ## Performance Metrics
 
@@ -59,6 +59,8 @@ Last activity: 2026-12-13 - Phase 69 shot prediction engine done
 - Phase 07.1 inserted after Phase 7: Hex-Grid Planet Topology & Descent Performance (user flight found detail not streaming in, descent crash/stutter, no telemetry; H3-inspired hex topology chosen) (URGENT)
 
 ### Decisions
+
+- 70: Prediction in the window (ADR-0086). Slab polylines simplified to 0.6 mm, 14 mm wide, per-leg heights; ghost ring, markers; `F`, `X`, `--predict`. v1.13 closed with 12 of 12 requirements, tech debt accepted; pictures by looking.
 
 - 69: Shot prediction (ADR-0085). `predict::Predictor` plays the shot on a clone with the real strike and step; `World::set_contact_log` (observation only) because collisions are over inside one step; touch points from the straight lines at the start of the step; slices of 40 steps; bit-for-bit test against the played shot.
 

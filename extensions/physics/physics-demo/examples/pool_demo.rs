@@ -5,10 +5,11 @@ use physics_demo::pool::{PoolGame, SceneDesc};
 use physics_demo::pool_render::pool_frames;
 use physics_demo::{Image, pool};
 
-const USAGE: &str = "usage: pool_demo [--scene break|spin|pocket|<file.ron>] [--out <dir>] [--frames <1..60>] [--every <steps>] [--size <w>x<h>] [--seed <n>] [--camera <ex,ey,ez,tx,ty,tz,fov>] [--live] [--aim] [--save-session <file.replay.ron>] [--record <file.replay.ron>]
+const USAGE: &str = "usage: pool_demo [--scene break|spin|pocket|<file.ron>] [--out <dir>] [--frames <1..60>] [--every <steps>] [--size <w>x<h>] [--seed <n>] [--camera <ex,ey,ez,tx,ty,tz,fov>] [--live] [--aim] [--save-session <file.replay.ron>] [--predict <0|1|2>] [--record <file.replay.ron>]
        pool_demo --verify <file.replay.ron>";
 // With `--live` a window opens instead (Space plays the next shot, Enter resets, Esc quits).
-// With `--aim` the window is played with a cue (ADR-0082) and `--save-session` writes the shots played.
+// With `--aim` the window is played with a cue (ADR-0082) and `--save-session` writes the shots played;
+// `--predict` sets how many interactions of the shot are drawn ahead (ADR-0086).
 
 fn scene_text(name: &str) -> Result<String, String> {
     match name {
@@ -37,6 +38,7 @@ fn run() -> Result<(), String> {
     let mut live = false;
     let mut aim = false;
     let mut save = None;
+    let mut predict = 2_u8;
     let mut record = None;
     let mut args = std::env::args().skip(1);
     while let Some(flag) = args.next() {
@@ -79,6 +81,7 @@ fn run() -> Result<(), String> {
                 });
             }
             "--record" => record = Some(value),
+            "--predict" => predict = value.parse().ok().filter(|n| *n <= 2).ok_or(USAGE)?,
             "--save-session" => save = Some(std::path::PathBuf::from(value)),
             "--verify" => return verify(&value),
             "--seed" => seed = Some(value.parse::<u64>().map_err(|_| USAGE)?),
@@ -109,7 +112,8 @@ fn run() -> Result<(), String> {
     let mut game = PoolGame::new(&desc).map_err(|e| e.to_string())?;
     let cam = camera.unwrap_or_else(|| pool::scene_camera(&scene));
     if aim {
-        return physics_demo::live::run_play_window(&desc, &cam, save).map_err(|e| e.to_string());
+        return physics_demo::live::run_play_window(&desc, &cam, save, predict)
+            .map_err(|e| e.to_string());
     }
     if live {
         return physics_demo::live::run_pool_window(game, desc.shots, &cam)

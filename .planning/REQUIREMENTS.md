@@ -22,10 +22,10 @@ Reference application: `pool_demo --aim`.
 - [x] **PRD-04**: Work is done in slices of `SLICE_STEPS` steps with reused buffers; the cost per step and the worst slice are measured in `tests/pool_bench.rs` (recorded, not asserted); a changed shot, depth or game state restarts it
 
 ### PVW: Prediction in the window (Phase 70)
-- [ ] **PVW-01**: `pool_demo --aim` draws the cue ball path to its first contact, a ghost ring at the touch, a marker at each contact point, and after the first contact the struck object ball's path and the cue ball's deflected path each to their next contact, in distinct colours, on the cloth, with simplified polylines
-- [ ] **PVW-02**: `F` shows or hides the prediction, `X` switches the depth between 1 and 2, `--predict <0|1|2>` sets the starting depth (0 off, default 2); recomputed whenever aim, power, spin, elevation or the game changes, without a hitch
-- [ ] **PVW-03**: Offscreen pictures of a straight hit, a cut, a bank and a shot with spin were rendered and inspected, the flaws found (line thickness, hidden lines, clutter, z-fighting) were fixed, and representative pictures are in `docs/images/physics/pool/`
-- [ ] **PVW-04**: A window test checks that the prediction drawn for the aim in the window equals the shot then played
+- [x] **PVW-01**: `pool_demo --aim` draws the cue ball path to its first contact, a ghost ring at the touch, a marker at each contact point, and after the first contact the struck object ball's path and the cue ball's deflected path each to their next contact, in distinct colours, on the cloth, with simplified polylines
+- [x] **PVW-02**: `F` shows or hides the prediction, `X` switches the depth between 1 and 2, `--predict <0|1|2>` sets the starting depth (0 off, default 2); recomputed whenever aim, power, spin, elevation or the game changes, without a hitch
+- [x] **PVW-03**: Offscreen pictures of a straight hit, a cut, a bank and a shot with spin were rendered and inspected, the flaws found (line thickness, hidden lines, clutter, z-fighting) were fixed, and representative pictures are in `docs/images/physics/pool/`
+- [x] **PVW-04**: A window test checks that the prediction drawn for the aim in the window equals the shot then played
 
 ### GAT: Gates (Phase 70)
-- [ ] **GAT-06**: Docs name every new flag and key, ADR-0084 to ADR-0086 are accepted, goldens and traces are unchanged, and the milestone audit, archive, tag and retrospective are written
+- [x] **GAT-06**: Docs name every new flag and key, ADR-0084 to ADR-0086 are accepted, goldens and traces are unchanged, and the milestone audit, archive, tag and retrospective are written

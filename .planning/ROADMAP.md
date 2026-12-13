@@ -15,7 +15,7 @@
 - ✅ **v1.10 Material lab II: photographic materials** — Phases 52-57 (shipped 2026-12-12, tech debt accepted) — [archive](milestones/v1.10-ROADMAP.md)
 - ✅ **v1.11 Physics foundations** — Phases 58-63 (shipped 2026-12-12, tech debt accepted) — [archive](milestones/v1.11-ROADMAP.md)
 - ✅ **v1.12 Pool game: look and play** — Phases 64-67 (shipped 2026-12-13, tech debt accepted) — [archive](milestones/v1.12-ROADMAP.md)
-- 🚧 **v1.13 Pool game: force and prediction** — Phases 68-70 (started 2026-12-13)
+- ✅ **v1.13 Pool game: force and prediction** — Phases 68-70 (shipped 2026-12-13, tech debt accepted) — [archive](milestones/v1.13-ROADMAP.md)
 - ⭐ **Phase 14 Real Earth: dataset-backed planet** — user-prioritised next (decided 2026-11-28); see below
 - ⭐ **Phase 15 Atmosphere, lighting and post (photographic orbit look)** - user-prioritised (decided 2026-11-28, after the user could not see a credible orbit view); see below
 - ⭐ **Phase 16 GPU offload (profile, compute framework, GPU-driven draw, GPU tile generation spike)** - user-prioritised (decided 2026-11-29: "focus on offloading work to the GPU from the CPU"); see below
@@ -122,30 +122,14 @@ Phases 64-67, 4 plans, 14/14 requirements satisfied: PBR surfaces in the engine'
 
 </details>
 
+<details>
+<summary>✅ v1.13 Pool game: force and prediction (Phases 68-70) — SHIPPED 2026-12-13</summary>
+
+Phases 68-70, 3 plans, 12/12 requirements satisfied: a power meter, percent and m/s readout, fine and coarse control and a mouse pull-back for the cue's force; a shot predictor that plays the real solver on a clone (contact log in physics-core, bit-for-bit against the played shot) and a window that draws the paths two interactions deep with a ghost ring and markers (ADR-0084 to ADR-0086). Details: [milestones/v1.13-ROADMAP.md](milestones/v1.13-ROADMAP.md).
+
+</details>
+
 ## Phase Details
-
-### v1.13 Pool game: force and prediction (Phases 68-70)
-
-**Milestone Goal:** The player chooses and sees the cue's force (meter, numbers, fine and coarse, mouse pull-back) and sees where the shot will go, two interactions deep, drawn on the table from the real solver.
-
-### Phase 68: Force control
-**Goal**: Power is chosen with keys, wheel or a mouse pull-back and is visible as numbers (title) and a meter on the rail.
-**Requirements**: FRC-01, FRC-02, FRC-03
-**Plans**: 1 plan
-- [x] 68-01-PLAN.md - `cue::Drag`, `meter_fill`, fine and coarse rates, meter and title in the window (ADR-0084)
-
-### Phase 69: Shot prediction engine
-**Goal**: A predictor plays the shot ahead on a clone of the game and returns the paths and the interactions, bit-identical to the played shot, in bounded slices.
-**Requirements**: PRD-01, PRD-02, PRD-03, PRD-04
-**Plans**: 1 plan
-- [x] 69-01-PLAN.md - `World` contact log, `predict::Predictor`, tests and bench (ADR-0085)
-
-### Phase 70: Prediction in the window and milestone gate
-**Goal**: The window draws the prediction (ghost ring, markers, coloured paths), with keys and a flag, pictures inspected; milestone closed.
-**Requirements**: PVW-01, PVW-02, PVW-03, PVW-04, GAT-06
-**Plans**: 1 plan
-- [ ] 70-01-PLAN.md - drawing, keys, `--predict`, pictures, docs, gate (ADR-0086)
-
 
 ### Phase 9: Overlay, CI & Test Hygiene
 **Goal**: The diagnostics overlay is accurate and robust, and CI and image-diff checks stop hiding small regressions
@@ -558,7 +542,7 @@ Plans:
 | 67. Session replay and milestone gate | v1.12 | 1/1 | Complete | 2026-12-13 |
 | 68. Force control | v1.13 | 1/1 | Complete | 2026-12-13 |
 | 69. Shot prediction engine | v1.13 | 1/1 | Complete | 2026-12-13 |
-| 70. Prediction in the window and milestone gate | v1.13 | 0/1 | Not started | - |
+| 70. Prediction in the window and milestone gate | v1.13 | 1/1 | Complete | 2026-12-13 |
 
 ### Phase 16: GPU offload (USER-PRIORITISED)
 **Goal**: Move CPU work to the GPU where measurement says it pays, behind a capability negotiation with a CPU fallback, with the CPU function remaining the single source of truth for collision and gameplay (roadmap pillar GC).

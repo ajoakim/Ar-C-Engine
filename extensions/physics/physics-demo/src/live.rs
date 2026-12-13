@@ -9,10 +9,12 @@
 
 #![allow(clippy::result_large_err)] // `SdkError` is the SDK's own error type, the `App` trait's result
 
+use crate::cue::Contact;
 use crate::cue::{CUE_LENGTH, Drag, Phase, aim_line, cursor_on_cloth, meter_fill};
 use crate::looks::{self, FELT_TILE_M, SurfaceMaps, WOOD_TILE_M};
 use crate::play::PlaySession;
 use crate::pool::{BALL_RADIUS, PoolGame, SceneDesc, Shot, Surface};
+use crate::predict::{LegEnd, Prediction, Predictor, SLICE_STEPS, simplify};
 use engine_sdk::prelude::*;
 use engine_sdk::{
     AppConfig, AppControl, MeshHandle, MouseButton, PbrMap, PbrMaterialDesc, ShadowSettings,
@@ -26,6 +28,120 @@ const COARSE_RATE: f64 = 0.5;
 const FINE_RATE: f64 = 0.05;
 const COARSE_WHEEL: f64 = 0.05;
 const FINE_WHEEL: f64 = 0.01;
+
+type Put<'a> = &'a mut dyn FnMut(MeshHandle, PVec, Quat, Vec3, MaterialId);
+
+/// A line on the cloth from `a` to `b` as a thin lit slab, a little longer than the segment so
+/// neighbouring segments overlap at the joints.
+fn line(
+    put: Put,
+    cube: MeshHandle,
+    a: (f64, f64),
+    b: (f64, f64),
+    y: f64,
+    width: f64,
+    mat: MaterialId,
+) {
+    let (dx, dz) = (b.0 - a.0, b.1 - a.1);
+    let l = dx.hypot(dz);
+    if l < 1e-6 {
+        return;
+    }
+    put(
+        cube,
+        PVec::new(0.5 * (a.0 + b.0), y, 0.5 * (a.1 + b.1)),
+        Quat::from_rotation_y(-(dz.atan2(dx)) as f32),
+        Vec3::new((l + width) as f32, 0.0008, width as f32),
+        mat,
+    );
+}
+
+/// Width of the predicted paths and of the ghost ring, m.
+const PATH_WIDTH: f64 = 0.014;
+const RING_WIDTH: f64 = 0.007;
+
+/// The prediction on the cloth: one polyline per leg (simplified to 0.6 mm), the ghost ring where
+/// the struck ball first touches a ball, a marker at every contact point, a dot where a path
+/// ends at rest and a red one where a ball is pocketed. Depth 1 draws the paths before the first
+/// contact only, depth 2 also the paths after it up to each ball's next contact.
+fn draw_prediction(
+    put: Put,
+    (cube, sphere): (MeshHandle, MeshHandle),
+    p: &Prediction,
+    depth: u8,
+    cue_ball: usize,
+    fx: &CueFx,
+    simp: &mut Vec<(f64, f64)>,
+) {
+    let mut others: Vec<usize> = Vec::new();
+    for (k, leg) in p.legs.iter().enumerate() {
+        if leg.stage >= depth {
+            continue;
+        }
+        let mat = if leg.stage == 0 {
+            fx.paths[0]
+        } else if leg.ball == cue_ball {
+            fx.paths[1]
+        } else {
+            let i = others
+                .iter()
+                .position(|&b| b == leg.ball)
+                .unwrap_or_else(|| {
+                    others.push(leg.ball);
+                    others.len() - 1
+                });
+            fx.paths[2 + i.min(1)]
+        };
+        simplify(&leg.points, 0.0006, simp);
+        if let LegEnd::Contact(e) = leg.end
+            && let Some(last) = simp.last_mut()
+        {
+            *last = p.events[e].centre;
+        }
+        let y = 0.0011 + 0.0002 * k as f64;
+        for w in simp.windows(2) {
+            line(put, cube, w[0], w[1], y, PATH_WIDTH, mat);
+        }
+        let mark = |put: Put, at: (f64, f64), r: f32, mat| {
+            put(
+                sphere,
+                PVec::new(at.0, f64::from(r), at.1),
+                Quat::IDENTITY,
+                Vec3::splat(r),
+                mat,
+            );
+        };
+        match leg.end {
+            LegEnd::Contact(e) => mark(put, p.events[e].point, 0.010, mat),
+            LegEnd::Pocketed => mark(
+                put,
+                *leg.points.last().unwrap_or(&(0.0, 0.0)),
+                0.009,
+                fx.bad,
+            ),
+            LegEnd::Rest => mark(put, *leg.points.last().unwrap_or(&(0.0, 0.0)), 0.009, mat),
+            LegEnd::Limit => {}
+        }
+    }
+    for e in p.events.iter().filter(|e| e.stage == 1 && depth >= 1) {
+        if matches!(e.with, Contact::Ball(_)) {
+            let n = 28;
+            for k in 0..n {
+                let (a0, a1) = (
+                    std::f64::consts::TAU * f64::from(k) / f64::from(n),
+                    std::f64::consts::TAU * f64::from(k + 1) / f64::from(n),
+                );
+                let at = |a: f64| {
+                    (
+                        e.centre.0 + BALL_RADIUS * a.cos(),
+                        e.centre.1 + BALL_RADIUS * a.sin(),
+                    )
+                };
+                line(put, cube, at(a0), at(a1), 0.0016, RING_WIDTH, fx.paths[0]);
+            }
+        }
+    }
+}
 
 /// Length of the power meter on the near rail, m.
 const METER_LENGTH: f64 = 1.0;
@@ -80,6 +196,18 @@ struct Ui {
     fx: Option<CueFx>,
     /// The mouse pull-back in progress (left button held while aiming).
     drag: Option<Drag>,
+    pred: PredictUi,
+}
+
+/// The shot prediction in the window (Phase 70): the predictor and what is shown.
+struct PredictUi {
+    /// `F` shows or hides it.
+    on: bool,
+    /// Interactions shown, 1 or 2 (`X` switches).
+    depth: u8,
+    predictor: Predictor,
+    /// Scratch for the simplified polyline of the leg being drawn.
+    simp: Vec<(f64, f64)>,
 }
 
 /// Meshes and materials of the cue, the aim line and the markers.
@@ -89,6 +217,8 @@ struct CueFx {
     guide: MaterialId,
     bad: MaterialId,
     marker: MaterialId,
+    /// Prediction: cue ball before and after the first contact, two object balls.
+    paths: [MaterialId; 4],
     cue_ball: MaterialId,
     /// Power meter: track, tick, then the green, amber and red fill.
     meter: [MaterialId; 5],
@@ -305,6 +435,12 @@ impl PhysicsLive {
                 title: String::new(),
                 fx: None,
                 drag: None,
+                pred: PredictUi {
+                    on: true,
+                    depth: 2,
+                    predictor: Predictor::new(),
+                    simp: Vec::new(),
+                },
             },
         }
     }
@@ -323,6 +459,31 @@ impl PhysicsLive {
         let mut app = Self::new(LiveContent::Play(Box::new(PlaySession::new(desc)?)), cam);
         app.ui.save = save;
         Ok(app)
+    }
+
+    /// The prediction to show at start: 0 hides it (`F` shows it), 1 or 2 interactions.
+    pub fn set_prediction(&mut self, depth: u8) {
+        self.ui.pred.on = depth > 0;
+        self.ui.pred.depth = depth.clamp(1, 2);
+    }
+
+    /// Run the prediction for the current aim to the end at once (tools and tests; the window
+    /// itself does it in slices of `SLICE_STEPS` steps a frame).
+    pub fn finish_prediction(&mut self) {
+        if let LiveContent::Play(s) = &self.content
+            && self.ui.pred.on
+            && s.phase() == Phase::Aiming
+        {
+            let (shot, pu) = (s.next_shot(), &mut self.ui.pred);
+            while !pu.predictor.update(&s.game, &shot, pu.depth, 1000) {}
+        }
+    }
+
+    /// The prediction being shown (the paths of the shot that would be struck now), if any.
+    pub fn prediction(&self) -> Option<&Prediction> {
+        let p = &self.ui.pred;
+        (p.on && self.session().is_some_and(|s| s.phase() == Phase::Aiming))
+            .then(|| p.predictor.prediction())
     }
 
     /// The played session, when the window is one.
@@ -469,6 +630,8 @@ impl PhysicsLive {
                             s.take_in_hand();
                         }
                     }
+                    KeyCode::F => self.ui.pred.on = !self.ui.pred.on,
+                    KeyCode::X => self.ui.pred.depth = 3 - self.ui.pred.depth,
                     KeyCode::Z => {
                         if let LiveContent::Play(s) = &mut self.content {
                             s.cue.centre();
@@ -568,8 +731,13 @@ impl PhysicsLive {
             Phase::InHand => "ball in hand",
             Phase::Rolling => "rolling",
         };
+        let pred = if self.ui.pred.on {
+            format!("depth {}", self.ui.pred.depth)
+        } else {
+            "off".to_owned()
+        };
         let title = format!(
-            "pool - {state} | power {:.0}% = {:.2} m/s, spin ({:+.2}, {:+.2}) elevation {:.2} | shots {done}, pocketed {pocketed} | Space shoot, mouse aim, hold left and pull back to set power, Up/Down (Shift fine), WASD spin, Q/E raise, P hand, Enter rack, Esc quit",
+            "pool - {state} | power {:.0}% = {:.2} m/s, spin ({:+.2}, {:+.2}) elevation {:.2} | prediction {pred} (F, X) | shots {done}, pocketed {pocketed} | Space shoot, mouse aim, hold left and pull back to set power, Up/Down (Shift fine), WASD spin, Q/E raise, P hand, Enter rack, Esc quit",
             s.cue.power * 100.0,
             s.cue.speed(),
             s.cue.offset.0,
@@ -779,6 +947,12 @@ impl App for PhysicsLive {
                         guide,
                         bad,
                         marker,
+                        paths: [
+                            flat(res, scene, [250, 250, 235], 0.6)?,
+                            flat(res, scene, [40, 170, 255], 0.6)?,
+                            flat(res, scene, [255, 150, 10], 0.6)?,
+                            flat(res, scene, [235, 70, 205], 0.6)?,
+                        ],
                         cue_ball,
                         meter,
                     });
@@ -998,10 +1172,24 @@ impl App for PhysicsLive {
                         let f = f64::from(k) / 4.0;
                         bar(f - 0.003, f + 0.003, fx.meter[1], 0.04, 0.0016);
                     }
+                    if self.ui.pred.on {
+                        let shot = s.next_shot();
+                        let pu = &mut self.ui.pred;
+                        pu.predictor.update(&s.game, &shot, pu.depth, SLICE_STEPS);
+                        draw_prediction(
+                            &mut put,
+                            (cube, sphere),
+                            pu.predictor.prediction(),
+                            pu.depth,
+                            ball,
+                            fx,
+                            &mut pu.simp,
+                        );
+                    }
                     let (end, _hit) = aim_line(&s.game, ball, s.cue.aim);
                     let len = ((end.0 - center.x).powi(2) + (end.1 - center.z).powi(2)).sqrt();
                     let mut d = 2.4 * BALL_RADIUS;
-                    while d < len - 0.5 * BALL_RADIUS && d < 3.2 {
+                    while !self.ui.pred.on && d < len - 0.5 * BALL_RADIUS && d < 3.2 {
                         dot(
                             &mut put,
                             center.x + s.cue.aim.0 * d,
@@ -1011,6 +1199,9 @@ impl App for PhysicsLive {
                         d += 0.04;
                     }
                     for k in 0..16 {
+                        if self.ui.pred.on {
+                            break;
+                        }
                         let a = std::f64::consts::TAU * f64::from(k) / 16.0;
                         dot(
                             &mut put,
@@ -1070,13 +1261,14 @@ pub fn run_window(content: LiveContent, cam: LiveCamera) -> Result<(), SdkError>
 }
 
 /// Open the aiming window on a pool scene (blocks until it closes); `save` receives the session
-/// trace after every shot.
+/// trace after every shot; `predict` is the prediction shown at the start (0 off, 1 or 2 deep).
 pub fn run_play_window(
     desc: &SceneDesc,
     cam: &crate::Camera,
     save: Option<std::path::PathBuf>,
+    predict: u8,
 ) -> Result<(), SdkError> {
-    let app = PhysicsLive::play(
+    let mut app = PhysicsLive::play(
         desc,
         LiveCamera {
             eye: cam.eye,
@@ -1086,6 +1278,7 @@ pub fn run_play_window(
         save,
     )
     .map_err(|e| SdkError::App(e.to_string()))?;
+    app.set_prediction(predict);
     run_app(
         app,
         AppConfig {

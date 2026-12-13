@@ -286,6 +286,28 @@
 
 ---
 
+## Milestone: v1.13 - Pool game: force and prediction
+
+**Shipped:** 2026-12-13
+**Phases:** 3 | **Plans:** 3
+
+### What Was Built
+- A power meter, readout, fine and coarse control and mouse pull-back; a shot predictor on a clone of the game with the real solver, drawn two interactions deep (ADR-0084 to ADR-0086)
+
+### What Worked
+- Predicting by running the same `strike` and `step` on a clone made "the prediction is the shot" a bit-for-bit test instead of a tolerance
+- Looking at the pictures found a "cut" that was a full hit, a "bank" into a pocket jaw, and lines too thin to read
+
+### What Was Inefficient
+- The first predictor looked at contacts after the step and reported the first contact 130 steps late; a collision can start and end inside one step, so the world needed a contact log
+- Software-adapter window tests take minutes in a run
+
+### Lessons
+- When the observer cannot see the event in the state after a step, add an observation hook to the stepper rather than infer the event
+- A test scene meant to show a cut must be checked to be a cut (compute the aim from the cut offset)
+
+---
+
 ## Milestone: v1.12 - Pool game: look and play
 
 **Shipped:** 2026-12-13
@@ -376,6 +398,7 @@
 | v1.10 | n/a | 6 | Opt-in features with old behaviour as default; measured noise floors instead of loosened bounds; a visual gate with negative controls |
 | v1.11 | n/a | 6 | Replay traces and a picture gate with negative controls; looked at every picture; benches recorded not asserted |
 | v1.12 | n/a | 4 | Extended the engine's lit path instead of promoting lab code; played input is data, so sessions reuse the replay gate |
+| v1.13 | n/a | 3 | Prediction runs the real solver on a clone, so equality with the played shot is a bit-for-bit test; an observation hook instead of inference |
 
 ### Top Lessons (Verified Across Milestones)
 

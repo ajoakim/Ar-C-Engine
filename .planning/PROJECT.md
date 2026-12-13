@@ -10,9 +10,13 @@
 - Deep parallax, height self-shadow, true displacement, sinusoidal poles, metered exposure (Phase 56)
 - Visual regression gate with negative controls and golden regeneration with a contact sheet (Phase 57)
 
-## Current Milestone: none (v1.12 Pool game: look and play shipped 2026-12-13)
+## Current Milestone: none (v1.13 Pool game: force and prediction shipped 2026-12-13)
 
-PBR surfaces in the lit path, a pool window with that look, a cue with aiming, ball in hand and replayable sessions (ADR-0080 to ADR-0083). Next milestone not chosen.
+Force control (meter, readout, fine and coarse, mouse pull-back) and a shot prediction two interactions deep from the real solver on a clone, drawn on the table (ADR-0084 to ADR-0086). Next milestone not chosen.
+
+## Previous Milestone: v1.12 Pool game: look and play (shipped 2026-12-13)
+
+PBR surfaces in the lit path, a pool window with that look, a cue with aiming, ball in hand and replayable sessions (ADR-0080 to ADR-0083).
 
 ## Previous Milestone: v1.11 Physics foundations (details)
 
@@ -174,4 +178,4 @@ This document evolves at phase transitions and milestone boundaries.
 4. Update Context with current state
 
 ---
-*Last updated: 2026-12-13 after v1.12 milestone*
+*Last updated: 2026-12-13 after v1.13 milestone*

@@ -1,5 +1,20 @@
 # Milestones
 
+## v1.13 Pool game: force and prediction (Shipped: 2026-12-13)
+
+**Delivered:** Force control for the cue (a power meter on the rail, percent and m/s in the title, coarse and fine adjustment, mouse pull-back and release) and a shot prediction: the shot is played ahead on a clone of the game with the real solver (spin and squirt included) and drawn on the cloth two interactions deep, the cue ball to its first contact with a ghost ring, then the struck ball and the deflected cue ball to their next contact, with markers and distinct colours; `F` shows or hides it, `X` switches the depth, `--predict` sets the start.
+
+**Phases completed:** 3 phases (68-70), 3 plans, 12 of 12 requirements satisfied (ADR-0084 to ADR-0086)
+
+**Key accomplishments:**
+
+1. The prediction equals the played shot bit for bit at every step of every path (tests in `predict.rs` and through the window).
+2. `physics-core` got an observation-only per-substep contact log, because balls at pool speeds meet and part inside one fixed step.
+3. Bounded work: slices of 40 steps, reused buffers, cost measured in a bench.
+
+**Known gaps (tech debt):** numbers only in the title, frozen balls not seen as hit, only two object colours, pictures by looking, no real window run by a person. See `milestones/v1.13-MILESTONE-AUDIT.md`.
+
+---
 ## v1.12 Pool game: look and play (Shipped: 2026-12-13)
 
 **Delivered:** PBR surfaces in the engine's lit path (GGX, clear coat, normal and ORM maps, CPU reference, GPU parity on hardware and the software adapter) and a pool window that uses them (felt, scanned walnut, numbered phenolic balls, three shadowed lamps), plus a playable cue: mouse and key aiming, power and spin, cue stick and aim line drawn in the scene, ball in hand after a scratch, optional squirt, and played sessions written as replay traces that `--verify` reproduces.

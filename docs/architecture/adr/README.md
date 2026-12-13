@@ -85,5 +85,6 @@ To add an ADR, copy `0000-template.md` to the next free number (4-digit zero-pad
 | [0083](0083-played-session-gate.md) | Gate for the played window | accepted |
 | [0084](0084-force-control.md) | Force control in the pool window | accepted |
 | [0085](0085-shot-prediction.md) | Shot prediction on a clone of the game | accepted |
+| [0086](0086-prediction-in-the-window.md) | The prediction in the pool window | accepted |
 
 The LOD transition technique (WS-05) is the combination of [ADR-0010](0010-terrain-lod-skirts-and-shared-border-sampling.md) (skirts, shared-border sampling) and [ADR-0014](0014-vertex-morph-attribute-geomorphing.md) (geomorphing), extended by [ADR-0031](0031-appearance-morph.md) (appearance morph).
