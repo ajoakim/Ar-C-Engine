@@ -501,6 +501,17 @@ pub trait RenderBackend {
         desc: &TextureDesc,
         rgba8: &[u8],
     ) -> Result<TextureId, RenderError>;
+    /// Create a PBR surface material (ADR-0080): the returned id is used as a draw's (and a
+    /// `Material`'s) base-colour texture; the lit shader then shades it with the GGX model of
+    /// `engine_render::pbr_shade`. Backends without PBR shading return an error.
+    fn create_pbr_material(
+        &mut self,
+        _desc: &crate::PbrMaterialDesc<'_>,
+    ) -> Result<TextureId, RenderError> {
+        Err(RenderError::Backend(
+            "pbr materials are not supported".into(),
+        ))
+    }
     /// Destroy a sampled texture (surface targets cannot be destroyed).
     fn destroy_texture(&mut self, id: TextureId) -> Result<(), RenderError>;
     /// Create a pipeline.

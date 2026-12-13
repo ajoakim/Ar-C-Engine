@@ -13,7 +13,7 @@ use crate::{Camera, Image, ray_box, ray_sphere};
 use physics_core::{DQuat, DVec3};
 
 /// 3x5 digit bitmaps, one row per `u8` (bit 2 is the left column).
-const DIGITS: [[u8; 5]; 10] = [
+pub(crate) const DIGITS: [[u8; 5]; 10] = [
     [7, 5, 5, 5, 7],
     [2, 6, 2, 2, 7],
     [7, 1, 7, 4, 7],
@@ -27,10 +27,10 @@ const DIGITS: [[u8; 5]; 10] = [
 ];
 
 /// Angular radius (cosine) of a number disc and of a cue-ball dot.
-const DISC_COS: f64 = 0.9;
-const DOT_COS: f64 = 0.985;
+pub(crate) const DISC_COS: f64 = 0.9;
+pub(crate) const DOT_COS: f64 = 0.985;
 
-fn srgb(c: [u8; 3]) -> DVec3 {
+pub(crate) fn srgb(c: [u8; 3]) -> DVec3 {
     DVec3::new(f64::from(c[0]), f64::from(c[1]), f64::from(c[2])) / 255.0
 }
 

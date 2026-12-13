@@ -6,6 +6,7 @@
 //! CI everywhere and respects the rule that extension families do not depend on each other.
 
 pub mod live;
+pub mod looks;
 pub mod pool;
 pub mod pool_render;
 pub mod replay;

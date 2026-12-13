@@ -23,6 +23,7 @@ mod local_shadow;
 mod material;
 mod null;
 mod oit;
+mod pbr;
 mod post;
 mod probe;
 mod program;
@@ -110,6 +111,10 @@ pub use null::NullBackend;
 pub use oit::{
     OIT_DEPTH_SCALE, OitFragment, OitSettings, oit_accumulate, oit_composite, oit_resolve,
     oit_weight, over_sorted,
+};
+pub use pbr::{
+    ENV_GROUND, ENV_SKY, MIN_ROUGHNESS, PbrLight, PbrMap, PbrMaterialDesc, PbrSurface,
+    coat_transmission, environment, pbr_light, pbr_shade,
 };
 pub use post::{
     AutoExposure, GlarePsf, PostSettings, RayTracingSettings, Tonemap, aces_channel, grade_rgb,

@@ -183,6 +183,8 @@ fn reload_render_pipelines(
 struct GpuTexture {
     texture: wgpu::Texture,
     bind_group: wgpu::BindGroup,
+    /// The normal and occlusion maps of a PBR material (kept alive with it).
+    extras: Vec<wgpu::Texture>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -190,6 +192,7 @@ fn upload_texture(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     layout: &wgpu::BindGroupLayout,
+    binds: &crate::pbr_tex::TexBinds,
     sampler: &wgpu::Sampler,
     label: &str,
     width: u32,
@@ -222,23 +225,11 @@ fn upload_texture(
         extent,
     );
     let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-    let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: Some(label),
-        layout,
-        entries: &[
-            wgpu::BindGroupEntry {
-                binding: 0,
-                resource: wgpu::BindingResource::TextureView(&view),
-            },
-            wgpu::BindGroupEntry {
-                binding: 1,
-                resource: wgpu::BindingResource::Sampler(sampler),
-            },
-        ],
-    });
+    let bind_group = binds.group(device, layout, label, &view, sampler, None);
     GpuTexture {
         texture,
         bind_group,
+        extras: Vec::new(),
     }
 }
 
@@ -361,6 +352,7 @@ pub struct WgpuBackend {
     sampler: wgpu::Sampler,
     textures: HashMap<TextureId, GpuTexture>,
     default_texture: GpuTexture,
+    tex_binds: crate::pbr_tex::TexBinds,
     gpu_error: ErrorSlot,
     present_info: PresentInfo,
     /// GPU timestamps around the scene pass (begin, end); `None` without timestamp queries.
@@ -742,10 +734,12 @@ impl WgpuBackend {
             address_mode_v: wgpu::AddressMode::Repeat,
             ..Default::default()
         });
+        let tex_binds = crate::pbr_tex::TexBinds::new(&device, &queue);
         let default_texture = upload_texture(
             &device,
             &queue,
             &layouts.texture,
+            &tex_binds,
             &sampler,
             "default-white",
             1,
@@ -836,6 +830,7 @@ impl WgpuBackend {
             sampler,
             textures: HashMap::new(),
             default_texture,
+            tex_binds,
             gpu_error,
             present_info: PresentInfo::offscreen(&PresentConfig::default()),
             frame_ts,
@@ -2824,6 +2819,7 @@ impl RenderBackend for WgpuBackend {
             &self.device,
             &self.queue,
             &self.layouts.texture,
+            &self.tex_binds,
             &self.sampler,
             desc.label,
             desc.width,
@@ -2834,10 +2830,85 @@ impl RenderBackend for WgpuBackend {
         Ok(id)
     }
 
+    fn create_pbr_material(
+        &mut self,
+        desc: &engine_render::PbrMaterialDesc<'_>,
+    ) -> Result<TextureId, RenderError> {
+        use crate::pbr_tex::{MapKind, upload_mipped};
+        desc.validate()?;
+        let max = self.device.limits().max_texture_dimension_2d;
+        for m in [Some(desc.base), desc.normal, desc.orm]
+            .into_iter()
+            .flatten()
+        {
+            if m.width > max || m.height > max {
+                return Err(RenderError::InvalidTexture("texture exceeds device limit"));
+            }
+        }
+        let id = self.table.alloc_texture(
+            &TextureDesc {
+                label: desc.label,
+                width: desc.base.width,
+                height: desc.base.height,
+            },
+            desc.base.rgba8,
+        )?;
+        let (d, q) = (&self.device, &self.queue);
+        let base = upload_mipped(d, q, desc.label, &desc.base, MapKind::Srgb);
+        let flat = engine_render::PbrMap {
+            width: 1,
+            height: 1,
+            rgba8: &[128, 128, 255, 255],
+        };
+        let open = engine_render::PbrMap {
+            width: 1,
+            height: 1,
+            rgba8: &[255, 255, 0, 255],
+        };
+        let normal = upload_mipped(
+            d,
+            q,
+            desc.label,
+            &desc.normal.unwrap_or(flat),
+            MapKind::Normal,
+        );
+        let orm = upload_mipped(d, q, desc.label, &desc.orm.unwrap_or(open), MapKind::Linear);
+        let uniform = {
+            use wgpu::util::DeviceExt;
+            d.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some(desc.label),
+                contents: &crate::pbr_tex::uniform_bytes(desc),
+                usage: wgpu::BufferUsages::UNIFORM,
+            })
+        };
+        let view = |t: &wgpu::Texture| t.create_view(&wgpu::TextureViewDescriptor::default());
+        let (bv, nv, ov) = (view(&base), view(&normal), view(&orm));
+        let bind_group = self.tex_binds.group(
+            d,
+            &self.layouts.texture,
+            desc.label,
+            &bv,
+            &self.tex_binds.pbr_sampler,
+            Some((&nv, &ov, &uniform)),
+        );
+        self.textures.insert(
+            id,
+            GpuTexture {
+                texture: base,
+                bind_group,
+                extras: vec![normal, orm],
+            },
+        );
+        Ok(id)
+    }
+
     fn destroy_texture(&mut self, id: TextureId) -> Result<(), RenderError> {
         self.table.remove_texture(id)?;
         if let Some(t) = self.textures.remove(&id) {
             t.texture.destroy();
+            for e in &t.extras {
+                e.destroy();
+            }
         }
         Ok(())
     }
@@ -3702,25 +3773,20 @@ impl WgpuBackend {
             .table
             .alloc_texture(&td, &vec![0u8; desc.layer_bytes()])?;
         let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
-        let bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some(label),
-            layout: &self.layouts.texture,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::TextureView(&view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::Sampler(&self.sampler),
-                },
-            ],
-        });
+        let bind_group = self.tex_binds.group(
+            &self.device,
+            &self.layouts.texture,
+            label,
+            &view,
+            &self.sampler,
+            None,
+        );
         self.textures.insert(
             id,
             GpuTexture {
                 texture: tex,
                 bind_group,
+                extras: Vec::new(),
             },
         );
         Ok(id)

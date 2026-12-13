@@ -49,6 +49,22 @@ struct Ext {
 @group(1) @binding(0) var<uniform> draw: Draw;
 @group(2) @binding(0) var base_tex: texture_2d<f32>;
 @group(2) @binding(1) var base_smp: sampler;
+// Phase 64 (ADR-0080): PBR surface materials. `pbr.b.w` is 0 for every plain texture, which then
+// takes the original path below byte for byte. The CPU twin of the maths is `engine_render::pbr`.
+struct PbrParams { a: vec4<f32>, b: vec4<f32>, c: vec4<f32> };
+@group(2) @binding(2) var normal_tex: texture_2d<f32>;
+@group(2) @binding(3) var orm_tex: texture_2d<f32>;
+@group(2) @binding(4) var<uniform> pbr: PbrParams;
+@group(2) @binding(5) var pbr_smp: sampler;
+// The PBR branch of the lights: set by `main_pbr`, read by the light loops below (private to the
+// invocation, false for the original path).
+var<private> g_on: bool;
+var<private> g_f0: vec3<f32>;
+var<private> g_rough: f32;
+var<private> g_coat_k: f32;
+var<private> g_coat_rough: f32;
+var<private> g_spec: vec3<f32>;
+var<private> g_coat: vec3<f32>;
 // Instance buckets (Phase 24): `inst_visible` lists the instances to draw (the CPU twin or the
 // cull kernel fills it), `draw.params.y` is the bucket's first slot when the draw cannot carry a
 // first instance, `draw.mvp` is the camera-relative view-projection.
@@ -123,7 +139,9 @@ fn extra_lights(rel: vec3<f32>, n: vec3<f32>, v: vec3<f32>) -> vec3<f32> {
     }
     let ndl = max(dot(n, to_l), 0.0);
     sum = sum + l.color.xyz * (ndl * s);
-    if (frame.ambient.w > 0.0 && ndl > 0.0) {
+    if (g_on) {
+      pbr_accumulate(l.color.xyz * s, n, v, to_l);
+    } else if (frame.ambient.w > 0.0 && ndl > 0.0) {
       let h = normalize(v + to_l);
       sum = sum + l.color.xyz * (frame.ambient.w * pow(max(dot(n, h), 0.0), 40.0) * s);
     }
@@ -154,7 +172,9 @@ fn pool_light(l: Light, rel: vec3<f32>, n: vec3<f32>, v: vec3<f32>) -> vec3<f32>
   }
   let ndl = max(dot(n, to_l), 0.0);
   var sum = l.color.xyz * (ndl * s);
-  if (frame.ambient.w > 0.0 && ndl > 0.0) {
+  if (g_on) {
+    pbr_accumulate(l.color.xyz * s, n, v, to_l);
+  } else if (frame.ambient.w > 0.0 && ndl > 0.0) {
     let h = normalize(v + to_l);
     sum = sum + l.color.xyz * (frame.ambient.w * pow(max(dot(n, h), 0.0), 40.0) * s);
   }
@@ -406,7 +426,133 @@ fn ambient_at(rel: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
   return frame.ambient.xyz;
 }
 
+// ---- Phase 64: PBR (the CPU twin is `engine_render::pbr`) -------------------------------------
+fn pbr_pow5(x: f32) -> f32 {
+  let x2 = x * x;
+  return x2 * x2 * x;
+}
+fn pbr_ggx(ndh: f32, alpha: f32) -> f32 {
+  let a2 = alpha * alpha;
+  let d = ndh * ndh * (a2 - 1.0) + 1.0;
+  return a2 / (d * d);
+}
+fn pbr_visibility(ndl: f32, ndv: f32, alpha: f32) -> f32 {
+  let a2 = alpha * alpha;
+  let gv = ndl * sqrt(ndv * ndv * (1.0 - a2) + a2);
+  let gl = ndv * sqrt(ndl * ndl * (1.0 - a2) + a2);
+  return 0.5 / max(gv + gl, 1.0e-6);
+}
+// Adds one light's base-layer and clear-coat specular (`radiance` already carries attenuation and
+// visibility; the diffuse part stays in the callers' sums).
+fn pbr_accumulate(radiance: vec3<f32>, n: vec3<f32>, v: vec3<f32>, l: vec3<f32>) {
+  let ndl = dot(n, l);
+  if (ndl <= 0.0) {
+    return;
+  }
+  let ndv = max(dot(n, v), 1.0e-4);
+  let h = normalize(v + l);
+  let ndh = clamp(dot(n, h), 0.0, 1.0);
+  let vdh = clamp(dot(v, h), 0.0, 1.0);
+  let r = clamp(g_rough, 0.045, 1.0);
+  let alpha = r * r;
+  let f = g_f0 + (vec3<f32>(1.0) - g_f0) * pbr_pow5(1.0 - vdh);
+  g_spec = g_spec + radiance * (f * (pbr_ggx(ndh, alpha) * pbr_visibility(ndl, ndv, alpha) * ndl));
+  if (g_coat_k > 0.0) {
+    let rc = clamp(g_coat_rough, 0.045, 1.0);
+    let fc = 0.04 + 0.96 * pbr_pow5(1.0 - vdh);
+    let k = g_coat_k * fc * pbr_ggx(ndh, rc * rc) * (0.25 / max(vdh * vdh, 1.0e-4)) * ndl;
+    g_coat = g_coat + radiance * k;
+  }
+}
+fn pbr_environment(ambient: vec3<f32>, dir: vec3<f32>) -> vec3<f32> {
+  return ambient * (0.5 + 1.0 * (0.5 + 0.5 * dir.y));
+}
+// Tangent frame from screen-space derivatives (no tangent attribute), +Y of the map pointing
+// towards decreasing v.
+fn pbr_perturb(ng: vec3<f32>, rel: vec3<f32>, uv: vec2<f32>, ts: vec3<f32>) -> vec3<f32> {
+  let dp1 = dpdx(rel);
+  let dp2 = dpdy(rel);
+  let duv1 = dpdx(uv);
+  let duv2 = dpdy(uv);
+  // Solve dp = T du + B dv for the two screen derivatives; only the sign of the determinant is
+  // needed because the axes are normalised (and flipped with the mirrored uv winding).
+  let det = duv1.x * duv2.y - duv1.y * duv2.x;
+  let sgn = select(-1.0, 1.0, det >= 0.0);
+  var t = (dp1 * duv2.y - dp2 * duv1.y) * sgn;
+  var b = (dp2 * duv1.x - dp1 * duv2.x) * sgn;
+  t = t - ng * dot(ng, t);
+  b = b - ng * dot(ng, b);
+  let tl = max(dot(t, t), 1.0e-20);
+  let bl = max(dot(b, b), 1.0e-20);
+  return normalize(t * (inverseSqrt(tl) * ts.x) - b * (inverseSqrt(bl) * ts.y) + ng * ts.z);
+}
+fn main_pbr(i: VsOut) -> vec4<f32> {
+  g_on = true;
+  let ng = normalize(i.nrm);
+  var n = ng;
+  if (pbr.c.x > 0.5) {
+    let t = textureSample(normal_tex, pbr_smp, i.uv).xyz * 2.0 - 1.0;
+    n = pbr_perturb(ng, i.rel, i.uv, vec3<f32>(t.xy * pbr.b.y, t.z));
+  }
+  let tex = textureSample(base_tex, pbr_smp, i.uv) * draw.base_color;
+  var rough = pbr.a.x;
+  var metal = pbr.a.y;
+  var occl = 1.0;
+  if (pbr.c.y > 0.5) {
+    let o = textureSample(orm_tex, pbr_smp, i.uv).xyz;
+    occl = mix(1.0, o.x, pbr.b.z);
+    rough = rough * o.y;
+    metal = metal * o.z;
+  }
+  let refl = pbr.b.x;
+  g_f0 = vec3<f32>(0.16 * refl * refl * (1.0 - metal)) + tex.rgb * metal;
+  g_rough = rough;
+  g_coat_k = pbr.a.z;
+  g_coat_rough = pbr.a.w;
+  g_spec = vec3<f32>(0.0);
+  g_coat = vec3<f32>(0.0);
+  let v = -normalize(i.rel);
+  let sun_l = -frame.light_dir.xyz;
+  let ndl = max(dot(n, sun_l), 0.0);
+  var vis = 1.0;
+  let ndl_g = dot(ng, sun_l);
+  if (shadow.params.x > 0.5 && ndl_g > 0.0) {
+    vis = sun_scale(sun_visibility(i.rel, ng, ndl_g));
+  }
+  let sun = frame.light_color.xyz * vis;
+  pbr_accumulate(sun, n, v, sun_l);
+  var direct = sun * ndl;
+  var extra = vec3<f32>(0.0);
+  if (lights.count.x > 0u) {
+    extra = extra_lights(i.rel, n, v);
+  } else if (ext.mode.x != 0u) {
+    extra = pool_lights(i.rel, n, v);
+  }
+  let amb = ambient_at(i.rel, n);
+  let ndv = max(dot(n, v), 1.0e-4);
+  let r = n * (2.0 * dot(n, v)) - v;
+  let env = pbr_environment(amb, r);
+  let top = max(vec3<f32>(1.0 - rough), g_f0);
+  let fr = g_f0 + (top - g_f0) * pbr_pow5(1.0 - clamp(ndv, 0.0, 1.0));
+  let base = tex.rgb * (1.0 - metal) * (direct + extra + amb * occl) + g_spec + env * fr * occl;
+  let fcv = 0.04 + 0.96 * pbr_pow5(1.0 - clamp(ndv, 0.0, 1.0));
+  var color = vec4<f32>(base * (1.0 - g_coat_k * fcv) + g_coat + env * (g_coat_k * fcv * occl), tex.a);
+  if (shadow.params.x > 0.5 && shadow.bias.z > 0.5) {
+    color = vec4<f32>(color.rgb * shadow_tint(dot(i.rel, shadow.cam_fwd.xyz)), color.a);
+  }
+  if (frame.fog.w > 0.0) {
+    let d2 = dot(i.rel, i.rel);
+    let k = frame.fog.w * frame.fog.w;
+    let f = (d2 * k) / (1.0 + d2 * k);
+    color = vec4<f32>(mix(color.rgb, frame.fog.rgb, f), color.a);
+  }
+  return color;
+}
+
 fn main_lit(i: VsOut) -> vec4<f32> {
+  if (pbr.b.w > 0.5) {
+    return main_pbr(i);
+  }
   let n = normalize(i.nrm);
   let ndl = max(dot(n, -frame.light_dir.xyz), 0.0);
   let albedo = textureSample(base_tex, base_smp, i.uv) * draw.base_color;

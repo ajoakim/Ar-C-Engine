@@ -20,6 +20,7 @@ mod lighting;
 mod oit;
 #[cfg(feature = "egui-overlay")]
 mod overlay;
+mod pbr_tex;
 mod pipeline;
 mod post;
 mod present;

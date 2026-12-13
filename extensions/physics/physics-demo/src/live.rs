@@ -9,11 +9,14 @@
 
 #![allow(clippy::result_large_err)] // `SdkError` is the SDK's own error type, the `App` trait's result
 
+use crate::looks::{self, FELT_TILE_M, SurfaceMaps, WOOD_TILE_M};
 use crate::pool::{PoolGame, Shot, Surface};
-use crate::pool_render::ball_color;
 use engine_sdk::prelude::*;
-use engine_sdk::{AppConfig, AppControl, MeshHandle, ShadowSettings, TextureId, Timeline, run_app};
+use engine_sdk::{
+    AppConfig, AppControl, MeshHandle, PbrMap, PbrMaterialDesc, ShadowSettings, Timeline, run_app,
+};
 use physics_core::{DVec3 as PVec, Shape, World};
+use std::collections::HashMap;
 
 /// What the window simulates.
 pub enum LiveContent {
@@ -38,6 +41,8 @@ pub struct PhysicsLive {
     cam: LiveCamera,
     sphere: Option<MeshHandle>,
     cube: Option<MeshHandle>,
+    /// Mesh per world body drawn at its own size (table pieces), `None` for the unit meshes.
+    body_meshes: Vec<Option<MeshHandle>>,
     /// Material per world body, then the extras (floor, diamonds).
     body_materials: Vec<MaterialId>,
     extra: Vec<(PVec, PVec, MaterialId)>,
@@ -46,17 +51,8 @@ pub struct PhysicsLive {
     steps: u64,
 }
 
-fn rgba(c: [u8; 3]) -> [f32; 4] {
-    // Base colours are linear; the art is sRGB.
-    let l = |v: u8| {
-        let x = f32::from(v) / 255.0;
-        x * x
-    };
-    [l(c[0]), l(c[1]), l(c[2]), 1.0]
-}
-
 fn sphere_mesh() -> (Vec<VertexPosNormalUv>, Vec<u32>) {
-    let (lon_n, lat_n) = (40_u32, 20_u32);
+    let (lon_n, lat_n) = (96_u32, 48_u32);
     let mut v = Vec::new();
     for j in 0..=lat_n {
         let lat = std::f64::consts::PI * (0.5 - f64::from(j) / f64::from(lat_n));
@@ -112,24 +108,77 @@ fn cube_mesh() -> (Vec<VertexPosNormalUv>, Vec<u32>) {
     (v, idx)
 }
 
-/// RGBA texels of ball `number` on the equirectangular layout of `sphere_mesh`.
-pub fn ball_texture(number: u8, width: u32, height: u32) -> Vec<u8> {
-    let mut out = Vec::with_capacity((width * height * 4) as usize);
-    for y in 0..height {
-        let lat = std::f64::consts::PI * (0.5 - (f64::from(y) + 0.5) / f64::from(height));
-        for x in 0..width {
-            let lon = std::f64::consts::TAU * (f64::from(x) + 0.5) / f64::from(width);
-            let q = PVec::new(lat.cos() * lon.cos(), lat.sin(), lat.cos() * lon.sin());
-            let c = ball_color(number, q);
-            out.extend([
-                (c.x * 255.0 + 0.5) as u8,
-                (c.y * 255.0 + 0.5) as u8,
-                (c.z * 255.0 + 0.5) as u8,
-                255,
-            ]);
+/// A box of half extents `half` at its real size, textured at `tile` metres per texture repeat with
+/// `u` running along the longer side of each face (so a grain follows a rail).
+fn sized_box_mesh(half: PVec, tile: f64) -> (Vec<VertexPosNormalUv>, Vec<u32>) {
+    let h = [half.x, half.y, half.z];
+    let mut v = Vec::new();
+    let mut idx = Vec::new();
+    for (n, u, w) in [
+        ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]),
+        ([-1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, 1.0, 0.0]),
+        ([0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
+        ([0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]),
+        ([0.0, 0.0, 1.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
+        ([0.0, 0.0, -1.0], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0]),
+    ] {
+        let axes: Vec<usize> = (0..3).filter(|&k| n[k] == 0.0).collect();
+        let (a, b) = if h[axes[0]] >= h[axes[1]] {
+            (axes[0], axes[1])
+        } else {
+            (axes[1], axes[0])
+        };
+        let base = v.len() as u32;
+        for (su, sw) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
+            let p = |k: usize| h[k] * (n[k] + su * u[k] + sw * w[k]);
+            let pos = [p(0), p(1), p(2)];
+            v.push(VertexPosNormalUv {
+                position: [pos[0] as f32, pos[1] as f32, pos[2] as f32],
+                normal: [n[0] as f32, n[1] as f32, n[2] as f32],
+                uv: [(pos[a] / tile) as f32, (pos[b] / tile) as f32],
+            });
+        }
+        idx.extend([base, base + 1, base + 2, base, base + 2, base + 3]);
+    }
+    (v, idx)
+}
+
+/// A PBR material from generated maps.
+#[allow(clippy::too_many_arguments)]
+fn pbr(
+    res: &mut Resources<'_>,
+    scene: &mut SceneState,
+    label: &'static str,
+    maps: &SurfaceMaps,
+    roughness: f32,
+    reflectance: f32,
+    clearcoat: (f32, f32),
+    normal_strength: f32,
+) -> Result<MaterialId, SdkError> {
+    fn map(m: &looks::Map) -> PbrMap<'_> {
+        PbrMap {
+            width: m.width,
+            height: m.height,
+            rgba8: &m.rgba,
         }
     }
-    out
+    let tex = res.create_pbr_material(&PbrMaterialDesc {
+        label,
+        base: map(&maps.base),
+        normal: maps.normal.as_ref().map(map),
+        orm: maps.orm.as_ref().map(map),
+        roughness,
+        metallic: 0.0,
+        clearcoat: clearcoat.0,
+        clearcoat_roughness: clearcoat.1,
+        reflectance,
+        normal_strength,
+        occlusion_strength: 1.0,
+    })?;
+    scene.add_material(Material {
+        base_color_texture: Some(tex),
+        ..Material::default()
+    })
 }
 
 impl PhysicsLive {
@@ -144,6 +193,7 @@ impl PhysicsLive {
             cam,
             sphere: None,
             cube: None,
+            body_meshes: Vec::new(),
             body_materials: Vec::new(),
             extra: Vec::new(),
             next_shot: 0,
@@ -206,50 +256,102 @@ impl App for PhysicsLive {
         self.sphere = Some(res.create_lit_mesh("physics-sphere", &v, &i)?);
         let (v, i) = cube_mesh();
         self.cube = Some(res.create_lit_mesh("physics-cube", &v, &i)?);
-        let flat = |scene: &mut SceneState, c: [u8; 3], roughness: f32| {
-            scene.add_material(Material {
-                base_color: rgba(c),
-                roughness,
-                ..Material::default()
-            })
+        let flat = |res: &mut Resources<'_>, scene: &mut SceneState, c: [u8; 3], rough: f64| {
+            pbr(
+                res,
+                scene,
+                "physics-flat",
+                &looks::flat(c, rough),
+                1.0,
+                0.5,
+                (0.0, 0.1),
+                1.0,
+            )
         };
         let mut mats = Vec::new();
+        let mut meshes: Vec<Option<MeshHandle>> = Vec::new();
         match &self.content {
             LiveContent::Pool(game, _) => {
+                let felt = looks::felt(512, [15, 88, 58], 11);
+                let cloth = pbr(res, scene, "pool-cloth", &felt, 1.0, 0.2, (0.0, 0.1), 1.0)?;
+                let rubber_maps = looks::cushion(256, [14, 84, 58]);
+                let rubber = pbr(
+                    res,
+                    scene,
+                    "pool-cushion",
+                    &rubber_maps,
+                    1.0,
+                    0.2,
+                    (0.0, 0.1),
+                    0.8,
+                )?;
+                let wood = pbr(
+                    res,
+                    scene,
+                    "pool-wood",
+                    &looks::wood(),
+                    1.0,
+                    0.5,
+                    (0.7, 0.12),
+                    1.0,
+                )?;
+                let slate = flat(res, scene, [46, 48, 54], 0.8)?;
+                let mut boxes: HashMap<(u8, [u64; 3]), MeshHandle> = HashMap::new();
                 for p in game.pieces.iter() {
-                    let rough = if p.surface == Surface::Wood {
-                        0.45
-                    } else {
-                        0.9
+                    let (mat, tile) = match p.surface {
+                        Surface::Cloth => (cloth, FELT_TILE_M),
+                        Surface::Rubber => (rubber, FELT_TILE_M),
+                        Surface::Wood => (wood, WOOD_TILE_M),
+                        Surface::Slate => (slate, 1.0),
                     };
-                    mats.push(flat(scene, p.surface.color(), rough)?);
+                    let key = (
+                        p.surface as u8,
+                        [p.half.x.to_bits(), p.half.y.to_bits(), p.half.z.to_bits()],
+                    );
+                    let mesh = match boxes.get(&key) {
+                        Some(m) => *m,
+                        None => {
+                            let (v, i) = sized_box_mesh(p.half, tile);
+                            let m = res.create_lit_mesh("pool-piece", &v, &i)?;
+                            boxes.insert(key, m);
+                            m
+                        }
+                    };
+                    mats.push(mat);
+                    meshes.push(Some(mesh));
                 }
-                let mut tex: Vec<Option<TextureId>> = vec![None; 16];
                 for &(number, _) in &game.balls {
-                    let slot = &mut tex[usize::from(number)];
-                    if slot.is_none() {
-                        *slot = Some(res.create_texture(
-                            "pool-ball",
-                            512,
-                            256,
-                            &ball_texture(number, 512, 256),
-                        )?);
-                    }
-                    mats.push(scene.add_material(Material {
-                        base_color_texture: *slot,
-                        roughness: 0.12,
-                        ..Material::default()
-                    })?);
+                    let maps = looks::ball(number);
+                    mats.push(pbr(
+                        res,
+                        scene,
+                        "pool-ball",
+                        &maps,
+                        1.0,
+                        0.5,
+                        (1.0, 0.04),
+                        1.0,
+                    )?);
+                    meshes.push(None);
                 }
                 let t = &game.table;
                 let floor = t.shaft_depth + 0.45;
                 self.extra.push((
                     PVec::new(0.0, -floor - 0.05, 0.0),
                     PVec::new(8.0, 0.1, 8.0),
-                    flat(scene, [34, 30, 28], 1.0)?,
+                    flat(res, scene, [34, 30, 28], 1.0)?,
                 ));
                 let reach = t.cushion_half * 2.0_f64.sqrt() * 2.0 + t.rail_width * 0.5;
-                let pearl = flat(scene, [215, 210, 190], 0.3)?;
+                let pearl = pbr(
+                    res,
+                    scene,
+                    "pool-pearl",
+                    &looks::flat([225, 220, 200], 0.3),
+                    1.0,
+                    0.5,
+                    (0.8, 0.1),
+                    1.0,
+                )?;
                 let y = t.rail_height + 0.0005;
                 let size = PVec::new(0.014, 0.001, 0.014);
                 for sz in [-1.0, 1.0] {
@@ -276,26 +378,57 @@ impl App for PhysicsLive {
                         ));
                     }
                 }
+                // Three lamps over the table, like a billiard-hall fixture.
+                let h = 1.55;
+                for k in [-0.5, 0.0, 0.5] {
+                    let at = WorldPos::new(
+                        scene.frames.root(),
+                        PVec::new(k * t.half_length * 1.2, h, 0.0),
+                    )
+                    .map_err(SdkError::Math)?;
+                    scene.lights.push(engine_sdk::Light::Spot {
+                        position: at,
+                        direction: Vec3::NEG_Y,
+                        color: [1.0, 0.93, 0.80],
+                        intensity: 1.7,
+                        range: 6.0,
+                        inner_angle: 0.55,
+                        outer_angle: 0.95,
+                    });
+                }
+                scene.local_shadows = engine_sdk::LocalShadowSettings {
+                    enabled: true,
+                    max_lights: 3,
+                    resolution: 1024,
+                    ..engine_sdk::LocalShadowSettings::default()
+                };
             }
             LiveContent::Bodies(w, colors) => {
                 for &c in colors.iter().take(w.bodies().len()) {
-                    mats.push(flat(scene, c, 0.5)?);
+                    mats.push(flat(res, scene, c, 0.5)?);
+                    meshes.push(None);
                 }
                 self.extra.push((
                     PVec::new(0.0, -2.05, 0.0),
                     PVec::new(10.0, 0.1, 10.0),
-                    flat(scene, [60, 64, 74], 1.0)?,
+                    flat(res, scene, [60, 64, 74], 1.0)?,
                 ));
             }
         }
         self.body_materials = mats;
+        self.body_meshes = meshes;
         scene.timeline = Timeline::new(self.world().timeline_config());
+        let pool = matches!(self.content, LiveContent::Pool(..));
         scene.light = DirectionalLight {
             direction: Vec3::new(-0.4, -1.0, -0.3).normalize(),
             color: [1.0, 0.96, 0.88],
-            intensity: 1.9,
-            ambient: [0.2, 0.21, 0.24],
-            specular: 0.25,
+            intensity: if pool { 0.35 } else { 1.9 },
+            ambient: if pool {
+                [0.05, 0.055, 0.06]
+            } else {
+                [0.2, 0.21, 0.24]
+            },
+            specular: 0.0,
         };
         scene.shadows = ShadowSettings {
             enabled: true,
@@ -305,6 +438,11 @@ impl App for PhysicsLive {
         };
         scene.contact_shadows.enabled = true;
         scene.clear_color = [0.02, 0.02, 0.025, 1.0];
+        scene.post = Some(engine_sdk::PostSettings {
+            exposure_ev: 0.0,
+            bloom_strength: 0.05,
+            ..engine_sdk::PostSettings::default()
+        });
         scene.window_title = Some("physics - Space: shot, Enter: reset, Esc: quit".to_owned());
         Ok(())
     }
@@ -353,8 +491,12 @@ impl App for PhysicsLive {
             LiveContent::Pool(g, _) => &g.world,
             LiveContent::Bodies(w, _) => w,
         };
-        for (b, &mat) in world.bodies().iter().zip(&self.body_materials) {
+        for (k, (b, &mat)) in world.bodies().iter().zip(&self.body_materials).enumerate() {
             let rot = to_f32(b.orientation);
+            if let Some(Some(mesh)) = self.body_meshes.get(k) {
+                put(*mesh, b.position, rot, Vec3::ONE, mat);
+                continue;
+            }
             match b.shape {
                 Shape::Sphere { radius } => {
                     put(sphere, b.position, rot, Vec3::splat(radius as f32), mat)

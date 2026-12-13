@@ -1,0 +1,378 @@
+//! Physically based surface shading of the lit path (Phase 64, ADR-0080): the CPU reference of the
+//! `lit_textured.wgsl` PBR branch. GGX specular with height-correlated Smith visibility, Schlick
+//! Fresnel, a clear-coat lobe, ambient diffuse and a hemispheric environment reflection.
+//!
+//! Radiometric convention of the lit shader: a surface of albedo `a` lit by colour `c` at cosine
+//! `n.l` returns `a * c * n.l` (the `1/pi` of Lambert and the `pi` of the light cancel). The
+//! specular lobes use the same convention, so `D` appears without its `1/pi`. Everything here is
+//! `+ - * /` and `sqrt` in `f32`; the shader does the same arithmetic.
+
+use glam::Vec3;
+
+/// Environment factor of a reflected direction pointing straight down.
+pub const ENV_GROUND: f32 = 0.5;
+/// Environment factor of a reflected direction pointing straight up.
+pub const ENV_SKY: f32 = 1.5;
+
+/// Surface description of one shaded point.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PbrSurface {
+    /// Linear base colour (diffuse albedo of a dielectric, `F0` of a metal).
+    pub albedo: Vec3,
+    /// Perceptual roughness in `[0, 1]` (clamped to `[0.045, 1]` by the lobes).
+    pub roughness: f32,
+    /// Metallic factor in `[0, 1]`.
+    pub metallic: f32,
+    /// Strength of the clear-coat layer in `[0, 1]` (0 = none).
+    pub clearcoat: f32,
+    /// Perceptual roughness of the clear-coat layer.
+    pub clearcoat_roughness: f32,
+    /// Dielectric reflectance (`F0 = 0.16 r^2`, 0.5 gives the usual 4 percent).
+    pub reflectance: f32,
+    /// Baked ambient occlusion in `[0, 1]` (1 = open).
+    pub occlusion: f32,
+}
+
+impl Default for PbrSurface {
+    fn default() -> Self {
+        Self {
+            albedo: Vec3::ONE,
+            roughness: 0.5,
+            metallic: 0.0,
+            clearcoat: 0.0,
+            clearcoat_roughness: 0.1,
+            reflectance: 0.5,
+            occlusion: 1.0,
+        }
+    }
+}
+
+fn pow5(x: f32) -> f32 {
+    let x2 = x * x;
+    x2 * x2 * x
+}
+
+fn saturate(x: f32) -> f32 {
+    x.clamp(0.0, 1.0)
+}
+
+/// Lowest roughness the lobes use (a perfect mirror lobe would be a delta).
+pub const MIN_ROUGHNESS: f32 = 0.045;
+
+fn lobe_alpha(roughness: f32) -> f32 {
+    let r = roughness.clamp(MIN_ROUGHNESS, 1.0);
+    r * r
+}
+
+/// GGX distribution without its `1/pi` (see the module note).
+fn ggx(ndh: f32, alpha: f32) -> f32 {
+    let a2 = alpha * alpha;
+    let d = ndh * ndh * (a2 - 1.0) + 1.0;
+    a2 / (d * d)
+}
+
+/// Height-correlated Smith visibility `G / (4 n.l n.v)`.
+fn smith_visibility(ndl: f32, ndv: f32, alpha: f32) -> f32 {
+    let a2 = alpha * alpha;
+    let gv = ndl * (ndv * ndv * (1.0 - a2) + a2).sqrt();
+    let gl = ndv * (ndl * ndl * (1.0 - a2) + a2).sqrt();
+    0.5 / (gv + gl).max(1.0e-6)
+}
+
+fn dielectric_f0(reflectance: f32) -> f32 {
+    0.16 * reflectance * reflectance
+}
+
+fn base_f0(s: &PbrSurface) -> Vec3 {
+    let d = dielectric_f0(s.reflectance);
+    Vec3::splat(d * (1.0 - s.metallic)) + s.albedo * s.metallic
+}
+
+/// Diffuse colour: the albedo of the non-metal part.
+fn diffuse_colour(s: &PbrSurface) -> Vec3 {
+    s.albedo * (1.0 - s.metallic)
+}
+
+const COAT_F0: f32 = 0.04;
+
+/// Share of the base layer that survives the clear coat for a view cosine `ndv`.
+#[must_use]
+pub fn coat_transmission(s: &PbrSurface, ndv: f32) -> f32 {
+    1.0 - s.clearcoat * (COAT_F0 + (1.0 - COAT_F0) * pow5(1.0 - saturate(ndv)))
+}
+
+/// One light's response of the base layer and the coat, both already multiplied by `n.l`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PbrLight {
+    /// Diffuse factor to multiply by `diffuse_colour` and the light colour: `n.l`.
+    pub diffuse: f32,
+    /// Specular reflectance of the base layer (per channel, includes `n.l`).
+    pub specular: Vec3,
+    /// Specular reflectance of the clear coat (includes `n.l` and the coat strength).
+    pub coat: f32,
+}
+
+/// Response to a light from direction `l` (unit, towards the light) seen from direction `v`
+/// (unit, towards the viewer) on a surface of unit normal `n`. The caller multiplies by the
+/// light's colour, attenuation and visibility.
+#[must_use]
+pub fn pbr_light(s: &PbrSurface, n: Vec3, v: Vec3, l: Vec3) -> PbrLight {
+    let ndl = n.dot(l);
+    if ndl <= 0.0 {
+        return PbrLight {
+            diffuse: 0.0,
+            specular: Vec3::ZERO,
+            coat: 0.0,
+        };
+    }
+    let ndv = n.dot(v).max(1.0e-4);
+    let h = (v + l).normalize();
+    let ndh = saturate(n.dot(h));
+    let vdh = saturate(v.dot(h));
+    let alpha = lobe_alpha(s.roughness);
+    let f0 = base_f0(s);
+    let f = f0 + (Vec3::ONE - f0) * pow5(1.0 - vdh);
+    let spec = f * (ggx(ndh, alpha) * smith_visibility(ndl, ndv, alpha) * ndl);
+    let coat = if s.clearcoat > 0.0 {
+        let ac = lobe_alpha(s.clearcoat_roughness);
+        let fc = COAT_F0 + (1.0 - COAT_F0) * pow5(1.0 - vdh);
+        // Kelemen visibility of the coat: 0.25 / (v.h)^2.
+        s.clearcoat * fc * ggx(ndh, ac) * (0.25 / (vdh * vdh).max(1.0e-4)) * ndl
+    } else {
+        0.0
+    };
+    PbrLight {
+        diffuse: ndl,
+        specular: spec,
+        coat,
+    }
+}
+
+/// Radiance of the environment in direction `dir`: a bright sky and a dim ground around `ambient`.
+#[must_use]
+pub fn environment(ambient: Vec3, dir: Vec3) -> Vec3 {
+    ambient * (ENV_GROUND + (ENV_SKY - ENV_GROUND) * (0.5 + 0.5 * dir.y))
+}
+
+/// Fresnel of the environment term with a roughness-limited rim.
+fn env_fresnel(f0: Vec3, roughness: f32, ndv: f32) -> Vec3 {
+    let top = Vec3::splat(1.0 - roughness).max(f0);
+    f0 + (top - f0) * pow5(1.0 - saturate(ndv))
+}
+
+/// Complete reference shading: base layer lit by `lights` (direction to the light, radiance
+/// already scaled by attenuation and visibility) plus the hemispheric `ambient`, under the clear
+/// coat.
+#[must_use]
+pub fn pbr_shade(s: &PbrSurface, n: Vec3, v: Vec3, lights: &[(Vec3, Vec3)], ambient: Vec3) -> Vec3 {
+    let ndv = n.dot(v).max(1.0e-4);
+    let mut irradiance = Vec3::ZERO;
+    let mut spec = Vec3::ZERO;
+    let mut coat = Vec3::ZERO;
+    for &(l, radiance) in lights {
+        let t = pbr_light(s, n, v, l);
+        irradiance += radiance * t.diffuse;
+        spec += radiance * t.specular;
+        coat += radiance * t.coat;
+    }
+    let r = (n * (2.0 * n.dot(v)) - v).normalize();
+    let f0 = base_f0(s);
+    let env = environment(ambient, r);
+    let spec_occlusion = s.occlusion;
+    let env_spec = env * env_fresnel(f0, s.roughness, ndv) * spec_occlusion;
+    let base = diffuse_colour(s) * (irradiance + ambient * s.occlusion) + spec + env_spec;
+    let mut out = base * coat_transmission(s, ndv) + coat;
+    if s.clearcoat > 0.0 {
+        let fc = COAT_F0 + (1.0 - COAT_F0) * pow5(1.0 - saturate(ndv));
+        out += environment(ambient, r) * (s.clearcoat * fc * spec_occlusion);
+    }
+    out
+}
+
+/// One RGBA8 map of a [`PbrMaterialDesc`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PbrMap<'a> {
+    /// Width in texels.
+    pub width: u32,
+    /// Height in texels.
+    pub height: u32,
+    /// `width * height * 4` bytes.
+    pub rgba8: &'a [u8],
+}
+
+/// A surface material for the lit path: the sampled base colour (sRGB), an optional tangent-space
+/// normal map and an optional occlusion-roughness-metallic map (both linear), and the factors.
+///
+/// Normal map: RGB = `n * 0.5 + 0.5`, +Y is the direction of decreasing `v` (glTF). Occlusion map:
+/// R = occlusion, G = roughness, B = metallic (glTF packing); the factors multiply the map.
+/// Every map gets a mip chain and is sampled trilinearly with 8x anisotropy.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PbrMaterialDesc<'a> {
+    /// Debug label.
+    pub label: &'static str,
+    /// Base colour map (sRGB, any size).
+    pub base: PbrMap<'a>,
+    /// Tangent-space normal map.
+    pub normal: Option<PbrMap<'a>>,
+    /// Occlusion (R), roughness (G), metallic (B) map.
+    pub orm: Option<PbrMap<'a>>,
+    /// Roughness factor (multiplies the map's G).
+    pub roughness: f32,
+    /// Metallic factor (multiplies the map's B).
+    pub metallic: f32,
+    /// Clear-coat strength.
+    pub clearcoat: f32,
+    /// Clear-coat perceptual roughness.
+    pub clearcoat_roughness: f32,
+    /// Dielectric reflectance (0.5 = 4 percent).
+    pub reflectance: f32,
+    /// Scale of the normal map's tilt (1 = as authored, 0 = flat).
+    pub normal_strength: f32,
+    /// Strength of the occlusion map (0 ignores it).
+    pub occlusion_strength: f32,
+}
+
+impl PbrMaterialDesc<'_> {
+    /// Check sizes, data lengths and factor ranges.
+    ///
+    /// # Errors
+    /// `RenderError::InvalidTexture` for a map whose data length is not `w*h*4` or whose size is 0
+    /// or above `MAX_TEXTURE_DIMENSION`; `RenderError::InvalidLight` for a non-finite factor.
+    pub fn validate(&self) -> Result<(), crate::RenderError> {
+        for m in [Some(self.base), self.normal, self.orm]
+            .into_iter()
+            .flatten()
+        {
+            if m.width == 0
+                || m.height == 0
+                || m.width > crate::MAX_TEXTURE_DIMENSION
+                || m.height > crate::MAX_TEXTURE_DIMENSION
+            {
+                return Err(crate::RenderError::InvalidTexture("map size out of range"));
+            }
+            if m.rgba8.len() != m.width as usize * m.height as usize * 4 {
+                return Err(crate::RenderError::InvalidTexture("map data length"));
+            }
+        }
+        let f = [
+            self.roughness,
+            self.metallic,
+            self.clearcoat,
+            self.clearcoat_roughness,
+            self.reflectance,
+            self.normal_strength,
+            self.occlusion_strength,
+        ];
+        if !f.iter().all(|x| x.is_finite() && *x >= 0.0) {
+            return Err(crate::RenderError::InvalidLight(
+                "pbr factor not finite or negative",
+            ));
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn frame() -> (Vec3, Vec3) {
+        (Vec3::Y, Vec3::new(0.3, 0.8, 0.2).normalize())
+    }
+
+    #[test]
+    fn a_rough_dielectric_is_lambert_plus_a_small_sheen() {
+        let s = PbrSurface {
+            albedo: Vec3::new(0.5, 0.4, 0.3),
+            roughness: 1.0,
+            ..PbrSurface::default()
+        };
+        let (n, v) = frame();
+        let l = Vec3::new(-0.2, 0.9, 0.1).normalize();
+        let t = pbr_light(&s, n, v, l);
+        assert!((t.diffuse - n.dot(l)).abs() < 1e-6);
+        assert!(t.specular.x < 0.1 * t.diffuse, "{:?}", t.specular);
+    }
+
+    #[test]
+    fn metal_has_no_diffuse_and_tinted_specular() {
+        let s = PbrSurface {
+            albedo: Vec3::new(1.0, 0.5, 0.1),
+            roughness: 0.3,
+            metallic: 1.0,
+            ..PbrSurface::default()
+        };
+        let (n, v) = frame();
+        let l = (v + Vec3::new(0.05, 0.0, 0.0)).normalize();
+        let out = pbr_shade(&s, n, v, &[(l, Vec3::ONE)], Vec3::ZERO);
+        assert!(out.x > out.y && out.y > out.z, "{out:?}");
+        assert_eq!(diffuse_colour(&s), Vec3::ZERO);
+    }
+
+    #[test]
+    fn a_lower_roughness_gives_a_brighter_and_narrower_highlight() {
+        let (n, v) = (Vec3::Y, Vec3::Y);
+        let at = |rough: f32, tilt: f32| {
+            let s = PbrSurface {
+                roughness: rough,
+                ..PbrSurface::default()
+            };
+            let l = Vec3::new(tilt, 1.0, 0.0).normalize();
+            pbr_light(&s, n, v, l).specular.x
+        };
+        assert!(at(0.1, 0.0) > 10.0 * at(0.6, 0.0));
+        assert!(at(0.1, 0.0) > 100.0 * at(0.1, 0.4));
+    }
+
+    #[test]
+    fn the_clear_coat_adds_a_sharp_lobe_and_dims_the_base() {
+        let plain = PbrSurface {
+            roughness: 0.8,
+            ..PbrSurface::default()
+        };
+        let coated = PbrSurface {
+            clearcoat: 1.0,
+            clearcoat_roughness: 0.05,
+            ..plain
+        };
+        let (n, v) = frame();
+        let l = Vec3::new(-0.9, 0.5, -0.4).normalize();
+        let aligned = pbr_light(&coated, n, v, l);
+        assert!(aligned.coat >= 0.0);
+        assert!(coat_transmission(&coated, n.dot(v)) < 1.0);
+        assert_eq!(coat_transmission(&plain, n.dot(v)), 1.0);
+        // The half vector is not on the normal here, so the coat is far weaker than at the peak.
+        let peak = pbr_light(&coated, Vec3::Y, Vec3::Y, Vec3::Y).coat;
+        assert!(
+            peak > 50.0 * aligned.coat.max(1e-6),
+            "{peak} {}",
+            aligned.coat
+        );
+    }
+
+    #[test]
+    fn nothing_is_lit_from_behind_and_the_result_is_finite() {
+        let s = PbrSurface::default();
+        let t = pbr_light(&s, Vec3::Y, Vec3::Y, -Vec3::Y);
+        assert_eq!(t.diffuse, 0.0);
+        let out = pbr_shade(
+            &PbrSurface {
+                roughness: 0.0,
+                clearcoat: 1.0,
+                ..s
+            },
+            Vec3::Y,
+            Vec3::Y,
+            &[(Vec3::Y, Vec3::splat(3.0))],
+            Vec3::splat(0.2),
+        );
+        assert!(out.is_finite());
+    }
+
+    #[test]
+    fn the_environment_is_brighter_above_than_below() {
+        let a = Vec3::splat(0.3);
+        assert!(environment(a, Vec3::Y).x > environment(a, -Vec3::Y).x);
+        assert!((environment(a, Vec3::X).x - 0.3).abs() < 1e-6);
+    }
+}

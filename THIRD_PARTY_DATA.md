@@ -53,3 +53,7 @@ Not in the catalogue, not used, and never to be shipped in tiles or the reposito
 - ETOPO 2022 was researched but is not in the catalogue; its upstream terms were not stated on the pages read.
 - NASADEM, ESA WorldCover, Natural Earth: researched only, not used by the bake; terms in the research file are partly unverified.
 - The dates above are the dates the research file records; they were not re-fetched when this file was written.
+
+## Scanned materials
+
+- `extensions/conventional-3d/assets/materials/*` and `extensions/physics/physics-demo/assets/pool/wood066/`: ambientCG PBR scans, CC0 1.0 (credit "ambientCG.com", no obligation). The source page and pack id of each is in its `source.ron`.

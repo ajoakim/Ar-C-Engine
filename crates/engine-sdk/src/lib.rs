@@ -83,6 +83,10 @@ pub use engine_render::{
     ResidentStats,
 };
 pub use engine_render::{
+    ENV_GROUND, ENV_SKY, MIN_ROUGHNESS, PbrLight, PbrMap, PbrMaterialDesc, PbrSurface,
+    coat_transmission, environment, pbr_light, pbr_shade,
+};
+pub use engine_render::{
     Quant, SlotConfig, SlotDenied, SlotId, SlotTable, TILE_PAYLOAD_VERSION, TileHeader, TileMode,
     TilePayloadError, decode_tile_payload, encode_tile_payload, parse_tile_payload,
 };

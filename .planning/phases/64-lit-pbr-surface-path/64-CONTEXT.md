@@ -1,0 +1,3 @@
+Phase 64 context
+
+Goal: the engine's lit path shades PBR surfaces (LOOK-01..03). The pool window must reach the material lab's quality; the cross-family rule (R4) forbids using the lab from physics-demo and the lab is a sphere-sheet compute renderer, so the capability moves into `engine-render`/`engine-render-wgpu` instead (ADR-0080). Decisions: material id doubles as a texture id (no DrawCommand/Material change), group-2 bind group extended with defaults, one uniform branch in `main_lit`, private accumulators so every light path adds specular, mips built on the CPU, CPU reference `pbr_shade`, parity test on any adapter.

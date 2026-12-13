@@ -161,6 +161,21 @@ impl RenderBackend for NullBackend {
         self.table.alloc_texture(desc, rgba8)
     }
 
+    fn create_pbr_material(
+        &mut self,
+        desc: &crate::PbrMaterialDesc<'_>,
+    ) -> Result<TextureId, RenderError> {
+        desc.validate()?;
+        self.table.alloc_texture(
+            &TextureDesc {
+                label: desc.label,
+                width: desc.base.width,
+                height: desc.base.height,
+            },
+            desc.base.rgba8,
+        )
+    }
+
     fn destroy_texture(&mut self, id: TextureId) -> Result<(), RenderError> {
         self.table.remove_texture(id).map(|_| ())
     }

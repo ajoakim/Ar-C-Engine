@@ -96,3 +96,29 @@ fn the_spin_and_pocket_scenes_open_in_the_window() {
     let v = app.game().unwrap().world.bodies().len();
     assert!(v > 6);
 }
+
+#[test]
+fn a_close_view_shows_glossy_balls_felt_and_wood() {
+    let Ok(backend) = WgpuBackend::new_offscreen_software(SIZE.0, SIZE.1) else {
+        println!("SKIP live: no software adapter");
+        return;
+    };
+    let desc = SceneDesc::from_ron(physics_demo::pool::BREAK_SCENE).unwrap();
+    let mut app = PhysicsLive::new(
+        LiveContent::Pool(Box::new(PoolGame::new(&desc).unwrap()), desc.shots),
+        LiveCamera {
+            eye: physics_core::DVec3::new(0.55, 0.42, 0.55),
+            target: physics_core::DVec3::new(0.62, 0.03, 0.0),
+            tan_half_fov: 0.5,
+        },
+    );
+    let mut rt = Runtime::new(Engine::new(EngineConfig::default()), backend).unwrap();
+    rt.setup(&mut app).unwrap();
+    for _ in 0..3 {
+        rt.frame(&mut app, 1.0 / 60.0).unwrap();
+    }
+    save(
+        "live_close.png",
+        &rt.backend().read_offscreen_rgba8().unwrap(),
+    );
+}

@@ -1,0 +1,31 @@
+# Requirements: General-Purpose 3D Engine
+
+**Defined:** 2026-12-13
+**Milestone:** v1.12 Pool game: look and play
+**Core Value:** The engine core must remain general-purpose and independent of any specialized capability (planetary rendering, physics, scripting, etc.); specialized implementations are validated through demanding reference applications but never become assumptions embedded in the core.
+
+Scope rule: shading improvements go into the engine's own lit path (a general capability, usable by any app through `engine-sdk`), not into a pool-specific renderer and not by promoting the lab between extension families; extension families still do not depend on each other and `cargo xtask check-deps` must pass; physics-core stays render-free; CPU is truth, every GPU path has a CPU reference and a parity test that runs on hardware and on the software adapter without skips; no workarounds for adapter problems; visual results are rendered to PNG and inspected before they are called done; every new flag or env var is named in `docs/sdk-usage.md`; the game found in `local-research/` is never named; no scripting, ECS or editor. Archive of v1.11: `milestones/v1.11-REQUIREMENTS.md`.
+
+Reference application: the pool table of v1.11 in its live window, with the look of the material lab and a playable cue.
+
+## v1.12 Requirements
+
+### LOOK: PBR in the lit path and the pool look (Phases 64 and 65)
+- [x] **LOOK-01**: `RenderBackend::create_pbr_material` / `Resources::create_pbr_material` take a base map, an optional normal map and an optional occlusion-roughness-metallic map plus factors (roughness, metallic, clear coat, reflectance, normal and occlusion strength), build mip chains and return a texture id usable as a material's base colour texture; bad sizes and factors are typed errors; ADR-0080
+- [x] **LOOK-02**: The lit shader shades such a draw with GGX specular, Smith visibility, Schlick Fresnel, a clear-coat lobe, the maps and a hemispheric environment reflection, for the sun, extra lights and pool lights; `engine_render::pbr_shade` is the CPU reference
+- [x] **LOOK-03**: A GPU parity test compares seven pixels of three material cases (rough dielectric, coated gloss with a point light, metal with normal and occlusion maps) with the CPU reference within 3 of 255 on hardware and on the software adapter; plain textures keep the original shading and every existing test and golden of the engine crates stays green
+- [x] **LOOK-04**: The pool scene has generated felt (fibre height, normal and roughness maps that tile), a scanned walnut rail with varnish, phenolic balls with printed numbers on a high-resolution map and a roughness map, cushion rubber and pearl sights; unit tests cover determinism, tiling, normals and the numbers
+- [x] **LOOK-05**: The window lights the table with three shadowed spot lamps, a dim shadowed sun, contact shadows, ambient occlusion and tone mapping with bloom, and draws table pieces from real-size boxes with uv in metres
+- [x] **LOOK-06**: Pictures of the window (wide and close) were rendered offscreen and inspected by the executor; what looked wrong and what was fixed is recorded; ADR-0081; the scan's licence is recorded
+- [x] **LOOK-07**: `physics-demo` still depends on `engine-sdk` only for rendering (no `conventional-3d`); the decision not to promote lab code is an ADR
+
+### AIM: Cue, aiming and placement (Phases 66 and 67)
+- [ ] **AIM-01**: A `CueState` holds aim direction, power, strike offset (limited to the miscue radius), elevation and phase, with tests for rotation, aiming at a point, power mapping, offset limits and conversion to a valid `Shot`
+- [ ] **AIM-02**: In `pool_demo --live --aim` the mouse aims (the cursor ray on the cloth), arrow keys rotate and set power, W/A/S/D move the strike point, Q/E set elevation, Space or the left button shoots; the window title shows power, spin and elevation
+- [ ] **AIM-03**: A cue stick (shaft, butt, ferrule and tip) is drawn in the scene in line with the shot, pulled back by the power, with an aim line to the first contact and a marker at the strike point on the cue ball
+- [ ] **AIM-04**: After a scratch (or with `P`) the cue ball is in hand: a ghost follows the mouse, placement is validated (inside the nose lines, clear of pockets and balls), and the placement is part of the next shot's data
+- [ ] **AIM-05**: Every shot played in the window is recorded as `Shot` data (with its placement); the session is written as a replay trace that `pool_demo --verify` reproduces bit for bit; a headless test drives the window with input events, saves the session and verifies it
+- [ ] **AIM-06**: A linear cue-tip squirt (`SceneDesc::squirt`, default 0, not serialised when 0) turns a side strike away from the struck side, with closed-form tests and unchanged golden traces
+
+### GAT: Gates (Phase 67)
+- [ ] **GAT-05**: Docs name every new flag, the physics visual gate documents what is and is not covered for the window, goldens are unchanged or regenerated by `scripts/update-physics-goldens.sh`, ADR-0082 and ADR-0083 are accepted, and the milestone audit, archive, tag and retrospective are written

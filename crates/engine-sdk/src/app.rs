@@ -440,6 +440,21 @@ impl Resources<'_> {
         Ok(())
     }
 
+    /// Create a PBR surface material (ADR-0080): the returned id goes into
+    /// `Material::base_color_texture`; the lit shader shades it with GGX specular, an optional
+    /// clear coat, normal and occlusion-roughness-metallic maps and a hemispheric environment
+    /// reflection (CPU twin: `engine_render::pbr_shade`).
+    ///
+    /// # Errors
+    /// Returns an error when a map has a bad size or data length, a factor is negative or not
+    /// finite, or the backend has no PBR support.
+    pub fn create_pbr_material(
+        &mut self,
+        desc: &engine_render::PbrMaterialDesc<'_>,
+    ) -> Result<TextureId, SdkError> {
+        Ok(self.backend.create_pbr_material(desc)?)
+    }
+
     /// Upload an RGBA8 (sRGB) texture of width*height*4 bytes.
     ///
     /// # Errors
