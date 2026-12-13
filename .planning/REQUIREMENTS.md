@@ -11,10 +11,10 @@ Reference application: a pool (billiards) table, 15 object balls and a cue ball,
 ## v1.11 Requirements
 
 ### PHY: Extension crate, stepping and shapes (Phase 58)
-- [ ] **PHY-01**: `extensions/physics/physics-core` exists, depends only on `engine-math`, `engine-core`, `serde` and `thiserror`, and passes `cargo xtask check-deps`; ADR-0073 is accepted
-- [ ] **PHY-02**: A `World` of rigid bodies (static, dynamic) with ids, mass properties and shapes (sphere, plane, box) is advanced by a fixed step fed from the engine `Timeline` accumulator with a step cap; the same input sequence gives a bit-identical state hash
-- [ ] **PHY-03**: Semi-implicit integration of linear and angular motion with gravity, damping and a quaternion normalised by `sqrt`; free-fall and spin-of-a-free-body tests match closed forms within a stated bound
-- [ ] **PHY-04**: A `DebugDraw` output (lines, spheres, boxes, contact points) and a headless PNG of a ball dropping through a sequence of frames, inspected by the executor
+- [x] **PHY-01**: `extensions/physics/physics-core` exists, depends only on `engine-math`, `engine-core`, `serde` and `thiserror`, and passes `cargo xtask check-deps`; ADR-0073 is accepted
+- [x] **PHY-02**: A `World` of rigid bodies (static, dynamic) with ids, mass properties and shapes (sphere, plane, box) is advanced by a fixed step fed from the engine `Timeline` accumulator with a step cap; the same input sequence gives a bit-identical state hash
+- [x] **PHY-03**: Semi-implicit integration of linear and angular motion with gravity, damping and a quaternion normalised by `sqrt`; free-fall and spin-of-a-free-body tests match closed forms within a stated bound
+- [x] **PHY-04**: A `DebugDraw` output (lines, spheres, boxes, contact points) and a headless PNG of a ball dropping through a sequence of frames, inspected by the executor
 
 ### COL: Collision detection and queries (Phase 59)
 - [ ] **COL-01**: Broadphase (sorted sweep-and-prune or a uniform grid, chosen by a bench against the 16-ball case and a 1,000-body case) with pair output sorted by id, independent of insertion hash order
@@ -66,7 +66,7 @@ Reference application: a pool (billiards) table, 15 object balls and a cue ball,
 ## Traceability
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| PHY-01..04 | 58 | Pending |
+| PHY-01..04 | 58 | Complete |
 | COL-01..04 | 59 | Pending |
 | SOL-01..04 | 60 | Pending |
 | BAL-01..04 | 61 | Pending |

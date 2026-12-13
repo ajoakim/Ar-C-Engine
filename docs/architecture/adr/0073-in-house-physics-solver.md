@@ -1,6 +1,6 @@
 # ADR-0073: In-house deterministic rigid-body solver in a physics extension
 
-- Status: proposed (accepted when Phase 58 lands)
+- Status: accepted (Phase 58, 2026-12-12)
 - Date: 2026-12-12
 - Requirement/Phase: PHY-01..04 / v1.11 Phase 58
 - Related: ADR-0030 (timeline and fixed step), ADR-0006 (spatial backends), backlog 999.13 and 999.24
@@ -27,5 +27,12 @@ Option 2. A new family `extensions/physics` with crates `physics-core` (shapes, 
 ## Consequences
 
 - More code than wrapping rapier, no joints, no convex hulls beyond boxes, no soft bodies or fluids: stated out of scope. If a later game needs general convex or mesh collision, a backend trait (999.24) lets rapier be added as an optional second backend without touching callers; the in-house solver stays the reference for the pool game.
-- Extension families may not depend on each other (xtask rule R4), and the lab renderer is in `conventional-3d`. The pool demo therefore cannot use the lab renderer directly. Phase 58 spikes the cheapest route (an analytic sphere, plane and box ray caster inside `physics-demo` for headless PNG, and `engine-render-wgpu` for the live window); if that proves too thin, Phase 62 promotes the needed lab pieces into a general crate with its own ADR.
+- Extension families may not depend on each other (xtask rule R4), and the lab renderer is in `conventional-3d`. The pool demo therefore cannot use the lab renderer directly. ADR-0074 decides the route: `physics-demo` renders the `DebugDraw` data with a small CPU ray tracer; a live window is Phase 62's question.
 - Determinism holds on one binary and platform class; cross-platform bit equality is a goal checked by a golden hash, not a promise, until a CI run on Linux confirms it.
+
+## Evidence (Phase 58)
+
+- `physics-core` builds with `engine-math`, `engine-core`, `serde` and `thiserror` only (pinned by `tests/deps_only.rs`, which also bans clocks, hash maps, threads and libm transcendentals in `src/`); `cargo xtask check-deps` passes and nothing depends on it.
+- Determinism: the state hash after 1,000 steps of a mixed scene is a pinned constant (`golden_hash_after_1000_steps`), valid on any target because the step uses only IEEE `+ - * /` and `sqrt`. `glam` is used for `DVec3` and `DQuat` arithmetic, which is scalar for `f64`; if a future glam SIMD path changed rounding, this test would catch it.
+- Integration: semi-implicit Euler. Free fall equals the discrete closed form to 1e-9 and the continuous one within `g t dt / 2`; a quaternion spin about a principal axis is within `(w dt)^3 / 12` per step.
+- Known limit: the gyroscopic term of a tumbling box is explicit, so angular momentum drifts for long tumbles (within 2 percent over one second in the test). The pool game spins spheres, whose term is zero.

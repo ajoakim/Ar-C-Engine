@@ -19,6 +19,8 @@ Dependencies flow downward only: a crate may depend only on crates of a strictly
 | `debug-ui` | crates/debug-ui | 4 | `engine-diagnostics`; external `egui` only (no wgpu, winit, egui-winit) |
 | `engine-sdk` | crates/engine-sdk | 5 | all engine-* crates above |
 | `conventional-3d` | extensions/conventional-3d | 6 | `engine-sdk` |
+| `physics-core` | extensions/physics/physics-core | 6 | `engine-math`, `engine-core`; external `serde`, `thiserror` only; render-free and never depended on by the core (ADR-0073) |
+| `physics-demo` | extensions/physics/physics-demo | 7 | `physics-core`; external `png`; headless PNG rendering of `DebugDraw` data (ADR-0074) |
 | `planetary-core` | extensions/planetary/planetary-core | 6 | `engine-sdk` (defines the `HeightProvider` trait of the dataset arm of `PlanetTerrain`; knows nothing of tile files, ADR-0021) |
 | `planetary-dataset` | extensions/planetary/planetary-dataset | 7 | `engine-sdk`, `planetary-core`; external `lz4_flex` (the only crate allowed to use it, ADR-0021) |
 | `planetary-terrain` | extensions/planetary/planetary-terrain | 7 | `engine-sdk`, `planetary-core` |
@@ -36,7 +38,7 @@ Enforced by `cargo xtask check-deps`; the IDs below are the exact rule IDs it re
 - `wgpu-outside-allowed-crate` (R2): only `engine-render-wgpu` may declare a dependency on `wgpu` or on `egui-wgpu` (which links wgpu; ADR-0018). `debug-ui` has no GPU or window dependencies (pure `egui`).
 - `winit-outside-allowed-crate` (R3): only `engine-platform` may declare a dependency on `winit`.
 - `egui-in-core-crate`: crates in tiers 0-3 may not declare a dependency on `egui` (debug overlay stack stays in tier 4+: `debug-ui`, `engine-render-wgpu`, `engine-sdk`).
-- `extension-cross-dependency` (R4): an extension family (`extensions/conventional-3d`, `extensions/planetary/*`) may not depend on another family.
+- `extension-cross-dependency` (R4): an extension family (`extensions/conventional-3d`, `extensions/physics/*`, `extensions/planetary/*`) may not depend on another family.
 - `tier-violation` (R5): a workspace crate may only depend on workspace crates of a strictly lower tier.
 - `unlisted-crate` (R6): every workspace package under `crates/` or `extensions/` must appear in the layer table (`xtask/src/layers.rs`).
 
@@ -89,6 +91,9 @@ graph TD
     engine-sdk --> engine-render
     engine-sdk --> engine-render-wgpu
     conventional-3d --> engine-sdk
+    physics-core --> engine-math
+    physics-core --> engine-core
+    physics-demo --> physics-core
     planetary-core --> engine-sdk
     planetary-terrain --> engine-sdk
     planetary-terrain --> planetary-core

@@ -70,6 +70,14 @@ pub const LAYERS: &[Layer] = &[
         tier: 6,
     },
     Layer {
+        name: "physics-core",
+        tier: 6,
+    },
+    Layer {
+        name: "physics-demo",
+        tier: 7,
+    },
+    Layer {
         name: "planetary-core",
         tier: 6,
     },

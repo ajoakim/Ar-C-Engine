@@ -110,7 +110,7 @@ Phases 52-57, 6 plans, 22/22 requirements satisfied (the nine CC0 scans are 512 
 
 **Milestone Goal:** A small deterministic rigid-body physics extension (ADR-0073) that runs a pool game: spheres, planes and boxes, fixed timestep, friction, spin, rolling and per-material restitution, with visible results from the first phase.
 
-- [ ] **Phase 58: Physics extension, stepping and shapes** - `extensions/physics`, fixed-step world, shapes, integration, debug draw and a falling-ball PNG
+- [x] **Phase 58: Physics extension, stepping and shapes** - `extensions/physics`, fixed-step world, shapes, integration, debug draw and a falling-ball PNG
 - [ ] **Phase 59: Collision detection and queries** - broadphase, narrow phase, ray cast and overlap, time of impact
 - [ ] **Phase 60: Solver, friction and materials** - sequential impulses, material pairs, determinism gate, bouncing-balls scene
 - [ ] **Phase 61: Ball dynamics** - sliding to rolling, spin, ball-ball throw, cushion-height contact
@@ -469,12 +469,15 @@ Plans:
 **Goal**: The `extensions/physics` family exists with a deterministic fixed-step world and a first picture: a ball dropping under gravity.
 **Depends on**: v1.10, ADR-0030 (timeline), ADR-0073
 **Requirements**: PHY-01, PHY-02, PHY-03, PHY-04
-**Success Criteria**:
+**Success Criteria** (met):
   1. `physics-core` builds with only the allowed dependencies, `check-deps` passes and nothing in the core depends on it; ADR-0073 accepted.
   2. The same input sequence gives a bit-identical state hash; the step uses the `Timeline` accumulator with a cap.
   3. Free fall and torque-free spin match closed forms within a stated bound.
   4. A PNG sequence of a falling ball was rendered headlessly and looked at; ADR-0074 picks the demo render path (the cross-family rule R4 is respected).
-**Plans**: 1 plan (to be planned)
+**Plans**: 1 plan
+
+Plans:
+- [x] 58-01-PLAN.md: crates, fixed-step world, debug draw, PNG demo, ADR-0073 accepted, ADR-0074
 
 ### Phase 59: Collision detection and queries
 **Goal**: Shapes find each other: broadphase, narrow phase and ray queries, with no tunnelling of fast balls.
@@ -584,7 +587,7 @@ Plans:
 | 55. Filtering, ambient occlusion and environment lighting | v1.10 | 1/1 | Complete | 2026-12-12 |
 | 56. Deep relief: parallax self-shadow and true displacement | v1.10 | 1/1 | Complete | 2026-12-12 |
 | 57. Visual regression gate and milestone gate | v1.10 | 1/1 | Complete | 2026-12-12 |
-| 58. Physics extension, stepping and shapes | v1.11 | 0/1 | Not started | - |
+| 58. Physics extension, stepping and shapes | v1.11 | 1/1 | Complete | 2026-12-12 |
 | 59. Collision detection and queries | v1.11 | 0/1 | Not started | - |
 | 60. Solver, friction and materials | v1.11 | 0/1 | Not started | - |
 | 61. Ball dynamics | v1.11 | 0/1 | Not started | - |

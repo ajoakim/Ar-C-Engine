@@ -108,6 +108,14 @@ cargo run --release -p planetary-app --example planetary_flight -- --bench-desce
 
 Controls are the same as `basic_scene`. Immediate is a diagnostic present mode and can tear. A windowed run prints one startup line (adapter, requested and active present mode, supported modes, frame latency, monitor refresh) and shows `alt ... | ... km/s | hex L14` in the window title (ADR-0016).
 
+### `physics_frames` (physics demo, ADR-0074)
+
+```sh
+cargo run --release -p physics-demo --example physics_frames -- --out docs/images/physics
+```
+
+Renders the falling-ball scene headlessly (CPU, no GPU) and writes `falling_ball_sheet.png`. `--out <dir>` is the only flag; without it the sheet goes to `docs/images/physics`. The physics world is `extensions/physics/physics-core`, advanced by the engine `Timeline` (`World::advance`); it has no environment variables.
+
 ## Writing an application
 
 An application implements `engine_sdk::App` and is driven either by `run_app` (window and surface) or by a `Runtime` over any backend (headless).

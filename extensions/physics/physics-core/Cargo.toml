@@ -1,0 +1,18 @@
+[package]
+name = "physics-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Deterministic fixed-step rigid-body world: shapes, integration, collision detection and queries (ADR-0073)."
+
+# Allowed dependencies are pinned by tests/deps_only.rs.
+[dependencies]
+engine-math.workspace = true
+engine-core.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

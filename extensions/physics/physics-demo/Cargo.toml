@@ -1,0 +1,15 @@
+[package]
+name = "physics-demo"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Headless PNG rendering of physics scenes from DebugDraw data (ADR-0074)."
+
+[dependencies]
+physics-core.workspace = true
+png.workspace = true
+
+[lints]
+workspace = true
