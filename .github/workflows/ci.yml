@@ -192,6 +192,13 @@ jobs:
           ARC_REQUIRE_ADAPTER: ${{ matrix.require_adapter }}
           ARC_REQUIRE_GOLDENS: ${{ matrix.require_goldens }}
         run: cargo test -p planetary-app --locked --test terrain_relief -- --nocapture --test-threads=1
+      # PBR lit path (Phase 64, ADR-0080): GPU versus CPU twin. The plain workspace Test step has no
+      # software adapter on Linux, so the tests skip there and are enforced here.
+      - name: Verify PBR lit path against its CPU twin
+        if: github.event_name != 'workflow_dispatch' || !inputs.update_goldens
+        env:
+          ARC_REQUIRE_ADAPTER: ${{ matrix.require_adapter }}
+        run: cargo test -p engine-render-wgpu --locked --test pbr_gpu -- --nocapture --test-threads=1
       # Material lab (Phase 47): CPU-versus-GPU parity (all OSes, hardware too) and goldens. The
       # CPU golden is shared by every OS (macOS included); the GPU golden needs a software adapter.
       - name: Verify material lab GPU pass (FXC on Windows, explicit)

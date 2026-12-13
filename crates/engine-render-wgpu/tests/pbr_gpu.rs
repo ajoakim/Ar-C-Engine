@@ -99,8 +99,8 @@ fn point() -> ExtractedLight {
 }
 
 /// Render `case` and compare 7 pixels with the CPU twin; returns the worst channel difference.
-fn run(case: &Case, with_point: bool) -> f32 {
-    let mut b = support::any(N, N).expect("an adapter (hardware or software)");
+fn run(case: &Case, with_point: bool) -> Option<f32> {
+    let mut b = support::any_or_skip(N, N, "pbr_gpu")?;
     let mesh = quad(&mut b);
     let pipeline = b
         .create_pipeline(&PipelineDesc {
@@ -215,7 +215,7 @@ fn run(case: &Case, with_point: bool) -> f32 {
             );
         }
     }
-    worst
+    Some(worst)
 }
 
 fn desc() -> PbrMaterialDesc<'static> {
@@ -240,7 +240,7 @@ fn desc() -> PbrMaterialDesc<'static> {
 
 #[test]
 fn a_rough_dielectric_matches_the_twin() {
-    let w = run(
+    let Some(w) = run(
         &Case {
             base: [200, 150, 90, 255],
             normal: None,
@@ -251,13 +251,15 @@ fn a_rough_dielectric_matches_the_twin() {
             },
         },
         false,
-    );
+    ) else {
+        return;
+    };
     println!("rough dielectric: worst {w:.2}");
 }
 
 #[test]
 fn a_glossy_coated_ball_with_a_point_light_matches_the_twin() {
-    let w = run(
+    let Some(w) = run(
         &Case {
             base: [180, 30, 30, 255],
             normal: None,
@@ -270,13 +272,15 @@ fn a_glossy_coated_ball_with_a_point_light_matches_the_twin() {
             },
         },
         true,
-    );
+    ) else {
+        return;
+    };
     println!("glossy coated: worst {w:.2}");
 }
 
 #[test]
 fn a_metal_with_maps_and_a_tilted_normal_matches_the_twin() {
-    let w = run(
+    let Some(w) = run(
         &Case {
             base: [230, 200, 120, 255],
             // Tilt towards +x and +y: tangent-space (0.38, 0.2, 0.9) quantised to 8 bits.
@@ -291,13 +295,17 @@ fn a_metal_with_maps_and_a_tilted_normal_matches_the_twin() {
             },
         },
         true,
-    );
+    ) else {
+        return;
+    };
     println!("metal with maps: worst {w:.2}");
 }
 
 #[test]
 fn a_plain_texture_keeps_the_original_shading() {
-    let mut b = support::any(N, N).expect("an adapter (hardware or software)");
+    let Some(mut b) = support::any_or_skip(N, N, "pbr_gpu") else {
+        return;
+    };
     let mesh = quad(&mut b);
     let pipeline = b
         .create_pipeline(&PipelineDesc {
@@ -355,7 +363,9 @@ fn a_plain_texture_keeps_the_original_shading() {
 
 #[test]
 fn a_destroyed_pbr_material_is_gone_and_a_bad_desc_is_rejected() {
-    let mut b = support::any(N, N).expect("an adapter (hardware or software)");
+    let Some(mut b) = support::any_or_skip(N, N, "pbr_gpu") else {
+        return;
+    };
     let base = constant([255; 4], 4);
     let mut d = desc();
     d.base = PbrMap {

@@ -30,6 +30,20 @@ pub fn any(w: u32, h: u32) -> Option<WgpuBackend> {
         .ok()
 }
 
+/// [`any`], or `None` with a printed skip reason; panics under `ARC_REQUIRE_ADAPTER=1` (CI jobs
+/// that install a software adapter) so a missing adapter there fails instead of skipping.
+pub fn any_or_skip(w: u32, h: u32, test: &str) -> Option<WgpuBackend> {
+    let b = any(w, h);
+    if b.is_none() {
+        assert!(
+            std::env::var("ARC_REQUIRE_ADAPTER").as_deref() != Ok("1"),
+            "{test}: no adapter"
+        );
+        println!("SKIP {test}: no adapter");
+    }
+    b
+}
+
 /// A perspective whose inverse gives plausible sky directions for a clip-space scene.
 pub fn inv_view_proj() -> Mat4 {
     glam::camera::rh::proj::directx::perspective_infinite_reverse(1.0, 1.0, 0.1).inverse()
