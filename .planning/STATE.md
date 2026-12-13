@@ -1,33 +1,33 @@
 ---
 gsd_state_version: 1.0
-milestone: v1.10
-milestone_name: Material lab II: photographic materials
-status: milestone_complete
+milestone: v1.11
+milestone_name: Physics foundations
+status: ready_to_plan
 last_updated: "2026-12-12T00:00:00.000Z"
 last_activity: 2026-12-12
 progress:
   total_phases: 6
-  completed_phases: 6
-  total_plans: 6
-  completed_plans: 6
-  percent: 100
+  completed_phases: 0
+  total_plans: 0
+  completed_plans: 0
+  percent: 0
 ---
 
 # Project State
 
 ## Project Reference
 
-See: .planning/PROJECT.md (updated 2026-12-12, v1.10 shipped)
+See: .planning/PROJECT.md (updated 2026-12-12, v1.11 started)
 
 **Core value:** The engine core stays general-purpose and independent of any specialized capability (planetary, physics, scripting).
-**Current focus:** v1.10 Material lab II: photographic materials shipped 2026-12-12 (phases 52-57); next milestone not chosen
+**Current focus:** v1.11 Physics foundations (phases 58-63), starting with Phase 58
 
 ## Current Position
 
-Phase: 57 complete (v1.10 closed, tagged v1.10)
-Plan: 57-01 done
-Status: Phases 52 and 53 shipped (nine CC0 scans at 512 px, importer, reference sheet, presets, labels, live switching); parity debt fixed (ADR-0068), threaded CPU renderer and BVH (ADR-0069); mips, AO switch and procedural environment lighting on both renderers (ADR-0070); deep parallax, height self-shadow, displaced silhouettes, sinusoidal poles and metered exposure (ADR-0071); visual regression gate with negative controls and a golden-regeneration command with contact sheet (ADR-0072); milestone audited and closed
-Last activity: 2026-12-12 - Phase 57 executed, v1.10 audited (tech_debt) and closed
+Phase: 58 (not started)
+Plan: -
+Status: Milestone v1.11 defined: requirements (24), roadmap (phases 58-63) and ADR-0073 (in-house solver, proposed) written; ready to plan Phase 58
+Last activity: 2026-12-12 - Milestone v1.11 Physics foundations started
 
 ## Performance Metrics
 
@@ -60,6 +60,7 @@ Last activity: 2026-12-12 - Phase 57 executed, v1.10 audited (tech_debt) and clo
 
 ### Decisions
 
+- v1.11 scope (2026-12-12): physics foundations for a pool game, phases 58-63. ADR-0073 chooses a small in-house deterministic solver over wrapping rapier (determinism, CPU truth, no heavy deps, billiard contact model); lives in `extensions/physics`. Open: demo render path under the no-cross-family rule (ADR-0074 in Phase 58).
 - v1.10 closed 2026-12-12 with 22 of 22 requirements (scans at 512 px), tech debt accepted; no full-workspace test run; nothing pushed.
 - 57: Visual regression gate (ADR-0072). The GPU image of the reference sheet on the software adapter against the shared CPU golden (relief bound), nine sheet changes plus a GPU change as negative controls, `scripts/update-lab-goldens.sh` rewrites goldens and writes `target/image-diff/lab-contact-sheet.png`; inside the existing `gpu_lab` image-diff CI step.
 - 56: Deep relief (ADR-0071). `Depth` Standard/Deep/Displace and `self_shadow` per sheet and material, sinusoidal projection, `auto_exposure`; displacement pushes spheres inward so the unit sphere stays the bounding volume; WARP at most 1 level, Arc one documented branch-flip pixel (13 levels, same pixel flips on the CPU alone).

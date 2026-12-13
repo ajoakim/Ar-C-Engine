@@ -10,7 +10,19 @@
 - Deep parallax, height self-shadow, true displacement, sinusoidal poles, metered exposure (Phase 56)
 - Visual regression gate with negative controls and golden regeneration with a contact sheet (Phase 57)
 
-## Current Milestone: none (v1.10 shipped 2026-12-12; next milestone not chosen)
+## Current Milestone: v1.11 Physics foundations
+
+**Goal:** A small deterministic rigid-body physics extension (`extensions/physics`, ADR-0073: in-house solver, not rapier) that runs a pool game: spheres, planes and boxes, fixed timestep, friction, spin, rolling and per-material restitution, with a visible result in every phase.
+
+**Target features:**
+- Physics extension crate, fixed-step world on the engine timeline, shapes, debug draw (Phase 58)
+- Broadphase, narrow phase, ray and overlap queries, time of impact (Phase 59)
+- Sequential-impulse solver, friction and restitution per material pair, determinism gate (Phase 60)
+- Sliding, rolling, spin, ball-ball throw and cushion-height contact (Phase 61)
+- Pool table demo: cue strike, rack, pockets, materials, headless PNGs and live (Phase 62)
+- Replay, visual regression gate, bench and milestone gate (Phase 63)
+
+Out of scope: scripting, soft bodies, skeletal animation, joints and vehicles, rapier, multithreaded step.
 
 ## What This Is
 

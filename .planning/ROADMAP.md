@@ -13,6 +13,7 @@
 - ✅ **v1.8 Content and tooling** — Phases 41-44 (shipped 2026-12-11, tech debt accepted) — [archive](milestones/v1.8-ROADMAP.md)
 - ✅ **v1.9 Quality and material lab** — Phases 45-51 (shipped 2026-12-12, tech debt accepted) — [archive](milestones/v1.9-ROADMAP.md)
 - ✅ **v1.10 Material lab II: photographic materials** — Phases 52-57 (shipped 2026-12-12, tech debt accepted) — [archive](milestones/v1.10-ROADMAP.md)
+- 🚧 **v1.11 Physics foundations** — Phases 58-63 (started 2026-12-12)
 - ⭐ **Phase 14 Real Earth: dataset-backed planet** — user-prioritised next (decided 2026-11-28); see below
 - ⭐ **Phase 15 Atmosphere, lighting and post (photographic orbit look)** - user-prioritised (decided 2026-11-28, after the user could not see a credible orbit view); see below
 - ⭐ **Phase 16 GPU offload (profile, compute framework, GPU-driven draw, GPU tile generation spike)** - user-prioritised (decided 2026-11-29: "focus on offloading work to the GPU from the CPU"); see below
@@ -104,6 +105,17 @@ Phases 45-51, 7 plans, 28 of 29 requirements satisfied (HOT-02 console text entr
 Phases 52-57, 6 plans, 22/22 requirements satisfied (the nine CC0 scans are 512 px): an importer and nine real ambientCG materials, a 3x3 reference sheet with presets, labels and a live switcher, an exact-silhouette parity fix and a threaded CPU renderer with a BVH, mips, AO and procedural environment lighting, deep parallax with self-shadow and true displacement with sinusoidal poles and metered exposure, and a visual regression gate with negative controls and a golden-regeneration command that writes a contact sheet (ADR-0066 to ADR-0072). Full details: [milestones/v1.10-ROADMAP.md](milestones/v1.10-ROADMAP.md).
 
 </details>
+
+### 🚧 v1.11 Physics foundations (In progress)
+
+**Milestone Goal:** A small deterministic rigid-body physics extension (ADR-0073) that runs a pool game: spheres, planes and boxes, fixed timestep, friction, spin, rolling and per-material restitution, with visible results from the first phase.
+
+- [ ] **Phase 58: Physics extension, stepping and shapes** - `extensions/physics`, fixed-step world, shapes, integration, debug draw and a falling-ball PNG
+- [ ] **Phase 59: Collision detection and queries** - broadphase, narrow phase, ray cast and overlap, time of impact
+- [ ] **Phase 60: Solver, friction and materials** - sequential impulses, material pairs, determinism gate, bouncing-balls scene
+- [ ] **Phase 61: Ball dynamics** - sliding to rolling, spin, ball-ball throw, cushion-height contact
+- [ ] **Phase 62: Pool table demonstration** - table, pockets, cue strike, materials, break PNG sequence and live window
+- [ ] **Phase 63: Replay, regression gate and milestone gate** - replay traces, visual gate, bench, docs and audit
 
 ## Phase Details
 
@@ -453,6 +465,72 @@ Plans:
   5. An ADR records the cloud-layer decision, and sunset images were viewed and corrected by the executor
 **Plans**: 5 plans
 
+### Phase 58: Physics extension, stepping and shapes
+**Goal**: The `extensions/physics` family exists with a deterministic fixed-step world and a first picture: a ball dropping under gravity.
+**Depends on**: v1.10, ADR-0030 (timeline), ADR-0073
+**Requirements**: PHY-01, PHY-02, PHY-03, PHY-04
+**Success Criteria**:
+  1. `physics-core` builds with only the allowed dependencies, `check-deps` passes and nothing in the core depends on it; ADR-0073 accepted.
+  2. The same input sequence gives a bit-identical state hash; the step uses the `Timeline` accumulator with a cap.
+  3. Free fall and torque-free spin match closed forms within a stated bound.
+  4. A PNG sequence of a falling ball was rendered headlessly and looked at; ADR-0074 picks the demo render path (the cross-family rule R4 is respected).
+**Plans**: 1 plan (to be planned)
+
+### Phase 59: Collision detection and queries
+**Goal**: Shapes find each other: broadphase, narrow phase and ray queries, with no tunnelling of fast balls.
+**Depends on**: Phase 58
+**Requirements**: COL-01, COL-02, COL-03, COL-04
+**Success Criteria**:
+  1. Broadphase pairs are sorted by id and chosen by a bench at 16 and 1,000 bodies.
+  2. Narrow phase for sphere-sphere, sphere-plane, sphere-box, box-plane and box-box with property tests (unit normals, swap symmetry, zero depth at touch).
+  3. Ray cast and overlap agree with brute force under proptest; first slice of backlog 999.24.
+  4. A 50 m/s ball does not pass a thin cushion box.
+**Plans**: 1 plan (to be planned)
+
+### Phase 60: Solver, friction and materials
+**Goal**: Bodies push each other correctly: a stable solver with friction and restitution per material pair, a determinism gate and a bouncing-balls scene.
+**Depends on**: Phase 59
+**Requirements**: SOL-01, SOL-02, SOL-03, SOL-04
+**Success Criteria**:
+  1. Stacks of boxes and resting spheres settle and sleep; wake on contact.
+  2. Friction and restitution come from a ron-loadable `MaterialTable`; an elastic-free scene never gains energy.
+  3. 200 bodies for 2,000 steps hash identically on repeated runs and against a golden.
+  4. Balls of different materials bouncing on a table rendered to a PNG sequence and a contact sheet, inspected, and playable with `--live`.
+**Plans**: 1 plan (to be planned)
+
+### Phase 61: Ball dynamics
+**Goal**: Balls behave like billiard balls: slide, then roll, with spin, throw and cushion-height contact.
+**Depends on**: Phase 60
+**Requirements**: BAL-01, BAL-02, BAL-03, BAL-04
+**Success Criteria**:
+  1. A struck-at-centre ball ends sliding at 5/7 of its initial speed, within a stated bound; rolling resistance stops it.
+  2. A draw shot reverses the cue ball after impact; side spin decays on cloth and throws the object ball.
+  3. Stun shot and a ball row transfer momentum as expected.
+  4. Cushion contact at nose height with speed-dependent restitution; rail and corner cases tested.
+**Plans**: 1 plan (to be planned)
+
+### Phase 62: Pool table demonstration
+**Goal**: The exit test: a pool table where a cue strike breaks a rack and balls drop into pockets, in different materials, headless and live.
+**Depends on**: Phase 61
+**Requirements**: POL-01, POL-02, POL-03, POL-04
+**Success Criteria**:
+  1. A ron table (surface, six cushions with angled jaws, six pockets) and a standard rack load and validate.
+  2. A cue strike impulse and a scripted shot list drive a break; at least one ball is pocketed.
+  3. Cloth, rubber, wood and resin visibly differ in look and in motion; images inspected by the executor.
+  4. A PNG sequence plus contact sheet and a live window play the same scene; flags in `docs/sdk-usage.md`.
+**Plans**: 1 plan (to be planned)
+
+### Phase 63: Replay, regression gate and milestone gate
+**Goal**: The physics stays correct and reproducible: replay, a visual gate, measured cost and honest docs.
+**Depends on**: Phase 62
+**Requirements**: GAT-01, GAT-02, GAT-03, GAT-04
+**Success Criteria**:
+  1. A shot list and seed reproduce the ball trace bit for bit; a changed parameter fails against the golden trace.
+  2. A pool-scene visual gate with a golden and at least nine negative controls.
+  3. 16-ball and 1,000-body step times measured in a bench file and recorded; no wall-clock asserts in unit tests.
+  4. Limitations, assumptions and ADRs updated; check-deps, fmt, clippy and tests pass; milestone audited and closed.
+**Plans**: 1 plan (to be planned)
+
 ## Progress
 
 | Phase | Milestone | Plans Complete | Status | Completed |
@@ -506,6 +584,12 @@ Plans:
 | 55. Filtering, ambient occlusion and environment lighting | v1.10 | 1/1 | Complete | 2026-12-12 |
 | 56. Deep relief: parallax self-shadow and true displacement | v1.10 | 1/1 | Complete | 2026-12-12 |
 | 57. Visual regression gate and milestone gate | v1.10 | 1/1 | Complete | 2026-12-12 |
+| 58. Physics extension, stepping and shapes | v1.11 | 0/1 | Not started | - |
+| 59. Collision detection and queries | v1.11 | 0/1 | Not started | - |
+| 60. Solver, friction and materials | v1.11 | 0/1 | Not started | - |
+| 61. Ball dynamics | v1.11 | 0/1 | Not started | - |
+| 62. Pool table demonstration | v1.11 | 0/1 | Not started | - |
+| 63. Replay, regression gate and milestone gate | v1.11 | 0/1 | Not started | - |
 
 ### Phase 16: GPU offload (USER-PRIORITISED)
 **Goal**: Move CPU work to the GPU where measurement says it pays, behind a capability negotiation with a CPU fallback, with the CPU function remaining the single source of truth for collision and gameplay (roadmap pillar GC).
@@ -693,7 +777,7 @@ Promoted 2026-12-11: promoted to milestone v1.7, Phase 38 (gamepad device backen
 **Plans:** 0 plans
 Detail: `.planning/research/engine-architecture-review.md` (section 3.4)
 
-### Phase 999.24: Collision query trait and rebased-frame spike (BACKLOG)
+### Phase 999.24: Collision query trait and rebased-frame spike (BACKLOG, first slice promoted to v1.11 Phase 59 as COL-03)
 
 **Goal:** Backend-agnostic ray cast, shape cast and overlap trait with a timing contract against the stages, first over the height function and scene bounds; short spike on physics in a rebased local f32 frame. Needs an ADR; relates to 999.13 and 999.2.
 **Requirements:** TBD

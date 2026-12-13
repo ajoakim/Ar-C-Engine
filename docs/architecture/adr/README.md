@@ -72,5 +72,6 @@ To add an ADR, copy `0000-template.md` to the next free number (4-digit zero-pad
 | [0070](0070-mips-ao-and-environment-lighting.md) | Mip filtering, the AO switch and procedural environment lighting | accepted (unstable) |
 | [0071](0071-deep-relief-self-shadow-and-displacement.md) | Deep relief, height self-shadow, true displacement, sinusoidal poles and metered exposure | accepted (unstable) |
 | [0072](0072-visual-regression-gate.md) | Visual regression gate for the reference sheet | accepted (unstable) |
+| [0073](0073-in-house-physics-solver.md) | In-house deterministic rigid-body solver in a physics extension | proposed |
 
 The LOD transition technique (WS-05) is the combination of [ADR-0010](0010-terrain-lod-skirts-and-shared-border-sampling.md) (skirts, shared-border sampling) and [ADR-0014](0014-vertex-morph-attribute-geomorphing.md) (geomorphing), extended by [ADR-0031](0031-appearance-morph.md) (appearance morph).
