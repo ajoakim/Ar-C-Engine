@@ -135,7 +135,8 @@ Phases 45-51, 7 plans, 28 of 29 requirements satisfied (HOT-02 console text entr
   1. Threaded rendering over `engine-jobs`, byte-identical to one thread, thread count settable and documented.
   2. BVH for GLB meshes with brute-force equality on the sample model and a memory bound.
   3. 2K nine-material sheet timing measured in a bench file and recorded in the summary; no wall-clock asserts in unit tests.
-**Plans**: TBD
+**Plans**: 1 plan
+- [x] 54-01-PLAN.md - parity root cause (ADR-0068), threaded rendering, BVH, 2K timing (ADR-0069)
 
 ### Phase 55: Filtering, ambient occlusion and environment lighting
 **Goal**: Remove aliasing and flat lighting: mips, AO map and an HDR environment give the photographic look.

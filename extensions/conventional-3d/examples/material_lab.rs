@@ -4,6 +4,8 @@
 //! `material_lab --sheet <file.sheet.ron> --out <file.png> [--materials <dir>] [--gpu]`
 //! `material_lab --material <name> --out <file.png> [--size <px>] [--materials <dir>] [--gpu]`
 //! `material_lab --live [--sheet <file.sheet.ron> | --material <name>] [--materials <dir>] [--gpu]`
+//! `--threads <n>` sets the CPU render threads (default 0 = all cores; 1 = the calling thread; the
+//! image is identical for any value).
 //! `--preset <studio|photo-rim|overcast>` replaces the sheet's camera, lights, sky, ambient and
 //! exposure by a named rig; `--labels <off|name|source>` draws the material name (and source) under
 //! every sphere (both are also `lab.preset` and `lab.labels` live).
@@ -11,16 +13,17 @@
 //! `--gpu` never falls back to the CPU: without an adapter that can run compute it fails.
 //! Live keys: Up/Down sheet, Left/Right material, P preset, Enter labels, Space CPU/GPU, Esc quit;
 //! `ARC_VARS` sets `lab.sheet`, `lab.material`, `lab.preset`, `lab.labels`, `lab.gpu`,
-//! `lab.exposure`, `lab.ambient` at start.
+//! `lab.threads`, `lab.exposure`, `lab.ambient` at start.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use conventional_3d::lab::{self, LabError, LabelMode, Sheet};
 use conventional_3d::lab_gpu::{GpuSheet, STORAGE_BUFFERS};
 use conventional_3d::lab_live::{LabViewConfig, LabViewer};
 use engine_sdk::{AppConfig, ComputeRunner, WindowConfig, run_app};
 
-const USAGE: &str = "usage: material_lab (--sheet <file.sheet.ron> | --material <name> [--size <px>]) --out <file.png> [--materials <dir>] [--gpu] [--preset <name>] [--labels <off|name|source>]\n       material_lab --live [--sheet <file.sheet.ron> | --material <name>] [--materials <dir>] [--gpu]";
+const USAGE: &str = "usage: material_lab (--sheet <file.sheet.ron> | --material <name> [--size <px>]) --out <file.png> [--materials <dir>] [--gpu] [--threads <n>] [--preset <name>] [--labels <off|name|source>]\n       material_lab --live [--sheet <file.sheet.ron> | --material <name>] [--materials <dir>] [--gpu]";
 
 struct Args {
     sheet: Option<PathBuf>,
@@ -32,6 +35,8 @@ struct Args {
     live: bool,
     preset: Option<String>,
     labels: Option<LabelMode>,
+    /// CPU render threads; 0 = all cores.
+    threads: usize,
 }
 
 fn parse(args: &[String]) -> Result<Args, String> {
@@ -45,6 +50,7 @@ fn parse(args: &[String]) -> Result<Args, String> {
         live: false,
         preset: None,
         labels: None,
+        threads: 0,
     };
     let mut it = args.iter();
     while let Some(flag) = it.next() {
@@ -63,6 +69,11 @@ fn parse(args: &[String]) -> Result<Args, String> {
             "--labels" => {
                 a.labels =
                     Some(LabelMode::parse(value()?).ok_or("--labels needs off, name or source")?);
+            }
+            "--threads" => {
+                a.threads = value()?
+                    .parse()
+                    .map_err(|_| "--threads needs an integer (0 = all cores)".to_owned())?;
             }
             "--gpu" => a.gpu = true,
             "--live" => a.live = true,
@@ -140,7 +151,13 @@ fn run(a: &Args) -> Result<String, LabError> {
     let (img, how) = if a.gpu {
         render_gpu(&sheet, &materials)?
     } else {
-        (lab::render_sheet(&sheet, &materials)?, "cpu".to_owned())
+        if a.threads == 1 {
+            (lab::render_sheet(&sheet, &materials)?, "cpu, 1 thread".to_owned())
+        } else {
+            let jobs = lab::render_jobs(a.threads)?;
+            let img = lab::render_sheet_jobs(&jobs, &Arc::new(sheet), &Arc::new(materials))?;
+            (img, format!("cpu, {} threads", jobs.worker_count() + 1))
+        }
     };
     img.write_png(Path::new(out))?;
     Ok(format!(

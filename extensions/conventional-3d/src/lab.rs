@@ -10,9 +10,9 @@
 //! encoding. 2x2 supersampling by default. `lab_gpu` runs the same maths in WGSL.
 
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
-use engine_sdk::Vec3;
+use engine_sdk::{JobSystem, Priority, Vec3};
 
 use crate::error::ImportError;
 use crate::import::ImportedTexture;
@@ -517,7 +517,8 @@ pub fn load_sheet_slots(
     materials_dir: &Path,
     models_dir: &Path,
 ) -> Result<Vec<MaterialData>, LabError> {
-    crate::lab_assets::load_sheet_assets(sheet, materials_dir, models_dir).map(|l| l.materials)
+    crate::lab_assets::load_sheet_assets(sheet, materials_dir, models_dir)
+        .map(|l| Arc::try_unwrap(l.materials).unwrap_or_else(|shared| (*shared).clone()))
 }
 
 /// A rendered RGB8 image.
@@ -832,37 +833,10 @@ fn sphere_geo(tiling: u32, p: Vec3) -> Geo {
 }
 
 /// Closest triangle hit of the ray `o + s * dir` (Moller-Trumbore, `s > 1e-4`), interpolated.
-/// Shortcut: every triangle is tested; a BVH is the upgrade when meshes grow past a few thousand
-/// triangles.
+/// The search runs through the mesh's BVH (ADR-0069), which returns exactly the hit of testing
+/// every triangle in order.
 fn mesh_geo(mesh: &LabMesh, o: Vec3, dir: Vec3) -> Option<Geo> {
-    let mut best = f32::MAX;
-    let mut hit = None;
-    for (i, tri) in mesh.tris.iter().enumerate() {
-        let a = Vec3::from(tri[0].p);
-        let e1 = Vec3::from(tri[1].p) - a;
-        let e2 = Vec3::from(tri[2].p) - a;
-        let pv = dir.cross(e2);
-        let det = e1.dot(pv);
-        if det.abs() < 1e-12 {
-            continue;
-        }
-        let inv = 1.0 / det;
-        let tv = o - a;
-        let bu = tv.dot(pv) * inv;
-        if !(0.0..=1.0).contains(&bu) {
-            continue;
-        }
-        let qv = tv.cross(e1);
-        let bv = dir.dot(qv) * inv;
-        if bv < 0.0 || bu + bv > 1.0 {
-            continue;
-        }
-        let s = e2.dot(qv) * inv;
-        if s > 1e-4 && s < best {
-            best = s;
-            hit = Some((i, bu, bv));
-        }
-    }
+    let hit = mesh.closest(o, dir);
     let (i, bu, bv) = hit?;
     let tri = &mesh.tris[i];
     let w0 = 1.0 - bu - bv;
@@ -999,65 +973,110 @@ fn shade(scene: &Scene, m: &MaterialData, geo: &Geo, view: Vec3) -> Vec3 {
     lo + amb + Vec3::from(f.emissive)
 }
 
-/// Render a sheet: `materials[i]` fills cell `i` (row-major); other cells stay black.
-///
-/// # Errors
-/// An invalid sheet, or a material count different from `sheet.materials`.
-pub fn render_sheet(sheet: &Sheet, materials: &[MaterialData]) -> Result<RenderedImage, LabError> {
-    sheet.validate()?;
-    if materials.len() != sheet.materials.len() {
-        return Err(LabError::BadValue(
-            "material count does not match the sheet",
-        ));
-    }
+/// Rows of one cell rendered by one job; `render_sheet` and `render_sheet_jobs` cut the image into
+/// the same bands and every pixel depends on nothing but its own rays, so the two agree byte for
+/// byte whatever the thread count.
+const BAND_ROWS: u32 = 16;
+
+/// One horizontal strip (rows `y0..y1` of the image) of cell `cell`.
+#[derive(Debug, Clone, Copy)]
+struct Band {
+    cell: usize,
+    y0: u32,
+    y1: u32,
+}
+
+/// Pixel rectangle `(x0, x1, y0, y1)` of cell `i`.
+fn cell_rect(sheet: &Sheet, i: usize) -> (u32, u32, u32, u32) {
     let (w, h) = sheet.resolution;
-    let scene = Scene::new(sheet);
+    let (col, row) = (i as u32 % sheet.columns, i as u32 / sheet.columns);
+    (
+        col * w / sheet.columns,
+        (col + 1) * w / sheet.columns,
+        row * h / sheet.rows,
+        (row + 1) * h / sheet.rows,
+    )
+}
+
+fn bands(sheet: &Sheet, cells: usize) -> Vec<Band> {
+    let mut out = Vec::new();
+    for cell in 0..cells {
+        let (_, _, y0, y1) = cell_rect(sheet, cell);
+        let mut y = y0;
+        while y < y1 {
+            out.push(Band {
+                cell,
+                y0: y,
+                y1: (y + BAND_ROWS).min(y1),
+            });
+            y += BAND_ROWS;
+        }
+    }
+    out
+}
+
+/// Render one band to tightly packed RGB8 (`(x1 - x0) * rows * 3` bytes, top row first).
+fn render_band(sheet: &Sheet, scene: &Scene, m: &MaterialData, band: Band) -> Vec<u8> {
     let d = sheet.camera.distance;
     let half = half_extent(sheet);
     let origin = Vec3::new(0.0, 0.0, d);
     let ss = sheet.supersample;
-    let mut rgb = vec![0u8; (w * h * 3) as usize];
-
-    for (i, m) in materials.iter().enumerate() {
-        let (col, row) = (i as u32 % sheet.columns, i as u32 / sheet.columns);
-        let (x0, x1) = (col * w / sheet.columns, (col + 1) * w / sheet.columns);
-        let (y0, y1) = (row * h / sheet.rows, (row + 1) * h / sheet.rows);
-        let (cw, ch) = ((x1 - x0) as f32, (y1 - y0) as f32);
-        let (cx, cy, scale) = (cw * 0.5, ch * 0.5, cw.min(ch) * 0.5);
-        let cover = cell_cover(sheet, x1 - x0, y1 - y0);
-        for y in y0..y1 {
-            for x in x0..x1 {
-                let mut acc = Vec3::ZERO;
-                for sy in 0..ss {
-                    for sx in 0..ss {
-                        let fx = (x - x0) as f32 + (sx as f32 + 0.5) / ss as f32;
-                        let fy = (y - y0) as f32 + (sy as f32 + 0.5) / ss as f32;
-                        let Some(disc_num) = cover.test(ss, x - x0, y - y0, sx, sy, x1 - x0, y1 - y0)
-                        else {
-                            continue;
-                        };
-                        let v = Vec3::new((fx - cx) / scale * half, (cy - fy) / scale * half, -1.0);
-                        let dir = v.normalize();
-                        let bq = origin.dot(dir);
-                        let geo = match &m.mesh {
-                            Some(mesh) => mesh_geo(mesh, origin, dir),
-                            None => {
-                                let disc = disc_num * cover.inv_t / v.dot(v);
-                                let p = origin + dir * (-bq - disc.sqrt());
-                                Some(sphere_geo(sheet.tiling, p))
-                            }
-                        };
-                        if let Some(geo) = geo {
-                            acc += shade(&scene, m, &geo, -dir) * sheet.exposure;
+    let (x0, x1, cy0, cy1) = cell_rect(sheet, band.cell);
+    let (cw, ch) = ((x1 - x0) as f32, (cy1 - cy0) as f32);
+    let (cx, cy, scale) = (cw * 0.5, ch * 0.5, cw.min(ch) * 0.5);
+    let cover = cell_cover(sheet, x1 - x0, cy1 - cy0);
+    let mut rgb = Vec::with_capacity(((x1 - x0) * (band.y1 - band.y0) * 3) as usize);
+    for y in band.y0..band.y1 {
+        for x in x0..x1 {
+            let (px, py) = (x - x0, y - cy0);
+            let mut acc = Vec3::ZERO;
+            for sy in 0..ss {
+                for sx in 0..ss {
+                    let fx = px as f32 + (sx as f32 + 0.5) / ss as f32;
+                    let fy = py as f32 + (sy as f32 + 0.5) / ss as f32;
+                    let Some(disc_num) = cover.test(ss, px, py, sx, sy, x1 - x0, cy1 - cy0) else {
+                        continue;
+                    };
+                    let v = Vec3::new((fx - cx) / scale * half, (cy - fy) / scale * half, -1.0);
+                    let dir = v.normalize();
+                    let bq = origin.dot(dir);
+                    let geo = match &m.mesh {
+                        Some(mesh) => mesh_geo(mesh, origin, dir),
+                        None => {
+                            let disc = disc_num * cover.inv_t / v.dot(v);
+                            let p = origin + dir * (-bq - disc.sqrt());
+                            Some(sphere_geo(sheet.tiling, p))
                         }
+                    };
+                    if let Some(geo) = geo {
+                        acc += shade(scene, m, &geo, -dir) * sheet.exposure;
                     }
                 }
-                acc /= (ss * ss) as f32;
-                let o = ((y * w + x) * 3) as usize;
-                for (k, c) in [acc.x, acc.y, acc.z].into_iter().enumerate() {
-                    rgb[o + k] = encode_srgb(aces(c));
-                }
             }
+            acc /= (ss * ss) as f32;
+            for c in [acc.x, acc.y, acc.z] {
+                rgb.push(encode_srgb(aces(c)));
+            }
+        }
+    }
+    rgb
+}
+
+/// Put the bands (in `bands` order) into an image and draw the labels.
+fn assemble(
+    sheet: &Sheet,
+    materials: &[MaterialData],
+    bands: &[Band],
+    parts: &[Vec<u8>],
+) -> RenderedImage {
+    let (w, h) = sheet.resolution;
+    let mut rgb = vec![0u8; (w * h * 3) as usize];
+    for (band, part) in bands.iter().zip(parts) {
+        let (x0, x1, _, _) = cell_rect(sheet, band.cell);
+        let row_bytes = ((x1 - x0) * 3) as usize;
+        for (r, row) in part.chunks_exact(row_bytes).enumerate() {
+            let o = (((band.y0 + r as u32) * w + x0) * 3) as usize;
+            rgb[o..o + row_bytes].copy_from_slice(row);
         }
     }
     let mut img = RenderedImage {
@@ -1071,7 +1090,74 @@ pub fn render_sheet(sheet: &Sheet, materials: &[MaterialData]) -> Result<Rendere
         sheet.rows,
         &crate::lab_label::label_lines(sheet, materials),
     );
-    Ok(img)
+    img
+}
+
+fn check_inputs(sheet: &Sheet, materials: &[MaterialData]) -> Result<(), LabError> {
+    sheet.validate()?;
+    if materials.len() != sheet.materials.len() {
+        return Err(LabError::BadValue(
+            "material count does not match the sheet",
+        ));
+    }
+    Ok(())
+}
+
+/// Render a sheet on the calling thread: `materials[i]` fills cell `i` (row-major); other cells
+/// stay black.
+///
+/// # Errors
+/// An invalid sheet, or a material count different from `sheet.materials`.
+pub fn render_sheet(sheet: &Sheet, materials: &[MaterialData]) -> Result<RenderedImage, LabError> {
+    check_inputs(sheet, materials)?;
+    let scene = Scene::new(sheet);
+    let bands = bands(sheet, materials.len());
+    let parts: Vec<Vec<u8>> = bands
+        .iter()
+        .map(|b| render_band(sheet, &scene, &materials[b.cell], *b))
+        .collect();
+    Ok(assemble(sheet, materials, &bands, &parts))
+}
+
+/// [`render_sheet`] over the engine's job system: one job per band of [`BAND_ROWS`] rows. The image
+/// is byte-identical to the single-thread one for any worker count (ADR-0069); the calling thread
+/// helps while it waits, so a system with one worker still works. Jobs need `'static` data, hence
+/// the `Arc`s (the maps are shared, not copied).
+///
+/// # Errors
+/// As [`render_sheet`], or `BadValue` if a render job panicked.
+pub fn render_sheet_jobs(
+    jobs: &JobSystem,
+    sheet: &Arc<Sheet>,
+    materials: &Arc<Vec<MaterialData>>,
+) -> Result<RenderedImage, LabError> {
+    check_inputs(sheet, materials)?;
+    let bands = bands(sheet, materials.len());
+    let (s, m) = (Arc::clone(sheet), Arc::clone(materials));
+    let parts = jobs.map(Priority::Normal, bands.clone(), move |b| {
+        render_band(&s, &Scene::new(&s), &m[b.cell], b)
+    });
+    let parts: Option<Vec<Vec<u8>>> = parts.into_iter().collect();
+    let parts = parts.ok_or(LabError::BadValue("a render job failed"))?;
+    Ok(assemble(sheet, materials, &bands, &parts))
+}
+
+/// A job system for rendering with `threads` threads in total (0 = all cores); the caller's thread
+/// is one of them, so `threads - 1` workers start (at least one).
+///
+/// # Errors
+/// `BadValue` when a thread could not start.
+pub fn render_jobs(threads: usize) -> Result<JobSystem, LabError> {
+    let n = if threads == 0 {
+        std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get)
+    } else {
+        threads
+    };
+    JobSystem::builder()
+        .workers(n.saturating_sub(1).max(1))
+        .thread_name("lab-render")
+        .build()
+        .map_err(|_| LabError::BadValue("render threads could not start"))
 }
 
 #[cfg(test)]

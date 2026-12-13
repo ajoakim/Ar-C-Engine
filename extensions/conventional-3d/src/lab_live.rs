@@ -6,7 +6,7 @@
 //! `lab.sheet` (a name from the sheets folder), `lab.material` (empty for the whole sheet, else
 //! one sphere of that material), `lab.preset` (empty keeps the sheet's own rig, else a name from
 //! [`PRESETS`]), `lab.labels` (empty keeps the sheet's, else `off`, `name` or `source`), `lab.gpu`,
-//! `lab.exposure` and `lab.ambient`; they can be set with `ARC_VARS`, from the console and with the
+//! `lab.threads` (CPU render threads, 0 = all cores), `lab.exposure` and `lab.ambient`; they can be set with `ARC_VARS`, from the console and with the
 //! keys Up/Down (sheet), Left/Right (material), P (next preset), Enter (next label mode), Space
 //! (CPU/GPU) and Esc (quit). The viewer renders on the frame thread when a variable changes.
 
@@ -17,6 +17,8 @@ use engine_sdk::{
     AppControl, ComputeRunner, DirectionalLight, InputEvent, KeyCode, MeshHandle, TextureId,
     VarDef, VertexPosNormalUv, tracing,
 };
+
+use std::sync::Arc;
 
 use crate::lab::{self, LabelMode, PRESETS, Sheet};
 use crate::lab_assets;
@@ -88,6 +90,8 @@ pub struct LabViewer {
     materials: Vec<String>,
     presets: Vec<String>,
     runner: Option<ComputeRunner>,
+    /// Render threads of the job system below (0 = all cores).
+    jobs: Option<(usize, engine_sdk::JobSystem)>,
     dirty: bool,
     quit: bool,
     window: (u32, u32),
@@ -116,6 +120,7 @@ impl LabViewer {
             presets: PRESETS.iter().map(|p| (*p).to_owned()).collect(),
             assets: None,
             runner: None,
+            jobs: None,
             dirty: true,
             quit: false,
             window,
@@ -143,6 +148,7 @@ impl LabViewer {
         let name = vars.get_text("lab.sheet").unwrap_or("").to_owned();
         let material = vars.get_text("lab.material").unwrap_or("").to_owned();
         let gpu = vars.get_bool("lab.gpu").unwrap_or(false);
+        let threads = usize::try_from(vars.get_int("lab.threads").unwrap_or(0)).unwrap_or(0);
         let (mut sheet, dir, models) = if material.is_empty() {
             let path = self.cfg.sheets_dir.join(format!("{name}.sheet.ron"));
             let s = lab::load_sheet(&path).map_err(|e| e.to_string())?;
@@ -176,7 +182,7 @@ impl LabViewer {
         }
         let loaded =
             lab_assets::load_sheet_assets(&sheet, &dir, &models).map_err(|e| e.to_string())?;
-        let mats = &loaded.materials;
+        let mats = Arc::clone(&loaded.materials);
         let out = (|| -> Result<_, String> {
             if gpu {
                 if self.runner.is_none() {
@@ -191,13 +197,22 @@ impl LabViewer {
                     return Err("this adapter cannot run the PBR pass".to_owned());
                 }
                 let adapter = runner.adapter();
-                let (img, run) = GpuSheet::new(&sheet, mats)
+                let (img, run) = GpuSheet::new(&sheet, &mats)
                     .and_then(|g| g.run_blocking(|b, p, r| runner.run(b, p, r)))
                     .map_err(|e| e.to_string())?;
                 Ok((img, format!("gpu {adapter}, {:.1} ms", run.wall_ms)))
             } else {
-                let img = lab::render_sheet(&sheet, mats).map_err(|e| e.to_string())?;
-                Ok((img, "cpu".to_owned()))
+                let img = if threads == 1 {
+                    lab::render_sheet(&sheet, &mats)
+                } else {
+                    if self.jobs.as_ref().is_none_or(|(n, _)| *n != threads) {
+                        self.jobs = Some((threads, lab::render_jobs(threads).map_err(|e| e.to_string())?));
+                    }
+                    let jobs = &self.jobs.as_ref().ok_or("no jobs")?.1;
+                    lab::render_sheet_jobs(jobs, &Arc::new(sheet.clone()), &mats)
+                }
+                .map_err(|e| e.to_string())?;
+                Ok((img, format!("cpu, {} thread(s)", if threads == 0 { "all".to_owned() } else { threads.to_string() })))
             }
         })();
         self.assets = Some(loaded);
@@ -272,6 +287,16 @@ impl App for LabViewer {
                 "lab.gpu",
                 "Render with the GPU PBR pass instead of the CPU",
                 self.cfg.gpu,
+            ),
+        )?;
+        reg(
+            v,
+            VarDef::int(
+                "lab.threads",
+                "CPU render threads (0 = all cores, 1 = the calling thread only); the image is the same",
+                0,
+                0,
+                256,
             ),
         )?;
         reg(

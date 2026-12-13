@@ -24,9 +24,9 @@ Target look: a photographic PBR material-ball sheet (3x3 spheres on black, real 
 - [x] **SHT-04**: `--live` switches material, preset and sheet with `Vars` and keys; documented
 
 ### PERF: CPU renderer performance (Phase 54)
-- [ ] **PERF-01**: The CPU renderer splits work over `engine-jobs` threads with output byte-identical to the single-thread image, and a thread-count setting
-- [ ] **PERF-02**: GLB meshes use a BVH (build once per mesh, bounded memory) with the same pixels as the brute-force path on the sample model
-- [ ] **PERF-03**: A 2K nine-material sheet renders within a stated budget; timing is measured in a `*_bench.rs` file and recorded, not asserted in unit tests
+- [x] **PERF-01**: The CPU renderer splits work over `engine-jobs` threads with output byte-identical to the single-thread image, and a thread-count setting
+- [x] **PERF-02**: GLB meshes use a BVH (build once per mesh, bounded memory) with the same pixels as the brute-force path on the sample model
+- [x] **PERF-03**: A 2K nine-material sheet renders within a stated budget; timing is measured in a `*_bench.rs` file and recorded, not asserted in unit tests
 
 ### FID: Filtering, AO and environment lighting (Phase 55)
 - [ ] **FID-01**: Mip chains for every map with trilinear (or footprint-based) sampling on CPU and GPU so 2K maps do not alias on small spheres; sRGB-correct downsampling
@@ -60,7 +60,7 @@ Target look: a photographic PBR material-ball sheet (3x3 spheres on black, real 
 |-------------|-------|--------|
 | TEX-01..05 | 52 | Complete (512 px set) |
 | SHT-01..04 | 53 | Complete |
-| PERF-01..03 | 54 | Pending |
+| PERF-01..03 | 54 | Complete |
 | FID-01..04 | 55 | Pending |
 | DSP-01..03 | 56 | Pending |
 | REG-01..03 | 57 | Pending |

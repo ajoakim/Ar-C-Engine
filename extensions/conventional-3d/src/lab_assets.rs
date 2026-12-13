@@ -7,6 +7,7 @@
 //! everything through [`LoadedSheet::release`]. Scene files are checked with [`LoadedSheet::resolver`].
 
 use std::path::Path;
+use std::sync::Arc;
 
 use engine_sdk::{
     AssetClass, AssetId, ClassBudget, Lifetime, ManagedAssets, ResidencyManager, ResidencyState,
@@ -21,7 +22,7 @@ const CLASS: AssetClass = AssetClass(0);
 /// Loaded slot content and the asset bookkeeping behind it.
 pub struct LoadedSheet {
     /// One entry per `sheet.materials` slot, as [`crate::lab::load_sheet_slots`] returns.
-    pub materials: Vec<MaterialData>,
+    pub materials: Arc<Vec<MaterialData>>,
     /// Graph and residency of the sheet's assets.
     pub assets: ManagedAssets,
 }
@@ -172,5 +173,8 @@ pub fn load_sheet_assets(
         m.mesh = Some(std::sync::Arc::new(model.mesh));
         materials.push(m);
     }
-    Ok(LoadedSheet { materials, assets })
+    Ok(LoadedSheet {
+        materials: Arc::new(materials),
+        assets,
+    })
 }

@@ -20,14 +20,14 @@ progress:
 See: .planning/PROJECT.md (updated 2026-12-12, v1.10 started)
 
 **Core value:** The engine core stays general-purpose and independent of any specialized capability (planetary, physics, scripting).
-**Current focus:** v1.10 Material lab II: photographic materials (phases 52-57); phases 52 and 53 done; next: plan phase 54 (CPU renderer performance)
+**Current focus:** v1.10 Material lab II: photographic materials (phases 52-57); phases 52-54 done; next: phase 55 (filtering, AO, environment lighting)
 
 ## Current Position
 
-Phase: 53 complete (52-57 defined)
-Plan: 53-01 done
-Status: Phases 52 and 53 shipped (nine CC0 scans at 512 px, importer, reference sheet, presets, labels, live switching); ready to plan phase 54
-Last activity: 2026-12-12 - Phases 52 and 53 executed
+Phase: 54 complete (52-57 defined)
+Plan: 54-01 done
+Status: Phases 52 and 53 shipped (nine CC0 scans at 512 px, importer, reference sheet, presets, labels, live switching); parity debt fixed (ADR-0068), threaded CPU renderer and BVH (ADR-0069); ready to plan phase 55
+Last activity: 2026-12-12 - Phase 54 executed
 
 ## Performance Metrics
 

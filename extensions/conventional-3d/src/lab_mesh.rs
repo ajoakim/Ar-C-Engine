@@ -6,19 +6,24 @@
 //! sphere), fills in tangents when the file has none, and maps the first glTF material onto the
 //! lab material model. Both lab renderers ray-cast the triangles directly.
 //!
-//! Limits (shortcuts): one material per slot (the first primitive's), brute-force triangle tests
-//! (no BVH, hence [`MAX_MESH_TRIANGLES`]), no emissive map, alpha or glTF extensions.
+//! The CPU renderer finds the closest triangle through a [`Bvh`] built once per mesh (ADR-0069);
+//! the GPU pass still tests every triangle, hence [`MAX_MESH_TRIANGLES`].
+//!
+//! Limits (shortcuts): one material per slot (the first primitive's), no emissive map, alpha or
+//! glTF extensions.
 
 use std::path::Path;
 
 use engine_sdk::{AssetError, AssetId, Vec3};
 
 use crate::error::ImportError;
+use crate::lab_bvh::{Bvh, tri_hit};
 use crate::import::{ImportedModel, ImportedTexture, check_uri, import_gltf_path};
 use crate::lab::LabError;
 use crate::material_file::{MaterialData, MaterialFile, Relief};
 
-/// Most triangles in a lab mesh (the renderers test every triangle for every ray).
+/// Most triangles in a lab mesh (the GPU pass tests every triangle for every ray; the CPU BVH would
+/// allow more).
 pub const MAX_MESH_TRIANGLES: usize = 20_000;
 
 /// One mesh vertex, in the normalised frame.
@@ -39,6 +44,41 @@ pub struct LabVertex {
 pub struct LabMesh {
     /// Triangles; counter-clockwise front faces, but both sides are shaded.
     pub tris: Vec<[LabVertex; 3]>,
+    bvh: Bvh,
+}
+
+impl LabMesh {
+    /// A mesh of `tris` with its BVH built.
+    pub fn new(tris: Vec<[LabVertex; 3]>) -> Self {
+        let bvh = Bvh::build(&tris);
+        Self { tris, bvh }
+    }
+
+    /// Closest hit `(triangle, bu, bv)` of the ray `o + s * dir` (`s > 1e-4`) through the BVH; the
+    /// same triangle and barycentrics as [`Self::closest_brute`].
+    pub fn closest(&self, o: Vec3, dir: Vec3) -> Option<(usize, f32, f32)> {
+        self.bvh.closest(&self.tris, o, dir)
+    }
+
+    /// Test every triangle in order (the reference for the BVH, and the loop of the GPU pass).
+    pub fn closest_brute(&self, o: Vec3, dir: Vec3) -> Option<(usize, f32, f32)> {
+        let mut best = (f32::MAX, usize::MAX);
+        let mut hit = None;
+        for (i, tri) in self.tris.iter().enumerate() {
+            if let Some((s, bu, bv)) = tri_hit(tri, o, dir)
+                && s < best.0
+            {
+                best = (s, i);
+                hit = Some((i, bu, bv));
+            }
+        }
+        hit
+    }
+
+    /// Bytes held by the BVH.
+    pub fn bvh_bytes(&self) -> usize {
+        self.bvh.bytes()
+    }
 }
 
 /// A loaded slot model: the mesh and the material of its first primitive, when it has one.
@@ -210,7 +250,15 @@ pub fn mesh_from_model(model: &ImportedModel, file: &str) -> Result<LabMesh, Lab
     for v in tris.iter_mut().flatten() {
         v.p = ((Vec3::from(v.p) - centre) / radius).to_array();
     }
-    Ok(LabMesh { tris })
+    Ok(LabMesh::new(tris))
+}
+
+/// The mesh of a model file in the repository's `assets/models` (tests and benchmarks).
+///
+/// # Errors
+/// As [`load_model`].
+pub fn default_model_mesh(file: &str) -> Result<LabMesh, LabError> {
+    load_model(&crate::lab::default_models_dir(), file).map(|m| m.mesh)
 }
 
 /// Copy channel `c` of an RGBA texture into the red channel (the lab reads maps from red).

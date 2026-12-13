@@ -13,6 +13,7 @@ pub mod import;
 pub mod instances;
 pub mod lab;
 pub mod lab_assets;
+mod lab_bvh;
 pub mod lab_gpu;
 pub mod lab_label;
 pub mod lab_live;
