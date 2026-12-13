@@ -7,10 +7,10 @@ last_updated: "2026-12-12T00:00:00.000Z"
 last_activity: 2026-12-12
 progress:
   total_phases: 6
-  completed_phases: 1
-  total_plans: 1
-  completed_plans: 1
-  percent: 0
+  completed_phases: 2
+  total_plans: 2
+  completed_plans: 2
+  percent: 33
 ---
 
 # Project State
@@ -24,10 +24,10 @@ See: .planning/PROJECT.md (updated 2026-12-12, v1.11 started)
 
 ## Current Position
 
-Phase: 59 (not started)
+Phase: 60 (not started)
 Plan: -
-Status: Phase 58 complete (physics-core world, Timeline stepping, DebugDraw, PNG demo; ADR-0073 accepted, ADR-0074); ready to plan Phase 59
-Last activity: 2026-12-12 - Phase 58 complete
+Status: Phases 58 and 59 complete (world, shapes, collision, queries, time of impact; ADR-0073 to 0075); ready to plan Phase 60
+Last activity: 2026-12-12 - Phase 59 complete
 
 ## Performance Metrics
 

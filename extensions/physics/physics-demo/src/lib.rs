@@ -188,7 +188,7 @@ pub fn render(draw: &DebugDraw, cam: &Camera, width: u32, height: u32) -> Image 
             project(pt.position + pt.normal * 0.15),
         ) {
             img.line(a, b, pt.color);
-            img.dot(a, 3, pt.color);
+            img.dot(a, 4, pt.color);
         }
     }
     img
@@ -308,4 +308,95 @@ pub fn falling_ball_frames(frames: u32, every: u32, width: u32, height: u32) -> 
             img
         })
         .collect()
+}
+
+/// The collision scene of Phase 59: shapes in contact with their manifolds drawn as yellow points
+/// and normals, a ray cast (blue line, hit normal) and a sphere sweep (green path, pale ghost at
+/// the time of impact), all produced by the `World` queries themselves.
+pub fn collision_scene(width: u32, height: u32) -> Image {
+    use physics_core::{BodyDesc, DQuat, DebugPoint, DebugSphere, Ray, Shape, World, WorldConfig};
+    let mut w = World::new(WorldConfig::default());
+    let add = |w: &mut World, d: BodyDesc| w.add(d).expect("body");
+    add(&mut w, BodyDesc::fixed(Shape::Plane, DVec3::ZERO));
+    let slab = Shape::Box {
+        half_extents: DVec3::new(0.5, 0.3, 0.5),
+    };
+    add(
+        &mut w,
+        BodyDesc::dynamic(slab, 4.0, DVec3::new(-1.6, 0.28, 0.0)),
+    );
+    let mut top = BodyDesc::dynamic(
+        Shape::Box {
+            half_extents: DVec3::new(0.35, 0.25, 0.35),
+        },
+        1.0,
+        DVec3::new(-1.6, 0.8, 0.0),
+    );
+    top.orientation = DQuat::from_rotation_y(0.5);
+    add(&mut w, top);
+    let ball = Shape::Sphere { radius: 0.4 };
+    add(
+        &mut w,
+        BodyDesc::dynamic(ball, 1.0, DVec3::new(0.2, 0.38, 0.0)),
+    );
+    add(
+        &mut w,
+        BodyDesc::dynamic(ball, 1.0, DVec3::new(0.85, 0.45, 0.3)),
+    );
+    add(
+        &mut w,
+        BodyDesc::fixed(
+            Shape::Box {
+                half_extents: DVec3::new(1.2, 0.12, 0.03),
+            },
+            DVec3::new(1.0, 0.12, -1.6),
+        ),
+    );
+    let mut draw = w.debug_draw();
+    let origin = DVec3::new(2.8, 1.5, 1.9);
+    let ray = Ray {
+        origin,
+        dir: (DVec3::new(0.9, 0.45, 0.3) - origin).normalize(),
+    };
+    if let Some(h) = w.raycast(&ray, 50.0) {
+        draw.lines.push(DebugLine {
+            a: origin,
+            b: h.point,
+            color: [40, 90, 220],
+        });
+        draw.points.push(DebugPoint {
+            position: h.point,
+            normal: h.normal,
+            color: [40, 90, 220],
+        });
+    }
+    let (r, from, disp) = (0.15, DVec3::new(1.8, 0.2, 0.8), DVec3::new(0.0, 0.0, -3.0));
+    draw.lines.push(DebugLine {
+        a: from,
+        b: from + disp,
+        color: [30, 150, 70],
+    });
+    if let Some((_, hit)) = w.sweep_sphere(r, from, disp, None) {
+        draw.spheres.push(DebugSphere {
+            center: from + disp * hit.t,
+            radius: r,
+            color: [150, 230, 170],
+        });
+        draw.points.push(DebugPoint {
+            position: hit.point,
+            normal: -hit.normal,
+            color: [30, 150, 70],
+        });
+    }
+    draw.spheres.push(DebugSphere {
+        center: from,
+        radius: r,
+        color: [60, 170, 90],
+    });
+    let cam = Camera {
+        eye: DVec3::new(0.7, 2.0, 3.9),
+        target: DVec3::new(0.1, 0.3, -0.3),
+        tan_half_fov: 0.5,
+    };
+    render(&draw, &cam, width, height)
 }

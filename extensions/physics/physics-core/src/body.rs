@@ -1,3 +1,4 @@
+use crate::narrow::Pose;
 use crate::{PhysicsError, Shape};
 use engine_math::{DQuat, DVec3};
 use serde::{Deserialize, Serialize};
@@ -133,6 +134,10 @@ impl Body {
             linear_damping: d.linear_damping,
             angular_damping: d.angular_damping,
         }
+    }
+
+    pub fn pose(&self) -> Pose {
+        Pose::new(self.position, self.orientation)
     }
 
     /// Semi-implicit Euler: velocities first (gravity, gyroscopic term, damping), then poses.

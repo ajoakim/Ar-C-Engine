@@ -42,3 +42,13 @@ fn png_round_trips_through_a_file() {
     assert_eq!((info.width, info.height), (img.width, img.height));
     assert_eq!(&buf[..img.rgb.len()], &img.rgb[..]);
 }
+
+#[test]
+fn collision_scene_shows_contacts_ray_and_sweep_and_is_deterministic() {
+    let a = physics_demo::collision_scene(240, 150);
+    assert_eq!(a, physics_demo::collision_scene(240, 150));
+    let count = |want: [u8; 3]| a.rgb.chunks(3).filter(|p| *p == want).count();
+    assert!(count([250, 220, 40]) > 20, "contact markers");
+    assert!(count([40, 90, 220]) > 20, "ray");
+    assert!(count([30, 150, 70]) > 10, "sweep path");
+}

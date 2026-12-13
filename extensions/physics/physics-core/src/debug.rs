@@ -53,4 +53,5 @@ pub struct DebugDraw {
 }
 
 pub const DYNAMIC_COLOR: Rgb = [230, 80, 60];
-pub const STATIC_COLOR: Rgb = [150, 150, 165];
+pub const CONTACT_COLOR: Rgb = [250, 220, 40];
+pub const STATIC_COLOR: Rgb = [95, 105, 160];

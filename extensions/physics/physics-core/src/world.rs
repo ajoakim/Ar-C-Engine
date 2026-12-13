@@ -1,7 +1,9 @@
-use crate::debug::{DYNAMIC_COLOR, STATIC_COLOR};
+use crate::debug::{CONTACT_COLOR, DYNAMIC_COLOR, STATIC_COLOR};
+use crate::narrow::Pose;
 use crate::{
-    Body, BodyDesc, BodyId, BodyKind, DebugBox, DebugDraw, DebugPlane, DebugSphere, PhysicsError,
-    Shape,
+    Body, BodyDesc, BodyId, BodyKind, DebugBox, DebugDraw, DebugPlane, DebugPoint, DebugSphere,
+    Manifold, PhysicsError, Ray, RayHit, Shape, Toi, broadphase_pairs, collide, ray_shape,
+    toi_sphere,
 };
 use engine_core::{DEFAULT_STEP_NS, FrameTime, NANOS_PER_SEC, TimelineConfig};
 use engine_math::DVec3;
@@ -23,6 +25,14 @@ impl Default for WorldConfig {
             step_ns: DEFAULT_STEP_NS,
         }
     }
+}
+
+/// Overlap of two bodies from the narrow phase; `a < b`, normal from `a` toward `b`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Contact {
+    pub a: BodyId,
+    pub b: BodyId,
+    pub manifold: Manifold,
 }
 
 /// A set of rigid bodies advanced in fixed steps. Bodies are processed in insertion order.
@@ -128,6 +138,68 @@ impl World {
         h
     }
 
+    /// All touching or overlapping pairs: broadphase, then narrow phase, in sorted id order.
+    pub fn contacts(&self) -> Vec<Contact> {
+        broadphase_pairs(&self.bodies)
+            .into_iter()
+            .filter_map(|(a, b)| {
+                let (ba, bb) = (&self.bodies[a.0 as usize], &self.bodies[b.0 as usize]);
+                collide(&ba.shape, &ba.pose(), &bb.shape, &bb.pose()).map(|manifold| Contact {
+                    a,
+                    b,
+                    manifold,
+                })
+            })
+            .collect()
+    }
+
+    /// Nearest body hit by `ray` within `max_t` (ties go to the lowest id).
+    pub fn raycast(&self, ray: &Ray, max_t: f64) -> Option<RayHit> {
+        let mut best: Option<RayHit> = None;
+        for b in &self.bodies {
+            if let Some((t, normal)) = ray_shape(&b.shape, &b.pose(), ray, max_t)
+                && best.is_none_or(|h| t < h.t)
+            {
+                best = Some(RayHit {
+                    body: b.id,
+                    t,
+                    point: ray.origin + ray.dir * t,
+                    normal,
+                });
+            }
+        }
+        best
+    }
+
+    /// Ids of every body that touches or overlaps a probe shape, ascending.
+    pub fn overlap(&self, shape: &Shape, pose: &Pose) -> Vec<BodyId> {
+        self.bodies
+            .iter()
+            .filter(|b| collide(shape, pose, &b.shape, &b.pose()).is_some())
+            .map(|b| b.id)
+            .collect()
+    }
+
+    /// Earliest touch of a sphere sliding from `from` by `disp` with any body except `ignore`
+    /// (bodies are treated as stationary for the sweep).
+    pub fn sweep_sphere(
+        &self,
+        radius: f64,
+        from: DVec3,
+        disp: DVec3,
+        ignore: Option<BodyId>,
+    ) -> Option<(BodyId, Toi)> {
+        let mut best: Option<(BodyId, Toi)> = None;
+        for b in self.bodies.iter().filter(|b| Some(b.id) != ignore) {
+            if let Some(h) = toi_sphere(radius, from, disp, &b.shape, &b.pose(), DVec3::ZERO)
+                && best.is_none_or(|(_, o)| h.t < o.t)
+            {
+                best = Some((b.id, h));
+            }
+        }
+        best
+    }
+
     pub fn debug_draw(&self) -> DebugDraw {
         let mut d = DebugDraw::default();
         for b in &self.bodies {
@@ -152,6 +224,15 @@ impl World {
                     normal: b.orientation * DVec3::Y,
                     color,
                 }),
+            }
+        }
+        for c in self.contacts() {
+            for p in &c.manifold.points {
+                d.points.push(DebugPoint {
+                    position: p.point,
+                    normal: c.manifold.normal,
+                    color: CONTACT_COLOR,
+                });
             }
         }
         d

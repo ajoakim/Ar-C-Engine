@@ -17,10 +17,10 @@ Reference application: a pool (billiards) table, 15 object balls and a cue ball,
 - [x] **PHY-04**: A `DebugDraw` output (lines, spheres, boxes, contact points) and a headless PNG of a ball dropping through a sequence of frames, inspected by the executor
 
 ### COL: Collision detection and queries (Phase 59)
-- [ ] **COL-01**: Broadphase (sorted sweep-and-prune or a uniform grid, chosen by a bench against the 16-ball case and a 1,000-body case) with pair output sorted by id, independent of insertion hash order
-- [ ] **COL-02**: Narrow phase for sphere-sphere, sphere-plane, sphere-box, box-plane and box-box (separating axis) with contact points, normals and penetration depth; property tests that normals are unit, symmetric under swap and depth is zero at touching
-- [ ] **COL-03**: Ray cast and overlap queries over world shapes, a first slice of backlog 999.24; ray versus sphere, plane and box with proptest against brute force
-- [ ] **COL-04**: Time-of-impact for sphere versus sphere and sphere versus static shapes so fast bodies do not tunnel; a test fires a ball at 50 m/s at a thin cushion box
+- [x] **COL-01**: Broadphase (sorted sweep-and-prune or a uniform grid, chosen by a bench against the 16-ball case and a 1,000-body case) with pair output sorted by id, independent of insertion hash order
+- [x] **COL-02**: Narrow phase for sphere-sphere, sphere-plane, sphere-box, box-plane and box-box (separating axis) with contact points, normals and penetration depth; property tests that normals are unit, symmetric under swap and depth is zero at touching
+- [x] **COL-03**: Ray cast and overlap queries over world shapes, a first slice of backlog 999.24; ray versus sphere, plane and box with proptest against brute force
+- [x] **COL-04**: Time-of-impact for sphere versus sphere and sphere versus static shapes so fast bodies do not tunnel; a test fires a ball at 50 m/s at a thin cushion box
 
 ### SOL: Solver, friction and materials (Phase 60)
 - [ ] **SOL-01**: Sequential-impulse solver with warm starting, fixed iteration count, stable stacking of boxes and resting spheres, and sleeping with a wake-on-contact rule
@@ -67,7 +67,7 @@ Reference application: a pool (billiards) table, 15 object balls and a cue ball,
 | Requirement | Phase | Status |
 |-------------|-------|--------|
 | PHY-01..04 | 58 | Complete |
-| COL-01..04 | 59 | Pending |
+| COL-01..04 | 59 | Complete |
 | SOL-01..04 | 60 | Pending |
 | BAL-01..04 | 61 | Pending |
 | POL-01..04 | 62 | Pending |

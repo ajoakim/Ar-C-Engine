@@ -7,14 +7,22 @@
 //! the same bits (`World::state_hash`).
 
 mod body;
+mod broadphase;
 mod debug;
 mod error;
+mod narrow;
+mod query;
 mod shape;
+mod toi;
 mod world;
 
 pub use body::{Body, BodyDesc, BodyId, BodyKind};
+pub use broadphase::{Aabb, broadphase_pairs, brute_force_pairs};
 pub use debug::{DebugBox, DebugDraw, DebugLine, DebugPlane, DebugPoint, DebugSphere};
 pub use engine_math::{DQuat, DVec3};
 pub use error::PhysicsError;
+pub use narrow::{ContactPoint, Manifold, Pose, collide};
+pub use query::{Ray, RayHit, ray_shape};
 pub use shape::Shape;
-pub use world::{World, WorldConfig};
+pub use toi::{Toi, toi_sphere};
+pub use world::{Contact, World, WorldConfig};

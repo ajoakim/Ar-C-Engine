@@ -111,7 +111,7 @@ Phases 52-57, 6 plans, 22/22 requirements satisfied (the nine CC0 scans are 512 
 **Milestone Goal:** A small deterministic rigid-body physics extension (ADR-0073) that runs a pool game: spheres, planes and boxes, fixed timestep, friction, spin, rolling and per-material restitution, with visible results from the first phase.
 
 - [x] **Phase 58: Physics extension, stepping and shapes** - `extensions/physics`, fixed-step world, shapes, integration, debug draw and a falling-ball PNG
-- [ ] **Phase 59: Collision detection and queries** - broadphase, narrow phase, ray cast and overlap, time of impact
+- [x] **Phase 59: Collision detection and queries** - broadphase, narrow phase, ray cast and overlap, time of impact
 - [ ] **Phase 60: Solver, friction and materials** - sequential impulses, material pairs, determinism gate, bouncing-balls scene
 - [ ] **Phase 61: Ball dynamics** - sliding to rolling, spin, ball-ball throw, cushion-height contact
 - [ ] **Phase 62: Pool table demonstration** - table, pockets, cue strike, materials, break PNG sequence and live window
@@ -488,7 +488,10 @@ Plans:
   2. Narrow phase for sphere-sphere, sphere-plane, sphere-box, box-plane and box-box with property tests (unit normals, swap symmetry, zero depth at touch).
   3. Ray cast and overlap agree with brute force under proptest; first slice of backlog 999.24.
   4. A 50 m/s ball does not pass a thin cushion box.
-**Plans**: 1 plan (to be planned)
+**Plans**: 1 plan
+
+Plans:
+- [x] 59-01-PLAN.md: sweep-and-prune, narrow phase, ray and overlap queries, sphere time of impact, ADR-0075
 
 ### Phase 60: Solver, friction and materials
 **Goal**: Bodies push each other correctly: a stable solver with friction and restitution per material pair, a determinism gate and a bouncing-balls scene.
@@ -588,7 +591,7 @@ Plans:
 | 56. Deep relief: parallax self-shadow and true displacement | v1.10 | 1/1 | Complete | 2026-12-12 |
 | 57. Visual regression gate and milestone gate | v1.10 | 1/1 | Complete | 2026-12-12 |
 | 58. Physics extension, stepping and shapes | v1.11 | 1/1 | Complete | 2026-12-12 |
-| 59. Collision detection and queries | v1.11 | 0/1 | Not started | - |
+| 59. Collision detection and queries | v1.11 | 1/1 | Complete | 2026-12-12 |
 | 60. Solver, friction and materials | v1.11 | 0/1 | Not started | - |
 | 61. Ball dynamics | v1.11 | 0/1 | Not started | - |
 | 62. Pool table demonstration | v1.11 | 0/1 | Not started | - |
