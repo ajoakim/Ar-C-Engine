@@ -201,6 +201,10 @@ jobs:
           ARC_REQUIRE_GOLDENS: ${{ matrix.require_goldens }}
           WGPU_DX12_COMPILER: fxc
         run: cargo test -p conventional-3d --locked --test gpu_lab -- --nocapture --test-threads=1
+      # Pool scenes (GAT-02, ADR-0079): CPU ray traced, same bits everywhere; failures write target/image-diff/physics-gate-*.png
+      - name: Verify pool visual gate
+        if: github.event_name != 'workflow_dispatch' || !inputs.update_goldens
+        run: cargo test -p physics-demo --locked --test pool_gate -- --nocapture
       # Visual regression gate (REG-01, ADR-0072): runs inside the gpu_lab step above (the reference sheet
       # on the software adapter against the shared CPU golden, plus negative controls that must fail).
       - name: Upload image-diff artifacts
@@ -257,6 +261,10 @@ jobs:
       # Explicit --bench targets: `--benches` also hits libtest targets, which reject criterion flags.
       - name: Criterion benches (quick)
         run: cargo bench --workspace --bench spatial --bench select --bench mesh --bench stream --bench ecs --locked -- --noplot --quick
+      - name: Physics step benches (recorded, not asserted; ADR-0079)
+        run: |
+          cargo test --release --locked -p physics-core --test step_bench -- --nocapture
+          cargo test --release --locked -p physics-demo --test pool_bench -- --nocapture
       - name: Upload criterion output
         if: always()
         uses: actions/upload-artifact@v4

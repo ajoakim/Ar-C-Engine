@@ -115,7 +115,7 @@ Phases 52-57, 6 plans, 22/22 requirements satisfied (the nine CC0 scans are 512 
 - [x] **Phase 60: Solver, friction and materials** - sequential impulses, material pairs, determinism gate, bouncing-balls scene
 - [x] **Phase 61: Ball dynamics** - sliding to rolling, spin, ball-ball throw, cushion-height contact
 - [x] **Phase 62: Pool table demonstration** - table, pockets, cue strike, materials, break PNG sequence and live window
-- [ ] **Phase 63: Replay, regression gate and milestone gate** - replay traces, visual gate, bench, docs and audit
+- [x] **Phase 63: Replay, regression gate and milestone gate** - replay traces, visual gate, bench, docs and audit
 
 ## Phase Details
 
@@ -544,7 +544,10 @@ Plans:
   2. A pool-scene visual gate with a golden and at least nine negative controls.
   3. 16-ball and 1,000-body step times measured in a bench file and recorded; no wall-clock asserts in unit tests.
   4. Limitations, assumptions and ADRs updated; check-deps, fmt, clippy and tests pass; milestone audited and closed.
-**Plans**: 1 plan (to be planned)
+**Plans**: 1 plan
+
+Plans:
+- [x] 63-01-PLAN.md: replay traces, pool picture gate, benches, allocation check, docs, ADR-0079
 
 ## Progress
 
@@ -604,7 +607,7 @@ Plans:
 | 60. Solver, friction and materials | v1.11 | 1/1 | Complete | 2026-12-12 |
 | 61. Ball dynamics | v1.11 | 1/1 | Complete | 2026-12-12 |
 | 62. Pool table demonstration | v1.11 | 1/1 | Complete | 2026-12-12 |
-| 63. Replay, regression gate and milestone gate | v1.11 | 0/1 | Not started | - |
+| 63. Replay, regression gate and milestone gate | v1.11 | 1/1 | Complete | 2026-12-12 |
 
 ### Phase 16: GPU offload (USER-PRIORITISED)
 **Goal**: Move CPU work to the GPU where measurement says it pays, behind a capability negotiation with a CPU fallback, with the CPU function remaining the single source of truth for collision and gameplay (roadmap pillar GC).

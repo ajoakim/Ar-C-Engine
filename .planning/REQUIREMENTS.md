@@ -41,10 +41,10 @@ Reference application: a pool (billiards) table, 15 object balls and a cue ball,
 - [x] **POL-04**: A headless PNG sequence and contact sheet of a break and a pocketed ball, inspected by the executor; a live window that plays the same scene; the demo and its flags are in `docs/sdk-usage.md`
 
 ### GAT: Determinism, regression and milestone gate (Phase 63)
-- [ ] **GAT-01**: Replay: a recorded shot list and seed reproduce the full ball-state trace bit for bit; a golden trace file with a negative control (one changed parameter must fail)
-- [ ] **GAT-02**: A visual regression gate for the pool scene like ADR-0072: golden PNG per scene and nine or more negative controls
-- [ ] **GAT-03**: Performance: a measured step time for 16 balls and for 1,000 bodies in a `*_bench.rs` file, recorded not asserted; steps stay allocation-stable after warm-up
-- [ ] **GAT-04**: `docs/limitations.md`, `docs/assumptions.md` and ADRs updated; full `check-deps`, fmt, clippy and tests pass; the milestone is audited and closed
+- [x] **GAT-01**: Replay: a recorded shot list and seed reproduce the full ball-state trace bit for bit; a golden trace file with a negative control (one changed parameter must fail)
+- [x] **GAT-02**: A visual regression gate for the pool scene like ADR-0072: golden PNG per scene and nine or more negative controls
+- [x] **GAT-03**: Performance: a measured step time for 16 balls and for 1,000 bodies in a `*_bench.rs` file, recorded not asserted; steps stay allocation-stable after warm-up
+- [x] **GAT-04**: `docs/limitations.md`, `docs/assumptions.md` and ADRs updated; full `check-deps`, fmt, clippy and tests pass; the milestone is audited and closed
 
 ## Future Requirements (not in v1.11)
 - General convex hulls and triangle meshes, joints and constraints, vehicles, character controllers (FPS, racing), ragdolls (needs a physics-driven animation milestone)
@@ -71,6 +71,6 @@ Reference application: a pool (billiards) table, 15 object balls and a cue ball,
 | SOL-01..04 | 60 (live window: 62) | Complete |
 | BAL-01..04 | 61 | Complete |
 | POL-01..04 | 62 | Complete |
-| GAT-01..04 | 63 | Pending |
+| GAT-01..04 | 63 | Complete |
 
 **Coverage:** 24 requirements, 24 mapped, 0 unmapped.

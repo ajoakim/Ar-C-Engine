@@ -122,6 +122,14 @@ Renders the falling-ball scene, the collision-queries scene (contacts, ray cast,
 ```sh
 cargo run --release -p physics-demo --example pool_demo -- --scene break --out docs/images/physics/pool
 cargo run --release -p physics-demo --example pool_demo -- --scene break --live
+# record a trace of a scene, and replay it bit for bit (GAT-01, ADR-0079)
+cargo run --release -p physics-demo --example pool_demo -- --scene break --record break.replay.ron
+cargo run --release -p physics-demo --example pool_demo -- --verify break.replay.ron
+# regenerate goldens (pool pictures and traces), then review target/image-diff/physics-contact-sheet.png
+scripts/update-physics-goldens.sh
+# benches (recorded, not asserted)
+cargo test --release -p physics-core --test step_bench -- --nocapture
+cargo test --release -p physics-demo --test pool_bench -- --nocapture
 ```
 
 A regulation 9 foot table (RON `Table`: playing surface, six cushions as turned boxes with the nose at 36.3 mm, vertical rubber jaws, wood rails, six pockets as holes in the bed over 0.5 m shafts), a rack of 15 numbered balls drawn from the scene seed with the cue ball on the head spot, cue strikes as data and phenolic, cloth, rubber, wood and slate materials from `assets/pool/materials.ron`. `--scene <name|file.ron>` is `break` (default: 9 m/s break with a touch of follow, seed 7), `spin` (three cue balls struck together with follow, a stun and draw), `pocket` (a cut shot into the far corner) or a scene file `(seed, table, layout: Rack | Balls([(number, at: (x, z))]), shots: [(ball, aim: (x, z), speed, offset: (right, up), elevation, settle_steps)])`: `ball` is an index into the layout, `speed` the centre speed after the strike in m/s, `offset` the strike point as fractions of the ball radius (at most 0.5 from the centre: `(0, 0.4)` follow, `(0, -0.4)` draw, `(0.3, 0)` right-hand side spin), `elevation` the cue slope (rise over run, 0 for a level cue) and `settle_steps` the steps to wait for rest before the next shot (0 strikes the next shot at once). Unknown fields are errors. Offscreen it writes `<out>/<scene>/sheet.png`, `first.png` and `frame_NNN.png` and prints the pocketed balls: `--out <dir>` (default `docs/images/physics/pool`), `--frames <1..60>` (default 12), `--every <steps>` (steps between frames, default 20), `--size <w>x<h>` (default 640x360), `--seed <n>` (rack order) and `--camera <ex,ey,ez,tx,ty,tz,tan_half_fov>`. `--live` opens a window instead (the engine's lit pipeline with sun shadows; Space plays the next shot, Enter resets, Esc quits). Exit code 0 on success, 1 on a window error, 2 on a usage or scene error. The pictures are rendered by `physics_demo::pool_render` (a CPU ray tracer, threads over rows, the picture is independent of the thread count); the window by `physics_demo::live::PhysicsLive`. There are no environment variables.

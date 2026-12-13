@@ -10,4 +10,8 @@ description = "Per-frame allocation baseline (ADR-0054). Tooling only: owns the 
 [dependencies]
 engine-sdk.workspace = true
 
+# The physics step allocation measurement (tests/physics_allocations.rs, ADR-0079).
+[dev-dependencies]
+physics-core.workspace = true
+
 # No `[lints] workspace = true`: a `GlobalAlloc` needs `unsafe`, which the workspace forbids.

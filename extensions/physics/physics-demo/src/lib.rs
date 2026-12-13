@@ -8,6 +8,7 @@
 pub mod live;
 pub mod pool;
 pub mod pool_render;
+pub mod replay;
 
 use physics_core::{DQuat, DVec3, DebugDraw, DebugLine};
 use std::io;

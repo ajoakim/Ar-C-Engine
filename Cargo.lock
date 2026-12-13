@@ -61,6 +61,7 @@ name = "alloc-bench"
 version = "0.1.0"
 dependencies = [
  "engine-sdk",
+ "physics-core",
 ]
 
 [[package]]

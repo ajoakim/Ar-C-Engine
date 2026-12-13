@@ -607,8 +607,13 @@ fn pool_config() -> WorldConfig {
 
 impl PoolGame {
     pub fn new(desc: &SceneDesc) -> Result<Self, PoolError> {
+        Self::with_materials(desc, MaterialTable::from_ron(MATERIALS_RON)?)
+    }
+
+    /// `new` with another material table (it must name `phenolic`, `cloth`, `rubber`, `wood` and
+    /// `slate`; a missing name falls back to material 0).
+    pub fn with_materials(desc: &SceneDesc, materials: MaterialTable) -> Result<Self, PoolError> {
         desc.table.validate()?;
-        let materials = MaterialTable::from_ron(MATERIALS_RON)?;
         let mut world = World::new(pool_config());
         world.set_materials(materials.clone())?;
         let id = |name: &str| materials.id(name).unwrap_or(MaterialId(0));
@@ -762,6 +767,27 @@ impl PoolGame {
             }
         }
         Ok(n)
+    }
+
+    /// Like `play` but stops after `steps` steps in total (a frame at a given moment).
+    pub fn play_for(&mut self, shots: &[Shot], steps: u32) -> Result<(), PoolError> {
+        let mut left = steps;
+        for shot in shots {
+            if left == 0 {
+                break;
+            }
+            self.strike(shot)?;
+            let mut n = 0;
+            while n < shot.settle_steps && left > 0 {
+                self.step();
+                n += 1;
+                left -= 1;
+                if self.at_rest() {
+                    break;
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Play every shot of `shots` in order.

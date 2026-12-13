@@ -78,5 +78,6 @@ To add an ADR, copy `0000-template.md` to the next free number (4-digit zero-pad
 | [0076](0076-physics-solver-friction-materials.md) | Physics contact solver, friction, materials, sleeping and impact stepping | accepted |
 | [0077](0077-physics-ball-dynamics.md) | Physics ball dynamics (sliding, rolling, spin, throw, cushions) | accepted |
 | [0078](0078-pool-table-demonstration.md) | Pool table demonstration: table, rack, cue strike, pictures and the live window | accepted |
+| [0079](0079-physics-replay-gate-and-bench.md) | Physics replay traces, pool visual gate, step bench and allocation check | accepted |
 
 The LOD transition technique (WS-05) is the combination of [ADR-0010](0010-terrain-lod-skirts-and-shared-border-sampling.md) (skirts, shared-border sampling) and [ADR-0014](0014-vertex-morph-attribute-geomorphing.md) (geomorphing), extended by [ADR-0031](0031-appearance-morph.md) (appearance morph).

@@ -5,7 +5,8 @@ use physics_demo::pool::{PoolGame, SceneDesc};
 use physics_demo::pool_render::pool_frames;
 use physics_demo::{Image, pool};
 
-const USAGE: &str = "usage: pool_demo [--scene break|spin|pocket|<file.ron>] [--out <dir>] [--frames <1..60>] [--every <steps>] [--size <w>x<h>] [--seed <n>] [--camera <ex,ey,ez,tx,ty,tz,fov>] [--live]";
+const USAGE: &str = "usage: pool_demo [--scene break|spin|pocket|<file.ron>] [--out <dir>] [--frames <1..60>] [--every <steps>] [--size <w>x<h>] [--seed <n>] [--camera <ex,ey,ez,tx,ty,tz,fov>] [--live] [--record <file.replay.ron>]
+       pool_demo --verify <file.replay.ron>";
 // With `--live` a window opens instead (Space plays the next shot, Enter resets, Esc quits).
 
 fn scene_text(name: &str) -> Result<String, String> {
@@ -17,11 +18,23 @@ fn scene_text(name: &str) -> Result<String, String> {
     }
 }
 
+fn verify(path: &str) -> Result<(), String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
+    let replay = physics_demo::replay::Replay::from_ron(&text).map_err(|e| e.to_string())?;
+    replay.verify().map_err(|e| format!("{path}: {e}"))?;
+    println!(
+        "{path}: {} steps reproduced bit for bit",
+        replay.hashes.len()
+    );
+    Ok(())
+}
+
 fn run() -> Result<(), String> {
     let (mut scene, mut out) = ("break".to_owned(), "docs/images/physics/pool".to_owned());
     let (mut frames, mut every, mut size, mut seed) = (12_u32, 20_u32, (640_u32, 360_u32), None);
     let mut camera = None;
     let mut live = false;
+    let mut record = None;
     let mut args = std::env::args().skip(1);
     while let Some(flag) = args.next() {
         if flag == "--live" {
@@ -58,6 +71,8 @@ fn run() -> Result<(), String> {
                     tan_half_fov: v[6],
                 });
             }
+            "--record" => record = Some(value),
+            "--verify" => return verify(&value),
             "--seed" => seed = Some(value.parse::<u64>().map_err(|_| USAGE)?),
             _ => return Err(USAGE.to_owned()),
         }
@@ -65,6 +80,16 @@ fn run() -> Result<(), String> {
     let mut desc = SceneDesc::from_ron(&scene_text(&scene)?).map_err(|e| e.to_string())?;
     if let Some(s) = seed {
         desc.seed = s;
+    }
+    if let Some(path) = record {
+        let r = physics_demo::replay::record(&desc).map_err(|e| e.to_string())?;
+        std::fs::write(&path, r.to_ron()).map_err(|e| format!("{path}: {e}"))?;
+        println!(
+            "recorded {} steps, {} pocketed, to {path}",
+            r.hashes.len(),
+            r.pocketed.len()
+        );
+        return Ok(());
     }
     let mut game = PoolGame::new(&desc).map_err(|e| e.to_string())?;
     let cam = camera.unwrap_or_else(|| pool::scene_camera(&scene));

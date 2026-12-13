@@ -45,6 +45,7 @@ Assumptions the engine and its reference applications rely on. Each names the AD
 
 The engine is a general-purpose core, and specialised capabilities are kept out of it (`CLAUDE.md`, ADR-0002, ADR-0007):
 
+- Physics (ADR-0079): the state hash and golden traces assume IEEE `+ - * /` and `sqrt` only, so they hold at every optimisation level and platform; physics crates are built at `opt-level = 2` in the dev profile so the 200-body golden stays inside `cargo test` (3.8 s instead of 26 s).
 - No ECS (ADR-0017), physics engine, scripting, editor, plugin marketplace, geospatial data ingestion, weather or day-night cycle, or ray tracing in P0.
 - No planet-specific concept in the core crates; planetary code lives only under `extensions/planetary`.
 - The spatial index is the uniform hash grid with a linear-scan oracle; other backends (rstar, kd-tree) were not benchmarked (ADR-0006).

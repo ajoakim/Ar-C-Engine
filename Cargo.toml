@@ -87,3 +87,14 @@ hecs = "0.11.2"
 lz4_flex = { version = "0.14.2", default-features = false, features = ["std", "safe-encode", "safe-decode"] }
 sha2 = "0.11.3"
 tiff = { version = "0.11.3", default-features = false, features = ["deflate", "lzw"] }
+
+# The 200-body determinism golden of physics-core takes 26 s unoptimised. Optimising the crate in
+# the dev profile keeps the test (and its coverage) in `cargo test` on every CI job and every
+# machine; the step has no fast-math (IEEE `+ - * /` and `sqrt` only), so the bits are the same
+# at every optimisation level and the golden pins that (ADR-0079).
+[profile.dev.package.physics-core]
+opt-level = 2
+
+# The pool pictures are ray traced on the CPU; unoptimised they take seconds each (ADR-0079).
+[profile.dev.package.physics-demo]
+opt-level = 2
