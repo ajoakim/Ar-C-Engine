@@ -1,5 +1,32 @@
 # Milestones
 
+## v1.10 Material lab II: photographic materials (Shipped: 2026-12-12)
+
+**Delivered:** The material lab renders a photographic 3x3 sheet of nine real CC0 scans on the CPU and the GPU: an importer and a licence sidecar per material, presets, labels and a live switcher, an exact-silhouette parity fix and a threaded renderer with a BVH, mip filtering, AO and procedural image-based lighting, deep parallax with height self-shadow and true displacement, sinusoidal poles and metered exposure, and a visual regression gate with negative controls and a golden-regeneration command that writes a contact sheet. No planetary code in the general crates, no new dependency.
+
+**Phases completed:** 6 phases (52-57), 6 plans, 22 of 22 requirements satisfied (the nine scans are 512 px instead of 1K-2K)
+
+**Key accomplishments:**
+
+1. `import_material` turns an ambientCG-style pack into a material folder with correct sRGB and linear slots, caps and a licence sidecar; nine real CC0 materials ship (ADR-0066); a 3x3 reference sheet with presets (`photo-rim`), bitmap labels and a live switcher (ADR-0067).
+2. The Phase 53 GPU tolerance of 32 levels hid a real divergence; the root cause (float silhouette tests on edge samples and a cancelling discriminant) was fixed with an integer coverage test, the bound returned to 2 levels (ADR-0068); the CPU renderer runs over `engine-jobs` byte-identically for any thread count and GLB meshes use a BVH (ADR-0069); a 2048 x 2048 sheet takes 2.2 s on one thread.
+3. Trilinear mips from ray-differential footprints (71 levels of aliasing on a 2K checker to 0), an AO switch and procedural studio and daylight environments with SH9 irradiance and prefiltered specular, on both renderers (ADR-0070).
+4. Deep parallax, height-field self-shadow, ray-marched true displacement of spheres with changing silhouettes, a sinusoidal projection without pole pinching and metered exposure so plaster and gravel keep their detail, with GPU parity of 1 level on WARP and the Arc (ADR-0071).
+5. `gpu_lab` is now a visual regression gate: the reference sheet on the software adapter against the shared CPU golden, nine sheet changes that must fail, and `scripts/update-lab-goldens.sh` that rewrites goldens and writes a contact sheet (ADR-0072).
+
+**Stats:** 8 commits since `560d751` (`docs: start milestone v1.10`), 2026-12-12; 141 files changed (+5957/-271) including images and scans, no new dependency, `Cargo.lock` unchanged.
+
+**Known gaps / tech debt accepted at close (see milestones/v1.10-MILESTONE-AUDIT.md, status tech_debt, no blockers):**
+
+- 512 px scans, no anisotropic filtering, subsurface, clearcoat or bloom, procedural instead of HDRI environment
+- Displacement is a shell ray march on spheres only; one hardware pixel at 13 levels on the Intel Arc is a documented branch-flip noise floor
+- Linux lavapipe lab goldens never regenerated, macOS has no GPU goldens by design, nothing pushed so CI has not run; no full-workspace test run (disk)
+- HOT-02 console text-entry widget still deferred
+
+Known deferred items at close: 22 pre-existing open items (4 old verification gaps, 13 quick tasks, 5 todos), unchanged (see STATE.md Deferred Items).
+
+---
+
 ## v1.9 Quality and material lab (Shipped: 2026-12-12)
 
 **Delivered:** A headless, golden-testable material lab in the conventional app and the debt of the earlier general-core phases paid: PBR material files with texture sets, a CPU reference renderer of a material sheet, a WGSL PBR pass with software-adapter goldens and a live viewer, glTF/GLB models in the lab, the asset graph wired to residency with checked scene loads, render-pipeline shader reload, and a code review plus VALIDATION files for phases 36-44. No planetary code in the general crates, no ECS, physics, scripting or new heavy dependency.

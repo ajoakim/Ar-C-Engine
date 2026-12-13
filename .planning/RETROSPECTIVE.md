@@ -286,6 +286,39 @@
 
 ---
 
+## Milestone: v1.10 - Material lab II: photographic materials
+
+**Shipped:** 2026-12-12
+**Phases:** 6 | **Plans:** 6
+
+### What Was Built
+- An importer and nine real CC0 scans, a 3x3 reference sheet with presets, labels and a live switcher, a threaded CPU renderer with a BVH, mips, AO and procedural image-based lighting, deep parallax with self-shadow and true displacement, sinusoidal poles, metered exposure, and a visual regression gate with negative controls (ADR-0066 to ADR-0072)
+
+### What Worked
+- Refusing the 32-level GPU tolerance of Phase 53: measuring the CPU against itself under a one-ulp camera change showed the twin itself was unstable on edge samples, and the integer coverage test fixed both renderers at once instead of hiding the gap
+- Every new feature was opt-in with the old behaviour as the default, so the older goldens never moved and the parity tests kept their strict bound; the shipped sheet turns the new things on and has its own golden
+- Rendering the sheet and reading the PNG after each feature (two exposure tunings, the studio environment, plaster detail) found problems no number showed
+- Negative controls inside the gate: the first control (exposure +3 percent) passed, which exposed that the sheet meters its exposure, rather than a bound being loosened
+
+### What Was Inefficient
+- The scans are 512 px because the GPU pass has one 128 MiB texel binding; the 1K-2K goal of the milestone needs a packing or multi-binding change that was not scheduled
+- No review or VALIDATION for 52-57; no full-workspace test run (disk) and nothing pushed, so Linux and CI results are still unknown
+- Hardware parity was measured on one adapter only
+
+### Patterns Established
+- A new shading feature is a sheet field plus a per-material override, a flag, a `lab.*` variable, a `set_option` name, a WGSL constant mirrored by a test, and a parity variant in `gpu_lab`
+- Where a tolerance cannot be zero, find the pixel and show the CPU flips on it alone (camera one ulp) before writing the bound down
+
+### Key Lessons
+1. A parity tolerance is a claim; measure the reference against itself first and fix the reference if it is unstable.
+2. A gate is only worth what its negative controls prove; write the controls first and let a passing control fail the build.
+3. Metering and other self-normalising features cancel simple controls; pick controls that change content, not scale.
+
+### Cost Observations
+- Not recorded for this milestone.
+
+---
+
 ## Cross-Milestone Trends
 
 ### Process Evolution
@@ -300,6 +333,7 @@
 | v1.7 | n/a | 5 | Small tested value types with a measured cost and a written limit each; opt-in switch plus snapshot builder |
 | v1.8 | n/a | 4 | Requirements worded for the shipped slice (no partial ticks); limits recorded as ADR Consequences; features still islands |
 | v1.9 | n/a | 7 | Islands wired (assets, scenes, hot reload) and consumed by a lab; review and VALIDATION finally done, with real bugs found |
+| v1.10 | n/a | 6 | Opt-in features with old behaviour as default; measured noise floors instead of loosened bounds; a visual gate with negative controls |
 
 ### Top Lessons (Verified Across Milestones)
 

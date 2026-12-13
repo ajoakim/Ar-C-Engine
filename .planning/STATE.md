@@ -2,32 +2,32 @@
 gsd_state_version: 1.0
 milestone: v1.10
 milestone_name: Material lab II: photographic materials
-status: executing
+status: milestone_complete
 last_updated: "2026-12-12T00:00:00.000Z"
 last_activity: 2026-12-12
 progress:
   total_phases: 6
-  completed_phases: 5
-  total_plans: 0
-  completed_plans: 0
-  percent: 0
+  completed_phases: 6
+  total_plans: 6
+  completed_plans: 6
+  percent: 100
 ---
 
 # Project State
 
 ## Project Reference
 
-See: .planning/PROJECT.md (updated 2026-12-12, v1.10 started)
+See: .planning/PROJECT.md (updated 2026-12-12, v1.10 shipped)
 
 **Core value:** The engine core stays general-purpose and independent of any specialized capability (planetary, physics, scripting).
-**Current focus:** v1.10 Material lab II: photographic materials (phases 52-57); phases 52-56 done; next: phase 57 (visual regression gate)
+**Current focus:** v1.10 Material lab II: photographic materials shipped 2026-12-12 (phases 52-57); next milestone not chosen
 
 ## Current Position
 
-Phase: 56 complete (52-57 defined)
-Plan: 56-01 done
-Status: Phases 52 and 53 shipped (nine CC0 scans at 512 px, importer, reference sheet, presets, labels, live switching); parity debt fixed (ADR-0068), threaded CPU renderer and BVH (ADR-0069); mips, AO switch and procedural environment lighting on both renderers (ADR-0070); deep parallax, height self-shadow, displaced silhouettes, sinusoidal poles and metered exposure (ADR-0071); ready for phase 57
-Last activity: 2026-12-12 - Phase 56 executed
+Phase: 57 complete (v1.10 closed, tagged v1.10)
+Plan: 57-01 done
+Status: Phases 52 and 53 shipped (nine CC0 scans at 512 px, importer, reference sheet, presets, labels, live switching); parity debt fixed (ADR-0068), threaded CPU renderer and BVH (ADR-0069); mips, AO switch and procedural environment lighting on both renderers (ADR-0070); deep parallax, height self-shadow, displaced silhouettes, sinusoidal poles and metered exposure (ADR-0071); visual regression gate with negative controls and a golden-regeneration command with contact sheet (ADR-0072); milestone audited and closed
+Last activity: 2026-12-12 - Phase 57 executed, v1.10 audited (tech_debt) and closed
 
 ## Performance Metrics
 
@@ -59,6 +59,12 @@ Last activity: 2026-12-12 - Phase 56 executed
 - Phase 07.1 inserted after Phase 7: Hex-Grid Planet Topology & Descent Performance (user flight found detail not streaming in, descent crash/stutter, no telemetry; H3-inspired hex topology chosen) (URGENT)
 
 ### Decisions
+
+- v1.10 closed 2026-12-12 with 22 of 22 requirements (scans at 512 px), tech debt accepted; no full-workspace test run; nothing pushed.
+- 57: Visual regression gate (ADR-0072). The GPU image of the reference sheet on the software adapter against the shared CPU golden (relief bound), nine sheet changes plus a GPU change as negative controls, `scripts/update-lab-goldens.sh` rewrites goldens and writes `target/image-diff/lab-contact-sheet.png`; inside the existing `gpu_lab` image-diff CI step.
+- 56: Deep relief (ADR-0071). `Depth` Standard/Deep/Displace and `self_shadow` per sheet and material, sinusoidal projection, `auto_exposure`; displacement pushes spheres inward so the unit sphere stays the bounding volume; WARP at most 1 level, Arc one documented branch-flip pixel (13 levels, same pixel flips on the CPU alone).
+- 55: Mips, AO switch and procedural environment (ADR-0070). Trilinear from ray-differential footprints, SH9 irradiance and GGX-prefiltered cubes in f64 from `+ - * /` and `sqrt`.
+- 54: Parity root cause and threaded CPU renderer (ADR-0068, ADR-0069). Integer coverage test, cancellation-free discriminant, `engine-jobs` bands byte identical for any thread count, BVH for GLB meshes.
 
 - v1.10 scope (2026-12-12): photographic material sheet; phases 52-57 (CC0 import and starter set, reference sheet and labels, CPU performance, filtering/AO/IBL, deep relief, regression gate). HOT-02 and physics excluded.
 - 51: Review of 36-44 fixed shader reload after a failed first edit (42-B1), zero-length rotation in World and scene load (43-B1), recursive asset graph walk (44-B1), partial kernel reload, crash-report flood, ActionMap Deserialize validation and size cap, Vars caps and NaN bounds. REVIEW.md and VALIDATION.md exist for 36-44. Left items are in each REVIEW.md and docs/limitations.md.
@@ -247,3 +253,15 @@ Items acknowledged and deferred at milestone close on 2026-12-12 (v1.9; see v1.9
 | requirement | HOT-02 console text-entry widget (platform has no text input events) | deferred |
 | tech_debt | Render pipelines other than lit and unlit tables need a restart to reload (ADR-0065) | open |
 | tech_debt | No full-workspace or slow planetary test run at v1.9 close; reviews 36-44 were agent read-only reviews; left findings listed in NN-REVIEW.md | open |
+
+Items acknowledged and deferred at milestone close on 2026-12-12 (v1.10; see milestones/v1.10-MILESTONE-AUDIT.md). The 22 open-artifact items (4 old verification gaps, 13 quick tasks, 5 todos) are unchanged from v1.9.
+
+| Category | Item | Status |
+|----------|------|--------|
+| requirement | HOT-02 console text-entry widget (platform has no text input events) | deferred |
+| tech_debt | Scans are 512 px, not 1K-2K (single 128 MiB GPU texel binding) | open |
+| tech_debt | No anisotropic filtering, subsurface scattering, clearcoat or bloom; procedural environment instead of an HDRI | open |
+| tech_debt | Displacement is a shell ray march on spheres (meshes fall back to deep parallax); one hardware pixel at 13 levels on the Arc is a branch-flip noise floor | open |
+| tech_debt | Linux (lavapipe) lab goldens never regenerated; macOS has no GPU goldens by design; nothing pushed, so CI has not seen v1.10 | open |
+| tech_debt | No VALIDATION.md or review for phases 52-57; no full-workspace or slow planetary test run at close | open |
+

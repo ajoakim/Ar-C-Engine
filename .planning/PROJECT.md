@@ -1,25 +1,16 @@
 # General-Purpose 3D Engine
 
-## Previous Milestone (detail): v1.9 Quality and material lab
+## Previous Milestone (detail): v1.10 Material lab II: photographic materials (shipped 2026-12-12)
 
-**Goal:** A headless, golden-testable PBR material test sheet (grid of lit spheres, fixed camera and light rig) fed by RON materials, PBR texture folders and glTF/GLB models from Blender, plus paydown of v1.8 gaps and the review/VALIDATION debt for phases 36-44.
+**Goal:** The material lab renders a photographic 3x3 PBR material-ball sheet (real CC0 scans, deep relief, image-based lighting, bright rim light with a dark side) on CPU and GPU, quickly, behind a regression gate.
 
-**Target features:**
-- Material files and texture sets, CPU reference render to PNG, GPU PBR pass with software-adapter goldens and a live viewer, glTF/GLB import into the lab and an `assets/` convention (Phases 45-48)
-- Asset graph to residency, scene asset reference checks, render pipeline hot reload, optional console text entry (Phases 49-50)
-- Code review and VALIDATION for phases 36-44 (Phase 51)
+**Delivered:**
+- CC0 texture import tool with licence records and nine real materials at 512 px (Phase 52); 3x3 reference sheet, labels, presets, live switcher (Phase 53)
+- Exact-silhouette parity fix, threaded CPU renderer and BVH (Phase 54); mips, AO and procedural environment lighting (Phase 55)
+- Deep parallax, height self-shadow, true displacement, sinusoidal poles, metered exposure (Phase 56)
+- Visual regression gate with negative controls and golden regeneration with a contact sheet (Phase 57)
 
-## Current Milestone: v1.10 Material lab II: photographic materials
-
-**Goal:** The material lab renders a photographic 3x3 PBR material-ball sheet (real CC0 scans at 1K-2K, deep relief, image-based lighting, bright rim light with a dark side) on CPU and GPU, quickly, behind a regression gate.
-
-**Target features:**
-- CC0 texture import tool with licence records and a starter set of about nine real materials (Phase 52)
-- 3x3 reference sheet, labels, camera and light presets, live switcher (Phase 53)
-- Threaded CPU renderer and BVH for GLB meshes (Phase 54)
-- Mips, AO map and HDR environment lighting on both paths (Phase 55)
-- Better parallax with self-shadow and opt-in true displacement (Phase 56)
-- Visual regression gate (Phase 57)
+## Current Milestone: none (v1.10 shipped 2026-12-12; next milestone not chosen)
 
 ## What This Is
 
@@ -31,13 +22,17 @@ The engine core must remain general-purpose and independent of any specialized c
 
 ## Current State
 
-Shipped v1.0 (2026-11-27), v1.1 (2026-12-05), v1.2, v1.3 and v1.4 (all 2026-12-06), v1.5 (2026-12-08), v1.6 (2026-12-10), v1.7 and v1.8 (both 2026-12-11) and v1.9 (2026-12-12). v1.0: about 55,300 lines of Rust across a tiered Cargo workspace (core, platform, render, world/spatial/assets, jobs/streaming/procedural, SDK, debug-ui, planetary extension), two SDK-only reference apps (conventional-3d, planetary-app) and ADRs 0001-0019. All 45 v1 requirements are complete; milestone accepted with tech debt (see `.planning/v1.0-MILESTONE-AUDIT.md`). The planetary reference runs on an H3-inspired hex topology with the cube-sphere kept as oracle.
+Shipped v1.0 (2026-11-27), v1.1 (2026-12-05), v1.2, v1.3 and v1.4 (all 2026-12-06), v1.5 (2026-12-08), v1.6 (2026-12-10), v1.7 and v1.8 (both 2026-12-11) and v1.9 and v1.10 (both 2026-12-12). v1.0: about 55,300 lines of Rust across a tiered Cargo workspace (core, platform, render, world/spatial/assets, jobs/streaming/procedural, SDK, debug-ui, planetary extension), two SDK-only reference apps (conventional-3d, planetary-app) and ADRs 0001-0019. All 45 v1 requirements are complete; milestone accepted with tech debt (see `.planning/v1.0-MILESTONE-AUDIT.md`). The planetary reference runs on an H3-inspired hex topology with the cube-sphere kept as oracle.
 
-## Milestone gap note: none between v1.9 and v1.10 (v1.9 shipped 2026-12-12)
+## Milestone gap note: none between v1.10 and the next (v1.10 shipped 2026-12-12)
 
-Next milestone not chosen. Candidates: console text entry (HOT-02, needs platform text input), reload for the remaining render pipelines, input to events wiring, GPU cells that remove CPU work (999.36), 999.37 remainder, GRAPH-02, AO-01, VOL-02, sky-view table, hex GPU kernels, cook tool (999.28), asset sources (999.29), semver tooling (999.25), collision trait (999.24).
+Next milestone not chosen. Candidates: 1K-2K scans in the GPU pass (packing or several texel bindings), anisotropic filtering, subsurface and clearcoat, an HDRI environment, a Linux golden regeneration and a CI run of v1.10, console text entry (HOT-02, needs platform text input), reload for the remaining render pipelines, input to events wiring, GPU cells that remove CPU work (999.36), 999.37 remainder, GRAPH-02, AO-01, VOL-02, sky-view table, hex GPU kernels, cook tool (999.28), asset sources (999.29), semver tooling (999.25), collision trait (999.24).
 
-## Previous Milestone: v1.9 Quality and material lab (shipped 2026-12-12)
+## Previous Milestone: v1.10 Material lab II: photographic materials (shipped 2026-12-12)
+
+A photographic 3x3 sheet of nine CC0 scans on CPU and GPU: importer and licence sidecars, presets, labels and a live switcher, an exact-silhouette parity fix, a threaded renderer with a BVH, mips, AO and procedural environment lighting, deep parallax with self-shadow and true displacement, sinusoidal poles, metered exposure, and a visual regression gate with negative controls (ADR-0066 to ADR-0072). Scans are 512 px; no anisotropy, subsurface, clearcoat or bloom.
+
+## Earlier Milestone: v1.9 Quality and material lab (shipped 2026-12-12)
 
 A headless, golden-testable material lab (material files and texture sets, CPU reference and WGSL PBR renderers with software-adapter goldens, live viewer, GLB models), the asset graph wired to residency with checked scene loads, render-pipeline hot reload, and a code review with VALIDATION files for phases 36-44 that fixed real bugs (ADR-0060 to ADR-0065). HOT-02 console text entry deferred.
 
@@ -83,12 +78,13 @@ Synthesised colour reaches the drawn vertex buffer (vertex rate) and the uv and 
 
 - ✓ Colour tiles in the draw path at vertex rate with mesh-level pair comparison, GPU cell uv and geomorph target kernels with a whole-vertex-buffer ledger, end-to-end measurement and verdict, all `--gpu-gen` paths default off — v1.6 (CELL-03 partial: CPU mesh still built; CELL-04 partial: no decode consumer)
 - ✓ Job counters and helping wait, typed events and stage order, input actions, crash report and CPU memory counters, in-process profiler panel — v1.7 (CRASH-02 partial: no jobs counter; SPAN-02 partial: no per-pass spans)
+- ✓ Photographic material lab: CC0 import and nine scans, reference sheet, threaded CPU renderer with BVH, mips, AO and environment lighting, deep parallax with self-shadow and displacement, visual regression gate — v1.10 (scans at 512 px; no anisotropy, subsurface, clearcoat or bloom)
 - ✓ Material files and texture sets, CPU and GPU PBR material lab with goldens and live viewer, GLB models in the lab, asset graph wired to residency with checked scene loads, render-pipeline hot reload, review and VALIDATION of 36-44 — v1.9 (HOT-02 console text entry deferred)
 - ✓ Runtime variables and command interpreter, shader hot reload with error overlay, versioned scene file with save/load, asset dependency graph with lifetime classes — v1.8 (shader reload limited to single-file compute kernels; scene asset refs and graph not wired to residency)
 
 ### Active
 
-Carried backlog candidates for later milestones. Carried candidates: HOT-02 console text entry, remaining render-pipeline reload, 999.36, 999.37, GRAPH-02, AO-01, VOL-02.
+Carried backlog candidates for later milestones. Carried candidates: 1K-2K scans in the GPU pass, anisotropic filtering, subsurface, clearcoat, HDRI, HOT-02 console text entry, remaining render-pipeline reload, 999.36, 999.37, GRAPH-02, AO-01, VOL-02.
 
 ### Out of Scope (P0)
 
@@ -137,6 +133,7 @@ This project starts from a single source document: `HLD.md` (v2.0, ~2,257 lines)
 | GPU tile work is cosmetic, asynchronous and parity-tested against its CPU twin; a path defaults on only if a recorded benchmark shows a win (ADR-0044 to ADR-0047) | CPU stays the truth for collision, goldens and caches; render never waits on a GPU result (fences polled, promote on ready); kernels and residency generic in `engine-render-wgpu`, planet rules only in the planetary extension; all paths shipped default off because no end-to-end win was measured | ⚠️ Revisit when GPU-built cells (morph targets, uv) remove the CPU mesh build; TER-03 and COL-04 partial |
 | GPU cell work stays opt-in until it removes CPU work (ADR-0048 to ADR-0050) | Colour at vertex rate and GPU-built uv and morph targets are correct and parity-tested, but the worker still builds the CPU mesh, so measured render-thread and total CPU time are equal or higher (dataset `all` +23 % CPU) | ⚠️ Revisit when the CPU mesh build is skipped for promoted cells (999.36) |
 | Runtime foundations stay plain values in general crates (ADR-0051 to ADR-0055) | Counters, event queues, action maps, crash hook and span ring are small, tested, opt-in or free when off, and add no dependency or ECS | ✓ Good (v1.7); gamepad backend, entity data and per-pass spans deferred (999.37) |
+| The material lab keeps new shading behind opt-in sheet fields with the old behaviour as default; CPU twin and WGSL stay identical, and parity bounds come from measured noise floors, never loosened (ADR-0066 to ADR-0072) | Old goldens never move; every divergence was root-caused (silhouette coverage, branch flips) | ✓ Good (v1.10); Linux and CI unmeasured |
 | egui debug overlay confined to debug-ui and an optional SDK feature (ADR-0018) | Diagnostics without egui leaking into core | ✓ Good (v1.0) |
 
 ## Evolution
@@ -157,4 +154,4 @@ This document evolves at phase transitions and milestone boundaries.
 4. Update Context with current state
 
 ---
-*Last updated: 2026-12-12 after v1.9 milestone*
+*Last updated: 2026-12-12 after v1.10 milestone*
