@@ -24,10 +24,10 @@ Reference applications: `scripted_pool` (a pool game whose rules are a script), 
 - [x] **HST-04**: A scene script (`scripted_scene`) spawns bodies in the physics world, steps it on the engine `Timeline` fixed step and its run is reproducible (same state hash on repeat, a golden hash that does not depend on libm)
 
 ### PLS: Scripted pool (Phase 73)
-- [ ] **PLS-01**: A pool script racks the table, plays a shot sequence by emitting ordinary `Shot` data, and the session is an ordinary `Replay` that `pool_demo --verify` reproduces bit for bit
-- [ ] **PLS-02**: The rules are a script: scratch detection (cue ball pocketed means ball in hand), turn logic and the shot report (balls pocketed, who plays next) replace the hard-coded scratch handling of `PlaySession`, which keeps its Rust behaviour unless the script rules are switched on
-- [ ] **PLS-03**: `scripted_pool --live` runs the aiming window with the script rules and hot reloads the script while the window runs; a window test on the software adapter (skipped without an adapter unless `ARC_REQUIRE_ADAPTER=1`) edits the script file and sees the new rule take effect
-- [ ] **PLS-04**: Script errors and budget stops in the window are shown in the title and logged; the game keeps running with the last good script
+- [x] **PLS-01**: A pool script racks the table, plays a shot sequence by emitting ordinary `Shot` data, and the session is an ordinary `Replay` that `pool_demo --verify` reproduces bit for bit
+- [x] **PLS-02**: The rules are a script: scratch detection (cue ball pocketed means ball in hand), turn logic and the shot report (balls pocketed, who plays next) replace the hard-coded scratch handling of `PlaySession`, which keeps its Rust behaviour unless the script rules are switched on
+- [x] **PLS-03**: `scripted_pool --live` runs the aiming window with the script rules and hot reloads the script while the window runs; a window test on the software adapter (skipped without an adapter unless `ARC_REQUIRE_ADAPTER=1`) edits the script file and sees the new rule take effect
+- [x] **PLS-04**: Script errors and budget stops in the window are shown in the title and logged; the game keeps running with the last good script
 
 ### MAT: Materials that behave (Phase 74)
 - [ ] **MAT-01**: One RON surface-material definition (felt, rubber, wood, steel, ice, mud, glass and the pool materials) yields both the physics pair table (friction, restitution, rolling resistance, density) and the render `Material` (base colour, roughness, metallic); a test shows one edit changes both

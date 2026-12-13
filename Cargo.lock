@@ -2585,6 +2585,7 @@ dependencies = [
 name = "scripted-demos"
 version = "0.1.0"
 dependencies = [
+ "engine-render-wgpu",
  "engine-sdk",
  "physics-core",
  "physics-demo",

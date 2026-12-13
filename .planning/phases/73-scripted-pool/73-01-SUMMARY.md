@@ -1,0 +1,3 @@
+# 73-01 summary
+
+Done as planned. Findings: shot end is found by the shot count, not by a phase edge, because an autoplaying script strikes the next shot in the same frame the last one ended; a first window test that waited for a non-rolling phase therefore never returned. The offscreen software adapter has no present to wait on, so a window test must read the frame back now and then or frames queue up without bound (a first run used all memory; readback every 8 frames keeps it at about 0.5 GB). The window test takes about three minutes (a shot rests at step 500 and the software adapter draws about 5 frames per second). Existing physics goldens (`replay`, `pool_gate`, `pool`, lib, `live`) pass unchanged after the `play.rs` change.

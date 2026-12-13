@@ -152,7 +152,7 @@ Phases 68-70, 3 plans, 12/12 requirements satisfied: a power meter, percent and 
 **Goal**: The pool rules and a shot sequence are a script; the session replays bit for bit; the window hot reloads the script.
 **Requirements**: PLS-01, PLS-02, PLS-03, PLS-04
 **Plans**: 1 plan
-- [ ] 73-01-PLAN.md - pool host binding, `scripted_pool`, window test (ADR-0090)
+- [x] 73-01-PLAN.md - pool host binding, `scripted_pool`, window test (ADR-0090)
 
 ### Phase 74: Materials that behave
 **Goal**: One definition drives physics and look; wetness, wear and heat change grip and appearance through one rule.
@@ -587,7 +587,7 @@ Plans:
 | 70. Prediction in the window and milestone gate | v1.13 | 1/1 | Complete | 2026-12-13 |
 | 71. Script core | v1.14 | 1/1 | Complete | 2026-12-13 |
 | 72. Host layer and bindings | v1.14 | 1/1 | Complete | 2026-12-13 |
-| 73. Scripted pool | v1.14 | 0/1 | Planned | - |
+| 73. Scripted pool | v1.14 | 1/1 | Complete | 2026-12-13 |
 | 74. Materials that behave | v1.14 | 0/1 | Planned | - |
 | 75. Fracture and script access | v1.14 | 0/1 | Planned | - |
 | 76. Pictures, gates, docs and milestone gate | v1.14 | 0/1 | Planned | - |

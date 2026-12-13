@@ -22,6 +22,9 @@ pub struct PlaySession {
     placed: Option<(f64, f64)>,
     settle: u32,
     committed: Replay,
+    /// The rules are somebody else's (a script, ADR-0090): a shot that comes to rest leaves the
+    /// session aiming whatever happened, and the owner decides about ball in hand.
+    external_rules: bool,
 }
 
 impl PlaySession {
@@ -49,6 +52,7 @@ impl PlaySession {
             placed: None,
             settle: 0,
             committed,
+            external_rules: false,
         })
     }
 
@@ -84,6 +88,10 @@ impl PlaySession {
                 Ok(())
             }
             Phase::Aiming => {
+                // A pocketed cue ball has nothing to strike with until it is put back in hand.
+                if self.game.pocketed[self.cue.ball].is_some() {
+                    return Ok(());
+                }
                 let shot = self.cue.shot(self.placed);
                 self.game.strike(&shot)?;
                 self.settle = shot.settle_steps;
@@ -128,7 +136,9 @@ impl PlaySession {
         self.steps_since += 1;
         if self.game.at_rest() || self.steps_since >= self.settle {
             self.committed = self.snapshot();
-            if self.game.pocketed[self.cue.ball].is_some() {
+            if self.external_rules {
+                self.cue.phase = Phase::Aiming;
+            } else if self.game.pocketed[self.cue.ball].is_some() {
                 self.cue.hand = self.head_spot();
                 self.cue.phase = Phase::InHand;
             } else {
@@ -177,8 +187,41 @@ impl PlaySession {
 
     /// A new rack: the game, the record and the cue start again.
     pub fn reset(&mut self) -> Result<(), PoolError> {
+        let external = self.external_rules;
         *self = Self::new(&self.desc)?;
+        self.external_rules = external;
         Ok(())
+    }
+
+    /// A new rack drawn from `seed` (the record starts again).
+    pub fn reseed(&mut self, seed: u64) -> Result<(), PoolError> {
+        self.desc.seed = seed;
+        self.reset()
+    }
+
+    /// Hand the rules over (or take them back): with external rules a shot that comes to rest
+    /// never puts the cue ball in hand by itself; `give_ball_in_hand` does it when the owner of
+    /// the rules decides on a foul.
+    pub fn set_external_rules(&mut self, on: bool) {
+        self.external_rules = on;
+    }
+
+    pub fn external_rules(&self) -> bool {
+        self.external_rules
+    }
+
+    /// Take the cue ball in hand while aiming: from where it lies, or from the head spot when it
+    /// was pocketed. Does nothing in another phase.
+    pub fn give_ball_in_hand(&mut self) {
+        if self.cue.phase != Phase::Aiming {
+            return;
+        }
+        if self.game.pocketed[self.cue.ball].is_some() {
+            self.cue.hand = self.head_spot();
+            self.cue.phase = Phase::InHand;
+        } else {
+            self.take_in_hand();
+        }
     }
 }
 

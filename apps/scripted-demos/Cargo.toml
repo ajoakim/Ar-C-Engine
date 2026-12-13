@@ -17,5 +17,9 @@ ron.workspace = true
 serde.workspace = true
 thiserror.workspace = true
 
+# The window test on the software adapter (tests/live.rs).
+[dev-dependencies]
+engine-render-wgpu.workspace = true
+
 [lints]
 workspace = true
