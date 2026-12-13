@@ -104,6 +104,14 @@ impl CueState {
         self.power = (self.power + delta).clamp(0.0, 1.0);
     }
 
+    /// The power that gives ball-centre speed `speed` (the inverse of `speed`), clamped to 0..1.
+    pub fn power_for_speed(speed: f64) -> f64 {
+        ((speed - MIN_SPEED) / (MAX_SPEED - MIN_SPEED))
+            .max(0.0)
+            .sqrt()
+            .min(1.0)
+    }
+
     /// Move the strike point; it stays inside the circle of `MAX_OFFSET`.
     pub fn move_offset(&mut self, dx: f64, dy: f64) {
         let (x, y) = (self.offset.0 + dx, self.offset.1 + dy);
@@ -157,6 +165,72 @@ impl CueState {
         let tip = strike - dir * (TIP_GAP + self.power * MAX_PULLBACK);
         CuePose { dir, strike, tip }
     }
+}
+
+/// Pull of the cursor, in metres on the cloth, that sets full power in a mouse drag.
+pub const DRAG_FULL: f64 = 0.6;
+/// Smallest pull that counts as a drag (below it a click is a click), m.
+pub const DRAG_MIN: f64 = 0.01;
+
+/// A mouse pull-back (Phase 68, FRC-02): the button goes down at `start` (a point on the cloth),
+/// and the cursor moving away from the aim direction sets the power, `DRAG_FULL` metres of pull
+/// being full power. Plain data: the window turns events into calls.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Drag {
+    start: (f64, f64),
+    power0: f64,
+    pull: f64,
+    pulled: bool,
+}
+
+impl Drag {
+    /// Start a drag at cloth point `start`; `cue.power` is remembered for a cancel.
+    pub fn new(start: (f64, f64), cue: &CueState) -> Self {
+        Self {
+            start,
+            power0: cue.power,
+            pull: 0.0,
+            pulled: false,
+        }
+    }
+
+    /// Move the cursor to cloth point `at`: once the pull passes `DRAG_MIN` the power follows it.
+    pub fn update(&mut self, cue: &mut CueState, at: (f64, f64)) {
+        self.pull = -((at.0 - self.start.0) * cue.aim.0 + (at.1 - self.start.1) * cue.aim.1);
+        self.pulled |= self.pull > DRAG_MIN;
+        if self.pulled {
+            cue.power = (self.pull / DRAG_FULL).clamp(0.0, 1.0);
+        }
+    }
+
+    /// The button went up: true when the shot is to be taken. A click that never pulled shoots at
+    /// the power already set; a pull that was let back under `DRAG_MIN` is a cancel (the power is
+    /// restored and nothing is shot).
+    pub fn release(self, cue: &mut CueState) -> bool {
+        if !self.pulled || self.pull > DRAG_MIN {
+            return true;
+        }
+        cue.power = self.power0;
+        false
+    }
+
+    /// Give the drag up: the power goes back to what it was.
+    pub fn cancel(self, cue: &mut CueState) {
+        cue.power = self.power0;
+    }
+}
+
+/// The filled part of the power meter as `(from, to, zone)` fractions of its length, one piece per
+/// colour zone: 0 to 0.5 green (zone 0), 0.5 to 0.8 amber (1), 0.8 to 1 red (2). Empty pieces are
+/// left out.
+pub fn meter_fill(power: f64) -> Vec<(f64, f64, usize)> {
+    let p = power.clamp(0.0, 1.0);
+    [(0.0, 0.5), (0.5, 0.8), (0.8, 1.0)]
+        .iter()
+        .enumerate()
+        .filter(|(_, z)| p > z.0)
+        .map(|(k, z)| (z.0, p.min(z.1), k))
+        .collect()
 }
 
 /// What the aim line ends on.
@@ -299,6 +373,66 @@ mod tests {
         assert_eq!(c.elevation, MAX_ELEVATION);
         c.centre();
         assert_eq!((c.offset, c.elevation), ((0.0, 0.0), 0.0));
+    }
+
+    #[test]
+    fn the_meter_fill_covers_zero_to_power_in_zones() {
+        assert!(meter_fill(0.0).is_empty());
+        assert_eq!(meter_fill(0.3), vec![(0.0, 0.3, 0)]);
+        assert_eq!(meter_fill(0.65), vec![(0.0, 0.5, 0), (0.5, 0.65, 1)]);
+        let full = meter_fill(1.0);
+        assert_eq!(full.len(), 3);
+        assert_eq!((full[0].0, full[2].1), (0.0, 1.0));
+        for w in full.windows(2) {
+            assert_eq!(w[0].1, w[1].0, "no gaps");
+        }
+    }
+
+    #[test]
+    fn power_for_speed_inverts_speed() {
+        let mut c = CueState::new(0);
+        for k in 0..=20 {
+            c.power = f64::from(k) / 20.0;
+            assert!((CueState::power_for_speed(c.speed()) - c.power).abs() < 1e-12);
+        }
+        assert_eq!(CueState::power_for_speed(0.0), 0.0);
+        assert_eq!(CueState::power_for_speed(99.0), 1.0);
+    }
+
+    #[test]
+    fn a_pull_back_sets_the_power_and_a_cancel_or_click_keeps_the_rules() {
+        let mut c = CueState::new(0);
+        c.aim = (1.0, 0.0);
+        c.power = 0.4;
+        // Pull back (against the aim) by a third of the full pull: power a third, the shot goes.
+        let mut d = Drag::new((0.5, 0.2), &c);
+        d.update(&mut c, (0.5 - DRAG_FULL / 3.0, 0.2));
+        assert!((c.power - 1.0 / 3.0).abs() < 1e-12);
+        // Sideways and forward motion do not count; far past full pull clamps.
+        d.update(&mut c, (0.5 - 5.0, 0.9));
+        assert_eq!(c.power, 1.0);
+        d.update(&mut c, (0.9, 0.2));
+        assert_eq!(c.power, 0.0, "pushed forward after pulling: no power");
+        assert!(
+            !d.release(&mut c),
+            "let back under the minimum pull cancels"
+        );
+        assert_eq!(c.power, 0.4);
+        // A click that never pulled shoots at the power that was set.
+        let mut d = Drag::new((0.5, 0.2), &c);
+        d.update(&mut c, (0.5 - DRAG_MIN * 0.5, 0.2));
+        assert!(d.release(&mut c) && c.power == 0.4);
+        // A held pull shoots at the pulled power; cancel restores.
+        let mut d = Drag::new((0.0, 0.0), &c);
+        d.update(&mut c, (-0.3, 0.0));
+        assert!(c.power == 0.5 && d.release(&mut c));
+        d.cancel(&mut c);
+        assert_eq!(c.power, 0.4);
+        // The pull is along the aim whatever its direction.
+        c.aim = (0.0, -1.0);
+        let mut d = Drag::new((0.0, 0.0), &c);
+        d.update(&mut c, (0.0, 0.3));
+        assert!((c.power - 0.5).abs() < 1e-12);
     }
 
     #[test]

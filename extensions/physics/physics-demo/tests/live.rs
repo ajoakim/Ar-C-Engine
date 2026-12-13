@@ -2,7 +2,7 @@
 //! drawn by the engine's wgpu path; `ARC_PHYSICS_PNG_DIR` writes the pictures for review.
 
 use engine_render_wgpu::WgpuBackend;
-use engine_sdk::{Engine, EngineConfig, InputEvent, KeyCode, Runtime};
+use engine_sdk::{Engine, EngineConfig, InputEvent, KeyCode, MouseButton, Runtime};
 use physics_demo::live::{LiveCamera, LiveContent, PhysicsLive};
 use physics_demo::pool::{PoolGame, SceneDesc};
 
@@ -230,4 +230,150 @@ fn a_session_played_with_the_cue_in_the_window_replays_bit_for_bit() {
     key(&mut rt, &mut app, KeyCode::Enter);
     assert!(app.session().unwrap().shots().is_empty());
     let _ = std::fs::remove_file(&file);
+}
+
+fn play_app() -> PhysicsLive {
+    let desc = SceneDesc::from_ron(physics_demo::pool::BREAK_SCENE).unwrap();
+    let cam = physics_demo::pool::scene_camera("break");
+    PhysicsLive::play(
+        &desc,
+        LiveCamera {
+            eye: cam.eye,
+            target: cam.target,
+            tan_half_fov: cam.tan_half_fov,
+        },
+        None,
+    )
+    .unwrap()
+}
+
+fn pixel(x: f64, y: f64) -> InputEvent {
+    InputEvent::CursorMoved { x, y }
+}
+
+#[test]
+fn a_mouse_pull_back_sets_the_power_and_the_release_shoots() {
+    let Ok(backend) = WgpuBackend::new_offscreen_software(SIZE.0, SIZE.1) else {
+        println!("SKIP live: no software adapter");
+        return;
+    };
+    let mut app = play_app();
+    let mut rt = Runtime::new(Engine::new(EngineConfig::default()), backend).unwrap();
+    rt.setup(&mut app).unwrap();
+    rt.handle_input(
+        &mut app,
+        &InputEvent::Resized {
+            width: SIZE.0,
+            height: SIZE.1,
+        },
+    );
+    rt.frame(&mut app, 1.0 / 60.0).unwrap();
+    let (w, h) = (f64::from(SIZE.0), f64::from(SIZE.1));
+    // Aim down the table, then hold the button there and pull the cursor towards the near rail
+    // and back along the cue line (the cue points to +x on screen right, so back is left).
+    rt.handle_input(&mut app, &pixel(w * 0.8, h * 0.52));
+    let (aim, p0) = {
+        let c = &app.session().unwrap().cue;
+        (c.aim, c.power)
+    };
+    rt.handle_input(&mut app, &InputEvent::MouseButtonPressed(MouseButton::Left));
+    rt.handle_input(&mut app, &pixel(w * 0.72, h * 0.52));
+    let mid = app.session().unwrap().cue.power;
+    assert!(mid > 0.05 && (mid - p0).abs() > 1e-6, "pulled: {mid}");
+    assert_eq!(
+        app.session().unwrap().cue.aim,
+        aim,
+        "the aim stays during a drag"
+    );
+    rt.handle_input(&mut app, &pixel(w * 0.62, h * 0.52));
+    let far = app.session().unwrap().cue.power;
+    assert!(far > mid, "pulling further gives more power: {mid} {far}");
+    assert!(
+        app.session().unwrap().shots().is_empty(),
+        "nothing shot yet"
+    );
+    // The right button gives the drag up and restores the power.
+    rt.handle_input(
+        &mut app,
+        &InputEvent::MouseButtonPressed(MouseButton::Right),
+    );
+    assert_eq!(app.session().unwrap().cue.power, p0);
+    rt.handle_input(
+        &mut app,
+        &InputEvent::MouseButtonReleased(MouseButton::Left),
+    );
+    assert!(
+        app.session().unwrap().shots().is_empty(),
+        "a cancelled drag does not shoot"
+    );
+    // Pull again and release: the shot is struck with the pulled power.
+    rt.handle_input(&mut app, &pixel(w * 0.8, h * 0.52));
+    rt.handle_input(&mut app, &InputEvent::MouseButtonPressed(MouseButton::Left));
+    rt.handle_input(&mut app, &pixel(w * 0.66, h * 0.52));
+    let set = app.session().unwrap().cue.power;
+    rt.handle_input(
+        &mut app,
+        &InputEvent::MouseButtonReleased(MouseButton::Left),
+    );
+    let shots = app.session().unwrap().shots();
+    assert_eq!(shots.len(), 1);
+    assert!(
+        (shots[0].speed
+            - physics_demo::cue::CueState {
+                power: set,
+                ..app.session().unwrap().cue
+            }
+            .speed())
+        .abs()
+            < 1e-12
+    );
+}
+
+#[test]
+fn the_power_meter_and_readout_follow_the_power() {
+    let Ok(backend) = WgpuBackend::new_offscreen_software(SIZE.0, SIZE.1) else {
+        println!("SKIP live: no software adapter");
+        return;
+    };
+    let mut app = play_app();
+    let mut rt = Runtime::new(Engine::new(EngineConfig::default()), backend).unwrap();
+    rt.setup(&mut app).unwrap();
+    let mut frames = Vec::new();
+    for power in [0.2, 0.65, 1.0] {
+        app.session_mut().unwrap().cue.power = power;
+        rt.frame(&mut app, 1.0 / 60.0).unwrap();
+        frames.push(rt.backend().read_offscreen_rgba8().unwrap());
+        save(
+            &format!("live_power_{:03}.png", (power * 100.0) as u32),
+            frames.last().unwrap(),
+        );
+    }
+    assert_ne!(frames[0], frames[1]);
+    assert_ne!(frames[1], frames[2]);
+    // Fine and coarse: Up held moves the power ten times faster than with Shift.
+    let power = |a: &PhysicsLive| a.session().unwrap().cue.power;
+    app.session_mut().unwrap().cue.power = 0.3;
+    rt.handle_input(
+        &mut app,
+        &InputEvent::KeyPressed {
+            key: KeyCode::Up,
+            repeat: false,
+        },
+    );
+    rt.frame(&mut app, 0.1).unwrap();
+    let coarse = power(&app) - 0.3;
+    rt.handle_input(
+        &mut app,
+        &InputEvent::KeyPressed {
+            key: KeyCode::ShiftLeft,
+            repeat: false,
+        },
+    );
+    let before = power(&app);
+    rt.frame(&mut app, 0.1).unwrap();
+    let fine = power(&app) - before;
+    assert!(
+        (coarse - 0.05).abs() < 1e-9 && (fine - 0.005).abs() < 1e-9,
+        "{coarse} {fine}"
+    );
 }

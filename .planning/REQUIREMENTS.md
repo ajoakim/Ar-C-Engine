@@ -1,31 +1,31 @@
 # Requirements: General-Purpose 3D Engine
 
 **Defined:** 2026-12-13
-**Milestone:** v1.12 Pool game: look and play
+**Milestone:** v1.13 Pool game: force and prediction
 **Core Value:** The engine core must remain general-purpose and independent of any specialized capability (planetary rendering, physics, scripting, etc.); specialized implementations are validated through demanding reference applications but never become assumptions embedded in the core.
 
-Scope rule: shading improvements go into the engine's own lit path (a general capability, usable by any app through `engine-sdk`), not into a pool-specific renderer and not by promoting the lab between extension families; extension families still do not depend on each other and `cargo xtask check-deps` must pass; physics-core stays render-free; CPU is truth, every GPU path has a CPU reference and a parity test that runs on hardware and on the software adapter without skips; no workarounds for adapter problems; visual results are rendered to PNG and inspected before they are called done; every new flag or env var is named in `docs/sdk-usage.md`; the game found in `local-research/` is never named; no scripting, ECS or editor. Archive of v1.11: `milestones/v1.11-REQUIREMENTS.md`.
+Scope rule: everything stays in `extensions/physics` (physics-core gets one observation hook, the contact log; physics-demo gets the rest); no new dependency; extension families do not depend on each other and `cargo xtask check-deps` must pass; CPU is truth (the prediction runs the real solver on a clone, there is no second model); `engine-render` stays GPU-type-free; visual results are rendered to PNG and inspected before they are called done; no `Instant` outside `telemetry.rs` and `*_bench.rs`; every new flag, key and env var is named in `docs/sdk-usage.md`; the game found in `local-research/` is never named. Archive of v1.12: `milestones/v1.12-REQUIREMENTS.md`.
 
-Reference application: the pool table of v1.11 in its live window, with the look of the material lab and a playable cue.
+Reference application: `pool_demo --aim`.
 
-## v1.12 Requirements
+## v1.13 Requirements
 
-### LOOK: PBR in the lit path and the pool look (Phases 64 and 65)
-- [x] **LOOK-01**: `RenderBackend::create_pbr_material` / `Resources::create_pbr_material` take a base map, an optional normal map and an optional occlusion-roughness-metallic map plus factors (roughness, metallic, clear coat, reflectance, normal and occlusion strength), build mip chains and return a texture id usable as a material's base colour texture; bad sizes and factors are typed errors; ADR-0080
-- [x] **LOOK-02**: The lit shader shades such a draw with GGX specular, Smith visibility, Schlick Fresnel, a clear-coat lobe, the maps and a hemispheric environment reflection, for the sun, extra lights and pool lights; `engine_render::pbr_shade` is the CPU reference
-- [x] **LOOK-03**: A GPU parity test compares seven pixels of three material cases (rough dielectric, coated gloss with a point light, metal with normal and occlusion maps) with the CPU reference within 3 of 255 on hardware and on the software adapter; plain textures keep the original shading and every existing test and golden of the engine crates stays green
-- [x] **LOOK-04**: The pool scene has generated felt (fibre height, normal and roughness maps that tile), a scanned walnut rail with varnish, phenolic balls with printed numbers on a high-resolution map and a roughness map, cushion rubber and pearl sights; unit tests cover determinism, tiling, normals and the numbers
-- [x] **LOOK-05**: The window lights the table with three shadowed spot lamps, a dim shadowed sun, contact shadows, ambient occlusion and tone mapping with bloom, and draws table pieces from real-size boxes with uv in metres
-- [x] **LOOK-06**: Pictures of the window (wide and close) were rendered offscreen and inspected by the executor; what looked wrong and what was fixed is recorded; ADR-0081; the scan's licence is recorded
-- [x] **LOOK-07**: `physics-demo` still depends on `engine-sdk` only for rendering (no `conventional-3d`); the decision not to promote lab code is an ADR
+### FRC: Force control (Phase 68)
+- [ ] **FRC-01**: The power can be set coarsely (Up and Down held, the wheel) and finely (Shift with either), the title shows the power as a percent and the cue-ball speed in m/s, and a unit test pins the speed-power inverse and the rates
+- [ ] **FRC-02**: Holding the left button and pulling the cursor back along the cue line sets the power (full power at 0.6 m of pull on the cloth), releasing shoots, a click without a pull still shoots, the right button or letting the pull back under 1 cm cancels; the aim does not move during a pull; unit tests and a window test with events
+- [ ] **FRC-03**: A power meter (track, quarter ticks, green, amber and red fill) is drawn on the near rail in the scene and follows the power; pictures at three powers were rendered and inspected
 
-### AIM: Cue, aiming and placement (Phases 66 and 67)
-- [x] **AIM-01**: A `CueState` holds aim direction, power, strike offset (limited to the miscue radius), elevation and phase, with tests for rotation, aiming at a point, power mapping, offset limits and conversion to a valid `Shot`
-- [x] **AIM-02**: In `pool_demo --aim` the mouse aims (the cursor ray on the cloth), arrow keys rotate and set power, W/A/S/D move the strike point, Q/E set elevation, Space or the left button shoots; the window title shows power, spin and elevation
-- [x] **AIM-03**: A cue stick (shaft, butt, ferrule and tip) is drawn in the scene in line with the shot, pulled back by the power, with an aim line to the first contact and a marker at the strike point on the cue ball
-- [x] **AIM-04**: After a scratch (or with `P`) the cue ball is in hand: a ghost follows the mouse, placement is validated (inside the nose lines, clear of pockets and balls), and the placement is part of the next shot's data
-- [x] **AIM-05**: Every shot played in the window is recorded as `Shot` data (with its placement); the session is written as a replay trace that `pool_demo --verify` reproduces bit for bit; a headless test drives the window with input events, saves the session and verifies it
-- [x] **AIM-06**: A linear cue-tip squirt (`SceneDesc::squirt`, default 0, not serialised when 0) turns a side strike away from the struck side, with closed-form tests and unchanged golden traces
+### PRD: Shot prediction (Phase 69)
+- [ ] **PRD-01**: `physics-core` can log, per substep, the contacts the solver used (`World::set_contact_log`), off by default, without changing the state hash; a test shows it sees a collision that is over inside one step
+- [ ] **PRD-02**: `Predictor` clones the game, strikes the same `Shot` through `PoolGame::strike`, steps the clone with `PoolGame::step` and records the paths of the struck ball and the balls it touches: path to the first contact, then the struck ball and each ball it touched to their next contact, then stop; contacts with a ball or a cushion; pockets and rest end a path; tests for a straight hit, a cut, a bank and a pocket
+- [ ] **PRD-03**: With spin and squirt the predicted positions equal the played shot's positions bit for bit, step by step through both interactions, and the interaction step is the step in which the real world's own contact log has the pair (test)
+- [ ] **PRD-04**: Work is done in slices of `SLICE_STEPS` steps with reused buffers; the cost per step and the worst slice are measured in `tests/pool_bench.rs` (recorded, not asserted); a changed shot, depth or game state restarts it
 
-### GAT: Gates (Phase 67)
-- [x] **GAT-05**: Docs name every new flag, the physics visual gate documents what is and is not covered for the window, goldens are unchanged or regenerated by `scripts/update-physics-goldens.sh`, ADR-0082 and ADR-0083 are accepted, and the milestone audit, archive, tag and retrospective are written
+### PVW: Prediction in the window (Phase 70)
+- [ ] **PVW-01**: `pool_demo --aim` draws the cue ball path to its first contact, a ghost ring at the touch, a marker at each contact point, and after the first contact the struck object ball's path and the cue ball's deflected path each to their next contact, in distinct colours, on the cloth, with simplified polylines
+- [ ] **PVW-02**: `F` shows or hides the prediction, `X` switches the depth between 1 and 2, `--predict <0|1|2>` sets the starting depth (0 off, default 2); recomputed whenever aim, power, spin, elevation or the game changes, without a hitch
+- [ ] **PVW-03**: Offscreen pictures of a straight hit, a cut, a bank and a shot with spin were rendered and inspected, the flaws found (line thickness, hidden lines, clutter, z-fighting) were fixed, and representative pictures are in `docs/images/physics/pool/`
+- [ ] **PVW-04**: A window test checks that the prediction drawn for the aim in the window equals the shot then played
+
+### GAT: Gates (Phase 70)
+- [ ] **GAT-06**: Docs name every new flag and key, ADR-0084 to ADR-0086 are accepted, goldens and traces are unchanged, and the milestone audit, archive, tag and retrospective are written

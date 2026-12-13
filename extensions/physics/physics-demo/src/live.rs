@@ -9,7 +9,7 @@
 
 #![allow(clippy::result_large_err)] // `SdkError` is the SDK's own error type, the `App` trait's result
 
-use crate::cue::{CUE_LENGTH, Phase, aim_line, cursor_on_cloth};
+use crate::cue::{CUE_LENGTH, Drag, Phase, aim_line, cursor_on_cloth, meter_fill};
 use crate::looks::{self, FELT_TILE_M, SurfaceMaps, WOOD_TILE_M};
 use crate::play::PlaySession;
 use crate::pool::{BALL_RADIUS, PoolGame, SceneDesc, Shot, Surface};
@@ -20,6 +20,17 @@ use engine_sdk::{
 };
 use physics_core::{DVec3 as PVec, Shape, World};
 use std::collections::HashMap;
+
+/// Power change per second with Up and Down (coarse) and with Shift held (fine), and per wheel notch.
+const COARSE_RATE: f64 = 0.5;
+const FINE_RATE: f64 = 0.05;
+const COARSE_WHEEL: f64 = 0.05;
+const FINE_WHEEL: f64 = 0.01;
+
+/// Length of the power meter on the near rail, m.
+const METER_LENGTH: f64 = 1.0;
+/// Where it starts along x (right of the side pocket).
+const METER_START: f64 = 0.12;
 
 /// What the window simulates.
 pub enum LiveContent {
@@ -67,6 +78,8 @@ struct Ui {
     saved_shots: usize,
     title: String,
     fx: Option<CueFx>,
+    /// The mouse pull-back in progress (left button held while aiming).
+    drag: Option<Drag>,
 }
 
 /// Meshes and materials of the cue, the aim line and the markers.
@@ -77,6 +90,8 @@ struct CueFx {
     bad: MaterialId,
     marker: MaterialId,
     cue_ball: MaterialId,
+    /// Power meter: track, tick, then the green, amber and red fill.
+    meter: [MaterialId; 5],
 }
 
 /// The shaft of the cue between two distances from the tip (metres), along +x, as a cone frustum
@@ -289,6 +304,7 @@ impl PhysicsLive {
                 saved_shots: 0,
                 title: String::new(),
                 fx: None,
+                drag: None,
             },
         }
     }
@@ -393,20 +409,27 @@ impl PhysicsLive {
         }
     }
 
-    fn point_at_cursor(&mut self) {
-        let Some(c) = self.ui.cursor else {
-            return;
-        };
-        let Some((x, z)) = cursor_on_cloth(
+    /// The cloth point under the cursor.
+    fn cloth_point(&self) -> Option<(f64, f64)> {
+        cursor_on_cloth(
             self.cam.eye,
             self.cam.target,
             self.cam.tan_half_fov,
             self.ui.window,
-            c,
-        ) else {
+            self.ui.cursor?,
+        )
+    }
+
+    fn point_at_cursor(&mut self) {
+        let Some((x, z)) = self.cloth_point() else {
             return;
         };
         if let LiveContent::Play(s) = &mut self.content {
+            // While the button is down the cursor sets the power, the aim stays.
+            if let (Some(d), Phase::Aiming) = (&mut self.ui.drag, s.phase()) {
+                d.update(&mut s.cue, (x, z));
+                return;
+            }
             match s.phase() {
                 Phase::Aiming => {
                     let from = s.cue_position();
@@ -455,14 +478,41 @@ impl PhysicsLive {
                 }
             }
             InputEvent::KeyReleased { key } => self.ui.held.retain(|k| k != key),
-            InputEvent::MouseButtonPressed(MouseButton::Left) => self.fire(),
+            InputEvent::MouseButtonPressed(MouseButton::Left) => {
+                // While aiming the button starts a pull-back (a click without a pull still shoots
+                // on release); in hand it puts the ball down at once.
+                let at = self.cloth_point();
+                match (&self.content, at) {
+                    (LiveContent::Play(s), Some(at)) if s.phase() == Phase::Aiming => {
+                        self.ui.drag = Some(Drag::new(at, &s.cue));
+                    }
+                    _ => self.fire(),
+                }
+            }
+            InputEvent::MouseButtonReleased(MouseButton::Left) => {
+                if let (Some(d), LiveContent::Play(s)) = (self.ui.drag.take(), &mut self.content)
+                    && d.release(&mut s.cue)
+                {
+                    self.fire();
+                }
+            }
+            InputEvent::MouseButtonPressed(MouseButton::Right) => {
+                if let (Some(d), LiveContent::Play(s)) = (self.ui.drag.take(), &mut self.content) {
+                    d.cancel(&mut s.cue);
+                }
+            }
             InputEvent::CursorMoved { x, y } => {
                 self.ui.cursor = Some((*x, *y));
                 self.point_at_cursor();
             }
             InputEvent::MouseWheel { lines_y, .. } => {
+                let step = if self.ui.held.contains(&KeyCode::ShiftLeft) {
+                    FINE_WHEEL
+                } else {
+                    COARSE_WHEEL
+                };
                 if let LiveContent::Play(s) = &mut self.content {
-                    s.cue.add_power(0.05 * f64::from(*lines_y));
+                    s.cue.add_power(step * f64::from(*lines_y));
                 }
             }
             _ => {}
@@ -492,8 +542,9 @@ impl PhysicsLive {
             if turn != 0.0 {
                 s.cue.rotate(turn);
             }
+            let rate = if fine < 1.0 { FINE_RATE } else { COARSE_RATE };
             s.cue
-                .add_power((down(KeyCode::Up) - down(KeyCode::Down)) * 0.5 * dt);
+                .add_power((down(KeyCode::Up) - down(KeyCode::Down)) * rate * dt);
             s.cue.move_offset(
                 (down(KeyCode::D) - down(KeyCode::A)) * 0.5 * dt,
                 (down(KeyCode::W) - down(KeyCode::S)) * 0.5 * dt,
@@ -518,8 +569,9 @@ impl PhysicsLive {
             Phase::Rolling => "rolling",
         };
         let title = format!(
-            "pool - {state} | power {:.0}% spin ({:+.2}, {:+.2}) elevation {:.2} | shots {done}, pocketed {pocketed} | Space shoot, mouse aim, arrows, WASD spin, Q/E raise, P hand, Enter rack, Esc quit",
+            "pool - {state} | power {:.0}% = {:.2} m/s, spin ({:+.2}, {:+.2}) elevation {:.2} | shots {done}, pocketed {pocketed} | Space shoot, mouse aim, hold left and pull back to set power, Up/Down (Shift fine), WASD spin, Q/E raise, P hand, Enter rack, Esc quit",
             s.cue.power * 100.0,
+            s.cue.speed(),
             s.cue.offset.0,
             s.cue.offset.1,
             s.cue.elevation,
@@ -715,12 +767,20 @@ impl App for PhysicsLive {
                     let bad = flat(res, scene, [200, 40, 30], 0.5)?;
                     let marker = flat(res, scene, [190, 30, 30], 0.4)?;
                     let cue_ball = *mats.get(game.pieces.len()).unwrap_or(&guide);
+                    let meter = [
+                        flat(res, scene, [8, 8, 8], 1.0)?,
+                        flat(res, scene, [235, 235, 225], 0.5)?,
+                        flat(res, scene, [10, 120, 40], 1.0)?,
+                        flat(res, scene, [190, 110, 0], 1.0)?,
+                        flat(res, scene, [190, 15, 10], 1.0)?,
+                    ];
                     self.ui.fx = Some(CueFx {
                         segments,
                         guide,
                         bad,
                         marker,
                         cue_ball,
+                        meter,
                     });
                 }
             }
@@ -916,6 +976,28 @@ impl App for PhysicsLive {
                         Vec3::splat(0.0028),
                         fx.marker,
                     );
+                    // Power meter on the near rail: a track with ticks every quarter and a fill.
+                    let t = &s.game.table;
+                    let reach = t.cushion_half * 2.0_f64.sqrt() * 2.0 + t.rail_width * 0.5;
+                    let (mz, my) = (t.half_width + reach - 0.03, t.rail_height + 0.0015);
+                    let x0 = METER_START;
+                    let mut bar = |from: f64, to: f64, mat, w: f64, lift: f64| {
+                        put(
+                            cube,
+                            PVec::new(x0 + 0.5 * (from + to) * METER_LENGTH, my + lift, mz),
+                            Quat::IDENTITY,
+                            Vec3::new(((to - from) * METER_LENGTH) as f32, 0.001, w as f32),
+                            mat,
+                        );
+                    };
+                    bar(0.0, 1.0, fx.meter[0], 0.032, 0.0);
+                    for (from, to, zone) in meter_fill(s.cue.power) {
+                        bar(from, to, fx.meter[2 + zone], 0.024, 0.0008);
+                    }
+                    for k in 0..=4 {
+                        let f = f64::from(k) / 4.0;
+                        bar(f - 0.003, f + 0.003, fx.meter[1], 0.04, 0.0016);
+                    }
                     let (end, _hit) = aim_line(&s.game, ball, s.cue.aim);
                     let len = ((end.0 - center.x).powi(2) + (end.1 - center.z).powi(2)).sqrt();
                     let mut d = 2.4 * BALL_RADIUS;

@@ -1,16 +1,16 @@
 ---
 gsd_state_version: 1.0
-milestone: v1.12
-milestone_name: Pool game: look and play
-status: milestone_complete
+milestone: v1.13
+milestone_name: Pool game: force and prediction
+status: in_progress
 last_updated: "2026-12-13T00:00:00.000Z"
 last_activity: 2026-12-13
 progress:
-  total_phases: 4
-  completed_phases: 4
-  total_plans: 4
-  completed_plans: 4
-  percent: 100
+  total_phases: 3
+  completed_phases: 1
+  total_plans: 3
+  completed_plans: 1
+  percent: 33
 ---
 
 # Project State
@@ -24,10 +24,10 @@ See: .planning/PROJECT.md (updated 2026-12-12, v1.11 started)
 
 ## Current Position
 
-Phase: 63 (complete)
+Phase: 68 (complete), 69 next
 Plan: -
-Status: Milestone v1.12 shipped and tagged locally (phases 64 to 67, ADR-0080 to 0083); earlier: phases 58 to 63 complete (world, collision, solver, materials, ball dynamics, pool table and live window; ADR-0073 to 0078); Milestone v1.11 shipped and tagged; next milestone not chosen
-Last activity: 2026-12-13 - v1.12 closed
+Status: Milestone v1.13 started 2026-12-13 (phases 68 to 70, force control and shot prediction, ADR-0084 to 0086); Milestone v1.12 shipped and tagged locally (phases 64 to 67, ADR-0080 to 0083); earlier: phases 58 to 63 complete (world, collision, solver, materials, ball dynamics, pool table and live window; ADR-0073 to 0078); Milestone v1.11 shipped and tagged; next milestone not chosen
+Last activity: 2026-12-13 - Phase 68 force control done
 
 ## Performance Metrics
 
@@ -59,6 +59,9 @@ Last activity: 2026-12-13 - v1.12 closed
 - Phase 07.1 inserted after Phase 7: Hex-Grid Planet Topology & Descent Performance (user flight found detail not streaming in, descent crash/stutter, no telemetry; H3-inspired hex topology chosen) (URGENT)
 
 ### Decisions
+
+- v1.13 scope (2026-12-13): force control and shot prediction in the pool window, phases 68-70. The prediction is the real solver on a clone (no approximate model); physics-core gets a contact log (observation only) because a collision inside one step is over before `contacts()` can see it.
+- 68: Force control (ADR-0084). `cue::Drag` (0.6 m of pull is full power, click without pull shoots, right button cancels), fine (Shift) and coarse rates, meter on the near rail, title with percent and m/s.
 
 - v1.11 scope (2026-12-12): physics foundations for a pool game, phases 58-63. ADR-0073 chooses a small in-house deterministic solver over wrapping rapier (determinism, CPU truth, no heavy deps, billiard contact model); lives in `extensions/physics`. Open: demo render path under the no-cross-family rule (ADR-0074 in Phase 58).
 - v1.10 closed 2026-12-12 with 22 of 22 requirements (scans at 512 px), tech debt accepted; no full-workspace test run; nothing pushed.
