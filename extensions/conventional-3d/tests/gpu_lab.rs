@@ -526,9 +526,8 @@ fn read_rgb(path: &Path) -> RenderedImage {
 fn check_golden(dir: &str, scene: &str, img: &RenderedImage, tol: u8, max_bad: usize) {
     let path = golden_path(dir, scene);
     if env_flag("ARC_UPDATE_GOLDENS") {
-        std::fs::create_dir_all(path.parent().unwrap()).expect("dir");
-        img.write_png(&path).expect("write golden");
-        println!("wrote golden {}", path.display());
+        // Rewritten by `update_goldens_and_write_the_contact_sheet`, in one place.
+        println!("SKIP golden check: update mode");
         return;
     }
     if !path.exists() {
@@ -587,5 +586,202 @@ fn gpu_image_matches_the_per_os_golden() {
         let gpu = gpu_render(&mut b, &sheet, &mats);
         // Same tolerance as the image-diff suite: 2 of 255, a few pixels.
         check_golden(platform_dir(), name, &gpu, 2, 4);
+    }
+}
+
+// ------------------------------------------------------------------------ visual regression gate
+
+/// Where CI collects images (`image-diff` artifacts), as for the other image tests.
+fn artifact_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/image-diff")
+}
+
+/// One row of a contact sheet: the image before, the image after, and their difference times 8.
+fn contact_row(before: Option<&RenderedImage>, after: &RenderedImage) -> RenderedImage {
+    let (w, h) = (after.width as usize, after.height as usize);
+    let mut rgb = vec![40u8; w * 3 * h * 3];
+    for y in 0..h {
+        for x in 0..w {
+            let o = (y * w + x) * 3;
+            for c in 0..3 {
+                let a = after.rgb[o + c];
+                let b = before
+                    .filter(|b| (b.width, b.height) == (after.width, after.height))
+                    .map_or(a, |b| b.rgb[o + c]);
+                let d = (u16::from(a.abs_diff(b)) * 8).min(255) as u8;
+                for (k, v) in [b, a, d].into_iter().enumerate() {
+                    rgb[(y * w * 3 + k * w + x) * 3 + c] = v;
+                }
+            }
+        }
+    }
+    RenderedImage {
+        width: (w * 3) as u32,
+        height: h as u32,
+        rgb,
+    }
+}
+
+/// Stack rows (left aligned, grey padding) and write `target/image-diff/<name>.png`.
+fn write_contact_sheet(name: &str, rows: &[RenderedImage]) -> PathBuf {
+    let width = rows.iter().map(|r| r.width).max().unwrap_or(1);
+    let height: u32 = rows.iter().map(|r| r.height).sum();
+    let mut rgb = vec![40u8; (width * height * 3) as usize];
+    let mut y0 = 0;
+    for r in rows {
+        for y in 0..r.height {
+            let (src, dst) = (
+                (y * r.width * 3) as usize,
+                (((y0 + y) * width) * 3) as usize,
+            );
+            rgb[dst..dst + (r.width * 3) as usize]
+                .copy_from_slice(&r.rgb[src..src + (r.width * 3) as usize]);
+        }
+        y0 += r.height;
+    }
+    let path = artifact_dir().join(format!("{name}.png"));
+    std::fs::create_dir_all(artifact_dir()).expect("artifact dir");
+    RenderedImage { width, height, rgb }
+        .write_png(&path)
+        .expect("contact sheet");
+    path
+}
+
+/// REG-02: with `ARC_UPDATE_GOLDENS=1` rewrite every lab golden (the shared CPU goldens of all
+/// scenes, and on a software adapter the per-OS GPU goldens) and write
+/// `target/image-diff/lab-contact-sheet.png`: one row per golden, left to right the old golden
+/// (grey when there was none), the new image and their difference times 8. Run it with
+/// `scripts/update-lab-goldens.sh`; look at the sheet before committing the goldens.
+#[test]
+fn update_goldens_and_write_the_contact_sheet() {
+    if !env_flag("ARC_UPDATE_GOLDENS") {
+        println!("SKIP: set ARC_UPDATE_GOLDENS=1 (scripts/update-lab-goldens.sh) to regenerate");
+        return;
+    }
+    let mut gpu = software();
+    let mut rows = Vec::new();
+    let mut rewrite = |dir: &str, scene: &str, img: &RenderedImage| {
+        let path = golden_path(dir, scene);
+        let before = path.exists().then(|| read_rgb(&path));
+        std::fs::create_dir_all(path.parent().unwrap()).expect("dir");
+        img.write_png(&path).expect("write golden");
+        println!("wrote golden {}", path.display());
+        rows.push(contact_row(before.as_ref(), img));
+    };
+    for (name, w, h) in SCENES {
+        let (sheet, mats) = load(name, w, h);
+        rewrite("cpu", name, &render_sheet(&sheet, &mats).expect("cpu"));
+        if name != "reference"
+            && let Some(b) = gpu.as_mut()
+        {
+            rewrite(platform_dir(), name, &gpu_render(b, &sheet, &mats));
+        }
+    }
+    let path = write_contact_sheet("lab-contact-sheet", &rows);
+    println!("contact sheet: {}", path.display());
+}
+
+/// REG-01 bound: the reference sheet as the GPU draws it (or any variant) against the shared CPU
+/// golden. The relief bound of `deep_relief` (ADR-0071): at most two pixels over 2 levels, none
+/// over 32, the common mean bound and the common 0.02 percent of pixels over 1. Tight enough
+/// that every control in `visual_gate_catches_visible_changes` fails it.
+fn gate(actual: &RenderedImage, golden: &RenderedImage) -> Result<Delta, String> {
+    let d = delta(actual, golden);
+    let bad = if d.max > RELIEF_MAX_DELTA {
+        Some(format!("max channel delta {}", d.max))
+    } else if d.over2 > RELIEF_MAX_BAD {
+        Some(format!("{} pixels over 2 levels", d.over2))
+    } else if d.over1 as f64 > MAX_OVER1_FRACTION * d.pixels as f64 {
+        Some(format!("{} pixels over 1 level", d.over1))
+    } else if d.mean > MAX_MEAN {
+        Some(format!("mean delta {}", d.mean))
+    } else {
+        None
+    };
+    bad.map_or(Ok(d), Err)
+}
+
+fn reference_golden() -> RenderedImage {
+    let path = golden_path("cpu", "reference");
+    assert!(path.exists(), "missing {}", path.display());
+    read_rgb(&path)
+}
+
+/// Gate a render; on failure write `target/image-diff/lab-gate-<name>.png` (golden, actual,
+/// difference times 8) for the CI artifact before reporting.
+fn gate_or_report(
+    name: &str,
+    actual: &RenderedImage,
+    golden: &RenderedImage,
+) -> Result<(), String> {
+    gate(actual, golden).map(drop).inspect_err(|_| {
+        let p = write_contact_sheet(
+            &format!("lab-gate-{name}"),
+            &[contact_row(Some(golden), actual)],
+        );
+        println!("gate failed, contact sheet {}", p.display());
+    })
+}
+
+/// REG-01: the reference sheet, drawn by the GPU pass on the software adapter (WARP or lavapipe),
+/// stays within the gate bound of the shared CPU golden on every operating system that has one.
+#[test]
+fn visual_gate_software_adapter_matches_the_reference_golden() {
+    let Some(mut b) = software() else { return };
+    let (w, h) = (480, 480);
+    let (sheet, mats) = load("reference", w, h);
+    let golden = reference_golden();
+    assert_eq!((golden.width, golden.height), (w, h));
+    let actual = gpu_render(&mut b, &sheet, &mats);
+    gate_or_report("software-adapter", &actual, &golden).expect("visual gate");
+    println!("visual gate: {:?}", delta(&actual, &golden));
+}
+
+/// REG-01, the same gate on the CPU image needs no adapter: it must be exactly the golden, and a
+/// modest visible change of the sheet (each control below) must not get through the gate. These
+/// are the negative controls: if the gate ever passes one of them it checks nothing.
+#[test]
+fn visual_gate_catches_visible_changes() {
+    let (sheet, mats) = load("reference", 480, 480);
+    let golden = reference_golden();
+    let same = render_sheet(&sheet, &mats).expect("cpu");
+    assert_eq!(same, golden, "the CPU image is the golden");
+    gate(&same, &golden).expect("unchanged sheet passes");
+    type Change = (&'static str, fn(&mut Sheet));
+    // (A plain exposure change is no control here: the shipped sheet meters its exposure, which
+    // divides a scale factor out again.)
+    let changes: [Change; 8] = [
+        ("ambient-10-percent", |s| s.ambient *= 1.1),
+        ("auto-exposure-off", |s| s.auto_exposure = false),
+        ("key-light-turned", |s| s.lights[0].direction[1] -= 0.08),
+        ("depth-standard", |s| s.depth = Depth::Standard),
+        ("self-shadow-off", |s| s.self_shadow = false),
+        ("projection-latlong", |s| s.projection = Projection::LatLong),
+        ("environment-daylight", |s| {
+            s.environment = EnvMode::Daylight
+        }),
+        ("filter-bilinear", |s| s.filter = FilterMode::Bilinear),
+    ];
+    for (name, change) in changes {
+        let mut s = sheet.clone();
+        change(&mut s);
+        let img = render_sheet(&s, &mats).expect("cpu");
+        let verdict = gate(&img, &golden).map(drop);
+        println!("control {name}: {verdict:?}");
+        assert!(verdict.is_err(), "the gate let `{name}` through");
+    }
+    // A swapped pair of materials is a different picture, not a tolerance question.
+    let mut s = sheet.clone();
+    let mut swapped = mats.clone();
+    s.materials.swap(0, 1);
+    swapped.swap(0, 1);
+    let img = render_sheet(&s, &swapped).expect("cpu");
+    assert!(gate(&img, &golden).is_err());
+    // On the software adapter too: the GPU image of a changed sheet fails the same gate.
+    if let Some(mut b) = software() {
+        let mut s = sheet.clone();
+        s.ambient *= 1.1;
+        let img = gpu_render(&mut b, &s, &mats);
+        assert!(gate(&img, &golden).is_err());
     }
 }
