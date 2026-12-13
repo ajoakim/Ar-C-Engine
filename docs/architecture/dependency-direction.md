@@ -21,11 +21,14 @@ Dependencies flow downward only: a crate may depend only on crates of a strictly
 | `conventional-3d` | extensions/conventional-3d | 6 | `engine-sdk` |
 | `physics-core` | extensions/physics/physics-core | 6 | `engine-math`, `engine-core`; external `serde`, `thiserror` only; render-free and never depended on by the core (ADR-0073) |
 | `physics-demo` | extensions/physics/physics-demo | 7 | `physics-core`, `engine-sdk` (the live window, ADR-0078); external `png`, `ron`, `serde`, `thiserror`; headless PNG rendering, the pool table demonstration (ADR-0074, ADR-0078); dev-only: `engine-render-wgpu` (the window test on the software adapter) |
+| `physics-materials` | extensions/physics/physics-materials | 7 | `physics-core`, `engine-sdk` (the render `Material` type); external `ron`, `serde`, `thiserror`; one surface-material definition that drives both the physics pair table and the PBR look, with wetness, wear and heat state and breakable bodies (ADR-0091, ADR-0092) |
+| `script-core` | extensions/scripting/script-core | 6 | none of the workspace; external `rhai` and `thiserror` only; the sandboxed, budgeted script layer, which knows no engine or physics type and reaches the application through the `Host` trait (ADR-0087) |
 | `planetary-core` | extensions/planetary/planetary-core | 6 | `engine-sdk` (defines the `HeightProvider` trait of the dataset arm of `PlanetTerrain`; knows nothing of tile files, ADR-0021) |
 | `planetary-dataset` | extensions/planetary/planetary-dataset | 7 | `engine-sdk`, `planetary-core`; external `lz4_flex` (the only crate allowed to use it, ADR-0021) |
 | `planetary-terrain` | extensions/planetary/planetary-terrain | 7 | `engine-sdk`, `planetary-core` |
 | `planetary-app` | extensions/planetary/planetary-app | 8 | `engine-sdk`, `planetary-core`, `planetary-dataset` (opens the baked pack for `--dataset`), `planetary-terrain`; the example converts `--target` latitude/longitude to a direction with libm trigonometry, a command-line camera placement outside the deterministic path; dev-only: `engine-render`, `engine-render-wgpu` (atmosphere image-scene test, ADR-0019) |
 | `planetary-bake` | extensions/planetary/planetary-bake | 8 | `engine-sdk`, `planetary-core`, `planetary-dataset`; external `tiff` and `sha2`; the only crate allowed to use trigonometry on geographic coordinates (ADR-0021) |
+| `scripted-demos` | apps/scripted-demos | host application (exempt from tiers) | `engine-sdk`, `physics-core`, `physics-demo`, `physics-materials`, `script-core`: the host layer that binds the script layer to the engine, the physics world and the pool game; the only place two extension families meet (ADR-0088); under `apps/`, which is not an extension family, and R7 forbids anything else from depending on it |
 | `xtask` | xtask | tooling (exempt from tiers) | none (uses cargo_metadata) |
 | `ecs-bench` | spikes/ecs-bench | tooling (exempt from tiers) | `engine-math`, `engine-world`; the only crate allowed to depend on `hecs` (ADR-0017) |
 | `alloc-bench` | spikes/alloc-bench | tooling (exempt from tiers) | `engine-sdk` (dev: `physics-core`); owns the one counting `GlobalAlloc` (the only code in the repository allowed `unsafe`, ADR-0054) |
@@ -41,6 +44,7 @@ Enforced by `cargo xtask check-deps`; the IDs below are the exact rule IDs it re
 - `extension-cross-dependency` (R4): an extension family (`extensions/conventional-3d`, `extensions/physics/*`, `extensions/planetary/*`) may not depend on another family.
 - `tier-violation` (R5): a workspace crate may only depend on workspace crates of a strictly lower tier.
 - `unlisted-crate` (R6): every workspace package under `crates/` or `extensions/` must appear in the layer table (`xtask/src/layers.rs`).
+- `app-depended-on` (R7): a package under `apps/` (a host application, ADR-0088) may depend on several extension families, which is the one place they meet; no package outside `apps/` may depend on one.
 
 ## Third-party isolation
 

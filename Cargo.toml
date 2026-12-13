@@ -18,6 +18,9 @@ members = [
     "extensions/conventional-3d",
     "extensions/physics/physics-core",
     "extensions/physics/physics-demo",
+    "extensions/physics/physics-materials",
+    "extensions/scripting/script-core",
+    "apps/scripted-demos",
     "extensions/planetary/planetary-core",
     "extensions/planetary/planetary-dataset",
     "extensions/planetary/planetary-terrain",
@@ -58,6 +61,9 @@ engine-render-wgpu = { path = "crates/engine-render-wgpu" }
 engine-sdk = { path = "crates/engine-sdk" }
 debug-ui = { path = "crates/debug-ui" }
 physics-core = { path = "extensions/physics/physics-core" }
+physics-materials = { path = "extensions/physics/physics-materials" }
+physics-demo = { path = "extensions/physics/physics-demo" }
+script-core = { path = "extensions/scripting/script-core" }
 cargo_metadata = "0.23.1"
 glam = { version = "0.34.3", features = ["serde"] }
 tracing = "0.1.44"
@@ -65,6 +71,8 @@ tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 crossbeam-channel = "0.5.17"
 serde = { version = "1.0.229", features = ["derive"] }
 ron = "0.12.3"
+# Scripting (ADR-0087): no wall clock (`no_time`), no `import` (`no_module`); default `std` kept for `f64` maths.
+rhai = { version = "1.27.0", default-features = false, features = ["std", "no_time", "no_module"] }
 thiserror = "2.0.21"
 wgpu = "30.0.2"
 # Same version wgpu resolves; WGSL front end only, for shader hot reload validation (ADR-0057).

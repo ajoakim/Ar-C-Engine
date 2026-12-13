@@ -45,7 +45,7 @@ fn docs_cover_all_crates() {
     for (name, _) in packages() {
         require(file, &doc, &format!("`{name}`"));
     }
-    const ALL: [Rule; 7] = [
+    const ALL: [Rule; 8] = [
         Rule::CoreDependsOnExtension,
         Rule::WgpuOutsideAllowedCrate,
         Rule::WinitOutsideAllowedCrate,
@@ -53,6 +53,7 @@ fn docs_cover_all_crates() {
         Rule::ExtensionCrossDependency,
         Rule::TierViolation,
         Rule::UnlistedCrate,
+        Rule::AppDependedOn,
     ];
     for r in ALL {
         require(file, &doc, r.id());

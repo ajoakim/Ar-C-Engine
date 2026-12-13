@@ -1,0 +1,18 @@
+[package]
+name = "physics-materials"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "One surface-material definition that drives both physics and PBR appearance, with wetness, wear and heat state and breakable bodies (ADR-0091, ADR-0092)."
+
+[dependencies]
+engine-sdk.workspace = true
+physics-core.workspace = true
+ron.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

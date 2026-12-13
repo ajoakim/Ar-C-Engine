@@ -24,6 +24,9 @@ confidence-threshold = 0.93
 # Scoped to this crate only so the font licenses are not allowed workspace-wide.
 exceptions = [
     { crate = "epaint_default_fonts", allow = ["OFL-1.1", "Ubuntu-font-1.0"] },
+    # rhai (ADR-0087): smartstring is MPL-2.0 (file-level copyleft, used unmodified); tiny-keccak is CC0-1.0 (public domain, via ahash compile-time-rng).
+    { crate = "smartstring", allow = ["MPL-2.0"] },
+    { crate = "tiny-keccak", allow = ["CC0-1.0"] },
 ]
 
 [licenses.private]

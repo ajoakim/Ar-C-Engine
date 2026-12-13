@@ -16,6 +16,7 @@
 - ✅ **v1.11 Physics foundations** — Phases 58-63 (shipped 2026-12-12, tech debt accepted) — [archive](milestones/v1.11-ROADMAP.md)
 - ✅ **v1.12 Pool game: look and play** — Phases 64-67 (shipped 2026-12-13, tech debt accepted) — [archive](milestones/v1.12-ROADMAP.md)
 - ✅ **v1.13 Pool game: force and prediction** — Phases 68-70 (shipped 2026-12-13, tech debt accepted) — [archive](milestones/v1.13-ROADMAP.md)
+- 🚧 **v1.14 Scripting and material simulation** — Phases 71-76 (in progress)
 - ⭐ **Phase 14 Real Earth: dataset-backed planet** — user-prioritised next (decided 2026-11-28); see below
 - ⭐ **Phase 15 Atmosphere, lighting and post (photographic orbit look)** - user-prioritised (decided 2026-11-28, after the user could not see a credible orbit view); see below
 - ⭐ **Phase 16 GPU offload (profile, compute framework, GPU-driven draw, GPU tile generation spike)** - user-prioritised (decided 2026-11-29: "focus on offloading work to the GPU from the CPU"); see below
@@ -130,6 +131,47 @@ Phases 68-70, 3 plans, 12/12 requirements satisfied: a power meter, percent and 
 </details>
 
 ## Phase Details
+
+### 🚧 v1.14 Scripting and material simulation (In progress)
+
+**Milestone Goal:** A sandboxed, budgeted, deterministic script layer drives the engine and the physics world (a pool game whose rules are a script, a scene script, hot reload in the running window), and materials behave: one definition drives physics and look, wetness, wear and heat change grip and appearance together, and glass breaks into shards.
+
+### Phase 71: Script core
+**Goal**: A Rhai-based script layer with a closed host surface, an operation budget, typed errors with file and line, deterministic maths and hot reload.
+**Requirements**: SCR-01, SCR-02, SCR-03, SCR-04, SCR-05
+**Plans**: 1 plan
+- [x] 71-01-PLAN.md - `script-core` (ADR-0087)
+
+### Phase 72: Host layer and bindings
+**Goal**: A host crate under `apps/` binds `Vars`, the scene world, input and the physics world to scripts; a scene script spawns bodies.
+**Requirements**: HST-01, HST-02, HST-03, HST-04
+**Plans**: 1 plan
+- [ ] 72-01-PLAN.md - rule R7, `physics-core` additions, `scripted-demos` host, `scripted_scene` (ADR-0088, ADR-0089)
+
+### Phase 73: Scripted pool
+**Goal**: The pool rules and a shot sequence are a script; the session replays bit for bit; the window hot reloads the script.
+**Requirements**: PLS-01, PLS-02, PLS-03, PLS-04
+**Plans**: 1 plan
+- [ ] 73-01-PLAN.md - pool host binding, `scripted_pool`, window test (ADR-0090)
+
+### Phase 74: Materials that behave
+**Goal**: One definition drives physics and look; wetness, wear and heat change grip and appearance through one rule.
+**Requirements**: MAT-01, MAT-02, MAT-03
+**Plans**: 1 plan
+- [ ] 74-01-PLAN.md - `physics-materials` surface definition and state (ADR-0091)
+
+### Phase 75: Fracture and script access
+**Goal**: Breakable bodies split into shards under an impact threshold; scripts read and set material state.
+**Requirements**: FRG-01, FRG-02, FRG-03
+**Plans**: 1 plan
+- [ ] 75-01-PLAN.md - fracture, script bindings, `material_demo` (ADR-0092)
+
+### Phase 76: Pictures, gates, docs and milestone gate
+**Goal**: Visual gates with negative controls, contact sheets, docs and wiki, audit and tag.
+**Requirements**: GAT-07, GAT-08, GAT-09
+**Plans**: 1 plan
+- [ ] 76-01-PLAN.md - gates, docs, close (ADR-0093)
+
 
 ### Phase 9: Overlay, CI & Test Hygiene
 **Goal**: The diagnostics overlay is accurate and robust, and CI and image-diff checks stop hiding small regressions
@@ -543,6 +585,12 @@ Plans:
 | 68. Force control | v1.13 | 1/1 | Complete | 2026-12-13 |
 | 69. Shot prediction engine | v1.13 | 1/1 | Complete | 2026-12-13 |
 | 70. Prediction in the window and milestone gate | v1.13 | 1/1 | Complete | 2026-12-13 |
+| 71. Script core | v1.14 | 1/1 | Complete | 2026-12-13 |
+| 72. Host layer and bindings | v1.14 | 0/1 | Planned | - |
+| 73. Scripted pool | v1.14 | 0/1 | Planned | - |
+| 74. Materials that behave | v1.14 | 0/1 | Planned | - |
+| 75. Fracture and script access | v1.14 | 0/1 | Planned | - |
+| 76. Pictures, gates, docs and milestone gate | v1.14 | 0/1 | Planned | - |
 
 ### Phase 16: GPU offload (USER-PRIORITISED)
 **Goal**: Move CPU work to the GPU where measurement says it pays, behind a capability negotiation with a CPU fallback, with the CPU function remaining the single source of truth for collision and gameplay (roadmap pillar GC).

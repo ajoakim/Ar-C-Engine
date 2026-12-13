@@ -1,8 +1,8 @@
 ---
 gsd_state_version: 1.0
-milestone: v1.13
-milestone_name: Pool game: force and prediction
-status: milestone_complete
+milestone: v1.14
+milestone_name: Scripting and material simulation
+status: in_progress
 last_updated: "2026-12-13T00:00:00.000Z"
 last_activity: 2026-12-13
 progress:
@@ -24,7 +24,7 @@ See: .planning/PROJECT.md (updated 2026-12-12, v1.11 started)
 
 ## Current Position
 
-Phase: 70 (complete)
+Phase: 71 (complete)
 Plan: -
 Status: Milestone v1.13 shipped and tagged locally 2026-12-13 (phases 68 to 70, force control and shot prediction, ADR-0084 to 0086), next milestone not chosen; Milestone v1.12 shipped and tagged locally (phases 64 to 67, ADR-0080 to 0083); earlier: phases 58 to 63 complete (world, collision, solver, materials, ball dynamics, pool table and live window; ADR-0073 to 0078); Milestone v1.11 shipped and tagged; next milestone not chosen
 Last activity: 2026-12-13 - v1.13 closed
@@ -60,6 +60,7 @@ Last activity: 2026-12-13 - v1.13 closed
 
 ### Decisions
 
+- 71: Script layer (ADR-0087, ADR-0088). Rhai in a raw engine, no libm maths, per-call operation budget, host trait with commit and rollback, `this` state, polled hot reload; host crates live under `apps/` (rule R7). v1.14 scope (2026-12-13): scripting then material simulation, phases 71-76.
 - 70: Prediction in the window (ADR-0086). Slab polylines simplified to 0.6 mm, 14 mm wide, per-leg heights; ghost ring, markers; `F`, `X`, `--predict`. v1.13 closed with 12 of 12 requirements, tech debt accepted; pictures by looking.
 
 - 69: Shot prediction (ADR-0085). `predict::Predictor` plays the shot on a clone with the real strike and step; `World::set_contact_log` (observation only) because collisions are over inside one step; touch points from the straight lines at the start of the step; slices of 40 steps; bit-for-bit test against the played shot.

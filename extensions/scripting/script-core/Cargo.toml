@@ -1,0 +1,17 @@
+[package]
+name = "script-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Sandboxed, budgeted, deterministic script layer over Rhai with typed errors and hot reload (ADR-0087)."
+
+# Allowed dependencies are pinned by tests/deps_only.rs. No engine crate, no physics: the host
+# crate (apps/scripted-demos) binds the engine through the `Host` trait.
+[dependencies]
+rhai.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

@@ -1,4 +1,4 @@
-//! Rule engine: reads the workspace graph and enforces dependency-direction rules R1-R6.
+//! Rule engine: reads the workspace graph and enforces dependency-direction rules R1-R7.
 
 use crate::layers::{TOOLING, WGPU_ALLOWED, WINIT_ALLOWED, tier_of};
 use std::fmt;
@@ -7,7 +7,11 @@ use std::path::{Component, Path};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Location {
     Core,
-    Extension { family: String },
+    Extension {
+        family: String,
+    },
+    /// A host application under `apps/` (ADR-0088): may depend on several extension families.
+    App,
     Tooling,
 }
 
@@ -45,6 +49,7 @@ pub enum Rule {
     ExtensionCrossDependency,
     TierViolation,
     UnlistedCrate,
+    AppDependedOn,
 }
 
 impl Rule {
@@ -57,6 +62,7 @@ impl Rule {
             Rule::ExtensionCrossDependency => "extension-cross-dependency",
             Rule::TierViolation => "tier-violation",
             Rule::UnlistedCrate => "unlisted-crate",
+            Rule::AppDependedOn => "app-depended-on",
         }
     }
 }
@@ -109,6 +115,7 @@ pub fn location_of(workspace_root: &Path, manifest_path: &Path) -> Location {
     });
     match comps.next().as_deref() {
         Some("crates") => Location::Core,
+        Some("apps") => Location::App,
         Some("extensions") => match comps.next() {
             Some(family) => Location::Extension { family },
             None => Location::Tooling,
@@ -157,7 +164,9 @@ pub fn evaluate(graph: &WorkspaceGraph) -> Vec<Violation> {
             dependency: dep.map(str::to_string),
             message,
         };
-        if pkg.location != Location::Tooling && tier_of(&pkg.name).is_none() {
+        if !matches!(pkg.location, Location::Tooling | Location::App)
+            && tier_of(&pkg.name).is_none()
+        {
             out.push(mk(
                 Rule::UnlistedCrate,
                 None,
@@ -199,6 +208,13 @@ pub fn evaluate(graph: &WorkspaceGraph) -> Vec<Violation> {
             let Some(target) = find(&dep.name) else {
                 continue;
             };
+            if target.location == Location::App && pkg.location != Location::App {
+                out.push(mk(
+                    Rule::AppDependedOn,
+                    Some(&dep.name),
+                    "nothing outside apps/ may depend on a host application".into(),
+                ));
+            }
             match (&pkg.location, &target.location) {
                 (Location::Core, Location::Extension { .. }) => out.push(mk(
                     Rule::CoreDependsOnExtension,
@@ -380,6 +396,35 @@ mod tests {
             "conventional-3d",
             Some("planetary-core")
         ));
+    }
+
+    #[test]
+    fn an_app_may_use_two_families_but_nothing_may_use_an_app_r7() {
+        let app = || {
+            pkg(
+                "scripted-demos",
+                Location::App,
+                &["physics-core", "script-core"],
+            )
+        };
+        let v = evaluate(&g(vec![
+            app(),
+            pkg("physics-core", ext("physics"), &[]),
+            pkg("script-core", ext("scripting"), &[]),
+        ]));
+        assert!(v.is_empty(), "{v:?}");
+        let v = evaluate(&g(vec![
+            app(),
+            pkg("physics-core", ext("physics"), &["scripted-demos"]),
+            pkg("script-core", ext("scripting"), &[]),
+            pkg("engine-core", Location::Core, &["scripted-demos"]),
+        ]));
+        for bad in ["physics-core", "engine-core"] {
+            assert!(
+                has(&v, Rule::AppDependedOn, bad, Some("scripted-demos")),
+                "{bad}"
+            );
+        }
     }
 
     #[test]
