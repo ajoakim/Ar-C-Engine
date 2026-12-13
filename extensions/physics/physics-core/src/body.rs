@@ -1,5 +1,5 @@
 use crate::narrow::Pose;
-use crate::{PhysicsError, Shape};
+use crate::{MaterialId, PhysicsError, Shape};
 use engine_math::{DQuat, DVec3};
 use serde::{Deserialize, Serialize};
 
@@ -28,6 +28,9 @@ pub struct BodyDesc {
     /// Per second; velocity is divided by `1 + damping * dt` each step.
     pub linear_damping: f64,
     pub angular_damping: f64,
+    /// Surface material (index into the world's `MaterialTable`).
+    #[serde(default)]
+    pub material: MaterialId,
 }
 
 impl BodyDesc {
@@ -50,6 +53,7 @@ impl BodyDesc {
             angular_velocity: DVec3::ZERO,
             linear_damping: 0.0,
             angular_damping: 0.0,
+            material: MaterialId(0),
         }
     }
 
@@ -104,6 +108,14 @@ pub struct Body {
     pub angular_velocity: DVec3,
     pub linear_damping: f64,
     pub angular_damping: f64,
+    pub material: MaterialId,
+    /// Resting bodies fall asleep (velocities zero, skipped by the step) until something awake
+    /// touches them or `World::wake` is called.
+    pub asleep: bool,
+    pub(crate) sleep_steps: u32,
+    /// Displacement of the last pose update (the rewind of `World`'s touch fix).
+    #[serde(skip)]
+    pub(crate) last_disp: DVec3,
 }
 
 impl Body {
@@ -133,6 +145,10 @@ impl Body {
             },
             linear_damping: d.linear_damping,
             angular_damping: d.angular_damping,
+            material: d.material,
+            asleep: false,
+            sleep_steps: 0,
+            last_disp: DVec3::ZERO,
         }
     }
 
@@ -140,9 +156,18 @@ impl Body {
         Pose::new(self.position, self.orientation)
     }
 
-    /// Semi-implicit Euler: velocities first (gravity, gyroscopic term, damping), then poses.
-    pub(crate) fn integrate(&mut self, gravity: DVec3, dt: f64) {
+    /// Inverse mass (zero for static and sleeping bodies is decided by the caller).
+    pub(crate) fn inv_mass(&self) -> f64 {
         if self.kind == BodyKind::Static {
+            0.0
+        } else {
+            1.0 / self.mass
+        }
+    }
+
+    /// Velocity half of semi-implicit Euler: gravity, gyroscopic term, damping.
+    pub(crate) fn integrate_velocity(&mut self, gravity: DVec3, dt: f64) {
+        if self.kind == BodyKind::Static || self.asleep {
             return;
         }
         self.linear_velocity += gravity * dt;
@@ -158,7 +183,15 @@ impl Body {
                 gyro.z / self.inertia.z,
             ) * dt;
         self.angular_velocity = (self.orientation * wl) / (1.0 + self.angular_damping * dt);
-        self.position += self.linear_velocity * dt;
+    }
+
+    /// Pose half of semi-implicit Euler, with the velocities the solver left.
+    pub(crate) fn integrate_pose(&mut self, dt: f64) {
+        if self.kind == BodyKind::Static || self.asleep {
+            return;
+        }
+        self.last_disp = self.linear_velocity * dt;
+        self.position += self.last_disp;
         let w = self.angular_velocity;
         let dq = DQuat::from_xyzw(w.x, w.y, w.z, 0.0) * self.orientation;
         let q = self.orientation;

@@ -23,16 +23,16 @@ Reference application: a pool (billiards) table, 15 object balls and a cue ball,
 - [x] **COL-04**: Time-of-impact for sphere versus sphere and sphere versus static shapes so fast bodies do not tunnel; a test fires a ball at 50 m/s at a thin cushion box
 
 ### SOL: Solver, friction and materials (Phase 60)
-- [ ] **SOL-01**: Sequential-impulse solver with warm starting, fixed iteration count, stable stacking of boxes and resting spheres, and sleeping with a wake-on-contact rule
-- [ ] **SOL-02**: Coulomb friction (static and kinetic), per-material-pair friction and restitution in a `MaterialTable` (ron-loadable), including a speed-dependent restitution curve; an energy test that no step adds energy in an elastic-free setting
-- [ ] **SOL-03**: Determinism gate: a scene of 200 bodies for 2,000 steps gives the same state hash on repeated runs and in a recorded golden; shuffling body insertion order of equivalent scenes is detected, documented and either made equal or stated
-- [ ] **SOL-04**: Visual scene: balls of different materials bouncing on a table of boxes, rendered headlessly to a PNG sequence and a contact sheet and viewed live behind `--live`, flags documented
+- [x] **SOL-01**: Sequential-impulse solver with warm starting, fixed iteration count, stable stacking of boxes and resting spheres, and sleeping with a wake-on-contact rule
+- [x] **SOL-02**: Coulomb friction (static and kinetic), per-material-pair friction and restitution in a `MaterialTable` (ron-loadable), including a speed-dependent restitution curve; an energy test that no step adds energy in an elastic-free setting
+- [x] **SOL-03**: Determinism gate: a scene of 200 bodies for 2,000 steps gives the same state hash on repeated runs and in a recorded golden; shuffling body insertion order of equivalent scenes is detected, documented and either made equal or stated
+- [x] **SOL-04**: Visual scene: balls of different materials bouncing on a table of boxes, rendered headlessly to a PNG sequence and a contact sheet and viewed live behind `--live` (live window deferred to Phase 62, ADR-0076), flags documented
 
 ### BAL: Ball dynamics (Phase 61)
-- [ ] **BAL-01**: Sphere contact with a surface models sliding then rolling: kinetic friction while the contact point slips, transition to pure rolling when slip reaches zero, then rolling resistance; closed-form checks of the transition time and speed (5/7 v for a ball struck at its centre)
-- [ ] **BAL-02**: Spin: side spin, top spin and back spin (draw and follow) from an off-centre strike, spin decay on cloth (torsional friction), and throw and swerve emerging from friction, checked against a draw-shot test where the cue ball reverses after impact
-- [ ] **BAL-03**: Ball-ball collisions with per-pair restitution, friction between balls (throw) and an equal-mass head-on stop (the stun shot); Newton's cradle row of balls transfers momentum within a stated bound
-- [ ] **BAL-04**: Cushion contact at cushion height (the contact normal is tilted by the cushion nose height versus the ball centre), with restitution that depends on speed, and rail-first and corner cases checked by test
+- [x] **BAL-01**: Sphere contact with a surface models sliding then rolling: kinetic friction while the contact point slips, transition to pure rolling when slip reaches zero, then rolling resistance; closed-form checks of the transition time and speed (5/7 v for a ball struck at its centre)
+- [x] **BAL-02**: Spin: side spin, top spin and back spin (draw and follow) from an off-centre strike, spin decay on cloth (torsional friction), and throw and swerve emerging from friction, checked against a draw-shot test where the cue ball reverses after impact
+- [x] **BAL-03**: Ball-ball collisions with per-pair restitution, friction between balls (throw) and an equal-mass head-on stop (the stun shot); Newton's cradle row of balls transfers momentum within a stated bound
+- [x] **BAL-04**: Cushion contact at cushion height (the contact normal is tilted by the cushion nose height versus the ball centre), with restitution that depends on speed, and rail-first and corner cases checked by test
 
 ### POL: Pool table demonstration (Phase 62)
 - [ ] **POL-01**: A table description (ron): playing surface, six cushion segments with angled pocket jaws, six pockets as capture volumes (a ball is pocketed when its centre is inside and below the bed), standard ball set and rack triangle
@@ -68,8 +68,8 @@ Reference application: a pool (billiards) table, 15 object balls and a cue ball,
 |-------------|-------|--------|
 | PHY-01..04 | 58 | Complete |
 | COL-01..04 | 59 | Complete |
-| SOL-01..04 | 60 | Pending |
-| BAL-01..04 | 61 | Pending |
+| SOL-01..04 | 60 | Complete (live window deferred to Phase 62) |
+| BAL-01..04 | 61 | Complete |
 | POL-01..04 | 62 | Pending |
 | GAT-01..04 | 63 | Pending |
 

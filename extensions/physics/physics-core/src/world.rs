@@ -1,28 +1,57 @@
 use crate::debug::{CONTACT_COLOR, DYNAMIC_COLOR, STATIC_COLOR};
+use crate::material::ResolvedPairs;
 use crate::narrow::Pose;
+use crate::solver::{self, Cached};
 use crate::{
-    Body, BodyDesc, BodyId, BodyKind, DebugBox, DebugDraw, DebugPlane, DebugPoint, DebugSphere,
-    Manifold, PhysicsError, Ray, RayHit, Shape, Toi, broadphase_pairs, collide, ray_shape,
-    toi_sphere,
+    Aabb, Body, BodyDesc, BodyId, BodyKind, DebugBox, DebugDraw, DebugPlane, DebugPoint,
+    DebugSphere, Manifold, MaterialTable, PhysicsError, Ray, RayHit, Shape, Toi,
+    broadphase_pairs_margin, collide, collide_margin, ray_shape, toi_sphere,
 };
 use engine_core::{DEFAULT_STEP_NS, FrameTime, NANOS_PER_SEC, TimelineConfig};
 use engine_math::DVec3;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct WorldConfig {
     /// Metres per second squared.
     pub gravity: DVec3,
     /// Fixed step length in nanoseconds; set the engine `Timeline` to the same value
     /// (`World::timeline_config`).
     pub step_ns: u64,
+    /// Gauss-Seidel iterations per substep.
+    pub solver_iterations: u32,
+    /// Approach speed (m/s) below which a contact does not bounce.
+    pub restitution_threshold: f64,
+    /// Penetration (m) left uncorrected so resting contacts stay detected.
+    pub contact_slop: f64,
+    /// Distance (m) within which near contacts are solved speculatively.
+    pub contact_margin: f64,
+    /// Fraction of the penetration beyond the slop removed per substep.
+    pub correction: f64,
+    /// A body (island) at rest this long falls asleep.
+    pub sleep_seconds: f64,
+    /// Sleep speed limits: linear (m/s) and angular (rad/s).
+    pub sleep_linear: f64,
+    pub sleep_angular: f64,
 }
+
+/// Substep cap: a body moves at most its size per substep up to this many.
+const MAX_SUBSTEPS: u32 = 64;
 
 impl Default for WorldConfig {
     fn default() -> Self {
         Self {
             gravity: DVec3::new(0.0, -9.81, 0.0),
             step_ns: DEFAULT_STEP_NS,
+            solver_iterations: 20,
+            restitution_threshold: 0.25,
+            contact_slop: 1e-4,
+            contact_margin: 5e-3,
+            correction: 0.4,
+            sleep_seconds: 0.5,
+            sleep_linear: 0.02,
+            sleep_angular: 0.2,
         }
     }
 }
@@ -41,6 +70,11 @@ pub struct World {
     config: WorldConfig,
     bodies: Vec<Body>,
     steps: u64,
+    materials: MaterialTable,
+    pairs: ResolvedPairs,
+    cache: Vec<Cached>,
+    /// Dynamic-dynamic contacts of the last substep (sleep islands).
+    links: Vec<(usize, usize)>,
 }
 
 impl World {
@@ -49,6 +83,29 @@ impl World {
             config,
             bodies: Vec::new(),
             steps: 0,
+            materials: MaterialTable::default(),
+            pairs: ResolvedPairs::default(),
+            cache: Vec::new(),
+            links: Vec::new(),
+        }
+    }
+
+    /// Replace the material table (do it before adding bodies that use its ids).
+    pub fn set_materials(&mut self, table: MaterialTable) -> Result<(), PhysicsError> {
+        self.pairs = table.resolve()?;
+        self.materials = table;
+        Ok(())
+    }
+
+    pub fn materials(&self) -> &MaterialTable {
+        &self.materials
+    }
+
+    /// Wake a sleeping body.
+    pub fn wake(&mut self, id: BodyId) {
+        if let Some(b) = self.bodies.get_mut(id.0 as usize) {
+            b.asleep = false;
+            b.sleep_steps = 0;
         }
     }
 
@@ -94,14 +151,228 @@ impl World {
         }
     }
 
-    /// One fixed step of `step_seconds()`.
+    /// One fixed step of `step_seconds()`: collision detection, contact solving and integration
+    /// in as many substeps as the fastest body needs not to tunnel, then sleep bookkeeping.
     pub fn step(&mut self) {
         let dt = self.step_seconds();
+        let n = self.substeps(dt);
+        let h = dt / f64::from(n);
+        for _ in 0..n {
+            self.substep(h);
+        }
+        self.update_sleep(dt);
+        self.steps += 1;
+    }
+
+    /// For a contact that just appeared between an awake sphere that moved a noticeable part of
+    /// its radius and its partner, replace the normal and point by those at the first touch of
+    /// the previous substep's straight path (the pair sank in by up to that displacement, and an
+    /// edge or another ball's centre line has turned since the touch).
+    fn touch_fix(&self, c: &mut Contact) {
+        let (ia, ib) = (c.a.0 as usize, c.b.0 as usize);
+        if solver::has_pair(&self.cache, ia, ib) {
+            return;
+        }
+        let ok = |i: usize| {
+            let b = &self.bodies[i];
+            matches!(b.shape, Shape::Sphere { radius } if b.last_disp.length() > 0.02 * radius)
+                && self.awake_dynamic(i)
+        };
+        let (mover, target, sign) = if ok(ia) {
+            (ia, ib, 1.0)
+        } else if ok(ib) {
+            (ib, ia, -1.0)
+        } else {
+            return;
+        };
+        let (m, t) = (&self.bodies[mover], &self.bodies[target]);
+        let Shape::Sphere { radius } = m.shape else {
+            return;
+        };
+        let moved = if self.awake_dynamic(target) {
+            t.last_disp
+        } else {
+            DVec3::ZERO
+        };
+        let start = Pose::new(t.position - moved, t.orientation);
+        if let Some(hit) = toi_sphere(
+            radius,
+            m.position - m.last_disp,
+            m.last_disp,
+            &t.shape,
+            &start,
+            moved,
+        ) && hit.t > 0.0
+        {
+            c.manifold.normal = hit.normal * sign;
+        }
+    }
+
+    fn awake_dynamic(&self, i: usize) -> bool {
+        self.bodies[i].kind == BodyKind::Dynamic && !self.bodies[i].asleep
+    }
+
+    /// Substeps so that no awake body that could touch something moves more than its
+    /// size (sphere radius, smallest box half extent) per substep; a sphere that moves less than
+    /// its radius per substep cannot cross a static shape unseen. Capped at `MAX_SUBSTEPS`.
+    fn substeps(&self, dt: f64) -> u32 {
+        let mut need = 1.0_f64;
+        for (i, b) in self
+            .bodies
+            .iter()
+            .enumerate()
+            .filter(|x| self.awake_dynamic(x.0))
+        {
+            let size = match b.shape {
+                Shape::Sphere { radius } => radius,
+                Shape::Box { half_extents } => half_extents.min_element(),
+                Shape::Plane => continue,
+            };
+            let disp = b.linear_velocity.length() * dt;
+            let k = (disp / (0.5 * size)).ceil();
+            if k > need && self.may_touch(i, disp, dt) {
+                need = k;
+            }
+        }
+        need.min(f64::from(MAX_SUBSTEPS)) as u32
+    }
+
+    /// Whether body `i`, moving `disp` this step, could reach any other body.
+    fn may_touch(&self, i: usize, disp: f64, dt: f64) -> bool {
+        let bi = &self.bodies[i];
+        let ai = Aabb::of(&bi.shape, &bi.pose());
+        let reach = (ai.max - ai.min).length() * 0.5 + disp;
+        self.bodies.iter().enumerate().any(|(j, o)| {
+            if j == i {
+                return false;
+            }
+            let slack = o.linear_velocity.length() * dt;
+            if o.shape == Shape::Plane {
+                let n = o.orientation * DVec3::Y;
+                return n.dot(bi.position - o.position) <= reach + slack;
+            }
+            let ao = Aabb::of(&o.shape, &o.pose());
+            let m = DVec3::splat(disp + slack);
+            Aabb {
+                min: ai.min - m,
+                max: ai.max + m,
+            }
+            .overlaps(&ao)
+        })
+    }
+
+    fn substep(&mut self, h: f64) {
+        let mut contacts = self.contacts_within(self.config.contact_margin);
+        for c in &mut contacts {
+            self.touch_fix(c);
+        }
+        loop {
+            let mut changed = false;
+            for c in &contacts {
+                let (a, b) = (c.a.0 as usize, c.b.0 as usize);
+                if self.bodies[a].asleep && self.awake_dynamic(b) {
+                    self.wake(c.a);
+                    changed = true;
+                } else if self.bodies[b].asleep && self.awake_dynamic(a) {
+                    self.wake(c.b);
+                    changed = true;
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        let live: Vec<&Contact> = contacts
+            .iter()
+            .filter(|c| self.awake_dynamic(c.a.0 as usize) || self.awake_dynamic(c.b.0 as usize))
+            .collect();
+        // Remove penetration beyond the slop by moving bodies (no velocity change, no energy).
+        for c in &live {
+            let depth = c.manifold.depth() - self.config.contact_slop;
+            if depth <= 0.0 {
+                continue;
+            }
+            let (a, b) = (c.a.0 as usize, c.b.0 as usize);
+            let wa = if self.awake_dynamic(a) {
+                self.bodies[a].inv_mass()
+            } else {
+                0.0
+            };
+            let wb = if self.awake_dynamic(b) {
+                self.bodies[b].inv_mass()
+            } else {
+                0.0
+            };
+            let push = c.manifold.normal * (self.config.correction * depth / (wa + wb));
+            self.bodies[a].position -= push * wa;
+            self.bodies[b].position += push * wb;
+        }
         let g = self.config.gravity;
         for b in &mut self.bodies {
-            b.integrate(g, dt);
+            b.integrate_velocity(g, h);
         }
-        self.steps += 1;
+        let refs: Vec<(usize, usize, &Manifold)> = live
+            .iter()
+            .map(|c| (c.a.0 as usize, c.b.0 as usize, &c.manifold))
+            .collect();
+        let params = solver::Params {
+            iterations: self.config.solver_iterations,
+            restitution_threshold: self.config.restitution_threshold,
+            new_contact_stick: 1.5 * self.config.gravity.length() * h,
+        };
+        self.cache = solver::solve(&mut self.bodies, &refs, &self.pairs, &self.cache, h, params);
+        self.links = refs
+            .iter()
+            .filter(|r| self.awake_dynamic(r.0) && self.awake_dynamic(r.1))
+            .map(|r| (r.0, r.1))
+            .collect();
+        for b in &mut self.bodies {
+            b.integrate_pose(h);
+        }
+    }
+
+    /// Bodies at rest for `sleep_seconds` fall asleep together with everything they touch.
+    fn update_sleep(&mut self, dt: f64) {
+        let c = self.config;
+        let need = (c.sleep_seconds / dt).ceil() as u32;
+        for b in self
+            .bodies
+            .iter_mut()
+            .filter(|b| b.kind == BodyKind::Dynamic && !b.asleep)
+        {
+            let still = b.linear_velocity.length_squared() <= c.sleep_linear * c.sleep_linear
+                && b.angular_velocity.length_squared() <= c.sleep_angular * c.sleep_angular;
+            b.sleep_steps = if still {
+                b.sleep_steps.saturating_add(1)
+            } else {
+                0
+            };
+        }
+        let mut parent: Vec<usize> = (0..self.bodies.len()).collect();
+        fn find(p: &mut [usize], mut i: usize) -> usize {
+            while p[i] != i {
+                p[i] = p[p[i]];
+                i = p[i];
+            }
+            i
+        }
+        for &(a, b) in &self.links {
+            let (ra, rb) = (find(&mut parent, a), find(&mut parent, b));
+            parent[ra.max(rb)] = ra.min(rb);
+        }
+        let mut least = vec![u32::MAX; self.bodies.len()];
+        for i in (0..self.bodies.len()).filter(|&i| self.awake_dynamic(i)) {
+            let r = find(&mut parent, i);
+            least[r] = least[r].min(self.bodies[i].sleep_steps);
+        }
+        for i in 0..self.bodies.len() {
+            if self.awake_dynamic(i) && least[find(&mut parent, i)] >= need {
+                let b = &mut self.bodies[i];
+                b.asleep = true;
+                b.linear_velocity = DVec3::ZERO;
+                b.angular_velocity = DVec3::ZERO;
+            }
+        }
     }
 
     /// Take the fixed steps the engine `Timeline` says are due this frame; returns how many.
@@ -125,6 +396,7 @@ impl World {
         put(self.steps);
         for b in &self.bodies {
             put(u64::from(b.id.0));
+            put(u64::from(b.asleep));
             for v in [b.position, b.linear_velocity, b.angular_velocity] {
                 put(v.x.to_bits());
                 put(v.y.to_bits());
@@ -140,15 +412,17 @@ impl World {
 
     /// All touching or overlapping pairs: broadphase, then narrow phase, in sorted id order.
     pub fn contacts(&self) -> Vec<Contact> {
-        broadphase_pairs(&self.bodies)
+        self.contacts_within(0.0)
+    }
+
+    /// Contacts including speculative ones closer than `margin` (negative point depth).
+    fn contacts_within(&self, margin: f64) -> Vec<Contact> {
+        broadphase_pairs_margin(&self.bodies, margin)
             .into_iter()
             .filter_map(|(a, b)| {
                 let (ba, bb) = (&self.bodies[a.0 as usize], &self.bodies[b.0 as usize]);
-                collide(&ba.shape, &ba.pose(), &bb.shape, &bb.pose()).map(|manifold| Contact {
-                    a,
-                    b,
-                    manifold,
-                })
+                collide_margin(&ba.shape, &ba.pose(), &bb.shape, &bb.pose(), margin)
+                    .map(|manifold| Contact { a, b, manifold })
             })
             .collect()
     }

@@ -177,29 +177,24 @@ fn a_ball_at_50_m_per_s_does_not_pass_a_thin_cushion() {
     let dt = w.step_seconds();
     let travel = 50.0 * dt;
     assert!(travel > 0.5, "one step moves {travel} m, 40 cushion widths");
-    // Step until the ball has crossed x = 1 without the discrete test ever seeing it.
-    let mut tunnelled = false;
-    let mut first_sweep = None;
+    // Phase 59 showed a single discrete step carries the ball through; since Phase 60 `World::step`
+    // sub-steps by speed, so the ball must bounce off instead.
+    let b = *w.body(ball).unwrap();
+    let first_sweep = w
+        .sweep_sphere(r, b.position, b.linear_velocity * dt, Some(ball))
+        .map(|(hit, toi)| (hit, toi, b.position, b.linear_velocity * dt));
+    let mut bounced = false;
     for _ in 0..30 {
-        let b = *w.body(ball).unwrap();
-        let disp = b.linear_velocity * dt;
-        if first_sweep.is_none()
-            && let Some((hit, toi)) = w.sweep_sphere(r, b.position, disp, Some(ball))
-        {
-            first_sweep = Some((hit, toi, b.position, disp));
-        }
         w.step();
         let after = w.body(ball).unwrap();
-        if after.position.x > cushion_x + 0.01 + r {
-            tunnelled = true;
-            break;
-        }
         assert!(
-            w.contacts().is_empty(),
-            "discrete detection saw the ball only because it overlapped"
+            after.position.x < cushion_x - 0.01,
+            "tunnelled: {}",
+            after.position.x
         );
+        bounced |= after.linear_velocity.x < 0.0;
     }
-    assert!(tunnelled, "without CCD the ball passes straight through");
+    assert!(bounced, "the ball is reflected by the cushion");
     let (hit, toi, from, disp) = first_sweep.expect("the sweep sees the cushion");
     assert_eq!(hit, cushion);
     let face = cushion_x - 0.01 - r;

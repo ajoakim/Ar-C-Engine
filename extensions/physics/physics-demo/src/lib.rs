@@ -400,3 +400,105 @@ pub fn collision_scene(width: u32, height: u32) -> Image {
     };
     render(&draw, &cam, width, height)
 }
+
+/// Material table of the bouncing-balls scene (RON, as a game would ship it).
+pub const BOUNCING_MATERIALS: &str = r#"(
+    materials: ["table", "rubber", "glass", "steel", "wood", "clay"],
+    default: (static_friction: 0.5, kinetic_friction: 0.4, restitution: 0.3, restitution_fast: 0.3),
+    pairs: [
+        (a: "rubber", b: "table", props: (static_friction: 0.9, kinetic_friction: 0.8, restitution: 0.9, restitution_fast: 0.7, restitution_speed: 4.0)),
+        (a: "glass", b: "table", props: (static_friction: 0.4, kinetic_friction: 0.3, restitution: 0.78, restitution_fast: 0.6, restitution_speed: 4.0)),
+        (a: "steel", b: "table", props: (static_friction: 0.35, kinetic_friction: 0.3, restitution: 0.62, restitution_fast: 0.5, restitution_speed: 4.0)),
+        (a: "wood", b: "table", props: (static_friction: 0.55, kinetic_friction: 0.45, restitution: 0.5, restitution_fast: 0.4, restitution_speed: 4.0)),
+        (a: "clay", b: "table", props: (static_friction: 0.8, kinetic_friction: 0.7, restitution: 0.03, restitution_fast: 0.0, restitution_speed: 4.0)),
+    ],
+)"#;
+
+/// Display colour per material of `BOUNCING_MATERIALS`, in table order.
+const BOUNCING_COLORS: [[u8; 3]; 6] = [
+    [95, 105, 160],
+    [225, 70, 60],
+    [90, 200, 220],
+    [150, 160, 175],
+    [150, 100, 55],
+    [215, 185, 130],
+];
+
+/// The bouncing-balls world: a table slab with a low rim, and five balls of five materials
+/// dropped from the same height side by side; the glass ball is also thrown sideways.
+pub fn bouncing_balls_world() -> (physics_core::World, Vec<[u8; 3]>) {
+    use physics_core::{BodyDesc, MaterialId, MaterialTable, Shape, World, WorldConfig};
+    let mut w = World::new(WorldConfig::default());
+    w.set_materials(MaterialTable::from_ron(BOUNCING_MATERIALS).expect("table"))
+        .expect("materials");
+    let boxed = |half: DVec3, at: DVec3| BodyDesc::fixed(Shape::Box { half_extents: half }, at);
+    let mut colors = vec![BOUNCING_COLORS[0]];
+    w.add(boxed(DVec3::new(2.6, 0.2, 1.2), DVec3::new(0.0, -0.2, 0.0)))
+        .expect("table");
+    for (half, at) in [
+        (DVec3::new(2.6, 0.08, 0.06), DVec3::new(0.0, 0.08, -1.14)),
+        (DVec3::new(2.6, 0.08, 0.06), DVec3::new(0.0, 0.08, 1.14)),
+        (DVec3::new(0.06, 0.08, 1.2), DVec3::new(-2.54, 0.08, 0.0)),
+        (DVec3::new(0.06, 0.08, 1.2), DVec3::new(2.54, 0.08, 0.0)),
+    ] {
+        w.add(boxed(half, at)).expect("rim");
+        colors.push(BOUNCING_COLORS[0]);
+    }
+    for (i, material) in (1..=5u16).enumerate() {
+        let x = -1.6 + 0.8 * i as f64;
+        let mut d = BodyDesc::dynamic(
+            Shape::Sphere { radius: 0.22 },
+            1.0,
+            DVec3::new(x, 1.8, 0.05 * i as f64),
+        );
+        d.material = MaterialId(material);
+        if material == 2 {
+            d.linear_velocity = DVec3::new(0.0, 0.0, 0.6);
+            d.angular_velocity = DVec3::new(0.0, 0.0, 4.0);
+        }
+        w.add(d).expect("ball");
+        colors.push(BOUNCING_COLORS[usize::from(material)]);
+    }
+    (w, colors)
+}
+
+/// Draw `w` with the body colours (sphere and box colours follow body order).
+fn colored_draw(w: &physics_core::World, colors: &[[u8; 3]]) -> DebugDraw {
+    use physics_core::Shape;
+    let mut d = w.debug_draw();
+    let (mut s, mut b) = (0, 0);
+    for (body, &c) in w.bodies().iter().zip(colors) {
+        match body.shape {
+            Shape::Sphere { .. } => {
+                d.spheres[s].color = c;
+                s += 1;
+            }
+            Shape::Box { .. } => {
+                d.boxes[b].color = c;
+                b += 1;
+            }
+            Shape::Plane => {}
+        }
+    }
+    d.points.clear();
+    d
+}
+
+/// The bouncing-balls scene as `frames` images taken `every` steps apart.
+pub fn bouncing_balls_frames(frames: u32, every: u32, width: u32, height: u32) -> Vec<Image> {
+    let (mut w, colors) = bouncing_balls_world();
+    let cam = Camera {
+        eye: DVec3::new(0.0, 1.7, 5.0),
+        target: DVec3::new(0.0, 0.8, 0.0),
+        tan_half_fov: 0.38,
+    };
+    (0..frames)
+        .map(|_| {
+            let img = render(&colored_draw(&w, &colors), &cam, width, height);
+            for _ in 0..every {
+                w.step();
+            }
+            img
+        })
+        .collect()
+}

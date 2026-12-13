@@ -1,4 +1,4 @@
-//! PHY-01: the crate depends only on `engine-math`, `engine-core`, `serde` and `thiserror`,
+//! PHY-01: the crate depends only on `engine-math`, `engine-core`, `ron`, `serde` and `thiserror`,
 //! and never reads a wall clock (ADR-0073).
 
 use std::fs;
@@ -23,7 +23,10 @@ fn manifest_dependencies_are_pinned() {
         }
     }
     keys.sort();
-    assert_eq!(keys, ["engine-core", "engine-math", "serde", "thiserror"]);
+    assert_eq!(
+        keys,
+        ["engine-core", "engine-math", "ron", "serde", "thiserror"]
+    );
 }
 
 #[test]

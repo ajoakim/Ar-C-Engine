@@ -52,3 +52,50 @@ fn collision_scene_shows_contacts_ray_and_sweep_and_is_deterministic() {
     assert!(count([40, 90, 220]) > 20, "ray");
     assert!(count([30, 150, 70]) > 10, "sweep path");
 }
+
+#[test]
+fn bouncing_balls_rebound_to_e_squared_of_the_drop_and_frames_are_deterministic() {
+    assert_eq!(
+        physics_demo::bouncing_balls_frames(3, 8, 96, 60),
+        physics_demo::bouncing_balls_frames(3, 8, 96, 60)
+    );
+    let (mut w, _) = physics_demo::bouncing_balls_world();
+    let table = w.materials().clone();
+    let table_id = table.id("table").unwrap();
+    let balls: Vec<_> = w
+        .bodies()
+        .iter()
+        .filter(|b| b.mass > 0.0)
+        .map(|b| b.id)
+        .collect();
+    assert_eq!(balls.len(), 5);
+    let mut apex = vec![0.0_f64; balls.len()];
+    let mut bounced = vec![false; balls.len()];
+    for _ in 0..150 {
+        w.step();
+        for (i, &id) in balls.iter().enumerate() {
+            let b = w.body(id).unwrap();
+            bounced[i] |= b.linear_velocity.y > 0.5;
+            if bounced[i] {
+                apex[i] = apex[i].max(b.position.y - 0.22);
+            }
+        }
+    }
+    // Drop of 1.58 m (centre 1.8 to resting 0.22): rebound apex = (e(v) v)^2 / 2g = e(v)^2 * 1.58.
+    let g = 9.81;
+    let v = (2.0 * g * 1.58_f64).sqrt();
+    let mut last = f64::INFINITY;
+    for (i, &id) in balls.iter().enumerate() {
+        let e = table
+            .pair(w.body(id).unwrap().material, table_id)
+            .restitution_at(v);
+        let expect = e * e * 1.58;
+        assert!(
+            (apex[i] - expect).abs() <= 0.08 * expect + 0.01,
+            "ball {i}: apex {} expected {expect}",
+            apex[i]
+        );
+        assert!(apex[i] < last, "stiffer materials bounce higher");
+        last = apex[i];
+    }
+}

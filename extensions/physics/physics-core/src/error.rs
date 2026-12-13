@@ -11,4 +11,6 @@ pub enum PhysicsError {
     DynamicPlane,
     #[error("orientation must be a unit quaternion")]
     NotUnit,
+    #[error("invalid material table: {0}")]
+    Material(String),
 }

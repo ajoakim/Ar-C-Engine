@@ -114,7 +114,7 @@ Controls are the same as `basic_scene`. Immediate is a diagnostic present mode a
 cargo run --release -p physics-demo --example physics_frames -- --out docs/images/physics
 ```
 
-Renders the falling-ball scene and the collision-queries scene (contacts, ray cast, sphere sweep) headlessly (CPU, no GPU) and writes `falling_ball_sheet.png` and `collision_queries.png`. `--out <dir>` is the only flag; without it the sheet goes to `docs/images/physics`. The physics world is `extensions/physics/physics-core`, advanced by the engine `Timeline` (`World::advance`); it has no environment variables.
+Renders the falling-ball scene, the collision-queries scene (contacts, ray cast, sphere sweep) and the bouncing-balls scene (balls of five materials from a RON `MaterialTable` dropped on a table; ADR-0076) headlessly (CPU, no GPU) and writes `falling_ball_sheet.png`, `collision_queries.png`, `bouncing_sheet.png` and the sequence `bouncing/frame_NNN.png`. Flags: `--out <dir>` (default `docs/images/physics`) and `--frames <1..60>` (bouncing-balls frames, default 12, eight steps apart). There is no `--live` yet: the live window comes with the pool table in Phase 62 (ADR-0074, ADR-0076). The physics world is `extensions/physics/physics-core`, advanced by the engine `Timeline` (`World::advance`); it has no environment variables.
 
 ## Writing an application
 

@@ -26,7 +26,7 @@ See: .planning/PROJECT.md (updated 2026-12-12, v1.11 started)
 
 Phase: 60 (not started)
 Plan: -
-Status: Phases 58 and 59 complete (world, shapes, collision, queries, time of impact; ADR-0073 to 0075); ready to plan Phase 60
+Status: Phases 58 to 61 complete (world, collision, solver, materials, ball dynamics; ADR-0073 to 0077); ready to plan Phase 62
 Last activity: 2026-12-12 - Phase 59 complete
 
 ## Performance Metrics

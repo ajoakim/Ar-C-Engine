@@ -154,7 +154,7 @@ fn golden_hash_after_1000_steps() {
     }
     assert_eq!(w.state_hash(), GOLDEN, "got {:#018x}", w.state_hash());
 }
-const GOLDEN: u64 = 0x18f0298e219d908b;
+const GOLDEN: u64 = 0x80be023d3d4623d8;
 
 #[test]
 fn timeline_drives_the_world_and_caps_the_step_count() {

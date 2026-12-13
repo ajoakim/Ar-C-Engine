@@ -75,5 +75,7 @@ To add an ADR, copy `0000-template.md` to the next free number (4-digit zero-pad
 | [0073](0073-in-house-physics-solver.md) | In-house deterministic rigid-body solver in a physics extension | accepted |
 | [0074](0074-physics-demo-render-path.md) | Physics demo render path: DebugDraw data and a CPU ray tracer in `physics-demo` | accepted |
 | [0075](0075-physics-collision-detection.md) | Physics collision detection, queries and time of impact | accepted |
+| [0076](0076-physics-solver-friction-materials.md) | Physics contact solver, friction, materials, sleeping and impact stepping | accepted |
+| [0077](0077-physics-ball-dynamics.md) | Physics ball dynamics (sliding, rolling, spin, throw, cushions) | accepted |
 
 The LOD transition technique (WS-05) is the combination of [ADR-0010](0010-terrain-lod-skirts-and-shared-border-sampling.md) (skirts, shared-border sampling) and [ADR-0014](0014-vertex-morph-attribute-geomorphing.md) (geomorphing), extended by [ADR-0031](0031-appearance-morph.md) (appearance morph).

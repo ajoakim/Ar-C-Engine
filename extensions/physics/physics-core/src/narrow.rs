@@ -56,29 +56,43 @@ impl Manifold {
     }
 }
 
+/// Gap (m) still reported as a contact between curved shapes: what the sphere sweep leaves (it
+/// stops within 1e-9 of touching).
+const TOUCH_SLACK: f64 = 1e-8;
+
 /// Contacts between two posed shapes, or `None` when they are apart (plane-plane never collide).
 pub fn collide(a: &Shape, pa: &Pose, b: &Shape, pb: &Pose) -> Option<Manifold> {
+    collide_margin(a, pa, b, pb, 0.0)
+}
+
+/// Like `collide`, but shapes closer than `margin` metres also produce contact points, with a
+/// negative depth (minus the gap): speculative contacts that keep resting pairs in contact and
+/// keep a box on its whole face when it is slightly tilted. Box pairs still need to overlap, and
+/// a sphere gets them only against a plane (its normal is constant), not against spheres or boxes.
+pub fn collide_margin(a: &Shape, pa: &Pose, b: &Shape, pb: &Pose, margin: f64) -> Option<Manifold> {
     use Shape::{Box as B, Plane as P, Sphere as S};
     match (*a, *b) {
-        (S { radius: ra }, S { radius: rb }) => sphere_sphere(ra, pa, rb, pb),
-        (S { radius }, B { half_extents }) => sphere_box(radius, pa, half_extents, pb),
+        // No speculative points against a curved partner: the closest-point normal changes before
+        // the touch, so a gap constraint would deflect balls that only graze (ghost contacts).
+        (S { radius: ra }, S { radius: rb }) => sphere_sphere(ra, pa, rb, pb, TOUCH_SLACK),
+        (S { radius }, B { half_extents }) => sphere_box(radius, pa, half_extents, pb, TOUCH_SLACK),
         (B { half_extents }, S { radius }) => {
-            sphere_box(radius, pb, half_extents, pa).map(Manifold::flipped)
+            sphere_box(radius, pb, half_extents, pa, TOUCH_SLACK).map(Manifold::flipped)
         }
-        (S { radius }, P) => sphere_plane(radius, pa, pb),
-        (P, S { radius }) => sphere_plane(radius, pb, pa).map(Manifold::flipped),
-        (B { half_extents }, P) => box_plane(half_extents, pa, pb),
-        (P, B { half_extents }) => box_plane(half_extents, pb, pa).map(Manifold::flipped),
-        (B { half_extents: ha }, B { half_extents: hb }) => box_box(ha, pa, hb, pb),
+        (S { radius }, P) => sphere_plane(radius, pa, pb, margin),
+        (P, S { radius }) => sphere_plane(radius, pb, pa, margin).map(Manifold::flipped),
+        (B { half_extents }, P) => box_plane(half_extents, pa, pb, margin),
+        (P, B { half_extents }) => box_plane(half_extents, pb, pa, margin).map(Manifold::flipped),
+        (B { half_extents: ha }, B { half_extents: hb }) => box_box(ha, pa, hb, pb, margin),
         (P, P) => None,
     }
 }
 
-fn sphere_sphere(ra: f64, pa: &Pose, rb: f64, pb: &Pose) -> Option<Manifold> {
+fn sphere_sphere(ra: f64, pa: &Pose, rb: f64, pb: &Pose, margin: f64) -> Option<Manifold> {
     let d = pb.position - pa.position;
     let reach = ra + rb;
     let d2 = d.length_squared();
-    if d2 > reach * reach {
+    if d2 > (reach + margin) * (reach + margin) {
         return None;
     }
     let dist = d2.sqrt();
@@ -91,10 +105,10 @@ fn plane_frame(p: &Pose) -> (DVec3, DVec3) {
     (p.orientation * DVec3::Y, p.position)
 }
 
-fn sphere_plane(r: f64, ps: &Pose, pp: &Pose) -> Option<Manifold> {
+fn sphere_plane(r: f64, ps: &Pose, pp: &Pose, margin: f64) -> Option<Manifold> {
     let (n, o) = plane_frame(pp);
     let d = n.dot(ps.position - o);
-    if d > r {
+    if d > r + margin {
         return None;
     }
     Manifold::one(-n, ps.position - n * d, r - d)
@@ -127,10 +141,10 @@ fn box_closest(c: DVec3, h: DVec3) -> (f64, DVec3, DVec3) {
     (-pen[i], n, p)
 }
 
-fn sphere_box(r: f64, ps: &Pose, h: DVec3, pb: &Pose) -> Option<Manifold> {
+fn sphere_box(r: f64, ps: &Pose, h: DVec3, pb: &Pose, margin: f64) -> Option<Manifold> {
     let c = pb.orientation.inverse() * (ps.position - pb.position);
     let (gap, n, p) = box_closest(c, h);
-    if gap > r {
+    if gap > r + margin {
         return None;
     }
     Manifold::one(
@@ -140,14 +154,14 @@ fn sphere_box(r: f64, ps: &Pose, h: DVec3, pb: &Pose) -> Option<Manifold> {
     )
 }
 
-fn box_plane(h: DVec3, pbox: &Pose, pp: &Pose) -> Option<Manifold> {
+fn box_plane(h: DVec3, pbox: &Pose, pp: &Pose, margin: f64) -> Option<Manifold> {
     let (n, o) = plane_frame(pp);
     let mut points = Vec::new();
     for i in 0..8u32 {
         let s = DVec3::new(sign(i & 1), sign(i & 2), sign(i & 4));
         let corner = pbox.position + pbox.orientation * (s * h);
         let d = n.dot(corner - o);
-        if d <= 0.0 {
+        if d <= margin {
             points.push(ContactPoint {
                 point: corner,
                 depth: -d,
@@ -171,7 +185,7 @@ enum Axis {
 }
 
 /// Separating-axis test with face clipping (face axes) or edge-edge closest points.
-fn box_box(ha: DVec3, pa: &Pose, hb: DVec3, pb: &Pose) -> Option<Manifold> {
+fn box_box(ha: DVec3, pa: &Pose, hb: DVec3, pb: &Pose, margin: f64) -> Option<Manifold> {
     let (aa, ab) = (axes(pa.orientation), axes(pb.orientation));
     let d = pb.position - pa.position;
     let overlap = |l: DVec3| {
@@ -183,7 +197,7 @@ fn box_box(ha: DVec3, pa: &Pose, hb: DVec3, pb: &Pose) -> Option<Manifold> {
     for k in 0..3 {
         for (on_a, l) in [(true, aa[k]), (false, ab[k])] {
             let o = overlap(l);
-            if o < 0.0 {
+            if o < -margin {
                 return None;
             }
             if o < face.0 {
@@ -201,7 +215,7 @@ fn box_box(ha: DVec3, pa: &Pose, hb: DVec3, pb: &Pose) -> Option<Manifold> {
             }
             let l = c / len2.sqrt();
             let o = overlap(l);
-            if o < 0.0 {
+            if o < -margin {
                 return None;
             }
             if edge.as_ref().is_none_or(|e| o < e.0) {
@@ -266,9 +280,9 @@ fn box_box(ha: DVec3, pa: &Pose, hb: DVec3, pb: &Pose) -> Option<Manifold> {
                 .iter()
                 .filter_map(|&pt| {
                     let dep = (fc - pt).dot(nref);
-                    (dep >= -1e-9).then(|| ContactPoint {
+                    (dep >= -margin.max(1e-9)).then(|| ContactPoint {
                         point: pt,
-                        depth: dep.max(0.0),
+                        depth: if margin > 0.0 { dep } else { dep.max(0.0) },
                     })
                 })
                 .collect();
