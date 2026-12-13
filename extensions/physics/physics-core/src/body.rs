@@ -109,6 +109,17 @@ pub struct Body {
     pub linear_damping: f64,
     pub angular_damping: f64,
     pub material: MaterialId,
+    /// Friction multiplier of this body's surface (wetness, wear: ADR-0091); 1 is the table value.
+    /// It enters the state hash only when it is not 1.
+    #[serde(default = "one")]
+    pub grip: f64,
+    /// A removed body (`World::remove`) no longer collides, is queried or drawn; its id stays.
+    #[serde(default)]
+    pub removed: bool,
+    /// Largest normal impulse (N s) of an impact on this body in the last step; observation only,
+    /// not part of the state hash.
+    #[serde(skip)]
+    pub impact: f64,
     /// Resting bodies fall asleep (velocities zero, skipped by the step) until something awake
     /// touches them or `World::wake` is called.
     pub asleep: bool,
@@ -116,6 +127,10 @@ pub struct Body {
     /// Displacement of the last pose update (the rewind of `World`'s touch fix).
     #[serde(skip)]
     pub(crate) last_disp: DVec3,
+}
+
+fn one() -> f64 {
+    1.0
 }
 
 impl Body {
@@ -146,6 +161,9 @@ impl Body {
             linear_damping: d.linear_damping,
             angular_damping: d.angular_damping,
             material: d.material,
+            grip: 1.0,
+            removed: false,
+            impact: 0.0,
             asleep: false,
             sleep_steps: 0,
             last_disp: DVec3::ZERO,

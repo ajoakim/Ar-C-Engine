@@ -140,9 +140,40 @@ impl World {
         &self.materials
     }
 
+    /// Take a body out of the world (a despawn): it stops colliding, is skipped by every query and
+    /// by `debug_draw`, and its id is never reused. Removing twice or an unknown id does nothing.
+    pub fn remove(&mut self, id: BodyId) {
+        if let Some(b) = self.bodies.get_mut(id.0 as usize) {
+            b.removed = true;
+            b.asleep = true;
+            b.linear_velocity = DVec3::ZERO;
+            b.angular_velocity = DVec3::ZERO;
+        }
+    }
+
+    /// Set the friction multiplier of a body's surface (1 is the material table's value).
+    ///
+    /// # Errors
+    /// A grip that is negative or not finite.
+    pub fn set_grip(&mut self, id: BodyId, grip: f64) -> Result<(), PhysicsError> {
+        if !(grip.is_finite() && grip >= 0.0) {
+            return Err(PhysicsError::NotFinite("grip"));
+        }
+        if let Some(b) = self.bodies.get_mut(id.0 as usize) {
+            b.grip = grip;
+        }
+        Ok(())
+    }
+
+    /// Largest normal impulse (N s) of an impact on the body during the last step (0 for none and
+    /// for resting contact): what a breakable material compares against its threshold.
+    pub fn impact(&self, id: BodyId) -> f64 {
+        self.bodies.get(id.0 as usize).map_or(0.0, |b| b.impact)
+    }
+
     /// Wake a sleeping body.
     pub fn wake(&mut self, id: BodyId) {
-        if let Some(b) = self.bodies.get_mut(id.0 as usize) {
+        if let Some(b) = self.bodies.get_mut(id.0 as usize).filter(|b| !b.removed) {
             b.asleep = false;
             b.sleep_steps = 0;
         }
@@ -162,7 +193,7 @@ impl World {
         let Some(b) = self.bodies.get_mut(id.0 as usize) else {
             return Ok(());
         };
-        if b.kind != BodyKind::Dynamic {
+        if b.kind != BodyKind::Dynamic || b.removed {
             return Ok(());
         }
         b.position = position;
@@ -189,7 +220,7 @@ impl World {
         let Some(b) = self.bodies.get_mut(id.0 as usize) else {
             return Ok(());
         };
-        if b.kind != BodyKind::Dynamic {
+        if b.kind != BodyKind::Dynamic || b.removed {
             return Ok(());
         }
         let torque = (point - b.position).cross(impulse);
@@ -247,6 +278,9 @@ impl World {
     /// in as many substeps as the fastest body needs not to tunnel, then sleep bookkeeping.
     pub fn step(&mut self) {
         let dt = self.step_seconds();
+        for b in &mut self.bodies {
+            b.impact = 0.0;
+        }
         let n = self.substeps(dt);
         let h = dt / f64::from(n);
         self.last_substeps = n;
@@ -336,7 +370,7 @@ impl World {
         let ai = Aabb::of(&bi.shape, &bi.pose());
         let reach = (ai.max - ai.min).length() * 0.5 + disp;
         self.bodies.iter().enumerate().any(|(j, o)| {
-            if j == i {
+            if j == i || o.removed {
                 return false;
             }
             let slack = o.linear_velocity.length() * dt;
@@ -496,6 +530,14 @@ impl World {
         for b in &self.bodies {
             put(u64::from(b.id.0));
             put(u64::from(b.asleep));
+            // Only when in use, so worlds that never remove a body or change a grip keep their
+            // hashes (and every golden trace) bit for bit.
+            if b.removed {
+                put(0x7265_6d6f_7665_6421);
+            }
+            if b.grip != 1.0 {
+                put(b.grip.to_bits());
+            }
             for v in [b.position, b.linear_velocity, b.angular_velocity] {
                 put(v.x.to_bits());
                 put(v.y.to_bits());
@@ -529,7 +571,7 @@ impl World {
     /// Nearest body hit by `ray` within `max_t` (ties go to the lowest id).
     pub fn raycast(&self, ray: &Ray, max_t: f64) -> Option<RayHit> {
         let mut best: Option<RayHit> = None;
-        for b in &self.bodies {
+        for b in self.bodies.iter().filter(|b| !b.removed) {
             if let Some((t, normal)) = ray_shape(&b.shape, &b.pose(), ray, max_t)
                 && best.is_none_or(|h| t < h.t)
             {
@@ -548,7 +590,7 @@ impl World {
     pub fn overlap(&self, shape: &Shape, pose: &Pose) -> Vec<BodyId> {
         self.bodies
             .iter()
-            .filter(|b| collide(shape, pose, &b.shape, &b.pose()).is_some())
+            .filter(|b| !b.removed && collide(shape, pose, &b.shape, &b.pose()).is_some())
             .map(|b| b.id)
             .collect()
     }
@@ -563,7 +605,11 @@ impl World {
         ignore: Option<BodyId>,
     ) -> Option<(BodyId, Toi)> {
         let mut best: Option<(BodyId, Toi)> = None;
-        for b in self.bodies.iter().filter(|b| Some(b.id) != ignore) {
+        for b in self
+            .bodies
+            .iter()
+            .filter(|b| Some(b.id) != ignore && !b.removed)
+        {
             if let Some(h) = toi_sphere(radius, from, disp, &b.shape, &b.pose(), DVec3::ZERO)
                 && best.is_none_or(|(_, o)| h.t < o.t)
             {
@@ -575,7 +621,7 @@ impl World {
 
     pub fn debug_draw(&self) -> DebugDraw {
         let mut d = DebugDraw::default();
-        for b in &self.bodies {
+        for b in self.bodies.iter().filter(|b| !b.removed) {
             let color = match b.kind {
                 BodyKind::Dynamic => DYNAMIC_COLOR,
                 BodyKind::Static => STATIC_COLOR,

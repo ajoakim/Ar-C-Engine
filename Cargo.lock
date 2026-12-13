@@ -2589,7 +2589,9 @@ dependencies = [
  "physics-core",
  "physics-demo",
  "physics-materials",
+ "ron",
  "script-core",
+ "serde",
  "thiserror 2.0.21",
 ]
 

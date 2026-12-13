@@ -174,7 +174,12 @@ pub(crate) fn solve(
     let mut cons: Vec<Con> = Vec::new();
     for &(a, b, m) in contacts {
         let (ba, bb) = (&bodies[a], &bodies[b]);
-        let props = pairs.get(ba.material, bb.material);
+        let mut props = pairs.get(ba.material, bb.material);
+        let grip = ba.grip * bb.grip;
+        if grip != 1.0 {
+            props.static_friction *= grip;
+            props.kinetic_friction *= grip;
+        }
         let ball = match (ba.shape, bb.shape) {
             (Shape::Sphere { radius }, Shape::Box { .. } | Shape::Plane)
                 if ba.kind == BodyKind::Dynamic =>
@@ -332,6 +337,11 @@ pub(crate) fn solve(
             };
             st.impulse(c, c.t[0] * (n1 - c.jt[0]) + c.t[1] * (n2 - c.jt[1]));
             c.jt = [n1, n2];
+        }
+    }
+    for c in &cons {
+        for i in [c.a, c.b] {
+            bodies[i].impact = bodies[i].impact.max(c.jr);
         }
     }
     for (i, b) in bodies.iter_mut().enumerate() {

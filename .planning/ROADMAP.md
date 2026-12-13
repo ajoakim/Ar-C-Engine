@@ -146,7 +146,7 @@ Phases 68-70, 3 plans, 12/12 requirements satisfied: a power meter, percent and 
 **Goal**: A host crate under `apps/` binds `Vars`, the scene world, input and the physics world to scripts; a scene script spawns bodies.
 **Requirements**: HST-01, HST-02, HST-03, HST-04
 **Plans**: 1 plan
-- [ ] 72-01-PLAN.md - rule R7, `physics-core` additions, `scripted-demos` host, `scripted_scene` (ADR-0088, ADR-0089)
+- [x] 72-01-PLAN.md - rule R7, `physics-core` additions, `scripted-demos` host, `scripted_scene` (ADR-0088, ADR-0089)
 
 ### Phase 73: Scripted pool
 **Goal**: The pool rules and a shot sequence are a script; the session replays bit for bit; the window hot reloads the script.
@@ -586,7 +586,7 @@ Plans:
 | 69. Shot prediction engine | v1.13 | 1/1 | Complete | 2026-12-13 |
 | 70. Prediction in the window and milestone gate | v1.13 | 1/1 | Complete | 2026-12-13 |
 | 71. Script core | v1.14 | 1/1 | Complete | 2026-12-13 |
-| 72. Host layer and bindings | v1.14 | 0/1 | Planned | - |
+| 72. Host layer and bindings | v1.14 | 1/1 | Complete | 2026-12-13 |
 | 73. Scripted pool | v1.14 | 0/1 | Planned | - |
 | 74. Materials that behave | v1.14 | 0/1 | Planned | - |
 | 75. Fracture and script access | v1.14 | 0/1 | Planned | - |

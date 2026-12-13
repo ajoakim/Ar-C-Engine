@@ -43,7 +43,11 @@ impl Aabb {
 }
 
 fn candidate(a: &Body, b: &Body, ba: &Aabb, bb: &Aabb) -> Option<(BodyId, BodyId)> {
-    if (a.kind == BodyKind::Static && b.kind == BodyKind::Static) || !ba.overlaps(bb) {
+    if (a.kind == BodyKind::Static && b.kind == BodyKind::Static)
+        || a.removed
+        || b.removed
+        || !ba.overlaps(bb)
+    {
         return None;
     }
     Some(if a.id < b.id {

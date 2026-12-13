@@ -13,6 +13,8 @@ physics-core.workspace = true
 physics-demo.workspace = true
 physics-materials.workspace = true
 script-core.workspace = true
+ron.workspace = true
+serde.workspace = true
 thiserror.workspace = true
 
 [lints]

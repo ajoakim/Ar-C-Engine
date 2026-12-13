@@ -88,5 +88,6 @@ To add an ADR, copy `0000-template.md` to the next free number (4-digit zero-pad
 | [0086](0086-prediction-in-the-window.md) | The prediction in the pool window | accepted |
 | [0087](0087-script-layer.md) | A sandboxed, budgeted, deterministic script layer (Rhai) | accepted |
 | [0088](0088-host-layer.md) | A host layer under `apps/` where extension families meet | accepted |
+| [0089](0089-host-bindings.md) | Host bindings: engine variables, scene, input and the physics world | accepted |
 
 The LOD transition technique (WS-05) is the combination of [ADR-0010](0010-terrain-lod-skirts-and-shared-border-sampling.md) (skirts, shared-border sampling) and [ADR-0014](0014-vertex-morph-attribute-geomorphing.md) (geomorphing), extended by [ADR-0031](0031-appearance-morph.md) (appearance morph).

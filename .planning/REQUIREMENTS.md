@@ -18,10 +18,10 @@ Reference applications: `scripted_pool` (a pool game whose rules are a script), 
 - [x] **SCR-05**: `rhai` is the only new dependency tree, `cargo deny` passes (two scoped licence exceptions recorded), `Cargo.lock` committed, and `tests/deps_only.rs` pins the crate's dependencies and the sandbox features
 
 ### HST: Host layer and bindings (Phase 72)
-- [ ] **HST-01**: `cargo xtask check-deps` has rule R7 (`app-depended-on`): `apps/` packages may depend on several extension families, nothing else may depend on an app; a unit test and the docs name it (ADR-0088)
-- [ ] **HST-02**: The host crate binds engine `Vars` (get and set typed variables), the scene `World` (spawn, despawn, set and get transforms of entities), input events (key and mouse events delivered to `on_input`) and the physics world (apply impulse, ray cast, overlap, spawn and despawn bodies, read contacts and body state) to a script; host calls that change state are buffered and applied after the call returns `Ok`
-- [ ] **HST-03**: `physics-core` gets `World::remove` (a tombstone: the body stops colliding and being drawn), a per-body `grip` and the per-step `impact` impulse, each with no effect on the state hash or any golden while unused (the 200-body golden, the pool traces and the picture gate are unchanged)
-- [ ] **HST-04**: A scene script (`scripted_scene`) spawns bodies in the physics world, steps it on the engine `Timeline` fixed step and its run is reproducible (same state hash on repeat, a golden hash that does not depend on libm)
+- [x] **HST-01**: `cargo xtask check-deps` has rule R7 (`app-depended-on`): `apps/` packages may depend on several extension families, nothing else may depend on an app; a unit test and the docs name it (ADR-0088)
+- [x] **HST-02**: The host crate binds engine `Vars` (get and set typed variables), the scene `World` (spawn, despawn, set and get transforms of entities), input events (key and mouse events delivered to `on_input`) and the physics world (apply impulse, ray cast, overlap, spawn and despawn bodies, read contacts and body state) to a script; host calls that change state are buffered and applied after the call returns `Ok`
+- [x] **HST-03**: `physics-core` gets `World::remove` (a tombstone: the body stops colliding and being drawn), a per-body `grip` and the per-step `impact` impulse, each with no effect on the state hash or any golden while unused (the 200-body golden, the pool traces and the picture gate are unchanged)
+- [x] **HST-04**: A scene script (`scripted_scene`) spawns bodies in the physics world, steps it on the engine `Timeline` fixed step and its run is reproducible (same state hash on repeat, a golden hash that does not depend on libm)
 
 ### PLS: Scripted pool (Phase 73)
 - [ ] **PLS-01**: A pool script racks the table, plays a shot sequence by emitting ordinary `Shot` data, and the session is an ordinary `Replay` that `pool_demo --verify` reproduces bit for bit
