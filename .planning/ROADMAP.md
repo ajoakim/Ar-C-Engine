@@ -114,7 +114,7 @@ Phases 52-57, 6 plans, 22/22 requirements satisfied (the nine CC0 scans are 512 
 - [x] **Phase 59: Collision detection and queries** - broadphase, narrow phase, ray cast and overlap, time of impact
 - [x] **Phase 60: Solver, friction and materials** - sequential impulses, material pairs, determinism gate, bouncing-balls scene
 - [x] **Phase 61: Ball dynamics** - sliding to rolling, spin, ball-ball throw, cushion-height contact
-- [ ] **Phase 62: Pool table demonstration** - table, pockets, cue strike, materials, break PNG sequence and live window
+- [x] **Phase 62: Pool table demonstration** - table, pockets, cue strike, materials, break PNG sequence and live window
 - [ ] **Phase 63: Replay, regression gate and milestone gate** - replay traces, visual gate, bench, docs and audit
 
 ## Phase Details
@@ -502,7 +502,10 @@ Plans:
   2. Friction and restitution come from a ron-loadable `MaterialTable`; an elastic-free scene never gains energy.
   3. 200 bodies for 2,000 steps hash identically on repeated runs and against a golden.
   4. Balls of different materials bouncing on a table rendered to a PNG sequence and a contact sheet, inspected, and playable with `--live`.
-**Plans**: 1 plan (to be planned)
+**Plans**: 1 plan
+
+Plans:
+- [x] 60-01-PLAN.md: sequential impulses, friction, materials, determinism gate, bouncing-balls scene, ADR-0076
 
 ### Phase 61: Ball dynamics
 **Goal**: Balls behave like billiard balls: slide, then roll, with spin, throw and cushion-height contact.
@@ -513,7 +516,10 @@ Plans:
   2. A draw shot reverses the cue ball after impact; side spin decays on cloth and throws the object ball.
   3. Stun shot and a ball row transfer momentum as expected.
   4. Cushion contact at nose height with speed-dependent restitution; rail and corner cases tested.
-**Plans**: 1 plan (to be planned)
+**Plans**: 1 plan
+
+Plans:
+- [x] 61-01-PLAN.md: analytic ball-dynamics tests, ADR-0077
 
 ### Phase 62: Pool table demonstration
 **Goal**: The exit test: a pool table where a cue strike breaks a rack and balls drop into pockets, in different materials, headless and live.
@@ -524,7 +530,10 @@ Plans:
   2. A cue strike impulse and a scripted shot list drive a break; at least one ball is pocketed.
   3. Cloth, rubber, wood and resin visibly differ in look and in motion; images inspected by the executor.
   4. A PNG sequence plus contact sheet and a live window play the same scene; flags in `docs/sdk-usage.md`.
-**Plans**: 1 plan (to be planned)
+**Plans**: 1 plan
+
+Plans:
+- [x] 62-01-PLAN.md: table, rack, cue strike, pockets, materials, ray-traced pictures, live window, ADR-0078
 
 ### Phase 63: Replay, regression gate and milestone gate
 **Goal**: The physics stays correct and reproducible: replay, a visual gate, measured cost and honest docs.
@@ -592,9 +601,9 @@ Plans:
 | 57. Visual regression gate and milestone gate | v1.10 | 1/1 | Complete | 2026-12-12 |
 | 58. Physics extension, stepping and shapes | v1.11 | 1/1 | Complete | 2026-12-12 |
 | 59. Collision detection and queries | v1.11 | 1/1 | Complete | 2026-12-12 |
-| 60. Solver, friction and materials | v1.11 | 0/1 | Not started | - |
-| 61. Ball dynamics | v1.11 | 0/1 | Not started | - |
-| 62. Pool table demonstration | v1.11 | 0/1 | Not started | - |
+| 60. Solver, friction and materials | v1.11 | 1/1 | Complete | 2026-12-12 |
+| 61. Ball dynamics | v1.11 | 1/1 | Complete | 2026-12-12 |
+| 62. Pool table demonstration | v1.11 | 1/1 | Complete | 2026-12-12 |
 | 63. Replay, regression gate and milestone gate | v1.11 | 0/1 | Not started | - |
 
 ### Phase 16: GPU offload (USER-PRIORITISED)

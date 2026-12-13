@@ -1,0 +1,14 @@
+// Pool materials (POL-03). Pair values are plausible measured orders of magnitude (see ADR-0078):
+// phenolic ball on cloth slides with mu 0.2 and rolls with resistance 0.011; the cushion rubber
+// returns about 0.9 of a slow impact and 0.6 of a fast one; ball on ball returns 0.95.
+(
+    materials: ["phenolic", "cloth", "rubber", "wood", "slate"],
+    default: (static_friction: 0.5, kinetic_friction: 0.4, restitution: 0.4, restitution_fast: 0.3),
+    pairs: [
+        (a: "phenolic", b: "phenolic", props: (static_friction: 0.06, kinetic_friction: 0.05, restitution: 0.96, restitution_fast: 0.92, restitution_speed: 3.0)),
+        (a: "phenolic", b: "cloth", props: (static_friction: 0.25, kinetic_friction: 0.2, restitution: 0.2, restitution_fast: 0.1, restitution_speed: 1.0, rolling_resistance: 0.011, spin_friction: 0.015)),
+        (a: "phenolic", b: "rubber", props: (static_friction: 0.2, kinetic_friction: 0.16, restitution: 0.92, restitution_fast: 0.62, restitution_speed: 2.5)),
+        (a: "phenolic", b: "wood", props: (static_friction: 0.3, kinetic_friction: 0.25, restitution: 0.6, restitution_fast: 0.5, restitution_speed: 2.0)),
+        (a: "phenolic", b: "slate", props: (static_friction: 0.35, kinetic_friction: 0.3, restitution: 0.4, restitution_fast: 0.3, restitution_speed: 2.0, rolling_resistance: 0.02, spin_friction: 0.05)),
+    ],
+)

@@ -8,8 +8,15 @@ publish.workspace = true
 description = "Headless PNG rendering of physics scenes from DebugDraw data (ADR-0074)."
 
 [dependencies]
+engine-sdk.workspace = true
 physics-core.workspace = true
 png.workspace = true
+ron.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+engine-render-wgpu.workspace = true
 
 [lints]
 workspace = true

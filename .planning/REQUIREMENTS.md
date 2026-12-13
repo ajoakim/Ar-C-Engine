@@ -26,7 +26,7 @@ Reference application: a pool (billiards) table, 15 object balls and a cue ball,
 - [x] **SOL-01**: Sequential-impulse solver with warm starting, fixed iteration count, stable stacking of boxes and resting spheres, and sleeping with a wake-on-contact rule
 - [x] **SOL-02**: Coulomb friction (static and kinetic), per-material-pair friction and restitution in a `MaterialTable` (ron-loadable), including a speed-dependent restitution curve; an energy test that no step adds energy in an elastic-free setting
 - [x] **SOL-03**: Determinism gate: a scene of 200 bodies for 2,000 steps gives the same state hash on repeated runs and in a recorded golden; shuffling body insertion order of equivalent scenes is detected, documented and either made equal or stated
-- [x] **SOL-04**: Visual scene: balls of different materials bouncing on a table of boxes, rendered headlessly to a PNG sequence and a contact sheet and viewed live behind `--live` (live window deferred to Phase 62, ADR-0076), flags documented
+- [x] **SOL-04**: Visual scene: balls of different materials bouncing on a table of boxes, rendered headlessly to a PNG sequence and a contact sheet and viewed live behind `--live` (live window moved to Phase 62 and shipped there, ADR-0076, ADR-0078), flags documented
 
 ### BAL: Ball dynamics (Phase 61)
 - [x] **BAL-01**: Sphere contact with a surface models sliding then rolling: kinetic friction while the contact point slips, transition to pure rolling when slip reaches zero, then rolling resistance; closed-form checks of the transition time and speed (5/7 v for a ball struck at its centre)
@@ -35,10 +35,10 @@ Reference application: a pool (billiards) table, 15 object balls and a cue ball,
 - [x] **BAL-04**: Cushion contact at cushion height (the contact normal is tilted by the cushion nose height versus the ball centre), with restitution that depends on speed, and rail-first and corner cases checked by test
 
 ### POL: Pool table demonstration (Phase 62)
-- [ ] **POL-01**: A table description (ron): playing surface, six cushion segments with angled pocket jaws, six pockets as capture volumes (a ball is pocketed when its centre is inside and below the bed), standard ball set and rack triangle
-- [ ] **POL-02**: A cue strike as a body-free impulse (point on the ball, direction, speed) with a scripted shot list; no scripting language
-- [ ] **POL-03**: Different materials visible: cloth, cushion rubber, wood rails, phenolic-resin balls with distinct friction and restitution, and shaded in the render path chosen in ADR-0074
-- [ ] **POL-04**: A headless PNG sequence and contact sheet of a break and a pocketed ball, inspected by the executor; a live window that plays the same scene; the demo and its flags are in `docs/sdk-usage.md`
+- [x] **POL-01**: A table description (ron): playing surface, six cushion segments with angled pocket jaws, six pockets as capture volumes (a ball is pocketed when its centre is inside and below the bed), standard ball set and rack triangle
+- [x] **POL-02**: A cue strike as a body-free impulse (point on the ball, direction, speed) with a scripted shot list; no scripting language
+- [x] **POL-03**: Different materials visible: cloth, cushion rubber, wood rails, phenolic-resin balls with distinct friction and restitution, and shaded in the render path chosen in ADR-0074
+- [x] **POL-04**: A headless PNG sequence and contact sheet of a break and a pocketed ball, inspected by the executor; a live window that plays the same scene; the demo and its flags are in `docs/sdk-usage.md`
 
 ### GAT: Determinism, regression and milestone gate (Phase 63)
 - [ ] **GAT-01**: Replay: a recorded shot list and seed reproduce the full ball-state trace bit for bit; a golden trace file with a negative control (one changed parameter must fail)
@@ -68,9 +68,9 @@ Reference application: a pool (billiards) table, 15 object balls and a cue ball,
 |-------------|-------|--------|
 | PHY-01..04 | 58 | Complete |
 | COL-01..04 | 59 | Complete |
-| SOL-01..04 | 60 | Complete (live window deferred to Phase 62) |
+| SOL-01..04 | 60 (live window: 62) | Complete |
 | BAL-01..04 | 61 | Complete |
-| POL-01..04 | 62 | Pending |
+| POL-01..04 | 62 | Complete |
 | GAT-01..04 | 63 | Pending |
 
 **Coverage:** 24 requirements, 24 mapped, 0 unmapped.

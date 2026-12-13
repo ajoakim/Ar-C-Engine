@@ -1,0 +1,15 @@
+// A cut shot into the far corner pocket: the cue ball aims at the ghost ball position
+// (one ball diameter behind the object ball on the line to the pocket centre). Two more balls
+// sit on the cloth as company.
+(
+    seed: 1,
+    layout: Balls([
+        (number: 0, at: (-0.2, -0.1)),
+        (number: 3, at: (0.8, 0.30)),
+        (number: 8, at: (0.1, 0.35)),
+        (number: 12, at: (0.95, -0.25)),
+    ]),
+    shots: [
+        (aim: (0.9538, 0.3662), speed: 2.0, settle_steps: 600),
+    ],
+)

@@ -1,0 +1,21 @@
+// Three practice cue balls (number 0) at x = -1.0, each aimed straight at a stationary ball
+// 0.8 m ahead, struck together at 3 m/s: follow (top spin, up 0.4 radius), a stun (0.08 radius
+// below the centre, which leaves the ball sliding with no spin at the moment of contact) and
+// draw (back spin, down 0.4 radius). After the hit the first cue ball runs on, the second
+// stops and the third comes back. Settling is 0 steps, so the strikes are simultaneous.
+(
+    seed: 1,
+    layout: Balls([
+        (number: 0, at: (-1.0, -0.42)),
+        (number: 0, at: (-1.0, 0.0)),
+        (number: 0, at: (-1.0, 0.42)),
+        (number: 1, at: (-0.2, -0.42)),
+        (number: 2, at: (-0.2, 0.0)),
+        (number: 3, at: (-0.2, 0.42)),
+    ]),
+    shots: [
+        (ball: 0, aim: (1.0, 0.0), speed: 3.0, offset: (0.0, 0.4), settle_steps: 0),
+        (ball: 1, aim: (1.0, 0.0), speed: 3.0, offset: (0.0, -0.08), settle_steps: 0),
+        (ball: 2, aim: (1.0, 0.0), speed: 3.0, offset: (0.0, -0.4), settle_steps: 600),
+    ],
+)

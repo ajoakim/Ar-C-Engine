@@ -113,6 +113,38 @@ impl World {
         &self.config
     }
 
+    /// Apply an instantaneous impulse `impulse` (N s) at the world-space `point` of a dynamic
+    /// body: changes its linear velocity by `J / m` and its angular velocity by `I^-1 (r x J)`
+    /// (a cue strike, a hammer blow). Wakes the body. Static bodies and unknown ids are ignored;
+    /// a non-finite impulse or point is an error.
+    pub fn apply_impulse(
+        &mut self,
+        id: BodyId,
+        impulse: DVec3,
+        point: DVec3,
+    ) -> Result<(), PhysicsError> {
+        if !(impulse.is_finite() && point.is_finite()) {
+            return Err(PhysicsError::NotFinite("impulse or point"));
+        }
+        let Some(b) = self.bodies.get_mut(id.0 as usize) else {
+            return Ok(());
+        };
+        if b.kind != BodyKind::Dynamic {
+            return Ok(());
+        }
+        let torque = (point - b.position).cross(impulse);
+        let local = b.orientation.inverse() * torque;
+        let dw = DVec3::new(
+            local.x / b.inertia.x,
+            local.y / b.inertia.y,
+            local.z / b.inertia.z,
+        );
+        b.linear_velocity += impulse / b.mass;
+        b.angular_velocity += b.orientation * dw;
+        self.wake(id);
+        Ok(())
+    }
+
     pub fn add(&mut self, desc: BodyDesc) -> Result<BodyId, PhysicsError> {
         desc.validate()?;
         let id = BodyId(self.bodies.len() as u32);

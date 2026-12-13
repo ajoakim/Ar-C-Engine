@@ -5,6 +5,10 @@
 //! projected on top. It needs no GPU and depends only on `physics-core` and `png`, so it runs in
 //! CI everywhere and respects the rule that extension families do not depend on each other.
 
+pub mod live;
+pub mod pool;
+pub mod pool_render;
+
 use physics_core::{DQuat, DVec3, DebugDraw, DebugLine};
 use std::io;
 use std::path::Path;
@@ -36,7 +40,7 @@ struct Hit {
     checker: bool,
 }
 
-fn ray_sphere(o: DVec3, d: DVec3, c: DVec3, r: f64) -> Option<(f64, DVec3)> {
+pub(crate) fn ray_sphere(o: DVec3, d: DVec3, c: DVec3, r: f64) -> Option<(f64, DVec3)> {
     let m = o - c;
     let b = m.dot(d);
     let disc = b * b - (m.length_squared() - r * r);
@@ -47,7 +51,7 @@ fn ray_sphere(o: DVec3, d: DVec3, c: DVec3, r: f64) -> Option<(f64, DVec3)> {
     (t > EPS).then(|| (t, (o + d * t - c) / r))
 }
 
-fn ray_box(o: DVec3, d: DVec3, c: DVec3, q: DQuat, h: DVec3) -> Option<(f64, DVec3)> {
+pub(crate) fn ray_box(o: DVec3, d: DVec3, c: DVec3, q: DQuat, h: DVec3) -> Option<(f64, DVec3)> {
     let inv = q.inverse();
     let (lo, ld) = (inv * (o - c), inv * d);
     let (mut t0, mut t1, mut n0) = (f64::NEG_INFINITY, f64::INFINITY, DVec3::ZERO);

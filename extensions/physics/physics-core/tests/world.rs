@@ -231,3 +231,29 @@ fn static_bodies_do_not_move_and_debug_draw_lists_every_shape() {
     let d = w.debug_draw();
     assert_eq!((d.spheres.len(), d.boxes.len(), d.planes.len()), (5, 1, 1));
 }
+
+#[test]
+fn an_impulse_at_a_point_gives_velocity_and_spin_by_the_closed_form() {
+    let mut w = World::new(WorldConfig {
+        gravity: DVec3::ZERO,
+        ..WorldConfig::default()
+    });
+    let id = w
+        .add(BodyDesc::dynamic(
+            Shape::Sphere { radius: 0.1 },
+            2.0,
+            DVec3::new(1.0, 2.0, 3.0),
+        ))
+        .unwrap();
+    // J = 4 along +x applied 0.1 above the centre: v = J/m, w = (r x J) / I with I = 0.4 m R^2.
+    let j = DVec3::new(4.0, 0.0, 0.0);
+    w.apply_impulse(id, j, DVec3::new(1.0, 2.1, 3.0)).unwrap();
+    let b = w.body(id).unwrap();
+    let inertia = 0.4 * 2.0 * 0.1 * 0.1;
+    assert_eq!(b.linear_velocity, DVec3::new(2.0, 0.0, 0.0));
+    assert!((b.angular_velocity - DVec3::new(0.0, 0.0, -0.4 / inertia)).length() < 1e-12);
+    assert!(
+        w.apply_impulse(id, DVec3::new(f64::NAN, 0.0, 0.0), DVec3::ZERO)
+            .is_err()
+    );
+}

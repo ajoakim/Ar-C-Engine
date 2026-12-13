@@ -1,0 +1,9 @@
+// The break: the cue ball from the head spot into the apex of the rack at 9 m/s, a touch of
+// follow. The rack order comes from the seed.
+(
+    seed: 7,
+    layout: Rack,
+    shots: [
+        (aim: (1.0, 0.0), speed: 9.0, offset: (0.0, 0.15), settle_steps: 1800),
+    ],
+)

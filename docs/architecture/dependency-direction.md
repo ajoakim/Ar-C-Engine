@@ -20,7 +20,7 @@ Dependencies flow downward only: a crate may depend only on crates of a strictly
 | `engine-sdk` | crates/engine-sdk | 5 | all engine-* crates above |
 | `conventional-3d` | extensions/conventional-3d | 6 | `engine-sdk` |
 | `physics-core` | extensions/physics/physics-core | 6 | `engine-math`, `engine-core`; external `serde`, `thiserror` only; render-free and never depended on by the core (ADR-0073) |
-| `physics-demo` | extensions/physics/physics-demo | 7 | `physics-core`; external `png`; headless PNG rendering of `DebugDraw` data (ADR-0074) |
+| `physics-demo` | extensions/physics/physics-demo | 7 | `physics-core`, `engine-sdk` (the live window, ADR-0078); external `png`, `ron`, `serde`, `thiserror`; headless PNG rendering, the pool table demonstration (ADR-0074, ADR-0078); dev-only: `engine-render-wgpu` (the window test on the software adapter) |
 | `planetary-core` | extensions/planetary/planetary-core | 6 | `engine-sdk` (defines the `HeightProvider` trait of the dataset arm of `PlanetTerrain`; knows nothing of tile files, ADR-0021) |
 | `planetary-dataset` | extensions/planetary/planetary-dataset | 7 | `engine-sdk`, `planetary-core`; external `lz4_flex` (the only crate allowed to use it, ADR-0021) |
 | `planetary-terrain` | extensions/planetary/planetary-terrain | 7 | `engine-sdk`, `planetary-core` |
@@ -94,6 +94,7 @@ graph TD
     physics-core --> engine-math
     physics-core --> engine-core
     physics-demo --> physics-core
+    physics-demo --> engine-sdk
     planetary-core --> engine-sdk
     planetary-terrain --> engine-sdk
     planetary-terrain --> planetary-core
