@@ -1,5 +1,21 @@
 # Milestones
 
+## v1.16 Demonstration foundations (Shipped: 2026-12-14)
+
+**Delivered:** What a conventional showcase scene needs and the engine lacked. Seeded instance scatter with slope, height and density masks and foliage meshes (conifer, broadleaf, grass, rice) draw a meadow of nearly nine thousand instances where the GPU cull equals the CPU cull; mesh level of detail (vertex-clustering chains, screen-space error with hysteresis, per-level batches) halves the triangles with a picture that stays close. Image-based lighting (SH irradiance and prefiltered specular from a procedural or equirect environment) lights the lit path, with a CPU twin that equals the GPU. glTF materials keep their normal, metallic-roughness and occlusion maps, factors and emissive on import. A water plane in the post chain (Fresnel blend of reflection and refraction, absorption, foam, waves) has a CPU twin and a pond picture. Asset sidecars record each committed file's licence and a test enforces them.
+
+**Phases completed:** 7 phases (83-89), 7 plans, 22 of 22 requirements satisfied (ADR-0099 to ADR-0104)
+
+**Key accomplishments:**
+
+1. Every GPU path has a CPU twin and a parity test that runs on the hardware and the software adapter (IBL within 0.6 of 255, water within 0.93 of 255, imported material equal to the hand-built one).
+2. Spacing of scattered instances holds by construction (cell shrunk by half the minimum spacing), not by rejection.
+3. Pictures were rendered and looked at: the first render of the foliage had inverted bands and the first pond had moire and a wide foam band; both were fixed at the cause.
+
+**Known gaps (tech debt):** no wind, billboards or alpha-cut leaves; level changes pop; no probes or multi-scattering in IBL; alpha mask, emissive textures and texture transforms are not imported; the water reflects a sky gradient only, writes no depth and has no river picture; nothing was pushed, so hosted CI (and the 35 minute image-diff cap) is untested. See `milestones/v1.16-MILESTONE-AUDIT.md`.
+
+---
+
 ## v1.15 Debt paydown and in-scene text (Shipped: 2026-12-13)
 
 **Delivered:** The debts carried since v1.11 and v1.14, and a text path. A ball set down millimetres above a floor no longer hops higher than it fell (the rebound used the closing speed after the substep's gravity; it now uses the impact speed at the touch), balls can share spin about their line of centres, and the engine records which ball the cue ball touched first so the scripted pool calls wrong-ball-first fouls. The engine has in-scene text: a built-in 5x7 font, a CPU rasteriser, a GPU pass equal to it byte for byte, screen and world-anchored labels through the SDK; the pool window shows the power as percent and m/s and names the contacts of the prediction. Typed text reaches the engine (`InputEvent::Text`) and a console runs `Vars` commands (HOT-02, open since v1.9). The software-adapter claims ("WARP crashes") were audited: the tests pass there and are now enforced in CI, and the one real crash (`terrain_relief`, `d3d10warp.dll`) was root-caused to WARP corrupting memory when two devices of one process render at once and fixed with one software device per process (0 crashes in 300 cold launches, 3 in 100 before).

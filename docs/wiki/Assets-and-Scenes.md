@@ -1,5 +1,7 @@
 # Assets and scenes
 
+Asset sidecars (`<file>.asset.ron`: SPDX licence, author, source, generator, attribution) are checked by `asset_licences`; headless GLB generation is in [docs/content-pipeline.md](https://github.com/ajoakim/Ar-C-Engine/blob/master/docs/content-pipeline.md) (ADR-0104).
+
 ## Assets
 
 The `assets/` folder holds authored content shared by the examples: `models/` (`.glb`), `materials/` and `blender/` (headless scripts that build checked-in models); the starter and scanned materials live in `extensions/conventional-3d/assets/materials`. Names are lower case `[a-z0-9_-]`. See [assets/README.md](https://github.com/ajoakim/Ar-C-Engine/blob/master/assets/README.md). Pool data is in `extensions/physics/physics-demo/assets/pool`.

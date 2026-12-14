@@ -18,6 +18,10 @@
 | Tone-map operators, colour grading, histogram exposure | 0041 |
 | Generic atmosphere, compute-built tables, aerial perspective, froxel fog | 0042, 0043 |
 | PBR surfaces in the lit path: GGX, clear coat, normal and ORM maps | 0080 |
+| Instance scatter, foliage meshes, mesh level of detail | 0099, 0100 |
+| Image-based lighting (SH irradiance, prefiltered specular) | 0101 |
+| glTF PBR materials and emissive on import | 0102 |
+| Water plane in the post chain (CPU twin) | 0103 |
 | Shader hot reload for compute and render pipelines, with an error overlay | 0057, 0065 |
 
 The planetary extension supplies planet atmosphere parameters, clouds and the real sun through the same generic interfaces (ADR-0022 to ADR-0027).

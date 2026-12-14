@@ -18,7 +18,7 @@
 - ✅ **v1.13 Pool game: force and prediction** — Phases 68-70 (shipped 2026-12-13, tech debt accepted) — [archive](milestones/v1.13-ROADMAP.md)
 - ✅ **v1.14 Scripting and material simulation** — Phases 71-76 (shipped 2026-12-13, tech debt accepted) — [archive](milestones/v1.14-ROADMAP.md)
 - ✅ **v1.15 Debt paydown and in-scene text** — Phases 77-82 (shipped 2026-12-13, tech debt accepted) — [archive](milestones/v1.15-ROADMAP.md)
-- 🚧 **v1.16 Demonstration foundations** — Phases 83-89 (in progress, started 2026-12-14)
+- ✅ **v1.16 Demonstration foundations** — Phases 83-89 (shipped 2026-12-14, tech debt accepted) — [archive](milestones/v1.16-ROADMAP.md)
 - ⭐ **Phase 14 Real Earth: dataset-backed planet** — user-prioritised next (decided 2026-11-28); see below
 - ⭐ **Phase 15 Atmosphere, lighting and post (photographic orbit look)** - user-prioritised (decided 2026-11-28, after the user could not see a credible orbit view); see below
 - ⭐ **Phase 16 GPU offload (profile, compute framework, GPU-driven draw, GPU tile generation spike)** - user-prioritised (decided 2026-11-29: "focus on offloading work to the GPU from the CPU"); see below
@@ -494,17 +494,12 @@ Plans:
   5. An ADR records the cloud-layer decision, and sunset images were viewed and corrected by the executor
 **Plans**: 5 plans
 
-### v1.16 Demonstration foundations (Phases 83-89, in progress)
+<details>
+<summary>✅ v1.16 Demonstration foundations (Phases 83-89) — SHIPPED 2026-12-14</summary>
 
-Goal: what both demonstration scenes need and the engine lacks (promoted from backlog 999.39, 999.8 and the water item of 999.12).
+Phases 83-89, 7 plans, 22/22 requirements satisfied (ADR-0099 to ADR-0104): seeded instance scatter and foliage, mesh level of detail, image-based lighting, glTF materials that keep their PBR maps and emissive, a water plane in the post chain, and asset sidecars with licences. Details: [milestones/v1.16-ROADMAP.md](milestones/v1.16-ROADMAP.md).
 
-- [x] **Phase 83: Instance scatter and foliage** (SCT-01..04, ADR-0099)
-- [x] **Phase 84: Mesh level of detail** (LOD-01..03, ADR-0100)
-- [x] **Phase 85: Image-based lighting** (IBL-01..03, ADR-0101)
-- [x] **Phase 86: glTF PBR materials on import** (MAT-01..03, ADR-0102)
-- [x] **Phase 87: Water surface** (WTR-01..03, ADR-0103)
-- [x] **Phase 88: Content pipeline** (CNT-01..02, ADR-0104)
-- [ ] **Phase 89: Milestone gate** (GAT-12, GAT-13)
+</details>
 
 ## Progress
 
@@ -590,7 +585,7 @@ Goal: what both demonstration scenes need and the engine lacks (promoted from ba
 | 86. glTF PBR materials on import | v1.16 | 1/1 | Complete | 2026-12-14 |
 | 87. Water surface | v1.16 | 1/1 | Complete | 2026-12-14 |
 | 88. Content pipeline | v1.16 | 1/1 | Complete | 2026-12-14 |
-| 89. Milestone gate | v1.16 | 0/1 | Planned | - |
+| 89. Milestone gate | v1.16 | 1/1 | Complete | 2026-12-14 |
 
 ### Phase 16: GPU offload (USER-PRIORITISED)
 **Goal**: Move CPU work to the GPU where measurement says it pays, behind a capability negotiation with a CPU fallback, with the CPU function remaining the single source of truth for collision and gameplay (roadmap pillar GC).

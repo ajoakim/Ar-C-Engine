@@ -133,7 +133,7 @@ jobs:
             require_adapter: ""    # no software Metal adapter exists: skip-allowed (ADR-0032)
             require_goldens: ""    # never required on macOS (no goldens; green = skipped, ADR-0032)
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 35
     env:
       WGPU_BACKEND: ${{ matrix.wgpu_backend }}
     steps:

@@ -450,6 +450,40 @@
 
 ---
 
+## Milestone: v1.16 - Demonstration foundations
+
+**Shipped:** 2026-12-14
+**Phases:** 7 | **Plans:** 7
+
+### What Was Built
+- Instance scatter, foliage meshes and mesh level of detail for a meadow of about 9000 instances
+- Image-based lighting and glTF PBR import (maps, factors, emissive) in the lit path
+- A water plane in the post chain and asset sidecars with licences and a content note
+
+### What Worked
+- Building the CPU function first and comparing the GPU against it per pixel found small mistakes at once (a missing emissive term, a rounding rule for the refracted tap)
+- Looking at each picture before calling it done caught inverted foliage bands, moire in the pond and a foam band wider than the shore
+- Comparing an imported glTF with the same maps handed to the engine by hand turned "the import keeps the maps" into one number
+
+### What Was Inefficient
+- The `sdk_only` guard failed from Phase 84 to the gate because only the new tests were run in between; a full run per phase would have found it the same day
+- Whole-workspace suites with software-adapter tests take more than 20 minutes; they had to run in the background while documents were written
+
+### Patterns Established
+- Per-frame inputs that depend on the app (camera height, time) are explicit settings, never a clock or hidden state
+- A pass that reads what it writes copies the target first and reads integer texels, so its CPU twin is exact
+- Licence records live next to the asset and a test fails when one is missing
+
+### Key Lessons
+1. Run the guard tests of the crate (dependency and root checks) after every phase, not only the tests you wrote.
+2. A claim in an ADR about another component ("the null backend errors") is a claim to check by reading it.
+3. Tuning a look is allowed; tuning a tolerance is not: the parity limits stayed and the pictures were changed.
+
+### Cost Observations
+- Not recorded for this milestone.
+
+---
+
 ## Cross-Milestone Trends
 
 ### Process Evolution
@@ -470,6 +504,7 @@
 | v1.13 | n/a | 3 | Prediction runs the real solver on a clone, so equality with the played shot is a bit-for-bit test; an observation hook instead of inference |
 | v1.14 | n/a | 6 | Script changes as buffered commands (one mechanism for rollback, trace and replay); gates and docs tested against the source |
 | v1.15 | n/a | 6 | Failure counts before and after every guessed fix; stale claims rerun and enforced; GPU path equals CPU twin byte for byte |
+| v1.16 | n/a | 7 | CPU twin per GPU path compared per pixel; every picture looked at and the look tuned, not the tolerance; crate guard tests run each phase |
 
 ### Top Lessons (Verified Across Milestones)
 

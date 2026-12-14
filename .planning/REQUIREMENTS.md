@@ -39,5 +39,5 @@ Scope rule: no workarounds, every cause is found (a skipped test or a loosened t
 - [x] **CNT-02**: A test fails when a committed asset under `extensions/conventional-3d/assets` has no sidecar or an unknown licence; the content note in `docs/` describes headless GLB generation and licence handling; ADR-0104
 
 ### GAT: Milestone gate (Phase 89)
-- [ ] **GAT-12**: README, `docs/limitations.md`, `docs/sdk-usage.md`, wiki pages and the ADR index updated; the gates pass
-- [ ] **GAT-13**: Milestone audit, archive, MILESTONES and RETROSPECTIVE entries, annotated tag `v1.16` (nothing pushed)
+- [x] **GAT-12**: README, `docs/limitations.md`, `docs/sdk-usage.md`, wiki pages and the ADR index updated; the gates pass
+- [x] **GAT-13**: Milestone audit, archive, MILESTONES and RETROSPECTIVE entries, annotated tag `v1.16` (nothing pushed)

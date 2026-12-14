@@ -30,4 +30,4 @@ A general-purpose 3D engine in Rust: a layered core plus extensions. The core st
 
 ## Status
 
-Milestones v1.0 to v1.15 are shipped (2026-11-27 to 2026-12-13). APIs will change. The repository is at <https://github.com/ajoakim/Ar-C-Engine>; this wiki is generated from `docs/wiki/` in that repository, so edit it there (see [Contributing](Contributing)).
+Milestones v1.0 to v1.16 are shipped (2026-11-27 to 2026-12-14). APIs will change. The repository is at <https://github.com/ajoakim/Ar-C-Engine>; this wiki is generated from `docs/wiki/` in that repository, so edit it there (see [Contributing](Contributing)).

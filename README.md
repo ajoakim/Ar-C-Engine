@@ -4,7 +4,7 @@ A general-purpose 3D engine in Rust: a strictly layered core, and specialised ca
 
 **The core-value rule.** The engine core stays general-purpose and independent of every specialised capability (planetary rendering, physics, scripting, an editor). Extensions depend on the core through `engine-sdk`; the core never names an extension. `cargo xtask check-deps` and a CI canary that deletes the planetary crates and still builds the conventional app enforce this.
 
-> **Status: early development, APIs will change.** Milestones v1.0 to v1.15 are shipped (see [status](#status-by-milestone)). Local verification has been Windows-first; hosted CI covers Linux, macOS and Windows.
+> **Status: early development, APIs will change.** Milestones v1.0 to v1.16 are shipped (see [status](#status-by-milestone)). Local verification has been Windows-first; hosted CI covers Linux, macOS and Windows.
 
 The long-form documentation is the **[project wiki](https://github.com/ajoakim/Ar-C-Engine/wiki)**; its source is [docs/wiki/](docs/wiki/Home.md) and is published with `scripts/sync-wiki.sh`.
 
@@ -36,6 +36,13 @@ Scripting and materials (v1.14): a pool game whose rules are a Rhai script, and 
 | `material_demo --scene sheet` | `material_demo --scene fracture` |
 
 In-scene text (v1.15): the pool window shows the power as percent and m/s on the meter and numbers and names the contacts of the shot prediction (built-in 5x7 font, CPU twin and GPU pass equal byte for byte). A backquote opens a console that types commands such as `set render.exposure 2`.
+
+Demonstration foundations (v1.16): what a conventional showcase scene needs. Seeded instance scatter and foliage with mesh level of detail, image-based lighting (SH irradiance and prefiltered specular, CPU twin and GPU equal), glTF materials that keep their PBR maps and emissive on import, and a water plane in the post chain (CPU twin, pond with a foam rim); asset sidecars record each file's licence ([content pipeline](docs/content-pipeline.md)).
+
+| | |
+|---|---|
+| ![A meadow of scattered trees and grass](docs/images/meadow-scatter.png) | ![A pond with a foam rim](docs/images/water-pond.png) |
+| `gpu_scatter`: 8879 instances in four batches | `gpu_water`: the pond basin filled by `PostSettings::water` |
 
 More pictures are on the wiki: [Home](docs/wiki/Home.md), [Scripting-and-Materials](docs/wiki/Scripting-and-Materials.md), [Planetary](docs/wiki/Planetary.md), [Material-Lab](docs/wiki/Material-Lab.md), [Physics-and-Pool](docs/wiki/Physics-and-Pool.md).
 
@@ -104,8 +111,9 @@ Truth source: [.planning/MILESTONES.md](.planning/MILESTONES.md).
 | v1.13 Force control and prediction | 2026-12-13 | Pull-back force control, a shot predicted on a clone of the game and drawn in the window |
 | v1.14 Scripting and material simulation | 2026-12-13 | Sandboxed Rhai scripts with hot reload, a scripted pool game, surfaces that wet, wear, heat and break |
 | v1.15 Debt paydown and in-scene text | 2026-12-13 | Corrected contact rebound, first-contact fouls, in-scene text, a typed console, software-adapter tests enforced and a WARP crash fixed |
+| v1.16 Demonstration foundations | 2026-12-14 | Instance scatter and foliage, mesh LOD, image-based lighting, glTF PBR materials, water, asset sidecars with licences |
 
-Known gaps are recorded per milestone in `.planning/milestones/` and in [docs/limitations.md](docs/limitations.md). Direction after v1.15: [docs/game-engine-roadmap.md](docs/game-engine-roadmap.md).
+Known gaps are recorded per milestone in `.planning/milestones/` and in [docs/limitations.md](docs/limitations.md). Direction after v1.16: [docs/game-engine-roadmap.md](docs/game-engine-roadmap.md).
 
 ## Testing and CI gates
 
