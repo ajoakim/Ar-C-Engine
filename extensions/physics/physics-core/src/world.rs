@@ -36,6 +36,9 @@ pub struct WorldConfig {
     pub sleep_angular: f64,
 }
 
+/// A pair this close counts as touching (the sphere sweep stops within 1e-9).
+const TOUCH: f64 = 1e-8;
+
 /// Substep cap: a body moves at most its size per substep up to this many.
 const MAX_SUBSTEPS: u32 = 64;
 
@@ -78,6 +81,10 @@ pub struct World {
     /// Contacts the solver used, kept when `set_contact_log` is on (observation only).
     trace_on: bool,
     trace: Vec<LoggedContact>,
+    /// First dynamic body each body touched since `clear_first_contacts`, kept when
+    /// `first_on` is set (observation only, like the contact log).
+    first_on: bool,
+    first: Vec<Option<BodyId>>,
     last_substeps: u32,
 }
 
@@ -101,8 +108,31 @@ impl World {
             links: Vec::new(),
             trace_on: false,
             trace: Vec::new(),
+            first_on: false,
+            first: Vec::new(),
             last_substeps: 0,
         }
+    }
+
+    /// Remember, for every body, the first dynamic body it touched (default off): what a rule
+    /// like "the cue ball must hit one of your balls first" needs. A touch is a contact the solver
+    /// used with no gap left, so a body that only came near another does not count; scenery
+    /// (static bodies) never does. Where one substep brings several touches, the lower body id of
+    /// the pair is visited first. Logging does not touch the simulation or its hash.
+    pub fn set_first_contact(&mut self, on: bool) {
+        self.first_on = on;
+        if !on {
+            self.first.clear();
+        }
+    }
+
+    /// The first dynamic body `id` touched since the record was last cleared.
+    pub fn first_contact(&self, id: BodyId) -> Option<BodyId> {
+        self.first.get(id.0 as usize).copied().flatten()
+    }
+
+    pub fn clear_first_contacts(&mut self) {
+        self.first.iter_mut().for_each(|f| *f = None);
     }
 
     /// Keep the contacts the solver uses, per substep, until `clear_contact_log` (default off).
@@ -419,6 +449,17 @@ impl World {
                 contact: (*c).clone(),
             }));
         }
+        if self.first_on {
+            self.first.resize(self.bodies.len(), None);
+            for c in live.iter().filter(|c| {
+                c.manifold.points.iter().any(|p| p.depth > -TOUCH)
+                    && self.bodies[c.a.0 as usize].kind == BodyKind::Dynamic
+                    && self.bodies[c.b.0 as usize].kind == BodyKind::Dynamic
+            }) {
+                self.first[c.a.0 as usize].get_or_insert(c.b);
+                self.first[c.b.0 as usize].get_or_insert(c.a);
+            }
+        }
         // Remove penetration beyond the slop by moving bodies (no velocity change, no energy).
         for c in &live {
             let depth = c.manifold.depth() - self.config.contact_slop;
@@ -452,6 +493,7 @@ impl World {
             iterations: self.config.solver_iterations,
             restitution_threshold: self.config.restitution_threshold,
             new_contact_stick: 1.5 * self.config.gravity.length() * h,
+            gravity: self.config.gravity,
         };
         self.cache = solver::solve(&mut self.bodies, &refs, &self.pairs, &self.cache, h, params);
         self.links = refs

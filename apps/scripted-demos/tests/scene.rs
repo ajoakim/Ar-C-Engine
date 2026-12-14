@@ -40,7 +40,7 @@ fn run(path: &Path, ticks: u32) -> ScriptedSim {
 
 /// Hash of the 600-tick run of `scene.rhai`. The step uses only `+ - * /` and `sqrt` and the
 /// script only integers and the same, so the value is the same on every platform.
-const GOLDEN: u64 = 0xee1e_a7a1_7883_f974;
+const GOLDEN: u64 = 0xed04_b930_52e5_df39;
 
 #[test]
 fn the_scene_script_spawns_removes_and_follows_and_the_run_is_reproducible() {

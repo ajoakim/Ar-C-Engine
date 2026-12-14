@@ -280,8 +280,11 @@ fn follow_stun_and_draw_send_the_cue_ball_forward_nowhere_and_back() {
     let contact = -0.2 - 2.0 * BALL_RADIUS;
     // Follow runs on past the contact point, draw comes back, the centre strike creeps.
     assert!(x(0) > contact + 0.15, "follow ended at {}", x(0));
+    // The stun ball is shoved once more by the object ball that comes back off the far cushion, so
+    // its final place is a chaotic function of that rebound; what holds is the order and that it
+    // stays near the contact (ADR-0094 moved the rebound by a few per cent).
     assert!(
-        (x(1) - contact).abs() < 0.12,
+        (x(1) - contact).abs() < 0.2 && x(2) < x(1) && x(1) < x(0),
         "centre strike ended at {}",
         x(1)
     );

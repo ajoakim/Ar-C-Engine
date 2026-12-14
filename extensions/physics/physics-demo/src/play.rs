@@ -32,7 +32,8 @@ impl PlaySession {
     pub fn new(desc: &SceneDesc) -> Result<Self, PoolError> {
         let mut desc = desc.clone();
         desc.shots.clear();
-        let game = PoolGame::new(&desc)?;
+        let mut game = PoolGame::new(&desc)?;
+        game.world.set_first_contact(true);
         let order: Vec<u8> = game.balls.iter().map(|b| b.0).collect();
         let committed = Replay {
             version: REPLAY_VERSION,
@@ -94,6 +95,7 @@ impl PlaySession {
                 }
                 let shot = self.cue.shot(self.placed);
                 self.game.strike(&shot)?;
+                self.game.world.clear_first_contacts();
                 self.settle = shot.settle_steps;
                 self.session.push(shot);
                 self.placed = None;
@@ -102,6 +104,15 @@ impl PlaySession {
                 Ok(())
             }
         }
+    }
+
+    /// Index (into `game.balls`) of the first ball the cue ball touched since the last strike, or
+    /// `None` when it touched none (a rule's "hit a ball first", ADR-0095; the record is
+    /// observation only and not part of the trace).
+    pub fn first_hit(&self) -> Option<usize> {
+        let cue = self.game.balls[self.cue.ball].1;
+        let hit = self.game.world.first_contact(cue)?;
+        self.game.balls.iter().position(|b| b.1 == hit)
     }
 
     /// The shot `fire` would strike now: the cue state with the pending ball-in-hand placement.

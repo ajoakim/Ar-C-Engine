@@ -154,7 +154,7 @@ fn golden_hash_after_1000_steps() {
     }
     assert_eq!(w.state_hash(), GOLDEN, "got {:#018x}", w.state_hash());
 }
-const GOLDEN: u64 = 0x80be023d3d4623d8;
+const GOLDEN: u64 = 0x4e2326b7e8e05d0d;
 
 #[test]
 fn timeline_drives_the_world_and_caps_the_step_count() {
@@ -302,4 +302,49 @@ fn the_contact_log_sees_a_collision_inside_a_step_and_changes_nothing() {
     logged.set_contact_log(false);
     logged.step();
     assert!(logged.contact_log().is_empty());
+}
+
+/// FST-01: the first-contact record names the first dynamic body a body touched, ignores the
+/// floor and near misses, can be cleared, and changes neither the state nor the hash.
+#[test]
+fn the_first_contact_record_names_the_first_ball_touched_and_is_not_state() {
+    let build = || {
+        let mut w = world();
+        w.add(BodyDesc::fixed(Shape::Plane, DVec3::ZERO)).unwrap();
+        let mut at = |x: f64, vx: f64| {
+            let mut d = ball(DVec3::new(x, 0.5, 0.0));
+            d.linear_velocity = DVec3::new(vx, 0.0, 0.0);
+            w.add(d).unwrap()
+        };
+        let ids = [at(0.0, 3.0), at(2.0, 0.0), at(3.2, 0.0), at(-9.0, 0.0)];
+        (w, ids)
+    };
+    let (mut w, [s, b1, b2, far]) = build();
+    let (mut plain, _) = build();
+    w.set_first_contact(true);
+    for _ in 0..200 {
+        w.step();
+        plain.step();
+    }
+    assert_eq!(
+        w.first_contact(s),
+        Some(b1),
+        "the striker met the nearer ball first"
+    );
+    assert_eq!(w.first_contact(b1), Some(s));
+    assert_eq!(
+        w.first_contact(b2),
+        Some(b1),
+        "the second ball was hit by the first"
+    );
+    assert_eq!(
+        w.first_contact(far),
+        None,
+        "the floor and a miss are not contacts"
+    );
+    assert_eq!(w.state_hash(), plain.state_hash());
+    w.clear_first_contacts();
+    assert_eq!(w.first_contact(s), None);
+    w.set_first_contact(false);
+    assert_eq!(w.first_contact(b1), None);
 }

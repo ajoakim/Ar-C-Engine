@@ -118,6 +118,8 @@ pub struct Report {
     /// Numbers of the balls pocketed by it, in the order of the rack list.
     pub pocketed: Vec<u8>,
     pub cue_pocketed: bool,
+    /// Number of the first ball the cue ball touched, `None` when it touched none.
+    pub first_hit: Option<u8>,
     /// Shots played so far including this one.
     pub shot: usize,
 }
@@ -135,6 +137,10 @@ impl Report {
                 ),
             ),
             ("cue_pocketed", Value::Bool(self.cue_pocketed)),
+            (
+                "first_hit",
+                Value::Int(self.first_hit.map_or(-1, i64::from)),
+            ),
             ("shot", Value::Int(self.shot as i64)),
         ])
     }
@@ -404,6 +410,7 @@ impl PoolScripting {
         Report {
             pocketed,
             cue_pocketed: s.game.pocketed[s.cue.ball].is_some(),
+            first_hit: s.first_hit().map(|i| s.game.balls[i].0),
             shot: s.shots().len(),
         }
     }

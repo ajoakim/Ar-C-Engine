@@ -43,7 +43,7 @@ fn temp_script(tag: &str, text: &str) -> PathBuf {
 
 /// Final hashes of the two scripted scenes (`+ - * /` and `sqrt` only, the same on every platform).
 const SLIDE_GOLDEN: u64 = 0xb400_e816_2524_9750;
-const FRACTURE_GOLDEN: u64 = 0x403b_1d6a_c23c_dadc;
+const FRACTURE_GOLDEN: u64 = 0xdc44_d563_65ce_e3f9;
 
 #[test]
 fn the_slide_scene_wets_heats_and_changes_how_far_blocks_slide() {

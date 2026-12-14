@@ -35,6 +35,9 @@ pub(crate) struct Params {
     /// Slip speed below which a contact without history counts as sticking: one substep of
     /// gravity, since bodies resting on a slope pick that much speed up before the solve.
     pub new_contact_stick: f64,
+    /// Gravity (m/s^2), integrated into the velocities before the solve; the restitution pass
+    /// removes its share of the approach speed to find the speed at the touch.
+    pub gravity: DVec3,
 }
 
 #[derive(Clone, Copy)]
@@ -86,6 +89,9 @@ struct Con {
     /// speculative point may bounce early; against a sphere's curved partner it must wait for
     /// the touch, where the normal is exact.
     early: bool,
+    /// Rate (m/s^2) at which gravity closes the pair along `n`; zero when both bodies fall alike
+    /// or the normal is horizontal.
+    accel: f64,
     kn: f64,
     kt: [f64; 2],
     props: PairProps,
@@ -96,6 +102,8 @@ struct Con {
     ball: Option<Ball>,
     jroll: DVec3,
     jspin: DVec3,
+    /// Two balls with torsional resistance: the lever (the smaller radius).
+    torsion: Option<f64>,
 }
 
 struct State {
@@ -229,6 +237,16 @@ pub(crate) fn solve(
                     || matches!(bb.shape, Shape::Plane)
                     || !(matches!(ba.shape, Shape::Sphere { .. })
                         || matches!(bb.shape, Shape::Sphere { .. })),
+                accel: {
+                    let g = |i: usize| {
+                        if st.im[i] > 0.0 {
+                            p.gravity
+                        } else {
+                            DVec3::ZERO
+                        }
+                    };
+                    -((g(b) - g(a)).dot(m.normal))
+                },
                 kn: 0.0,
                 kt: [0.0; 2],
                 props,
@@ -239,6 +257,14 @@ pub(crate) fn solve(
                 ball: ball.clone(),
                 jroll: DVec3::ZERO,
                 jspin: DVec3::ZERO,
+                torsion: match (ba.shape, bb.shape) {
+                    (Shape::Sphere { radius: r1 }, Shape::Sphere { radius: r2 })
+                        if props.spin_friction > 0.0 =>
+                    {
+                        Some(r1.min(r2))
+                    }
+                    _ => None,
+                },
             };
             // Friction axes: along the slip when there is some (a box corner resists unequally
             // along two arbitrary axes, which would turn the impulse away from the slip).
@@ -266,23 +292,77 @@ pub(crate) fn solve(
                 if let Some(bl) = &c.ball {
                     let ib = bl.is_b;
                     st.spin(&c, ib, c.jroll + c.jspin);
+                } else if c.torsion.is_some() {
+                    st.w[c.a] -= st.ii[c.a].mul(c.jspin);
+                    st.w[c.b] += st.ii[c.b].mul(c.jspin);
                 }
             }
             cons.push(c);
         }
     }
     // Restitution: sequential Newton impacts on the approaching contacts.
+    let mut shifts: Vec<(usize, DVec3)> = Vec::new();
     for _ in 0..RESTITUTION_SWEEPS {
         let mut any = false;
         for c in &mut cons {
             let vn = st.rel(c).dot(c.n);
-            // A speculative point only bounces when it would touch within this substep.
-            if -vn > p.restitution_threshold && (c.gap == 0.0 || (c.early && -vn * h > c.gap)) {
+            // Gravity along the normal (a floor, a slope) was already added to the closing speed
+            // of this substep. The impact came before that: at the start of the substep for a
+            // touching pair, after the fall over the gap for a speculative one. It is that speed
+            // that is tested against the threshold and reflected, and the rebound loses its own
+            // share of the substep's gravity (ADR-0094): half of it, which is what the integrator's
+            // end-of-step velocity needs for the flight to peak at `e^2` of the drop. Without
+            // gravity along the normal (a cushion, two balls) the closing speed is the impact
+            // speed, as before. The gate is the closing speed after gravity, as before.
+            if !(-vn > p.restitution_threshold && (c.gap == 0.0 || (c.early && -vn * h > c.gap))) {
+                continue;
+            }
+            let (dj, t_touch, rebound) = if c.accel != 0.0 {
+                let s0 = -vn - c.accel * h;
+                let (approach, tc) = if c.gap == 0.0 {
+                    (s0.max(0.0), 0.0)
+                } else if s0 >= 0.0 && s0 * h + 0.5 * c.accel * h * h > c.gap {
+                    let s = (s0 * s0 + 2.0 * c.accel * c.gap).max(0.0).sqrt();
+                    (s, (s - s0) / c.accel)
+                } else {
+                    continue;
+                };
+                let e = c.props.restitution_at(approach);
+                // The rebound falls back onto the surface within the substep when it is slower
+                // than the substep's gravity, and then rests on it.
+                let target = (e * approach - 0.5 * c.accel * (h - tc)).max(0.0);
+                (
+                    (target - vn) / c.kn,
+                    Some(tc),
+                    if target > 0.0 { e * approach } else { 0.0 },
+                )
+            } else {
+                // The original expression, to the bit: contacts without gravity along the normal
+                // keep their trajectories (and every golden that has only those).
                 let e = c.props.restitution_at(-vn);
-                let dj = -(1.0 + e) * vn / c.kn;
-                st.impulse(c, c.n * dj);
-                c.jr += dj;
-                any = true;
+                (-(1.0 + e) * vn / c.kn, None, 0.0)
+            };
+            st.impulse(c, c.n * dj);
+            c.jr += dj;
+            any = true;
+            if let Some(tc) = t_touch.filter(|_| c.gap > 0.0) {
+                // The body rebounds from where it touched, not from where the substep began: move
+                // it from the end of a full substep at the rebound speed to the end of the rest
+                // of it. Once per body (a box has several points).
+                // A rebound that fell back rests on the surface: it ends where it touched.
+                let away = if rebound > 0.0 {
+                    -(c.gap + rebound * tc) + 0.5 * c.accel * (h - tc) * tc
+                } else {
+                    -c.gap
+                };
+                let (mover, dir) = if st.im[c.b] > 0.0 {
+                    (c.b, c.n)
+                } else {
+                    (c.a, -c.n)
+                };
+                if !shifts.iter().any(|s| s.0 == mover) {
+                    shifts.push((mover, dir * away));
+                }
             }
         }
         if !any {
@@ -320,6 +400,20 @@ pub(crate) fn solve(
                 st.spin(c, ib, new - c.jspin);
                 c.jspin = new;
             }
+            if let Some(lever) = c.torsion {
+                // Two balls: the spin about the normal is shared out so that the contact patch
+                // does not turn against itself, up to `spin_friction * lever * N` (ADR-0094).
+                let (ia, ib) = (st.ii[c.a].inv.x, st.ii[c.b].inv.x);
+                if ia + ib > 0.0 {
+                    let wrel = (st.w[c.b] - st.w[c.a]).dot(c.n);
+                    let cap = c.props.spin_friction * lever * normal_impulse;
+                    let old = c.n.dot(c.jspin);
+                    let new = (old - wrel / (ia + ib)).clamp(-cap, cap);
+                    st.w[c.b] += c.n * ((new - old) * ib);
+                    st.w[c.a] -= c.n * ((new - old) * ia);
+                    c.jspin = c.n * new;
+                }
+            }
             let vr = st.rel(c);
             let (d1, d2) = (-vr.dot(c.t[0]) / c.kt[0], -vr.dot(c.t[1]) / c.kt[1]);
             let mu = if c.stuck {
@@ -349,6 +443,9 @@ pub(crate) fn solve(
             b.linear_velocity = st.v[i];
             b.angular_velocity = st.w[i];
         }
+    }
+    for (i, d) in shifts {
+        bodies[i].position += d;
     }
     let mut out = Vec::with_capacity(cons.len());
     // Contacts of one pair are adjacent; the pair sticks when every point of it does.

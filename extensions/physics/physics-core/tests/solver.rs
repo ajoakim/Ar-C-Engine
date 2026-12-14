@@ -412,7 +412,7 @@ fn two_hundred_bodies_for_2000_steps_hash_identically_and_match_the_golden() {
     assert_eq!(a, b);
     assert_eq!(a.state_hash(), GOLDEN_CROWD, "got {:#018x}", a.state_hash());
 }
-const GOLDEN_CROWD: u64 = 0x076a17e37abd6c13;
+const GOLDEN_CROWD: u64 = 0x80282e89d1531275;
 
 #[test]
 fn shuffling_insertion_order_is_detected_and_the_physics_stays_equivalent() {

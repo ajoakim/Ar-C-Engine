@@ -78,8 +78,8 @@ fn the_script_racks_plays_a_sequence_and_the_session_replays_bit_for_bit() {
     assert!(!sc.status.is_empty(), "the script set a status");
 }
 
-const GOLDEN_STEPS: usize = 6432;
-const GOLDEN_HASH: u64 = 0xe98d_0d38_21f1_de11;
+const GOLDEN_STEPS: usize = 1821;
+const GOLDEN_HASH: u64 = 0x1ea6_dd61_eca4_4a95;
 
 fn scratch_desc() -> SceneDesc {
     // The cue ball goes down the side pocket; one other ball far away.
@@ -298,7 +298,109 @@ fn a_miss_passes_the_turn_and_a_pot_by_the_other_player_keeps_it() {
         sc.drive(&mut s);
         let who = sc.script().state().get("player").and_then(|v| v.as_i64());
         assert_eq!(who, Some(expected), "{}", sc.status);
+        // Touching no ball at all is a foul as well (ADR-0095): the other player has the cue ball
+        // in hand and puts it back where it lay.
+        assert_eq!(s.phase(), Phase::InHand, "{}", sc.status);
+        assert!(sc.status.contains("foul"), "{}", sc.status);
+        s.fire().unwrap();
         assert_eq!(s.phase(), Phase::Aiming);
     }
     std::fs::remove_dir_all(&dir).ok();
+}
+
+/// Rules with the groups already assigned (player 1 has the solids), two object balls on the
+/// table, and the cue ball aimed at one of them with a medium shot.
+fn first_contact_game(
+    tag: &str,
+    aim: (f64, f64),
+) -> (PoolScripting, PlaySession, std::path::PathBuf) {
+    let dir = tempdir(tag);
+    let rules = std::fs::read_to_string(pool_script())
+        .unwrap()
+        .replace(
+            "    rack(7);
+",
+            "",
+        )
+        .replace(
+            "this.group = [\"\", \"\"];",
+            "this.group = [\"solids\", \"stripes\"];",
+        );
+    let path = dir.join("rules.rhai");
+    std::fs::write(&path, rules).unwrap();
+    let desc = SceneDesc {
+        layout: Layout::Balls(vec![
+            BallSpec {
+                number: 0,
+                at: (-0.5, 0.0),
+            },
+            BallSpec {
+                number: 3,
+                at: (0.1, 0.0),
+            },
+            BallSpec {
+                number: 11,
+                at: (-0.5, 0.45),
+            },
+            BallSpec {
+                number: 8,
+                at: (-0.5, -0.45),
+            },
+        ]),
+        ..SceneDesc::default()
+    };
+    let mut s = PlaySession::new(&desc).unwrap();
+    let mut sc = PoolScripting::open(&path, 1000).unwrap();
+    sc.attach(&mut s);
+    s.cue.aim = aim;
+    s.cue.power = 0.35;
+    s.fire().unwrap();
+    while s.phase() == Phase::Rolling {
+        s.tick();
+    }
+    sc.drive(&mut s);
+    (sc, s, dir)
+}
+
+fn state_i(sc: &mut PoolScripting, k: &str) -> Option<i64> {
+    sc.script().state().get(k).and_then(|v| v.as_i64())
+}
+
+#[test]
+fn the_first_ball_the_cue_ball_touches_decides_a_foul() {
+    // Right ball first (a solid, the shooter's group): no foul, the turn passes as for any miss
+    // that pots nothing.
+    let (mut sc, s, dir) = first_contact_game("first_ok", (1.0, 0.0));
+    assert_eq!(s.first_hit().map(|i| s.game.balls[i].0), Some(3));
+    assert_eq!(state_i(&mut sc, "fouls"), Some(0), "{}", sc.status);
+    assert_eq!(s.phase(), Phase::Aiming);
+    std::fs::remove_dir_all(&dir).ok();
+    // Wrong ball first (a stripe): a foul, the other player has the ball in hand.
+    let (mut sc, s, dir) = first_contact_game("first_wrong", (0.0, 1.0));
+    assert_eq!(s.first_hit().map(|i| s.game.balls[i].0), Some(11));
+    assert_eq!(state_i(&mut sc, "fouls"), Some(1), "{}", sc.status);
+    assert_eq!(state_i(&mut sc, "player"), Some(1));
+    assert_eq!(s.phase(), Phase::InHand);
+    std::fs::remove_dir_all(&dir).ok();
+    // The eight before the group is cleared is wrong too.
+    let (mut sc, s, dir) = first_contact_game("first_eight", (0.0, -1.0));
+    assert_eq!(s.first_hit().map(|i| s.game.balls[i].0), Some(8));
+    assert_eq!(state_i(&mut sc, "fouls"), Some(1), "{}", sc.status);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn the_first_contact_record_does_not_change_the_trace() {
+    // The same shot with and without the record gives the same hashes (observation only).
+    let run = |record: bool| {
+        let mut s = PlaySession::new(&SceneDesc::default()).unwrap();
+        s.game.world.set_first_contact(record);
+        s.cue.power = 0.8;
+        s.fire().unwrap();
+        while s.phase() == Phase::Rolling {
+            s.tick();
+        }
+        s.replay().hashes.clone()
+    };
+    assert_eq!(run(true), run(false));
 }

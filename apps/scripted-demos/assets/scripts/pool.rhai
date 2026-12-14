@@ -4,7 +4,7 @@
 //   on_init()          rack the balls
 //   on_shot_end(r)     a shot came to rest: scratch detection, groups, whose turn it is
 //   on_ready()         only with autoplay: aim, set the power and shoot (or place the cue ball)
-// `r` is #{ pocketed: [ball numbers], cue_pocketed: bool, shot: n }. Only `+ - * /` and `sqrt`
+// `r` is #{ pocketed: [ball numbers], cue_pocketed: bool, first_hit: ball number or -1, shot: n }. Only `+ - * /` and `sqrt`
 // are used, so a scripted session replays bit for bit.
 
 fn on_init() {
@@ -31,6 +31,25 @@ fn on_shot_end(r) {
         this.player = you;
         ball_in_hand();
         status("scratch: player " + (you + 1) + " has ball in hand");
+        return;
+    }
+    // Wrong ball first is a foul too: the cue ball touched nothing, or a ball that is not the
+    // shooter's (the eight only once the own group is cleared). Before the groups are known any
+    // ball but the eight is right.
+    let g = this.group[me];
+    let f = r.first_hit;
+    let wrong = if f < 0 {
+        true
+    } else if f == 8 {
+        g == "" || this.potted[me] < 7
+    } else {
+        g != "" && group_of(f) != g
+    };
+    if wrong {
+        this.fouls += 1;
+        this.player = you;
+        ball_in_hand();
+        status("foul: wrong ball first, player " + (you + 1) + " has ball in hand");
         return;
     }
     let keep_turn = false;

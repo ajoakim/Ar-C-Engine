@@ -686,3 +686,45 @@ fn teleport_moves_a_dynamic_body_at_rest_and_ignores_static_and_unknown_ones() {
     assert_eq!(w.bodies()[fixed.0 as usize].position, DVec3::ZERO);
     w.teleport(BodyId(99), DVec3::ZERO).unwrap();
 }
+
+/// Torsion between two balls (ADR-0094): the spin about the line of centres is shared out while
+/// they press on each other, up to `spin_friction * R * N`, and the total spin about it is kept.
+#[test]
+fn spin_about_the_line_of_centres_is_shared_between_two_pressing_balls() {
+    let run = |spin_friction: f64| {
+        let mut w = space_world(PairProps {
+            spin_friction,
+            ..props(0.2, 0.0)
+        });
+        let a = w
+            .add(ball(
+                DVec3::ZERO,
+                DVec3::new(0.5, 0.0, 0.0),
+                DVec3::new(30.0, 0.0, 0.0),
+            ))
+            .unwrap();
+        let b = w
+            .add(ball(
+                DVec3::new(2.0 * R, 0.0, 0.0),
+                DVec3::ZERO,
+                DVec3::ZERO,
+            ))
+            .unwrap();
+        for _ in 0..4 {
+            w.step();
+        }
+        (
+            w.body(a).unwrap().angular_velocity.x,
+            w.body(b).unwrap().angular_velocity.x,
+        )
+    };
+    let (a0, b0) = run(0.0);
+    assert!(
+        (a0 - 30.0).abs() < 1e-9 && b0 == 0.0,
+        "control: no torsion, no transfer"
+    );
+    let (a, b) = run(0.5);
+    assert!((a + b - 30.0).abs() < 1e-9, "total spin kept: {a} + {b}");
+    assert!(b > 1.0 && a < 29.0, "shared: {a} {b}");
+    assert!(a >= b, "never past equal: {a} {b}");
+}
