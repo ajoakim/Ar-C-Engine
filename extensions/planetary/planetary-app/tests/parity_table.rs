@@ -99,6 +99,7 @@ fn every_milestone_kernel_has_a_row() {
         "shadow.wgsl",
         "unlit_vertex_color.wgsl",
         "atmo_lut.wgsl",
+        "text.wgsl", // CPU twin: engine-render text rasteriser, tests/text_gpu.rs
     ];
     let dir = root().join("crates/engine-render-wgpu/src/shaders");
     for e in std::fs::read_dir(dir).expect("shaders") {
