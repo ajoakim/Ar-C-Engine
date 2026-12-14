@@ -18,6 +18,7 @@
 - ✅ **v1.13 Pool game: force and prediction** — Phases 68-70 (shipped 2026-12-13, tech debt accepted) — [archive](milestones/v1.13-ROADMAP.md)
 - ✅ **v1.14 Scripting and material simulation** — Phases 71-76 (shipped 2026-12-13, tech debt accepted) — [archive](milestones/v1.14-ROADMAP.md)
 - ✅ **v1.15 Debt paydown and in-scene text** — Phases 77-82 (shipped 2026-12-13, tech debt accepted) — [archive](milestones/v1.15-ROADMAP.md)
+- 🚧 **v1.16 Demonstration foundations** — Phases 83-89 (in progress, started 2026-12-14)
 - ⭐ **Phase 14 Real Earth: dataset-backed planet** — user-prioritised next (decided 2026-11-28); see below
 - ⭐ **Phase 15 Atmosphere, lighting and post (photographic orbit look)** - user-prioritised (decided 2026-11-28, after the user could not see a credible orbit view); see below
 - ⭐ **Phase 16 GPU offload (profile, compute framework, GPU-driven draw, GPU tile generation spike)** - user-prioritised (decided 2026-11-29: "focus on offloading work to the GPU from the CPU"); see below
@@ -493,6 +494,18 @@ Plans:
   5. An ADR records the cloud-layer decision, and sunset images were viewed and corrected by the executor
 **Plans**: 5 plans
 
+### v1.16 Demonstration foundations (Phases 83-89, in progress)
+
+Goal: what both demonstration scenes need and the engine lacks (promoted from backlog 999.39, 999.8 and the water item of 999.12).
+
+- [x] **Phase 83: Instance scatter and foliage** (SCT-01..04, ADR-0099)
+- [ ] **Phase 84: Mesh level of detail** (LOD-01..03, ADR-0100)
+- [ ] **Phase 85: Image-based lighting** (IBL-01..03, ADR-0101)
+- [ ] **Phase 86: glTF PBR materials on import** (MAT-01..03, ADR-0102)
+- [ ] **Phase 87: Water surface** (WTR-01..03, ADR-0103)
+- [ ] **Phase 88: Content pipeline** (CNT-01..02, ADR-0104)
+- [ ] **Phase 89: Milestone gate** (GAT-12, GAT-13)
+
 ## Progress
 
 | Phase | Milestone | Plans Complete | Status | Completed |
@@ -571,6 +584,13 @@ Plans:
 | 80. Console text entry | v1.15 | 1/1 | Complete | 2026-12-13 |
 | 81. Software-adapter debt | v1.15 | 1/1 | Complete | 2026-12-13 |
 | 82. Milestone gate | v1.15 | 1/1 | Complete | 2026-12-13 |
+| 83. Instance scatter and foliage | v1.16 | 1/1 | Complete | 2026-12-14 |
+| 84. Mesh level of detail | v1.16 | 0/1 | Planned | - |
+| 85. Image-based lighting | v1.16 | 0/1 | Planned | - |
+| 86. glTF PBR materials on import | v1.16 | 0/1 | Planned | - |
+| 87. Water surface | v1.16 | 0/1 | Planned | - |
+| 88. Content pipeline | v1.16 | 0/1 | Planned | - |
+| 89. Milestone gate | v1.16 | 0/1 | Planned | - |
 
 ### Phase 16: GPU offload (USER-PRIORITISED)
 **Goal**: Move CPU work to the GPU where measurement says it pays, behind a capability negotiation with a CPU fallback, with the CPU function remaining the single source of truth for collision and gameplay (roadmap pillar GC).
@@ -631,11 +651,9 @@ Detail: `.planning/research/advanced-engine-roadmap.md` (section 1. Pillar GC)
 **Plans:** 0 plans
 Detail: `.planning/research/advanced-engine-roadmap.md` (section 10a. The flagship demo)
 
-### Phase 999.8: Surface meshes: glTF completeness, PBR and IBL, mesh LOD, instance scatter, foliage (BACKLOG)
+### Phase 999.8: Surface meshes: glTF completeness, PBR and IBL, mesh LOD, instance scatter, foliage (PROMOTED)
 
-**Goal:** E1, A4, D1, D7; near front of sequencing. Vision backlog, not committed; scope wording awaits user approval.
-**Requirements:** TBD
-**Plans:** 0 plans
+Promoted with 999.39 to milestone v1.16 Demonstration foundations, Phases 83-86 (2026-12-14): instance scatter, foliage, mesh LOD, IBL, glTF PBR materials. Not promoted: KTX2, meshopt, billboards, wind.
 Detail: `.planning/research/advanced-engine-roadmap.md` (section 5. Pillar E / 2. Pillar A)
 
 ### Phase 999.9: Shadows and lighting baseline: cascaded and contact shadows, clustered lights, AO, GI staging (PROMOTED)
@@ -653,7 +671,7 @@ Promoted to milestone v1.4 Lighting and atmosphere, Phases 27 and 28 (2026-12-06
 **Plans:** 0 plans
 Detail: `.planning/research/advanced-engine-roadmap.md` (section 2. Pillar A)
 
-### Phase 999.12: Animation and content: skeletal animation, blend trees, IK, morph targets, decals, water (BACKLOG)
+### Phase 999.12: Animation and content: skeletal animation, blend trees, IK, morph targets, decals, water (BACKLOG; water promoted to v1.16 Phase 87)
 
 **Goal:** D2, D3, D5, D8. Vision backlog, not committed; scope wording awaits user approval.
 **Requirements:** TBD
@@ -888,7 +906,11 @@ Note: partials and limits are in `.planning/milestones/v1.7-MILESTONE-AUDIT.md`,
 **Plans:** 0 plans
 Note: needs 999.39 first. Scope wording awaits user approval.
 
-### Phase 999.39: Demonstration foundations: instance scatter, image-based lighting, full glTF materials, water (BACKLOG)
+### Phase 999.39: Demonstration foundations: instance scatter, image-based lighting, full glTF materials, water (PROMOTED)
+
+Promoted to milestone v1.16, Phases 83-89 (2026-12-14), together with 999.8 and the water item of 999.12.
+
+(original text)
 
 **Goal:** What both demonstration scenes need and the engine lacks: instance scatter and foliage (999.8: trees, grass, rice), image-based lighting, glTF materials that keep their PBR maps on import, mesh level of detail, and a water surface (reflection, refraction, shoreline) with a use in the moat, river and stream. Includes a content pipeline note: headless model generation to GLB, asset sidecars with licences.
 **Requirements:** TBD

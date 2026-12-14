@@ -1,0 +1,367 @@
+//! Procedural foliage meshes for instancing (Phase 83, ADR-0099): a conifer, a broadleaf tree, a
+//! grass tuft and a rice clump.
+//!
+//! Every mesh takes its colour from a small palette texture (`palette_texture`): `uv.x` picks the
+//! colour (bark, leaf, tip) and a blade's colour runs along `uv.x` with the height, so one batch
+//! and one material draw a whole species. The lit path culls back faces, so blades and cards are
+//! written with both windings. Origin at the foot, +Y up, units metres.
+
+use std::f32::consts::{PI, TAU};
+
+use engine_sdk::VertexPosNormalUv;
+
+use crate::import::{ImportedMesh, ImportedTexture};
+
+/// Texels of a palette; a colour `i` is sampled at `u = (i + 0.5) / PALETTE_LEN`.
+pub const PALETTE_LEN: u32 = 4;
+
+/// A mesh and the palette it samples.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FoliageMesh {
+    /// Indexed lit-layout geometry.
+    pub mesh: ImportedMesh,
+    /// `PALETTE_LEN` sRGB colours.
+    pub palette: [[u8; 4]; PALETTE_LEN as usize],
+}
+
+/// The palette as a `PALETTE_LEN` x 1 texture.
+#[must_use]
+pub fn palette_texture(palette: &[[u8; 4]; PALETTE_LEN as usize]) -> ImportedTexture {
+    ImportedTexture {
+        width: PALETTE_LEN,
+        height: 1,
+        rgba8: palette.iter().flatten().copied().collect(),
+    }
+}
+
+fn u_of(colour: f32) -> f32 {
+    (colour + 0.5) / PALETTE_LEN as f32
+}
+
+#[derive(Default)]
+struct Builder {
+    v: Vec<VertexPosNormalUv>,
+    i: Vec<u32>,
+}
+
+impl Builder {
+    fn vert(&mut self, p: [f32; 3], n: [f32; 3], u: f32) -> u32 {
+        let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt().max(1e-6);
+        self.v.push(VertexPosNormalUv {
+            position: p,
+            normal: [n[0] / len, n[1] / len, n[2] / len],
+            uv: [u_of(u), 0.5],
+        });
+        (self.v.len() - 1) as u32
+    }
+
+    fn tri(&mut self, a: u32, b: u32, c: u32) {
+        self.i.extend_from_slice(&[a, b, c]);
+    }
+
+    /// A ring of `n` vertices at height `y` and radius `r`; the normal tilts up by `lift`.
+    fn ring(&mut self, n: u32, y: f32, r: f32, lift: f32, u: f32) -> u32 {
+        let first = self.v.len() as u32;
+        for k in 0..n {
+            let a = TAU * k as f32 / n as f32;
+            self.vert([r * a.cos(), y, r * a.sin()], [a.cos(), lift, a.sin()], u);
+        }
+        first
+    }
+
+    /// Join two rings of `n` vertices (counter-clockwise outward when `hi` is above `lo`).
+    fn band(&mut self, lo: u32, hi: u32, n: u32) {
+        for k in 0..n {
+            let k1 = (k + 1) % n;
+            self.tri(lo + k, hi + k, hi + k1);
+            self.tri(lo + k, hi + k1, lo + k1);
+        }
+    }
+
+    /// A cone from a ring at `y0` to a point at `y1`.
+    fn cone(&mut self, n: u32, y0: f32, y1: f32, r: f32, u: f32) {
+        let slope = r / (y1 - y0);
+        let base = self.ring(n, y0, r, slope, u);
+        let tip = self.v.len() as u32;
+        for k in 0..n {
+            let a = TAU * (k as f32 + 0.5) / n as f32;
+            self.vert([0.0, y1, 0.0], [a.cos(), slope, a.sin()], u);
+        }
+        for k in 0..n {
+            self.tri(base + k, tip + k, base + (k + 1) % n);
+        }
+    }
+
+    /// A vertical, tapering blade facing +Z in its own plane, bent forward by `bend` at the tip,
+    /// then turned by `yaw` and moved to (x, z); both faces. `u0..u1` is the palette run.
+    #[allow(clippy::too_many_arguments)]
+    fn blade(&mut self, x: f32, z: f32, yaw: f32, h: f32, w: f32, bend: f32, u: (f32, f32)) {
+        let (s, c) = yaw.sin_cos();
+        let at = |lx: f32, y: f32, lz: f32| [x + lx * c + lz * s, y, z - lx * s + lz * c];
+        let dir = |n: [f32; 3]| [n[0] * c + n[2] * s, n[1], -n[0] * s + n[2] * c];
+        // Two segments: the middle bends half of `bend`, the tip all of it.
+        let rows = [(0.0, w, 0.0), (0.5, w * 0.7, bend * 0.25), (1.0, 0.0, bend)];
+        let mut idx = Vec::new();
+        for (t, half, fwd) in rows {
+            let up = (1.0 - t) * u.0 + t * u.1;
+            // Lean the normal towards +Y so a field of blades shades like a surface.
+            let n = dir([0.0, 0.8, 0.6]);
+            let a = self.vert(at(-half, h * t, fwd), n, up);
+            let b = self.vert(at(half, h * t, fwd), n, up);
+            idx.push((a, b));
+        }
+        for k in 0..2 {
+            let ((a0, b0), (a1, b1)) = (idx[k], idx[k + 1]);
+            self.tri(a0, b0, b1);
+            self.tri(a0, b1, a1);
+        }
+        // The back face: own vertices with the normal reversed.
+        let back = self.v.len() as u32;
+        let first = idx[0].0 as usize;
+        let copy: Vec<VertexPosNormalUv> = self.v[first..first + 6].to_vec();
+        for mut p in copy {
+            p.normal = dir([0.0, 0.8, -0.6]);
+            self.v.push(p);
+        }
+        for k in 0..2u32 {
+            let (a0, b0, a1, b1) = (
+                back + 2 * k,
+                back + 2 * k + 1,
+                back + 2 * k + 2,
+                back + 2 * k + 3,
+            );
+            self.tri(a0, b1, b0);
+            self.tri(a0, a1, b1);
+        }
+    }
+
+    fn finish(self) -> ImportedMesh {
+        ImportedMesh {
+            vertices: self.v,
+            indices: self.i,
+            material: None,
+            tangents: None,
+        }
+    }
+}
+
+fn unit(i: u32, k: u32) -> f32 {
+    let mut h =
+        (i.wrapping_mul(0x9E37_79B1) ^ k.wrapping_mul(0x85EB_CA6B)).wrapping_add(0x27D4_EB2F);
+    h ^= h >> 15;
+    h = h.wrapping_mul(0x2C1B_3C6D);
+    h ^= h >> 12;
+    h = h.wrapping_mul(0x297A_2D39);
+    h ^= h >> 15;
+    (h >> 8) as f32 / (1u32 << 24) as f32
+}
+
+/// A conifer (cedar): a six-sided trunk and `tiers` stacked cones. Palette: bark, dark leaf.
+#[must_use]
+pub fn conifer(height: f32, tiers: u32) -> FoliageMesh {
+    let tiers = tiers.clamp(2, 8);
+    let mut b = Builder::default();
+    let trunk_h = height * 0.22;
+    let (lo, hi) = (
+        b.ring(6, 0.0, height * 0.035, 0.0, 0.0),
+        b.ring(6, trunk_h, height * 0.025, 0.0, 0.0),
+    );
+    b.band(lo, hi, 6);
+    for t in 0..tiers {
+        let f = t as f32 / tiers as f32;
+        let y0 = trunk_h * 0.6 + (height - trunk_h * 0.6) * f * 0.8;
+        let r = height * 0.28 * (1.0 - f * 0.8);
+        b.cone(10, y0, y0 + (height - y0) * 0.45 + height * 0.06, r, 1.0);
+    }
+    FoliageMesh {
+        mesh: b.finish(),
+        palette: [
+            [84, 62, 42, 255],
+            [34, 78, 44, 255],
+            [52, 104, 56, 255],
+            [52, 104, 56, 255],
+        ],
+    }
+}
+
+/// A broadleaf tree: a trunk and a lumpy canopy ball of `rings` x 12 vertices. Palette: bark,
+/// leaf, light leaf.
+#[must_use]
+pub fn broadleaf(height: f32, rings: u32) -> FoliageMesh {
+    let rings = rings.clamp(3, 10);
+    let mut b = Builder::default();
+    let trunk_h = height * 0.45;
+    let (lo, hi) = (
+        b.ring(7, 0.0, height * 0.04, 0.0, 0.0),
+        b.ring(7, trunk_h, height * 0.03, 0.0, 0.0),
+    );
+    b.band(lo, hi, 7);
+    let (cy, cr) = (trunk_h + height * 0.27, height * 0.3);
+    let mut prev = None;
+    for r in 0..=rings {
+        let phi = PI * r as f32 / rings as f32;
+        let (ring_r, y) = (cr * phi.sin(), cy - cr * 0.85 * phi.cos());
+        let first = b.v.len() as u32;
+        for k in 0..12u32 {
+            let a = TAU * k as f32 / 12.0;
+            let lump = 1.0 + 0.12 * (unit(r, k) - 0.5);
+            let p = [ring_r * lump * a.cos(), y, ring_r * lump * a.sin()];
+            // Light leaf on top, dark below: the palette run follows the height.
+            let u = 1.0 + (1.0 - (r as f32 / rings as f32)).clamp(0.0, 1.0);
+            b.vert(
+                p,
+                [phi.sin() * a.cos(), -phi.cos(), phi.sin() * a.sin()],
+                u.min(2.0),
+            );
+        }
+        if let Some(p) = prev {
+            // Ring `r` lies below ring `r - 1` (phi grows downwards): the band's `hi` is the previous ring.
+            b.band(first, p, 12);
+        }
+        prev = Some(first);
+    }
+    FoliageMesh {
+        mesh: b.finish(),
+        palette: [
+            [84, 62, 42, 255],
+            [58, 110, 46, 255],
+            [96, 150, 62, 255],
+            [96, 150, 62, 255],
+        ],
+    }
+}
+
+fn blades(count: u32, radius: f32, height: f32, width: f32, bend: f32, tip_u: f32) -> ImportedMesh {
+    let mut b = Builder::default();
+    for k in 0..count {
+        let a = TAU * unit(k, 1);
+        let r = radius * unit(k, 2).sqrt();
+        let h = height * (0.65 + 0.35 * unit(k, 3));
+        b.blade(
+            r * a.cos(),
+            r * a.sin(),
+            TAU * unit(k, 4),
+            h,
+            width,
+            bend * (0.5 + unit(k, 5)),
+            (0.0, tip_u),
+        );
+    }
+    b.finish()
+}
+
+/// A grass tuft of `count` blades in a disc. Palette: dark root, mid green, light tip.
+#[must_use]
+pub fn grass_tuft(count: u32, radius: f32, height: f32) -> FoliageMesh {
+    FoliageMesh {
+        mesh: blades(
+            count.clamp(1, 64),
+            radius,
+            height,
+            height * 0.045,
+            height * 0.35,
+            2.0,
+        ),
+        palette: [
+            [38, 62, 28, 255],
+            [74, 116, 44, 255],
+            [128, 158, 70, 255],
+            [128, 158, 70, 255],
+        ],
+    }
+}
+
+/// A rice clump: long thin blades that arch over. Palette: stem green, green, ripe tip.
+#[must_use]
+pub fn rice_clump(count: u32, radius: f32, height: f32) -> FoliageMesh {
+    FoliageMesh {
+        mesh: blades(
+            count.clamp(1, 64),
+            radius,
+            height,
+            height * 0.03,
+            height * 0.6,
+            2.0,
+        ),
+        palette: [
+            [70, 112, 52, 255],
+            [112, 150, 62, 255],
+            [196, 176, 84, 255],
+            [196, 176, 84, 255],
+        ],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn check(f: &FoliageMesh, max_height: f32) {
+        let m = &f.mesh;
+        assert!(!m.vertices.is_empty() && m.indices.len().is_multiple_of(3));
+        assert!(m.indices.iter().all(|&i| (i as usize) < m.vertices.len()));
+        for v in &m.vertices {
+            let n = v.normal;
+            let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+            assert!((len - 1.0).abs() < 1e-4);
+            assert!(v.position.iter().all(|c| c.is_finite()));
+            assert!(v.position[1] >= -1e-5 && v.position[1] <= max_height + 1e-4);
+            assert!((0.0..=1.0).contains(&v.uv[0]));
+        }
+    }
+
+    #[test]
+    fn every_species_is_well_formed_and_cheap() {
+        let tree = conifer(8.0, 4);
+        let broad = broadleaf(6.0, 6);
+        let grass = grass_tuft(12, 0.15, 0.4);
+        let rice = rice_clump(10, 0.12, 0.8);
+        check(&tree, 8.0);
+        check(&broad, 6.0);
+        check(&grass, 0.4);
+        check(&rice, 0.8);
+        // Instancing budget: a tree under 400 triangles, a tuft under 100.
+        assert!(
+            tree.mesh.indices.len() / 3 < 400,
+            "{}",
+            tree.mesh.indices.len() / 3
+        );
+        assert!(broad.mesh.indices.len() / 3 < 400);
+        assert!(grass.mesh.indices.len() / 3 < 100);
+        assert_eq!(palette_texture(&tree.palette).rgba8.len(), 16);
+    }
+
+    #[test]
+    fn solid_meshes_wind_outwards_and_blades_show_both_faces() {
+        // Outward winding: the triangle normal of every canopy triangle points away from the axis.
+        let tree = conifer(8.0, 3);
+        let m = &tree.mesh;
+        let mut outward = 0;
+        for t in m.indices.chunks(3) {
+            let p: Vec<engine_sdk::Vec3> = t
+                .iter()
+                .map(|&i| engine_sdk::Vec3::from(m.vertices[i as usize].position))
+                .collect();
+            let n = (p[1] - p[0]).cross(p[2] - p[0]);
+            let centre = (p[0] + p[1] + p[2]) / 3.0;
+            if n.dot(engine_sdk::Vec3::new(centre.x, 0.0, centre.z)) > 0.0 {
+                outward += 1;
+            }
+        }
+        assert!(outward * 10 >= m.indices.len() / 3 * 9, "{outward} outward");
+        // A blade: as many triangles face +z as face -z.
+        let g = grass_tuft(1, 0.0, 0.5).mesh;
+        let facing: Vec<f32> = g
+            .indices
+            .chunks(3)
+            .map(|t| {
+                let p: Vec<engine_sdk::Vec3> = t
+                    .iter()
+                    .map(|&i| engine_sdk::Vec3::from(g.vertices[i as usize].position))
+                    .collect();
+                (p[1] - p[0]).cross(p[2] - p[0]).z
+            })
+            .collect();
+        assert!(facing.iter().any(|z| *z > 0.0) && facing.iter().any(|z| *z < 0.0));
+    }
+}

@@ -1,6 +1,8 @@
 //! Test-only GLB builders (deterministic, no external tools).
 #![allow(dead_code)]
 
+pub mod meadow;
+
 use conventional_3d::procedural::{checker_texture, cube_mesh};
 
 /// Build a GLB v2 container. The BIN chunk is omitted when `bin` is empty.

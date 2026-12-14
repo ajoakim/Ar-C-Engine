@@ -98,5 +98,6 @@ To add an ADR, copy `0000-template.md` to the next free number (4-digit zero-pad
 | [0096](0096-in-scene-text.md) | In-scene text: built-in font, CPU raster, GPU pass | accepted |
 | [0097](0097-console-text-input.md) | Text input events and the runtime console | accepted |
 | [0098](0098-software-adapter-audit.md) | Software-adapter audit and the WARP concurrency crash | accepted |
+| [0099](0099-instance-scatter-and-foliage.md) | Instance scatter and foliage | accepted |
 
 The LOD transition technique (WS-05) is the combination of [ADR-0010](0010-terrain-lod-skirts-and-shared-border-sampling.md) (skirts, shared-border sampling) and [ADR-0014](0014-vertex-morph-attribute-geomorphing.md) (geomorphing), extended by [ADR-0031](0031-appearance-morph.md) (appearance morph).

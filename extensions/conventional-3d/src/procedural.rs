@@ -90,6 +90,72 @@ pub fn checker_texture(size: u32, a: [u8; 4], b: [u8; 4]) -> ImportedTexture {
     }
 }
 
+/// A square heightfield spanning `+-half_extent` in X and Z with `cells` x `cells` quads, heights
+/// from `height(x, z)`, normals from central differences, uv in `[0, 1]` (counter-clockwise up).
+#[must_use]
+pub fn terrain_mesh(
+    half_extent: f32,
+    cells: u32,
+    height: &dyn Fn(f32, f32) -> f32,
+) -> ImportedMesh {
+    let cells = cells.max(1);
+    let step = 2.0 * half_extent / cells as f32;
+    let mut vertices = Vec::with_capacity(((cells + 1) * (cells + 1)) as usize);
+    for j in 0..=cells {
+        for i in 0..=cells {
+            let (x, z) = (
+                -half_extent + i as f32 * step,
+                -half_extent + j as f32 * step,
+            );
+            let dx = height(x + step * 0.5, z) - height(x - step * 0.5, z);
+            let dz = height(x, z + step * 0.5) - height(x, z - step * 0.5);
+            let n = [-dx / step, 1.0, -dz / step];
+            let len = (n[0] * n[0] + 1.0 + n[2] * n[2]).sqrt();
+            vertices.push(VertexPosNormalUv {
+                position: [x, height(x, z), z],
+                normal: [n[0] / len, 1.0 / len, n[2] / len],
+                uv: [i as f32 / cells as f32, j as f32 / cells as f32],
+            });
+        }
+    }
+    let mut indices = Vec::with_capacity((cells * cells * 6) as usize);
+    for j in 0..cells {
+        for i in 0..cells {
+            let a = j * (cells + 1) + i;
+            let (b, c, d) = (a + 1, a + cells + 1, a + cells + 2);
+            indices.extend_from_slice(&[a, c, b, b, c, d]);
+        }
+    }
+    ImportedMesh {
+        vertices,
+        indices,
+        material: None,
+        tangents: None,
+    }
+}
+
+/// A noisy RGBA8 texture of `size` x `size` texels around `base`, each channel varying by up to
+/// `amount` (deterministic; for ground and fields).
+#[must_use]
+pub fn noise_texture(size: u32, base: [u8; 3], amount: u8) -> ImportedTexture {
+    let mut rgba8 = Vec::with_capacity((size as usize) * (size as usize) * 4);
+    let mut h = 0x9E37_79B9u32;
+    for _ in 0..size * size {
+        h = h.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        let k = i32::from((h >> 24) as u8) - 128;
+        for c in base {
+            let v = i32::from(c) + k * i32::from(amount) / 128;
+            rgba8.push(v.clamp(0, 255) as u8);
+        }
+        rgba8.push(255);
+    }
+    ImportedTexture {
+        width: size,
+        height: size,
+        rgba8,
+    }
+}
+
 /// A single textured cube model built without any file.
 #[must_use]
 pub fn procedural_cube_model() -> ImportedModel {

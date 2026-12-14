@@ -210,6 +210,14 @@ jobs:
           cargo test -p planetary-core --locked --test gpu_colour_parity --test gpu_colour_bench -- --test-threads=1
           cargo test -p planetary-dataset --locked --test gpu_colour_parity -- --test-threads=1
           cargo test -p planetary-app --locked --test gpu_colour_draw --test gpu_colour_review -- --test-threads=1
+      # Demonstration scenes (v1.16, ADR-0099 and later): the meadow, LOD, IBL, glTF materials and water on the software adapter.
+      - name: Verify demonstration scenes
+        if: github.event_name != 'workflow_dispatch' || !inputs.update_goldens
+        env:
+          ARC_REQUIRE_ADAPTER: ${{ matrix.require_adapter }}
+          ARC_SOFTWARE: "1"
+        run: |
+          cargo test -p conventional-3d --locked --test gpu_scatter -- --test-threads=1
       # Material lab (Phase 47): CPU-versus-GPU parity (all OSes, hardware too) and goldens. The
       # CPU golden is shared by every OS (macOS included); the GPU golden needs a software adapter.
       - name: Verify material lab GPU pass (FXC on Windows, explicit)

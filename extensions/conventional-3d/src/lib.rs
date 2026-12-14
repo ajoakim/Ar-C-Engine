@@ -9,6 +9,7 @@
 
 mod error;
 pub mod fly_camera;
+pub mod foliage;
 pub mod import;
 pub mod instances;
 pub mod lab;
@@ -24,6 +25,7 @@ pub mod loader;
 pub mod material_file;
 pub mod material_import;
 pub mod procedural;
+pub mod scatter;
 pub mod scene_builder;
 pub mod starter;
 
