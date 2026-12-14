@@ -7,6 +7,7 @@
 // SdkError conversions are cold-path (consistent with engine-sdk).
 #![allow(clippy::result_large_err)]
 
+pub mod asset_sidecar;
 mod error;
 pub mod fly_camera;
 pub mod foliage;

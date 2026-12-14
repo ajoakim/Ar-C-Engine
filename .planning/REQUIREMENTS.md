@@ -35,8 +35,8 @@ Scope rule: no workarounds, every cause is found (a skipped test or a loosened t
 - [x] **WTR-03**: `PostSettings::water` (plane height, colours, waves, foam; part of the HDR post chain like the fog); a pond picture with a shore, looked at (a river is the same plane; no separate picture); not drawn when absent; ADR-0103
 
 ### CNT: Content pipeline (Phase 88)
-- [ ] **CNT-01**: Asset sidecar files (`<asset>.asset.ron`: licence as SPDX id, author, source, generator, attribution) with a parser and validator in `conventional-3d`
-- [ ] **CNT-02**: A test fails when a committed asset under `extensions/conventional-3d/assets` has no sidecar or an unknown licence; the content note in `docs/` describes headless GLB generation and licence handling; ADR-0104
+- [x] **CNT-01**: Asset sidecar files (`<asset>.asset.ron`: licence as SPDX id, author, source, generator, attribution) with a parser and validator in `conventional-3d`
+- [x] **CNT-02**: A test fails when a committed asset under `extensions/conventional-3d/assets` has no sidecar or an unknown licence; the content note in `docs/` describes headless GLB generation and licence handling; ADR-0104
 
 ### GAT: Milestone gate (Phase 89)
 - [ ] **GAT-12**: README, `docs/limitations.md`, `docs/sdk-usage.md`, wiki pages and the ADR index updated; the gates pass

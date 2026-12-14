@@ -107,5 +107,6 @@ Every architecture decision record in `docs/architecture/adr/`, with the title f
 | [0101](https://github.com/ajoakim/Ar-C-Engine/blob/master/docs/architecture/adr/0101-image-based-lighting.md) | Image-based lighting | accepted |
 | [0102](https://github.com/ajoakim/Ar-C-Engine/blob/master/docs/architecture/adr/0102-gltf-pbr-materials-on-import.md) | glTF PBR materials on import | accepted |
 | [0103](https://github.com/ajoakim/Ar-C-Engine/blob/master/docs/architecture/adr/0103-water-surface.md) | Water surface | accepted |
+| [0104](https://github.com/ajoakim/Ar-C-Engine/blob/master/docs/architecture/adr/0104-content-pipeline-and-asset-sidecars.md) | Content pipeline and asset sidecars | accepted |
 
 By area: 0001-0010 conventions, layout and the first renderer; 0011-0027 the planet and its look; 0028-0050 GPU compute, lighting, atmosphere and GPU generation; 0051-0059 runtime foundations and content tooling; 0060-0072 the material lab; 0073-0086 physics and the pool demo; 0087-0093 scripting and material simulation; 0094-0095 contact rebound and fouls.

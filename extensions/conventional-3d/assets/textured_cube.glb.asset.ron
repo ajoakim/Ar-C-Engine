@@ -1,0 +1,7 @@
+(
+    licence: "MIT OR Apache-2.0",
+    author: "Ar-c engine contributors",
+    source: "https://github.com/ajoakim/Ar-c_engine",
+    generator: "extensions/conventional-3d/tests/support textured_cube_glb (ignored test in tests/gltf_import.rs)",
+    attribution: "",
+)
