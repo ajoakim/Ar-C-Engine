@@ -17,10 +17,10 @@ progress:
 
 ## Project Reference
 
-See: .planning/PROJECT.md (updated 2026-12-12, v1.11 started)
+See: .planning/PROJECT.md (updated 2026-12-12; v1.16 opened 2026-12-14)
 
 **Core value:** The engine core stays general-purpose and independent of any specialized capability (planetary, physics, scripting).
-**Current focus:** v1.11 Physics foundations (phases 58-63), starting with Phase 58
+**Current focus:** v1.16 Demonstration foundations (phases 83-89)
 
 ## Current Position
 

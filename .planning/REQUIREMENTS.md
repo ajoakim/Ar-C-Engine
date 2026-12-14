@@ -17,7 +17,7 @@ Scope rule: no workarounds, every cause is found (a skipped test or a loosened t
 ### LOD: Mesh level of detail (Phase 84)
 - [x] **LOD-01**: `conventional-3d::mesh_lod` simplifies an indexed mesh by vertex clustering to a requested ratio, deterministically, keeping bounds and winding, with a measured error bound
 - [x] **LOD-02**: A level chain with a screen-size selection rule and hysteresis (no flicker on a distance that oscillates inside the band)
-- [x] **LOD-03**: Instance batches split per level every frame (`lod_batches`), the forest of Phase 83 uses it and draws fewer triangles at the same picture within a stated difference; ADR-0100
+- [x] **LOD-03**: Instance batches split per level every frame (`LodBatch::select`), the forest of Phase 83 uses it and draws fewer triangles at the same picture within a stated difference; ADR-0100
 
 ### IBL: Image-based lighting (Phase 85)
 - [x] **IBL-01**: `engine-render` builds an environment (order-2 spherical-harmonic irradiance plus a roughness-prefiltered specular map) from a radiance function or an equirectangular image on the CPU, no GPU types; irradiance of a constant sky is that constant, energy is conserved within a stated bound
@@ -32,7 +32,7 @@ Scope rule: no workarounds, every cause is found (a skipped test or a loosened t
 ### WTR: Water surface (Phase 87)
 - [ ] **WTR-01**: `engine-render` water shading as a CPU function: Fresnel blend of an environment reflection and a refracted background, depth absorption, shoreline foam from the depth difference, animated wave normals; no GPU types
 - [ ] **WTR-02**: A GPU pass over scene colour and depth equals the CPU twin within a stated tolerance on the hardware and the software adapters
-- [ ] **WTR-03**: `SceneState::water` (plane height, extent, colours, waves); a pond and a river picture with a shore, looked at; not drawn when absent; ADR-0103
+- [ ] **WTR-03**: `PostSettings::water` (plane height, colours, waves, foam; part of the HDR post chain like the fog); a pond and a river picture with a shore, looked at; not drawn when absent; ADR-0103
 
 ### CNT: Content pipeline (Phase 88)
 - [ ] **CNT-01**: Asset sidecar files (`<asset>.asset.ron`: licence as SPDX id, author, source, generator, attribution) with a parser and validator in `conventional-3d`

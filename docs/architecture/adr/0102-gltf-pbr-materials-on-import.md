@@ -25,4 +25,4 @@ The importer already read a glTF material's base colour, metallic and roughness 
 
 ## Consequences
 
-Importing a PBR model needs a backend with PBR support (`create_pbr_material`): the null backend returns an error for such a material, so headless tests of PBR files use the GPU or check only the imported fields. Materials with maps now cost four textures and mip chains each.
+Importing a PBR model needs a backend that implements `create_pbr_material`: the GPU backend does, and so does the null backend (it records the material and draws nothing), so headless runs of PBR files keep working (`tests/pbr_import_headless.rs`). Materials with maps now cost four textures and mip chains each.
