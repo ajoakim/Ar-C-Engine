@@ -273,6 +273,15 @@ impl<B: RenderBackend> Runtime<B> {
         drop(packet_span);
         let packet_ms = ms(t);
         self.backend.set_post(post.as_ref());
+        let labels = std::mem::take(&mut self.scene.labels);
+        let text = engine_render::layout_labels(
+            &labels,
+            &self.scene.frames,
+            &self.scene.camera,
+            scene.view_proj,
+            (w, h),
+        )?;
+        self.backend.set_text(&text);
         self.backend.set_lights(&scene.lights);
         let shadows = if self.scene.shadows.enabled || self.scene.contact_shadows.enabled {
             Some(build_shadow_frame(

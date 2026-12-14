@@ -99,5 +99,6 @@ Every architecture decision record in `docs/architecture/adr/`, with the title f
 | [0093](https://github.com/ajoakim/Ar-C-Engine/blob/master/docs/architecture/adr/0093-scripting-visual-gate.md) | Gate for scripted scenes and materials | accepted |
 | [0094](https://github.com/ajoakim/Ar-C-Engine/blob/master/docs/architecture/adr/0094-rebound-speed-and-ball-torsion.md) | Rebound from the impact speed, and torsion between two balls | accepted |
 | [0095](https://github.com/ajoakim/Ar-C-Engine/blob/master/docs/architecture/adr/0095-first-contact-and-fouls.md) | First contact record and the wrong-ball-first foul | accepted |
+| [0096](https://github.com/ajoakim/Ar-C-Engine/blob/master/docs/architecture/adr/0096-in-scene-text.md) | In-scene text: built-in font, CPU raster, GPU pass | accepted |
 
 By area: 0001-0010 conventions, layout and the first renderer; 0011-0027 the planet and its look; 0028-0050 GPU compute, lighting, atmosphere and GPU generation; 0051-0059 runtime foundations and content tooling; 0060-0072 the material lab; 0073-0086 physics and the pool demo; 0087-0093 scripting and material simulation; 0094-0095 contact rebound and fouls.

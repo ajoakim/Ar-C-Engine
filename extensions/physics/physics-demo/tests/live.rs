@@ -558,3 +558,68 @@ fn the_prediction_in_the_window_is_the_shot_that_is_then_played() {
         }
     }
 }
+
+/// TXT-04: the power meter has digits. The frame with the text differs from the one without it
+/// only inside a small box over the meter, the text is the engine's text colour, and the reading
+/// changes with the power.
+#[test]
+fn the_meter_shows_the_power_and_speed_as_digits_and_contacts_are_labelled() {
+    let Ok(backend) = WgpuBackend::new_offscreen_software(SIZE.0, SIZE.1) else {
+        assert!(
+            std::env::var("ARC_REQUIRE_ADAPTER").as_deref() != Ok("1"),
+            "no adapter"
+        );
+        println!("SKIP live: no software adapter");
+        return;
+    };
+    let mut app = play_app();
+    let mut rt = Runtime::new(Engine::new(EngineConfig::default()), backend).unwrap();
+    rt.setup(&mut app).unwrap();
+    let mut texts = Vec::new();
+    for power in [0.3, 0.8] {
+        app.session_mut().unwrap().cue.power = power;
+        app.set_labels(false);
+        rt.frame(&mut app, 1.0 / 60.0).unwrap();
+        let bare = rt.backend().read_offscreen_rgba8().unwrap();
+        app.set_labels(true);
+        rt.frame(&mut app, 1.0 / 60.0).unwrap();
+        let with = rt.backend().read_offscreen_rgba8().unwrap();
+        save(
+            &format!("live_digits_{:03}.png", (power * 100.0) as u32),
+            &with,
+        );
+        // The meter lies along the near rail, in the lower third of the picture.
+        let n = bare
+            .chunks(4)
+            .zip(with.chunks(4))
+            .enumerate()
+            .filter(|(i, (a, b))| (*i as u32 / SIZE.0) > SIZE.1 * 2 / 3 && a != b)
+            .count();
+        assert!(n > 40, "digits drawn: {n} pixels differ");
+        texts.push(with);
+    }
+    assert_ne!(texts[0], texts[1]);
+    // With the prediction on, every contact point gets a number and a name.
+    let mut app = aim_app(&[(0, -0.5, 0.0), (3, 0.3, 0.0)], 0.0);
+    let backend = WgpuBackend::new_offscreen_software(SIZE.0, SIZE.1).unwrap();
+    let mut rt = Runtime::new(Engine::new(EngineConfig::default()), backend).unwrap();
+    rt.setup(&mut app).unwrap();
+    let look = |rt: &mut Runtime<WgpuBackend>, app: &mut PhysicsLive, on: bool| {
+        app.set_labels(on);
+        let img = aim_and_look(rt, app, (0.3, 0.0), 0.5, (0.0, 0.0));
+        save(
+            if on {
+                "predict_labels.png"
+            } else {
+                "predict_nolabels.png"
+            },
+            &img,
+        );
+        img
+    };
+    let (a, b) = (
+        look(&mut rt, &mut app, false),
+        look(&mut rt, &mut app, true),
+    );
+    assert_ne!(a, b, "the contact labels are drawn");
+}

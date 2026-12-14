@@ -525,6 +525,10 @@ pub trait RenderBackend {
     /// Set the post-processing configuration used by following submits (`None` renders straight
     /// to the target exactly as before). Backends without post support ignore it.
     fn set_post(&mut self, _post: Option<&PostSettings>) {}
+
+    /// Stage the text drawn over the next submitted frame (ADR-0096). Backends without a text pass
+    /// ignore it.
+    fn set_text(&mut self, _text: &crate::TextBatch) {}
     /// Stage timings of the last submitted frame and the newest GPU pass timings. Polls the GPU
     /// without blocking. Backends that do not measure return the zero default.
     fn timings(&mut self) -> BackendTimings {

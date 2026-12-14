@@ -17,8 +17,8 @@ use crate::pool::{BALL_RADIUS, PoolGame, SceneDesc, Shot, Surface};
 use crate::predict::{LegEnd, Prediction, Predictor, SLICE_STEPS, simplify};
 use engine_sdk::prelude::*;
 use engine_sdk::{
-    AppConfig, AppControl, MeshHandle, MouseButton, PbrMap, PbrMaterialDesc, ShadowSettings,
-    Timeline, run_app,
+    AppConfig, AppControl, FrameId, Label, LabelAlign, LabelSize, MeshHandle, MouseButton, PbrMap,
+    PbrMaterialDesc, ShadowSettings, Timeline, run_app,
 };
 use physics_core::{DVec3 as PVec, Shape, World};
 use std::collections::HashMap;
@@ -64,6 +64,7 @@ const RING_WIDTH: f64 = 0.007;
 /// the struck ball first touches a ball, a marker at every contact point, a dot where a path
 /// ends at rest and a red one where a ball is pocketed. Depth 1 draws the paths before the first
 /// contact only, depth 2 also the paths after it up to each ball's next contact.
+#[allow(clippy::too_many_arguments)]
 fn draw_prediction(
     put: Put,
     (cube, sphere): (MeshHandle, MeshHandle),
@@ -72,7 +73,9 @@ fn draw_prediction(
     cue_ball: usize,
     fx: &CueFx,
     simp: &mut Vec<(f64, f64)>,
+    text: (FrameId, &[u8], &mut Vec<Label>),
 ) {
+    let (root, numbers, labels) = text;
     let mut others: Vec<usize> = Vec::new();
     for (k, leg) in p.legs.iter().enumerate() {
         if leg.stage >= depth {
@@ -121,6 +124,27 @@ fn draw_prediction(
             ),
             LegEnd::Rest => mark(put, *leg.points.last().unwrap_or(&(0.0, 0.0)), 0.009, mat),
             LegEnd::Limit => {}
+        }
+    }
+    // Each contact point is numbered and says what was touched, in the scene over the marker.
+    for (i, e) in p
+        .events
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| e.stage == 1 && depth >= 1)
+    {
+        let what = match e.with {
+            Contact::Ball(b) => format!("BALL {}", numbers.get(b).copied().unwrap_or(0)),
+            Contact::Cushion => "CUSHION".to_owned(),
+        };
+        if let Ok(at) = WorldPos::new(root, PVec::new(e.point.0, 0.03, e.point.1)) {
+            let mut l = Label::world(format!("{}: {what}", i + 1), at);
+            l.size = LabelSize::World {
+                height_m: 0.03,
+                max: 4,
+            };
+            l.offset = (0, -10);
+            labels.push(l);
         }
     }
     for e in p.events.iter().filter(|e| e.stage == 1 && depth >= 1) {
@@ -197,6 +221,9 @@ struct Ui {
     /// The mouse pull-back in progress (left button held while aiming).
     drag: Option<Drag>,
     pred: PredictUi,
+    /// Text in the scene (the power reading, contact labels); off only for tests that compare
+    /// a frame with and without it.
+    labels: bool,
 }
 
 /// The shot prediction in the window (Phase 70): the predictor and what is shown.
@@ -427,6 +454,7 @@ impl PhysicsLive {
             quit: false,
             steps: 0,
             ui: Ui {
+                labels: true,
                 held: Vec::new(),
                 cursor: None,
                 window: (1280.0, 720.0),
@@ -465,6 +493,11 @@ impl PhysicsLive {
     pub fn set_prediction(&mut self, depth: u8) {
         self.ui.pred.on = depth > 0;
         self.ui.pred.depth = depth.clamp(1, 2);
+    }
+
+    /// Show or hide the in-scene text (default shown).
+    pub fn set_labels(&mut self, on: bool) {
+        self.ui.labels = on;
     }
 
     /// Run the prediction for the current aim to the end at once (tools and tests; the window
@@ -1097,6 +1130,7 @@ impl App for PhysicsLive {
         }
         if let (LiveContent::Play(s), Some(fx)) = (&self.content, &self.ui.fx) {
             let ball = s.cue.ball;
+            let numbers: Vec<u8> = s.game.balls.iter().map(|b| b.0).collect();
             let flat = |v: PVec| Vec3::new(v.x as f32, v.y as f32, v.z as f32);
             let dot = |put: &mut dyn FnMut(MeshHandle, PVec, Quat, Vec3, MaterialId),
                        x: f64,
@@ -1113,6 +1147,13 @@ impl App for PhysicsLive {
             match s.phase() {
                 Phase::Rolling => {}
                 Phase::InHand => {
+                    let mut l = Label::screen(
+                        "BALL IN HAND: MOUSE MOVES IT, SPACE PUTS IT DOWN",
+                        12.0,
+                        14.0,
+                    );
+                    l.align = LabelAlign::Left;
+                    scene.labels.push(l);
                     let (x, z) = s.cue.hand;
                     put(
                         sphere,
@@ -1172,6 +1213,23 @@ impl App for PhysicsLive {
                         let f = f64::from(k) / 4.0;
                         bar(f - 0.003, f + 0.003, fx.meter[1], 0.04, 0.0016);
                     }
+                    // The reading over the tip of the fill: percent and ball speed.
+                    let tip = (
+                        x0 + s.cue.power.clamp(0.1, 0.9) * METER_LENGTH,
+                        my + 0.075,
+                        mz,
+                    );
+                    if let Ok(at) = WorldPos::new(root, PVec::new(tip.0, tip.1, tip.2)) {
+                        let mut l = Label::world(
+                            format!("{:.0}%  {:.1} M/S", s.cue.power * 100.0, s.cue.speed()),
+                            at,
+                        );
+                        l.size = LabelSize::World {
+                            height_m: 0.06,
+                            max: 4,
+                        };
+                        scene.labels.push(l);
+                    }
                     if self.ui.pred.on {
                         let shot = s.next_shot();
                         let pu = &mut self.ui.pred;
@@ -1184,6 +1242,7 @@ impl App for PhysicsLive {
                             ball,
                             fx,
                             &mut pu.simp,
+                            (root, &numbers, &mut scene.labels),
                         );
                     }
                     let (end, _hit) = aim_line(&s.game, ball, s.cue.aim);
@@ -1212,6 +1271,9 @@ impl App for PhysicsLive {
                     }
                 }
             }
+        }
+        if !self.ui.labels {
+            scene.labels.clear();
         }
         // Camera: yaw then pitch from the look direction (-z forward).
         let f = (self.cam.target - self.cam.eye).normalize();

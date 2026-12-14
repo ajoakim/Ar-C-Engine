@@ -33,6 +33,7 @@ mod resources;
 mod scene;
 mod shadow;
 mod taa;
+mod text;
 mod tile_array;
 mod tile_payload;
 
@@ -141,6 +142,11 @@ pub use shadow::{
 pub use taa::{
     DrawMotion, HistoryKey, HistoryTracker, MAX_JITTER_PHASES, MIN_RENDER_SCALE, TaaSettings,
     halton, jitter_clip, jitter_pixels, taa_resolve,
+};
+pub use text::{
+    ADVANCE, ATLAS_CELL, ATLAS_COLS, ATLAS_ROWS, GLYPH_H, GLYPH_W, GlyphQuad, Label, LabelAlign,
+    LabelAnchor, LabelSize, MAX_SCALE, TextBatch, TextRun, atlas_bytes, atlas_code, glyph,
+    layout_labels, project_to_pixels, rasterize_rgba8, text_width,
 };
 pub use tile_array::{
     TILE_SIZE_NOTE, TileArray, TileArrayDesc, TileOutput, choose_tile_output, edge_aligned_uv,

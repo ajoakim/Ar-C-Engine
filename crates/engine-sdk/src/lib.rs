@@ -49,6 +49,10 @@ pub use engine_platform::{InputEvent, KeyCode, MouseButton, WindowConfig};
 /// Deterministic procedural generation (re-export of `engine-procedural`).
 pub use engine_procedural as procedural;
 pub use engine_render::{
+    ADVANCE, GLYPH_H, GLYPH_W, GlyphQuad, Label, LabelAlign, LabelAnchor, LabelSize, TextBatch,
+    TextRun, glyph, layout_labels, rasterize_rgba8, text_width,
+};
+pub use engine_render::{
     AoSettings, ColorLut, DrawMotion, GradeSettings, Occluder, OitSettings, ProbeSettings,
     ProbeVolume, TaaSettings, bake_probe_volume,
 };

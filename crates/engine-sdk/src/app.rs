@@ -87,6 +87,10 @@ pub struct SceneState {
     /// Set to true for one frame when the view jumps (a camera cut, a teleport): TAA drops its
     /// history for that frame. The runtime clears it (Phase 27).
     pub taa_cut: bool,
+    /// Text labels for the next frame: screen-space or anchored to a world point (billboards),
+    /// drawn over the finished image (ADR-0096). The runtime takes them when it submits the frame,
+    /// so an app pushes the ones it wants every frame.
+    pub labels: Vec<engine_render::Label>,
     /// Draws of the first pass that moved by themselves since the last frame, so TAA gives them
     /// their own motion vectors. Cleared by the runtime after each frame.
     pub taa_motion: Vec<engine_render::DrawMotion>,
@@ -163,6 +167,7 @@ impl SceneState {
             oit: engine_render::OitSettings::default(),
             taa_cut: false,
             taa_motion: Vec::new(),
+            labels: Vec::new(),
             probes: None,
             probe_settings: engine_render::ProbeSettings::default(),
             shadows: engine_render::ShadowSettings::default(),

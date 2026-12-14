@@ -48,10 +48,11 @@ pub(crate) const COMPOSITE: &str = "composite";
 pub(crate) const VELOCITY: &str = "velocity";
 pub(crate) const TAA: &str = "taa";
 pub(crate) const GRADE: &str = "grade";
+pub(crate) const TEXT: &str = "text";
 pub(crate) const OVERLAY: &str = "overlay";
 
 /// Every pass name the frame can run, in declaration (recording) order.
-const ALL: [&str; 36] = [
+const ALL: [&str; 37] = [
     CULL,
     INST_CULL,
     CLUSTER_CULL,
@@ -87,6 +88,7 @@ const ALL: [&str; 36] = [
     COMPOSITE,
     TAA,
     GRADE,
+    TEXT,
     OVERLAY,
 ];
 
@@ -133,6 +135,8 @@ pub(crate) struct FrameFlags {
     pub post: PostPlan,
     /// Overlay data is staged: the egui overlay is drawn over the finished target.
     pub overlay: bool,
+    /// Text is staged: glyph quads are drawn over the finished target, under the overlay.
+    pub text: bool,
     /// Instance buckets (drawn after the scene pass).
     pub inst: InstPlan,
     /// The cascaded shadow pass runs before the scene.
@@ -367,7 +371,7 @@ pub(crate) fn declare(flags: FrameFlags) -> RenderGraph {
     } else {
         &["ldr-a"]
     };
-    let passes: [(&str, &[&str], &[&str]); 36] = [
+    let passes: [(&str, &[&str], &[&str]); 37] = [
         (CULL, &[], &["draw-args"]),
         (INST_CULL, &[], &["inst-args"]),
         (CLUSTER_CULL, &[], &["cluster-lists"]),
@@ -440,6 +444,7 @@ pub(crate) fn declare(flags: FrameFlags) -> RenderGraph {
         (COMPOSITE, &["hdr-b", "bloom-0", "exposure"], composite_out),
         (TAA, &["ldr-a", "velocity", "taa-history"], taa_out),
         (GRADE, grade_in, &[BACKBUFFER]),
+        (TEXT, &[BACKBUFFER], &[BACKBUFFER]),
         (OVERLAY, &[BACKBUFFER], &[BACKBUFFER]),
     ];
     for (name, reads, writes) in passes {
@@ -483,6 +488,7 @@ pub(crate) fn declare(flags: FrameFlags) -> RenderGraph {
         (BLOOM, on(p.bloom)),
         (COMPOSITE, flags.hdr),
         (GRADE, on(flags.finish.grade)),
+        (TEXT, flags.text),
         (OVERLAY, flags.overlay),
     ] {
         ok(g.set_enabled(name, enabled));
@@ -523,6 +529,7 @@ pub(crate) fn glare_bloom_sharing(size: (u32, u32)) -> Vec<Option<usize>> {
         rt: true,
         post: all,
         overlay: false,
+        text: false,
         inst: InstPlan::default(),
         shadow: false,
         contact: false,
@@ -595,6 +602,7 @@ mod tests {
             rt,
             post,
             overlay: false,
+            text: false,
             inst: InstPlan::default(),
             shadow: false,
             contact: false,

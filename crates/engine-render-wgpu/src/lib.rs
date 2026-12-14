@@ -31,6 +31,7 @@ mod shadow;
 mod stage;
 mod taa;
 mod target;
+mod text_pass;
 mod tile_array;
 mod tile_decode;
 

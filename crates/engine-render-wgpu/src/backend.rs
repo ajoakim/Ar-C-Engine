@@ -397,6 +397,7 @@ pub struct WgpuBackend {
     batch_uniforms: bool,
     #[cfg(feature = "egui-overlay")]
     overlay: crate::overlay::OverlayState,
+    text: crate::text_pass::TextState,
 }
 
 impl WgpuBackend {
@@ -856,6 +857,7 @@ impl WgpuBackend {
             batch_uniforms: std::env::var_os("ARC_PER_DRAW_UNIFORMS").is_none(),
             #[cfg(feature = "egui-overlay")]
             overlay: crate::overlay::OverlayState::default(),
+            text: crate::text_pass::TextState::default(),
         })
     }
 
@@ -1919,6 +1921,7 @@ impl WgpuBackend {
             overlay: self.overlay.has_pending(),
             #[cfg(not(feature = "egui-overlay"))]
             overlay: false,
+            text: self.text.has_pending(),
         };
         // The composite writes the LDR intermediate while a finishing pass follows it.
         let finish_view: Option<wgpu::TextureView> = if flags.finish.any() {
@@ -2664,6 +2667,16 @@ impl WgpuBackend {
                         );
                     }
                 }
+                frame_graph::TEXT => {
+                    self.text.record(
+                        &self.device,
+                        &self.queue,
+                        &mut encoder,
+                        color_view,
+                        self.color_format,
+                        self.size,
+                    );
+                }
                 frame_graph::OVERLAY => {
                     #[cfg(feature = "egui-overlay")]
                     {
@@ -2929,6 +2942,10 @@ impl RenderBackend for WgpuBackend {
 
     fn set_post(&mut self, post: Option<&PostSettings>) {
         self.post = post.cloned();
+    }
+
+    fn set_text(&mut self, text: &engine_render::TextBatch) {
+        self.text.stage(text);
     }
 
     fn shader_notes(&self) -> Vec<String> {
