@@ -1,5 +1,21 @@
 # Milestones
 
+## v1.15 Debt paydown and in-scene text (Shipped: 2026-12-13)
+
+**Delivered:** The debts carried since v1.11 and v1.14, and a text path. A ball set down millimetres above a floor no longer hops higher than it fell (the rebound used the closing speed after the substep's gravity; it now uses the impact speed at the touch), balls can share spin about their line of centres, and the engine records which ball the cue ball touched first so the scripted pool calls wrong-ball-first fouls. The engine has in-scene text: a built-in 5x7 font, a CPU rasteriser, a GPU pass equal to it byte for byte, screen and world-anchored labels through the SDK; the pool window shows the power as percent and m/s and names the contacts of the prediction. Typed text reaches the engine (`InputEvent::Text`) and a console runs `Vars` commands (HOT-02, open since v1.9). The software-adapter claims ("WARP crashes") were audited: the tests pass there and are now enforced in CI, and the one real crash (`terrain_relief`, `d3d10warp.dll`) was root-caused to WARP corrupting memory when two devices of one process render at once and fixed with one software device per process (0 crashes in 300 cold launches, 3 in 100 before).
+
+**Phases completed:** 6 phases (77-82), 6 plans, 17 of 17 requirements satisfied (ADR-0094 to ADR-0098)
+
+**Key accomplishments:**
+
+1. Evidence by counts: the crash fix is justified by 100 and 300 cold-launch loops and a captured faulting stack, and a creation-only lock that failed (4 of 200) was dropped.
+2. Text with a CPU twin: `rasterize_rgba8` is the truth and the GPU pass matches it byte for byte on hardware and WARP.
+3. Goldens that moved (pool traces, scripted scene and fracture) were regenerated only for contacts whose maths changed, with the pictures looked at.
+
+**Known gaps (tech debt):** a step still depends on body insertion order; at 60 Hz a 50 mm drop at restitution 0.95 returns 73 % (e^2 is 90 %); world labels have no depth test and the font is upper-case ASCII; the console has no IME preview, cursor movement or history; the WARP fault inside `d3d10warp.dll` is not identified and no upstream report is filed; `desert_golden` and `frame_baseline_planet` are not in CI; nothing was pushed, so hosted CI is untested. See `milestones/v1.15-MILESTONE-AUDIT.md`.
+
+---
+
 ## v1.14 Scripting and material simulation (Shipped: 2026-12-13)
 
 **Delivered:** A sandboxed, deterministic script layer (Rhai: closed host surface, per-call operation budget with no clock, typed errors with file and line, hot reload that keeps script state), a host layer under `apps/` where scripting meets the physics world, and two demonstrations: a pool game whose rules (scratch, turn, groups, the eight ball) and autoplayer are a script that is edited while the window runs, and a scene script that spawns bodies. Materials that behave: one RON surface definition gives the physics contact table, density and PBR look; wetness, wear, heat and char change grip and appearance through one rule and are advanced from zones and lost energy; glass and ceramic break into momentum-conserving shards; scripts read and set the state and see fractures. Every scripted run is a trace that replays without the script.

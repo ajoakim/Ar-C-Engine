@@ -17,7 +17,7 @@
 - ✅ **v1.12 Pool game: look and play** — Phases 64-67 (shipped 2026-12-13, tech debt accepted) — [archive](milestones/v1.12-ROADMAP.md)
 - ✅ **v1.13 Pool game: force and prediction** — Phases 68-70 (shipped 2026-12-13, tech debt accepted) — [archive](milestones/v1.13-ROADMAP.md)
 - ✅ **v1.14 Scripting and material simulation** — Phases 71-76 (shipped 2026-12-13, tech debt accepted) — [archive](milestones/v1.14-ROADMAP.md)
-- 🚧 **v1.15 Debt paydown and in-scene text** — Phases 77-82 (in progress, started 2026-12-13)
+- ✅ **v1.15 Debt paydown and in-scene text** — Phases 77-82 (shipped 2026-12-13, tech debt accepted) — [archive](milestones/v1.15-ROADMAP.md)
 - ⭐ **Phase 14 Real Earth: dataset-backed planet** — user-prioritised next (decided 2026-11-28); see below
 - ⭐ **Phase 15 Atmosphere, lighting and post (photographic orbit look)** - user-prioritised (decided 2026-11-28, after the user could not see a credible orbit view); see below
 - ⭐ **Phase 16 GPU offload (profile, compute framework, GPU-driven draw, GPU tile generation spike)** - user-prioritised (decided 2026-11-29: "focus on offloading work to the GPU from the CPU"); see below
@@ -135,6 +135,13 @@ Phases 68-70, 3 plans, 12/12 requirements satisfied: a power meter, percent and 
 <summary>✅ v1.14 Scripting and material simulation (Phases 71-76) — SHIPPED 2026-12-13</summary>
 
 Phases 71-76, 6 plans, 22/22 requirements satisfied (ADR-0087 to ADR-0093): a sandboxed Rhai script layer with an operation budget, typed errors and hot reload; a host layer under `apps/` binding variables, scene, input and physics; a pool game whose rules are a script and a scene script that spawns bodies; one surface definition that drives physics and look, with wet, worn and hot state; breakable glass and ceramic; pictures, gates with 21 negative controls and docs. Details: [milestones/v1.14-ROADMAP.md](milestones/v1.14-ROADMAP.md).
+
+</details>
+
+<details>
+<summary>✅ v1.15 Debt paydown and in-scene text (Phases 77-82) — SHIPPED 2026-12-13</summary>
+
+Phases 77-82, 6 plans, 17/17 requirements satisfied (ADR-0094 to ADR-0098): the rebound of a ball set down near a surface fixed at its root, ball-ball torsion, first-contact fouls in the scripted pool, a built-in text path with a GPU pass equal to its CPU twin, a console that types commands, and the stale software-adapter claims audited with a real WARP crash fixed. Details: [milestones/v1.15-ROADMAP.md](milestones/v1.15-ROADMAP.md).
 
 </details>
 
@@ -558,6 +565,12 @@ Plans:
 | 74. Materials that behave | v1.14 | 1/1 | Complete | 2026-12-13 |
 | 75. Fracture and script access | v1.14 | 1/1 | Complete | 2026-12-13 |
 | 76. Pictures, gates, docs and milestone gate | v1.14 | 1/1 | Complete | 2026-12-13 |
+| 77. Contact rebound and solver debt | v1.15 | 1/1 | Complete | 2026-12-13 |
+| 78. First contact and fouls | v1.15 | 1/1 | Complete | 2026-12-13 |
+| 79. In-scene text | v1.15 | 1/1 | Complete | 2026-12-13 |
+| 80. Console text entry | v1.15 | 1/1 | Complete | 2026-12-13 |
+| 81. Software-adapter debt | v1.15 | 1/1 | Complete | 2026-12-13 |
+| 82. Milestone gate | v1.15 | 1/1 | Complete | 2026-12-13 |
 
 ### Phase 16: GPU offload (USER-PRIORITISED)
 **Goal**: Move CPU work to the GPU where measurement says it pays, behind a capability negotiation with a CPU fallback, with the CPU function remaining the single source of truth for collision and gameplay (roadmap pillar GC).

@@ -35,5 +35,5 @@ Scope rule: no workarounds, every cause is found (a skipped test or a loosened t
 - [x] **GPD-02**: The `terrain_relief` access violation in `d3d10warp.dll` is shrunk to a repro and its cause found (a fix, or an upstream-ready repro with the fix path) with no skip
 
 ### GAT: Milestone gate (Phase 82)
-- [ ] **GAT-10**: README, `docs/limitations.md`, `docs/sdk-usage.md`, wiki pages and the ADR index updated; the gates pass
-- [ ] **GAT-11**: Milestone audit, archive, MILESTONES and RETROSPECTIVE entries, annotated tag `v1.15` (nothing pushed)
+- [x] **GAT-10**: README, `docs/limitations.md`, `docs/sdk-usage.md`, wiki pages and the ADR index updated; the gates pass
+- [x] **GAT-11**: Milestone audit, archive, MILESTONES and RETROSPECTIVE entries, annotated tag `v1.15` (nothing pushed)

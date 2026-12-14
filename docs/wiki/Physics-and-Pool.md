@@ -39,6 +39,9 @@ cargo run --release -p physics-demo --example pool_demo -- --verify session.repl
 
 ## Replay and gates
 
+v1.15: the rebound of a ball set down near a surface now uses the impact speed at the touch (ADR-0094), so a ball can no longer hop higher than it fell at 60 Hz; two balls can share spin about their line of centres (off in the shipped pool materials). The engine records the first ball the cue ball touches (ADR-0095) and the scripted rules call a foul for a wrong first ball or no contact. The window shows the power as percent and m/s on the meter and names the contacts of the prediction (in-scene text, ADR-0096).
+
+
 A replay trace holds the inputs, the rack order and the world hash after every step. `--record` writes one, `--verify` reproduces it bit for bit, and `--save-session` turns a played session into a trace. Tests replay the shipped traces and require 13 mutated traces to fail; a CPU picture gate compares the three scenes with goldens and requires 12 changed scenes to fail; benches and an allocation check record step cost (ADR-0079, ADR-0083). `scripts/update-physics-goldens.sh` regenerates them with a contact sheet. Full description: [physics-visual-gate.md](https://github.com/ajoakim/Ar-C-Engine/blob/master/docs/physics-visual-gate.md).
 
 Limits: the window's pictures are checked by looking, not by golden; squirt is linear; no camera control in the aiming window; the step still allocates temporaries.

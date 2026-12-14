@@ -35,6 +35,8 @@ macOS runs no GPU goldens: it has no software adapter (ADR-0032).
 
 `ARC_REQUIRE_ADAPTER=1` (missing software adapter fails instead of skipping), `ARC_REQUIRE_GOLDENS=1` (missing golden fails), `ARC_UPDATE_GOLDENS=1` (rewrite goldens: deliberate, then review the images). `ARC_SOFTWARE=1` selects the software adapter in some render tests.
 
+Software adapters (v1.15, ADR-0098): the tests that once skipped on WARP and lavapipe (`gpu_cull`, `post_gpu`, the `gpu_colour_*` set) run there with `ARC_SOFTWARE=1` and the adapter required, in CI. Only one software device exists in a process at a time (WARP corrupted memory when two rendered at once; a gate in the backend serialises them; 0 crashes in 300 cold launches against 3 in 100 before). `desert_golden` (`ARC_GEN_SOFTWARE=1`) and `frame_baseline_planet` (`ARC_SOFTWARE=1`) pass on WARP and stay local audit commands (80 s and 330 s).
+
 ## Goldens
 
 - Material lab: `scripts/update-lab-goldens.sh`, shared CPU goldens plus per-OS GPU goldens, contact sheet `target/image-diff/lab-contact-sheet.png`.

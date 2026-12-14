@@ -1,7 +1,7 @@
 ---
 gsd_state_version: 1.0
-milestone: v1.14
-milestone_name: Scripting and material simulation
+milestone: v1.15
+milestone_name: Debt paydown and in-scene text
 status: shipped
 last_updated: "2026-12-13T00:00:00.000Z"
 last_activity: 2026-12-13
@@ -24,10 +24,10 @@ See: .planning/PROJECT.md (updated 2026-12-12, v1.11 started)
 
 ## Current Position
 
-Phase: 76 (complete)
+Phase: 82 (complete)
 Plan: -
-Status: Milestone v1.14 shipped and tagged locally 2026-12-13 (phases 71 to 76, scripting and material simulation, ADR-0087 to 0093), next milestone not chosen; Milestone v1.13 shipped and tagged locally 2026-12-13 (phases 68 to 70, force control and shot prediction, ADR-0084 to 0086), next milestone not chosen; Milestone v1.12 shipped and tagged locally (phases 64 to 67, ADR-0080 to 0083); earlier: phases 58 to 63 complete (world, collision, solver, materials, ball dynamics, pool table and live window; ADR-0073 to 0078); Milestone v1.11 shipped and tagged; next milestone not chosen
-Last activity: 2026-12-13 - v1.14 closed
+Status: Milestone v1.15 shipped and tagged locally 2026-12-13 (phases 77 to 82, debt paydown and in-scene text, ADR-0094 to 0098), next milestone not chosen; Milestone v1.14 shipped and tagged locally 2026-12-13 (phases 71 to 76, scripting and material simulation, ADR-0087 to 0093), next milestone not chosen; Milestone v1.13 shipped and tagged locally 2026-12-13 (phases 68 to 70, force control and shot prediction, ADR-0084 to 0086), next milestone not chosen; Milestone v1.12 shipped and tagged locally (phases 64 to 67, ADR-0080 to 0083); earlier: phases 58 to 63 complete (world, collision, solver, materials, ball dynamics, pool table and live window; ADR-0073 to 0078); Milestone v1.11 shipped and tagged; next milestone not chosen
+Last activity: 2026-12-13 - v1.15 closed
 
 ## Performance Metrics
 

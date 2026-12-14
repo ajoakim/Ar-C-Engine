@@ -415,6 +415,41 @@
 
 ---
 
+## Milestone: v1.15 - Debt paydown and in-scene text
+
+**Shipped:** 2026-12-13
+**Phases:** 6 | **Plans:** 6
+
+### What Was Built
+- A solver fix for the 60 Hz hop, ball-ball torsion, a first-contact record and wrong-ball fouls in the scripted pool
+- A built-in text path (CPU twin, GPU pass, labels in the SDK) used by the pool window, and text input with a runtime console
+- A software-adapter audit, CI enforcement, and a root-caused and fixed WARP crash
+
+### What Worked
+- Reproducing the hop in the bare engine first (`tests/hop.rs`) showed the cause in one afternoon: the rebound used the closing speed after the substep's gravity
+- Keeping the original expression bit-exact where nothing changes meant only the contacts with gravity along the normal moved the goldens
+- Counting crashes over cold launches (3 in 100, then 0 in 300) turned a vague "WARP sometimes crashes" into a decision
+
+### What Was Inefficient
+- An algebraically equivalent rewrite of the restitution impulse changed rounding and made every golden chaotic; it had to be reverted
+- A creation-only lock for the WARP crash was a plausible fix that failed (4 in 200); the faulting stack (a WARP worker thread while four devices rendered) was what pointed at concurrent rendering
+- Long runs (320 s for the planet baseline, 8 minutes for loops) needed to run in the background with the next edits prepared meanwhile
+
+### Patterns Established
+- A guess at a root cause is tested with failure counts before and after, at least three times the baseline count
+- A bit-exact hash holds for one adapter only; on other adapters the test checks a relation (cull equals cull) instead of skipping
+- A GPU path equals its CPU twin byte for byte when it uses integer scales, textureLoad and no blending
+
+### Key Lessons
+1. "X crashes here" in a comment is a claim with an expiry date: rerun it, enforce what passes, root-cause what does not.
+2. A crash that needs a cold process and concurrency does not show in warm in-process loops; reproduce the way the failure happens.
+3. Do not widen a tolerance to hide a changed result: change one thing, find which goldens moved and why.
+
+### Cost Observations
+- Not recorded for this milestone.
+
+---
+
 ## Cross-Milestone Trends
 
 ### Process Evolution
@@ -434,6 +469,7 @@
 | v1.12 | n/a | 4 | Extended the engine's lit path instead of promoting lab code; played input is data, so sessions reuse the replay gate |
 | v1.13 | n/a | 3 | Prediction runs the real solver on a clone, so equality with the played shot is a bit-for-bit test; an observation hook instead of inference |
 | v1.14 | n/a | 6 | Script changes as buffered commands (one mechanism for rollback, trace and replay); gates and docs tested against the source |
+| v1.15 | n/a | 6 | Failure counts before and after every guessed fix; stale claims rerun and enforced; GPU path equals CPU twin byte for byte |
 
 ### Top Lessons (Verified Across Milestones)
 

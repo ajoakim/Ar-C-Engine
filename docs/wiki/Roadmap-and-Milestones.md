@@ -19,6 +19,7 @@ Source of truth: [.planning/MILESTONES.md](https://github.com/ajoakim/Ar-C-Engin
 | v1.12 Pool game: look and play | 2026-12-13 | PBR in the lit path, pool window look, cue aiming, replayable played sessions |
 | v1.13 Force control and prediction | 2026-12-13 | Pull-back force control, a shot predicted on a clone of the game and drawn in the window |
 | v1.14 Scripting and material simulation | 2026-12-13 | Sandboxed Rhai scripts with hot reload, a scripted pool game, surfaces that wet, wear, heat and break |
+| v1.15 Debt paydown and in-scene text | 2026-12-13 | Corrected contact rebound, first-contact fouls, in-scene text, a typed console, software-adapter tests enforced and a WARP crash fixed |
 
 ## Open items
 
