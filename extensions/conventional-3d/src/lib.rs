@@ -24,6 +24,7 @@ pub mod lab_mips;
 pub mod loader;
 pub mod material_file;
 pub mod material_import;
+pub mod mesh_lod;
 pub mod procedural;
 pub mod scatter;
 pub mod scene_builder;

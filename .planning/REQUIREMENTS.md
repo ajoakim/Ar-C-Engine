@@ -15,9 +15,9 @@ Scope rule: no workarounds, every cause is found (a skipped test or a loosened t
 - [x] **SCT-04**: docs and ADR-0099 (what is not done: wind, billboards, per-instance colour)
 
 ### LOD: Mesh level of detail (Phase 84)
-- [ ] **LOD-01**: `conventional-3d::mesh_lod` simplifies an indexed mesh by vertex clustering to a requested ratio, deterministically, keeping bounds and winding, with a measured error bound
-- [ ] **LOD-02**: A level chain with a screen-size selection rule and hysteresis (no flicker on a distance that oscillates inside the band)
-- [ ] **LOD-03**: Instance batches split per level every frame (`lod_batches`), the forest of Phase 83 uses it and draws fewer triangles at the same picture within a stated difference; ADR-0100
+- [x] **LOD-01**: `conventional-3d::mesh_lod` simplifies an indexed mesh by vertex clustering to a requested ratio, deterministically, keeping bounds and winding, with a measured error bound
+- [x] **LOD-02**: A level chain with a screen-size selection rule and hysteresis (no flicker on a distance that oscillates inside the band)
+- [x] **LOD-03**: Instance batches split per level every frame (`lod_batches`), the forest of Phase 83 uses it and draws fewer triangles at the same picture within a stated difference; ADR-0100
 
 ### IBL: Image-based lighting (Phase 85)
 - [ ] **IBL-01**: `engine-render` builds an environment (order-2 spherical-harmonic irradiance plus a roughness-prefiltered specular map) from a radiance function or an equirectangular image on the CPU, no GPU types; irradiance of a constant sky is that constant, energy is conserved within a stated bound

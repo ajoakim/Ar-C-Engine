@@ -3,10 +3,11 @@
 #![allow(dead_code, clippy::result_large_err)]
 
 use conventional_3d::foliage::{self, FoliageMesh};
+use conventional_3d::mesh_lod::{LodBatch, LodMeshLevel, LodView, build_chain};
 use conventional_3d::procedural::{noise_texture, terrain_mesh};
 use conventional_3d::scatter::{ScatterRegion, ScatterSettings, scatter_batch};
 use engine_sdk::prelude::*;
-use engine_sdk::{InstanceBatch, MeshHandle};
+use engine_sdk::{MeshHandle, bounding_sphere};
 
 pub const WATER_LEVEL: f32 = 0.0;
 
@@ -144,8 +145,29 @@ pub fn layers() -> Vec<Layer> {
     ]
 }
 
-/// Add the terrain and every layer to the scene; returns the number of instances.
-pub fn populate(res: &mut Resources<'_>, scene: &mut SceneState) -> Result<usize, SdkError> {
+/// What `populate` made: instance count, and the level batches when LOD is on.
+pub struct Populated {
+    pub total: usize,
+    pub lod: Vec<LodBatch>,
+    /// Triangles of every instance at full detail.
+    pub full_triangles: usize,
+}
+
+/// Ratios of the levels after the full one, per species.
+fn ratios(name: &str) -> &'static [f32] {
+    match name {
+        "grass" | "rice" => &[0.5],
+        _ => &[0.5, 0.2],
+    }
+}
+
+/// Add the terrain and every layer. Without `use_lod` the layers are plain instance batches in
+/// `scene.instances`; with it they are `LodBatch`es for the app to split every frame.
+pub fn populate(
+    res: &mut Resources<'_>,
+    scene: &mut SceneState,
+    use_lod: bool,
+) -> Result<Populated, SdkError> {
     let root = scene.frames.root();
     let terrain = terrain_mesh(120.0, 120, &height);
     let tex = noise_texture(64, [70, 104, 48], 26);
@@ -159,12 +181,16 @@ pub fn populate(res: &mut Resources<'_>, scene: &mut SceneState) -> Result<usize
     scene
         .items
         .push(RenderItem::new(mesh, WorldPos::new(root, DVec3::ZERO)?).with_material(mat));
-    let mut total = 0;
+    let mut out = Populated {
+        total: 0,
+        lod: Vec::new(),
+        full_triangles: 0,
+    };
     for l in layers() {
         let f = upload(res, scene, &l.mesh, l.name)?;
         let mask = l.mask;
         let g = move |x: f64, z: f64| if mask(x, z) { ground(x, z) } else { None };
-        let batch: InstanceBatch = scatter_batch(
+        let batch = scatter_batch(
             f.mesh,
             f.material,
             &f.batch_mesh,
@@ -175,10 +201,45 @@ pub fn populate(res: &mut Resources<'_>, scene: &mut SceneState) -> Result<usize
             &g,
         )
         .map_err(|e| SdkError::App(e.to_string()))?;
-        total += batch.items.len();
-        scene.instances.push(batch);
+        out.total += batch.items.len();
+        out.full_triangles += batch.items.len() * l.mesh.mesh.indices.len() / 3;
+        if !use_lod {
+            scene.instances.push(batch);
+            continue;
+        }
+        let chain =
+            build_chain(&l.mesh.mesh, ratios(l.name)).map_err(|e| SdkError::App(e.into()))?;
+        let mut levels = Vec::new();
+        for (k, lv) in chain.iter().enumerate() {
+            let mesh = if k == 0 {
+                f.mesh
+            } else {
+                res.create_lit_mesh(l.name, &lv.mesh.vertices, &lv.mesh.indices)?
+            };
+            let (bound_center, bound_radius) =
+                bounding_sphere(lv.mesh.vertices.iter().map(|v| v.position));
+            levels.push(LodMeshLevel {
+                mesh,
+                bound_center,
+                bound_radius,
+                error: lv.error,
+                triangles: lv.triangles,
+            });
+        }
+        out.lod.push(
+            LodBatch::new(levels, f.material, batch.items).map_err(|e| SdkError::App(e.into()))?,
+        );
     }
-    Ok(total)
+    Ok(out)
+}
+
+/// The view the demonstration scenes select levels with: 6 px of error at most (foliage is soft).
+pub fn lod_view(height_px: u32) -> LodView {
+    LodView {
+        pixels_per_metre: height_px as f32 / (2.0 * (Camera::DEFAULT_FOV_Y * 0.5).tan()),
+        threshold_px: 6.0,
+        hysteresis: 0.2,
+    }
 }
 
 pub fn sky(scene: &mut SceneState) {
