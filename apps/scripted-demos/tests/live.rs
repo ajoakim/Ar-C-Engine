@@ -61,13 +61,12 @@ fn scripted(path: &Path) -> ScriptedLive {
 }
 
 fn run_until_shots(rt: &mut Runtime<WgpuBackend>, app: &mut ScriptedLive, shots: usize) {
-    for i in 0..4000 {
-        rt.frame(app, 1.0 / 60.0).unwrap();
-        // The software adapter has no present to wait on: without a readback now and then the
-        // frames queue up without bound.
-        if i % 8 == 0 {
-            let _ = rt.backend().read_offscreen_rgba8().unwrap();
-        }
+    for _ in 0..600 {
+        // Eight fixed physics steps per drawn frame: the run is the same physics, and the software
+        // adapter draws an eighth of the frames. It has no present to wait on, so each frame is
+        // read back to keep the queue from growing without bound.
+        rt.frame(app, 8.0 / 60.0).unwrap();
+        let _ = rt.backend().read_offscreen_rgba8().unwrap();
         let s = app.inner().session().unwrap();
         if s.shots().len() >= shots {
             return;
