@@ -867,3 +867,31 @@ Note: CELL-03 and CELL-04 partial from v1.6. Detail: `.planning/milestones/v1.6-
 **Requirements:** TBD
 **Plans:** 0 plans
 Note: partials and limits are in `.planning/milestones/v1.7-MILESTONE-AUDIT.md`, ADR-0051 to ADR-0055 and `docs/limitations.md`.
+
+### Phase 999.38: Engine demonstration: small German village with a tavern (BACKLOG)
+
+**Goal:** A showcase scene that exercises the renderer, physics, scripting and materials together: half-timbered houses around a market square, a well, a church, a stream and mill, and a tavern lit from inside (clustered lights, firelight against a cold dusk, volumetric haze), cobble, plaster, timber, thatch and iron materials, snow and wet variants through the material state system, tavern props with physics (barrels, tankards that shatter, a skittles game), animated props (swinging sign, smoke, waterwheel) and a scripted camera tour. First of the two demonstration scenes; models are built with the headless tools (Blender CLI or Sculta, GLB output only; Sculta is GPL-3.0 so it stays an external tool and is never linked).
+**Requirements:** TBD
+**Plans:** 0 plans
+Note: needs 999.39 first. Scope wording awaits user approval.
+
+### Phase 999.39: Demonstration foundations: instance scatter, image-based lighting, full glTF materials, water (BACKLOG)
+
+**Goal:** What both demonstration scenes need and the engine lacks: instance scatter and foliage (999.8: trees, grass, rice), image-based lighting, glTF materials that keep their PBR maps on import, mesh level of detail, and a water surface (reflection, refraction, shoreline) with a use in the moat, river and stream. Includes a content pipeline note: headless model generation to GLB, asset sidecars with licences.
+**Requirements:** TBD
+**Plans:** 0 plans
+Note: overlaps 999.8 and the water item in 999.12; promote them together. Scope wording awaits user approval.
+
+### Phase 999.40: Engine demonstration: medieval Japanese castle town (BACKLOG)
+
+**Goal:** Second demonstration scene: a castle on a stone-walled hill with a moat, a main street of townhouses, a temple and torii gate on the slope, cedars, rice paddies and a river outside the walls. Shows long dawn and dusk shadows, mist, lantern-lit night streets, rain driving the wet-surface material state, water reflections, level-of-detail terrain, a gate that opens by script, breakable pots and roof tiles (fracture) and a scripted tour. Start with a simple three-tier keep and one roof profile.
+**Requirements:** TBD
+**Plans:** 0 plans
+Note: needs 999.39 and benefits from 999.38 (the building kit). Scope wording awaits user approval.
+
+### Phase 999.41: Demonstration launcher and tour (BACKLOG)
+
+**Goal:** One launcher that lists and starts the demonstrations (planet flight, material lab, pool game, scripted demos, material behaviours, the two scenes) with a scripted tour mode and a flag to record a replay or a video frame sequence, so a visitor sees every pillar without reading flags.
+**Requirements:** TBD
+**Plans:** 0 plans
+Note: scope wording awaits user approval.
