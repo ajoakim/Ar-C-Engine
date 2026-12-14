@@ -427,6 +427,7 @@ fn pbr(
         reflectance,
         normal_strength,
         occlusion_strength: 1.0,
+        emissive: [0.0; 3],
     })?;
     scene.add_material(Material {
         base_color_texture: Some(tex),

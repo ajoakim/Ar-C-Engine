@@ -50,6 +50,7 @@ impl App for Sheet {
                     reflectance: 0.5,
                     normal_strength: 1.0,
                     occlusion_strength: 1.0,
+                    emissive: [0.0; 3],
                 })?;
                 let mat = scene.add_material(Material {
                     base_color: [1.0; 4],

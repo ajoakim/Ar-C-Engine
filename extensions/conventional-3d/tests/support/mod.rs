@@ -1,6 +1,7 @@
 //! Test-only GLB builders (deterministic, no external tools).
 #![allow(dead_code)]
 
+pub mod gltf_pbr;
 pub mod meadow;
 pub mod shot;
 

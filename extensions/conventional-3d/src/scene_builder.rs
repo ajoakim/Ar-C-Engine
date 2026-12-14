@@ -1,18 +1,27 @@
 //! GPU upload of imported models and a World-backed scene builder.
 
 use engine_sdk::{
-    EntityId, FrameId, Material, MaterialId, MeshHandle, RenderItem, Resources, SceneState,
-    SdkError, TextureId, Transform, World,
+    EntityId, FrameId, Material, MaterialId, MeshHandle, PbrMap, PbrMaterialDesc, RenderItem,
+    Resources, SceneState, SdkError, TextureId, Transform, World,
 };
 
 use crate::import::{ImportedMaterial, ImportedMesh, ImportedModel, ImportedNode, ImportedTexture};
 use crate::loader::{ModelAssets, RegisteredModel};
+use crate::material_pbr::{needs_pbr, repack_orm};
 
 /// GPU-side result of [`upload_model`]: one `(mesh, material)` pair per imported mesh.
 #[derive(Debug, Clone, PartialEq)]
 pub struct UploadedModel {
     /// Index-aligned with the source model's meshes.
     pub meshes: Vec<(MeshHandle, MaterialId)>,
+}
+
+fn pbr_map(t: &ImportedTexture) -> PbrMap<'_> {
+    PbrMap {
+        width: t.width,
+        height: t.height,
+        rgba8: &t.rgba8,
+    }
 }
 
 fn upload_parts(
@@ -22,21 +31,67 @@ fn upload_parts(
     materials: &[&ImportedMaterial],
     textures: &[&ImportedTexture],
 ) -> Result<UploadedModel, SdkError> {
-    let mut texture_ids: Vec<TextureId> = Vec::with_capacity(textures.len());
-    for t in textures {
-        texture_ids.push(resources.create_texture("gltf-texture", t.width, t.height, &t.rgba8)?);
+    let missing = |i: usize| SdkError::App(format!("material references missing texture {i}"));
+    // Plain textures are uploaded once, and only when a material on the plain path samples them;
+    // maps of PBR materials go to `create_pbr_material` (linear, mipped) instead.
+    let mut texture_ids: Vec<Option<TextureId>> = vec![None; textures.len()];
+    for m in materials.iter().filter(|m| !needs_pbr(m)) {
+        if let Some(i) = m.texture {
+            let t = textures.get(i).ok_or_else(|| missing(i))?;
+            if texture_ids[i].is_none() {
+                texture_ids[i] =
+                    Some(resources.create_texture("gltf-texture", t.width, t.height, &t.rgba8)?);
+            }
+        }
     }
     let mut material_ids: Vec<MaterialId> = Vec::with_capacity(materials.len());
     for m in materials {
-        let base_color_texture = match m.texture {
-            Some(i) => Some(texture_ids.get(i).copied().ok_or_else(|| {
-                SdkError::App(format!("material references missing texture {i}"))
-            })?),
-            None => None,
+        if !needs_pbr(m) {
+            material_ids.push(scene.add_material(Material {
+                base_color: m.base_color,
+                base_color_texture: m.texture.and_then(|i| texture_ids[i]),
+                ..Material::default()
+            })?);
+            continue;
+        }
+        let pick = |i: Option<usize>| -> Result<Option<&ImportedTexture>, SdkError> {
+            i.map(|i| textures.get(i).copied().ok_or_else(|| missing(i)))
+                .transpose()
         };
+        let white = [255u8; 4];
+        let base = pick(m.texture)?.map_or(
+            PbrMap {
+                width: 1,
+                height: 1,
+                rgba8: &white,
+            },
+            pbr_map,
+        );
+        let normal = pick(m.normal_texture)?;
+        let orm = repack_orm(
+            pick(m.occlusion_texture)?,
+            pick(m.metallic_roughness_texture)?,
+        );
+        let id = resources.create_pbr_material(&PbrMaterialDesc {
+            label: "gltf-pbr",
+            base,
+            normal: normal.map(pbr_map),
+            orm: orm.as_ref().map(pbr_map),
+            roughness: m.roughness,
+            metallic: m.metallic,
+            clearcoat: 0.0,
+            clearcoat_roughness: 0.1,
+            reflectance: 0.5,
+            normal_strength: m.normal_scale.max(0.0),
+            occlusion_strength: 1.0,
+            emissive: m.emissive,
+        })?;
         material_ids.push(scene.add_material(Material {
             base_color: m.base_color,
-            base_color_texture,
+            base_color_texture: Some(id),
+            roughness: m.roughness,
+            metallic: m.metallic,
+            emissive: m.emissive,
             ..Material::default()
         })?);
     }

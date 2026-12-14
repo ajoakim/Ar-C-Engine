@@ -55,7 +55,7 @@ struct Ext {
 @group(2) @binding(1) var base_smp: sampler;
 // Phase 64 (ADR-0080): PBR surface materials. `pbr.b.w` is 0 for every plain texture, which then
 // takes the original path below byte for byte. The CPU twin of the maths is `engine_render::pbr`.
-struct PbrParams { a: vec4<f32>, b: vec4<f32>, c: vec4<f32> };
+struct PbrParams { a: vec4<f32>, b: vec4<f32>, c: vec4<f32>, d: vec4<f32> };
 @group(2) @binding(2) var normal_tex: texture_2d<f32>;
 @group(2) @binding(3) var orm_tex: texture_2d<f32>;
 @group(2) @binding(4) var<uniform> pbr: PbrParams;
@@ -631,6 +631,8 @@ fn main_pbr(i: VsOut) -> vec4<f32> {
   if (shadow.params.x > 0.5 && shadow.bias.z > 0.5) {
     color = vec4<f32>(color.rgb * shadow_tint(dot(i.rel, shadow.cam_fwd.xyz)), color.a);
   }
+  // Phase 86 (ADR-0102): the emissive factor of the material, added before the fog.
+  color = vec4<f32>(color.rgb + pbr.d.xyz, color.a);
   if (frame.fog.w > 0.0) {
     let d2 = dot(i.rel, i.rel);
     let k = frame.fog.w * frame.fog.w;

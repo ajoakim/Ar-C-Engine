@@ -5,9 +5,9 @@
 use engine_render::{PbrMap, PbrMaterialDesc};
 use wgpu::util::DeviceExt;
 
-/// Bytes of the factor uniform (three `vec4<f32>`): roughness, metallic, clear coat, coat
+/// Bytes of the factor uniform (four `vec4<f32>`): roughness, metallic, clear coat, coat
 /// roughness / reflectance, normal strength, occlusion strength, enabled / has normal, has orm.
-pub(crate) const PBR_UNIFORM_BYTES: u64 = 48;
+pub(crate) const PBR_UNIFORM_BYTES: u64 = 64;
 
 /// Defaults bound with every texture that is not a PBR material, plus the anisotropic sampler.
 pub(crate) struct TexBinds {
@@ -266,6 +266,10 @@ pub(crate) fn uniform_bytes(d: &PbrMaterialDesc<'_>) -> [u8; PBR_UNIFORM_BYTES a
         if d.orm.is_some() { 1.0 } else { 0.0 },
         0.0,
         0.0,
+        d.emissive[0],
+        d.emissive[1],
+        d.emissive[2],
+        0.0,
     ];
     let mut out = [0u8; PBR_UNIFORM_BYTES as usize];
     for (i, v) in f.iter().enumerate() {
@@ -331,6 +335,7 @@ mod tests {
             reflectance: 0.5,
             normal_strength: 1.0,
             occlusion_strength: 1.0,
+            emissive: [0.5, 0.25, 0.0],
         };
         let b = uniform_bytes(&d);
         let f = |i: usize| f32::from_le_bytes(b[4 * i..4 * i + 4].try_into().unwrap());
@@ -338,5 +343,6 @@ mod tests {
             (f(0), f(1), f(2), f(7), f(8), f(9)),
             (0.25, 0.5, 1.0, 1.0, 0.0, 1.0)
         );
+        assert_eq!((f(12), f(13), f(14)), (0.5, 0.25, 0.0));
     }
 }

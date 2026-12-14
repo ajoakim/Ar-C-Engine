@@ -379,7 +379,9 @@ pub fn import_gltf_slice_with(
                 .then(|| image_map.get(&image).copied())
                 .flatten()
         };
-        let emissive = material.emissive_factor();
+        // KHR_materials_emissive_strength scales the factor (Blender writes it for strengths above 1).
+        let strength = material.emissive_strength().unwrap_or(1.0);
+        let emissive = material.emissive_factor().map(|c| c * strength);
         let (roughness, metallic) = (pbr.roughness_factor(), pbr.metallic_factor());
         if !emissive
             .iter()

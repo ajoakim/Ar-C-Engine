@@ -25,9 +25,9 @@ Scope rule: no workarounds, every cause is found (a skipped test or a loosened t
 - [x] **IBL-03**: `SceneState::environment` in `engine-sdk`; sphere sheet picture for roughness 0 to 1, metal and dielectric, looked at; docs and ADR-0101
 
 ### MAT: glTF PBR materials on import (Phase 86)
-- [ ] **MAT-01**: Importing a glTF material keeps base colour, normal, occlusion and metallic-roughness maps and factors: the maps are repacked to the engine's occlusion-roughness-metallic layout (any size mix) and uploaded as a PBR material
-- [ ] **MAT-02**: Tests: repack channels, mixed sizes, missing maps, factors, normal scale; a GLB with all maps renders like its hand-built `PbrMaterialDesc`
-- [ ] **MAT-03**: Emissive and alpha mode judged: emissive implemented in the lit path or recorded as not done with the reason; ADR-0102
+- [x] **MAT-01**: Importing a glTF material keeps base colour, normal, occlusion and metallic-roughness maps and factors: the maps are repacked to the engine's occlusion-roughness-metallic layout (any size mix) and uploaded as a PBR material
+- [x] **MAT-02**: Tests: repack channels, mixed sizes, missing maps, factors, normal scale; a GLB with all maps renders like its hand-built `PbrMaterialDesc`
+- [x] **MAT-03**: Emissive and alpha mode judged: emissive implemented in the lit path or recorded as not done with the reason; ADR-0102
 
 ### WTR: Water surface (Phase 87)
 - [ ] **WTR-01**: `engine-render` water shading as a CPU function: Fresnel blend of an environment reflection and a refracted background, depth absorption, shoreline foam from the depth difference, animated wave normals; no GPU types

@@ -235,6 +235,7 @@ fn desc() -> PbrMaterialDesc<'static> {
         reflectance: 0.5,
         normal_strength: 1.0,
         occlusion_strength: 1.0,
+        emissive: [0.0; 3],
     }
 }
 
@@ -291,6 +292,7 @@ fn a_metal_with_maps_and_a_tilted_normal_matches_the_twin() {
                 metallic: 1.0,
                 normal_strength: 0.8,
                 occlusion_strength: 0.7,
+                emissive: [0.0; 3],
                 ..desc()
             },
         },

@@ -266,6 +266,9 @@ pub struct PbrMaterialDesc<'a> {
     pub normal_strength: f32,
     /// Strength of the occlusion map (0 ignores it).
     pub occlusion_strength: f32,
+    /// Linear emissive radiance added to the lit colour (`>= 0`; glTF emissive factor times
+    /// `KHR_materials_emissive_strength`). The CPU twin adds it to `pbr_shade`'s result.
+    pub emissive: [f32; 3],
 }
 
 impl PbrMaterialDesc<'_> {
@@ -298,6 +301,9 @@ impl PbrMaterialDesc<'_> {
             self.reflectance,
             self.normal_strength,
             self.occlusion_strength,
+            self.emissive[0],
+            self.emissive[1],
+            self.emissive[2],
         ];
         if !f.iter().all(|x| x.is_finite() && *x >= 0.0) {
             return Err(crate::RenderError::InvalidLight(

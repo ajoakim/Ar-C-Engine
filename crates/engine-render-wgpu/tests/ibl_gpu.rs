@@ -160,6 +160,7 @@ struct Case {
     clearcoat: f32,
     clearcoat_roughness: f32,
     normal: Option<[u8; 4]>,
+    emissive: [f32; 3],
 }
 
 /// Render `case` with the environment and return the worst channel difference against the twin.
@@ -194,20 +195,26 @@ fn run(case: &Case) -> Option<f32> {
         reflectance: 0.5,
         normal_strength: 1.0,
         occlusion_strength: 1.0,
+        emissive: case.emissive,
     };
     let tex = b.create_pbr_material(&desc).unwrap();
     let env = sky();
     b.set_lighting(&frame_of(&env));
     b.submit(&packet(pipeline, mesh, tex)).unwrap();
     let lit = b.read_offscreen_rgba8().unwrap();
-    // Control: without the environment the same frame is black (no other light).
     b.set_lighting(&LightingFrame::default());
     b.submit(&packet(pipeline, mesh, tex)).unwrap();
     let off = b.read_offscreen_rgba8().unwrap();
-    assert!(
-        off.chunks(4).all(|p| p[0] < 2 && p[1] < 2 && p[2] < 2),
-        "dark without ibl"
-    );
+    // Control: without the environment the same frame is black but for the emissive factor.
+    for p in off.chunks(4) {
+        for (got, e) in p.iter().zip(case.emissive) {
+            let want = encode_srgb(e) * 255.0;
+            assert!(
+                (f32::from(*got) - want).abs() <= 2.0,
+                "dark without ibl: {got} vs {want}"
+            );
+        }
+    }
 
     let mut n = Vec3::Z;
     if let Some(t) = case.normal {
@@ -229,7 +236,9 @@ fn run(case: &Case) -> Option<f32> {
     };
     let mut worst = 0.0f32;
     for (px, py) in PIXELS {
-        let lin = pbr_shade_ibl(&surface, n, view_at(px, py), &[], &env, INTENSITY);
+        // The emissive factor is added to the shaded colour (ADR-0102).
+        let lin = pbr_shade_ibl(&surface, n, view_at(px, py), &[], &env, INTENSITY)
+            + Vec3::from(case.emissive);
         for c in 0..3 {
             let want = encode_srgb(lin[c]) * 255.0;
             let got = f32::from(lit[((py * N + px) * 4) as usize + c]);
@@ -252,6 +261,7 @@ fn a_rough_dielectric_matches_the_twin() {
         clearcoat: 0.0,
         clearcoat_roughness: 0.1,
         normal: None,
+        emissive: [0.0; 3],
     }) else {
         return;
     };
@@ -268,10 +278,27 @@ fn a_smooth_coated_metal_with_a_tilted_normal_matches_the_twin() {
         clearcoat_roughness: 0.35,
         // Tangent-space (0.38, 0.2, 0.9) quantised to 8 bits.
         normal: Some([176, 153, 242, 255]),
+        emissive: [0.0; 3],
     }) else {
         return;
     };
     println!("smooth coated metal: worst {w:.2}");
+}
+
+#[test]
+fn an_emissive_factor_is_added_to_the_lit_colour() {
+    let Some(w) = run(&Case {
+        base: [60, 60, 70, 255],
+        roughness: 0.6,
+        metallic: 0.0,
+        clearcoat: 0.0,
+        clearcoat_roughness: 0.1,
+        normal: None,
+        emissive: [0.3, 0.12, 0.04],
+    }) else {
+        return;
+    };
+    println!("emissive: worst {w:.2}");
 }
 
 #[test]
@@ -284,6 +311,7 @@ fn every_roughness_level_matches_the_twin() {
             clearcoat: 0.0,
             clearcoat_roughness: 0.1,
             normal: Some([176, 153, 242, 255]),
+            emissive: [0.0; 3],
         }) else {
             return;
         };
