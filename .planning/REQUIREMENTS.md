@@ -30,14 +30,14 @@ Reference applications: `scripted_pool` (a pool game whose rules are a script), 
 - [x] **PLS-04**: Script errors and budget stops in the window are shown in the title and logged; the game keeps running with the last good script
 
 ### MAT: Materials that behave (Phase 74)
-- [ ] **MAT-01**: One RON surface-material definition (felt, rubber, wood, steel, ice, mud, glass and the pool materials) yields both the physics pair table (friction, restitution, rolling resistance, density) and the render `Material` (base colour, roughness, metallic); a test shows one edit changes both
-- [ ] **MAT-02**: Wetness, wear and heat are per-body material state advanced by a deterministic CPU rule; they change the body's grip (friction) and the appearance (roughness, albedo, emission) through the same function, and rolling resistance and wear dissipate energy so a ball on a wet or worn surface slows differently; tests pin the rules and a world with state is reproducible bit for bit
-- [ ] **MAT-03**: A picture sheet renders the same ball in the PBR path at several wetness, wear and heat values, and a physics test slides it on the same surface to show the friction changed with the appearance
+- [x] **MAT-01**: One RON surface-material definition (felt, rubber, wood, steel, ice, mud, glass and the pool materials) yields both the physics pair table (friction, restitution, rolling resistance, density) and the render `Material` (base colour, roughness, metallic); a test shows one edit changes both
+- [x] **MAT-02**: Wetness, wear and heat are per-body material state advanced by a deterministic CPU rule; they change the body's grip (friction) and the appearance (roughness, albedo, emission) through the same function, and rolling resistance and wear dissipate energy so a ball on a wet or worn surface slows differently; tests pin the rules and a world with state is reproducible bit for bit
+- [x] **MAT-03**: A picture sheet renders the same ball in the PBR path at several wetness, wear and heat values, and a physics test slides it on the same surface to show the friction changed with the appearance
 
 ### FRG: Fracture and script access (Phase 75)
-- [ ] **FRG-01**: A breakable body (glass, ceramic) splits into shards when its impact impulse passes the material's threshold; the shards are bodies that conserve the momentum and mass of the original (within the rounding of the split), the split is deterministic and replay stable
-- [ ] **FRG-02**: A script can read and set material state (wetness, heat, wear) and spawn breakable bodies; a scripted scene drops, wets and breaks things
-- [ ] **FRG-03**: Offscreen pictures of the fracture and the material behaviours are rendered and inspected
+- [x] **FRG-01**: A breakable body (glass, ceramic) splits into shards when its impact impulse passes the material's threshold; the shards are bodies that conserve the momentum and mass of the original (within the rounding of the split), the split is deterministic and replay stable
+- [x] **FRG-02**: A script can read and set material state (wetness, heat, wear) and spawn breakable bodies; a scripted scene drops, wets and breaks things
+- [x] **FRG-03**: Offscreen pictures of the fracture and the material behaviours are rendered and inspected
 
 ### GAT: Gates (Phase 76)
 - [ ] **GAT-07**: Visual gates with negative controls (like `docs/physics-visual-gate.md`) for the scripted pool, the scene script, the wet/worn/hot sheet and the fracture, contact sheets in `docs/images/`, golden traces unchanged

@@ -24,6 +24,8 @@ pub struct ScriptedSim {
     /// The error of the last script call that failed (the simulation keeps stepping); it stays
     /// until a hot reload succeeds.
     pub last_error: Option<ScriptError>,
+    /// The world refused a material update (never for valid input); the run goes on.
+    pub material_error: Option<String>,
     /// Script calls that failed so far.
     pub errors: u32,
     /// `print` output of the script.
@@ -55,6 +57,7 @@ impl ScriptedSim {
             timeline,
             hashes: Vec::new(),
             last_error: None,
+            material_error: None,
             errors: 0,
             log: Vec::new(),
         };
@@ -100,7 +103,13 @@ impl ScriptedSim {
         let step = self.host.borrow().world.step_count();
         self.call("on_tick", &[Value::Int(step as i64)]);
         let mut h = self.host.borrow_mut();
+        let h = &mut *h;
         h.world.step();
+        if let Some(m) = h.materials.as_mut()
+            && let Err(e) = m.advance(&mut h.world)
+        {
+            self.material_error = Some(e.to_string());
+        }
         self.hashes.push(h.world.state_hash());
     }
 
@@ -155,6 +164,7 @@ impl ScriptedSim {
         SceneTrace {
             version: TRACE_VERSION,
             materials: h.world.materials().clone(),
+            surfaces: h.materials.as_ref().map(|m| m.library().clone()),
             commands: h.committed.clone(),
             hashes: self.hashes.clone(),
         }

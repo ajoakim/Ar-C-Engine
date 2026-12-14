@@ -1,6 +1,7 @@
 use crate::host::{Cmd, SimHost};
 use engine_sdk::Vars;
 use physics_core::{MaterialTable, PhysicsError, World, WorldConfig};
+use physics_materials::SurfaceLibrary;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -14,6 +15,10 @@ pub const TRACE_VERSION: u32 = 1;
 pub struct SceneTrace {
     pub version: u32,
     pub materials: MaterialTable,
+    /// The surface library of a world with material state (ADR-0091); the replay advances the
+    /// same states, so wetting, wear, heat and fracture reproduce without the script.
+    #[serde(default)]
+    pub surfaces: Option<SurfaceLibrary>,
     pub commands: Vec<(u64, Cmd)>,
     /// `World::state_hash` after step 1, 2, ...
     pub hashes: Vec<u64>,
@@ -61,6 +66,14 @@ impl SceneTrace {
         let mut world = World::new(WorldConfig::default());
         world.set_materials(self.materials.clone())?;
         let mut host = SimHost::new(world, Vars::new());
+        if let Some(lib) = &self.surfaces {
+            host = host
+                .with_surfaces(lib.clone())
+                .map_err(|e| TraceError::Command {
+                    step: 0,
+                    message: e.to_string(),
+                })?;
+        }
         let mut next = 0;
         for (i, recorded) in self.hashes.iter().enumerate() {
             let step = i as u64;
@@ -70,6 +83,13 @@ impl SceneTrace {
                 next += 1;
             }
             host.world.step();
+            if let Some(m) = host.materials.as_mut() {
+                m.advance(&mut host.world)
+                    .map_err(|e| TraceError::Command {
+                        step: step + 1,
+                        message: e.to_string(),
+                    })?;
+            }
             let replayed = host.world.state_hash();
             if replayed != *recorded {
                 return Err(TraceError::Diverged {

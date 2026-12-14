@@ -1,5 +1,6 @@
 use engine_sdk::{DVec3, EntityId, FrameId, Transform, VarValue, Vars, World as Scene};
 use physics_core::{BodyDesc, BodyId, DQuat, Pose, Ray, Shape, World};
+use physics_materials::{MaterialSystem, SurfaceLibrary, Zone};
 use script_core::{Host, HostFn, Value};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -36,6 +37,26 @@ pub enum Cmd {
     SetGrip {
         body: u32,
         grip: f64,
+    },
+    /// Material state of a body (ADR-0091): wetness, wear (0..1) and heat (K above ambient).
+    SetWet {
+        body: u32,
+        value: f64,
+    },
+    SetWear {
+        body: u32,
+        value: f64,
+    },
+    SetHeat {
+        body: u32,
+        value: f64,
+    },
+    /// A box of space that wets and heats what is inside it.
+    AddZone {
+        min: [f64; 3],
+        max: [f64; 3],
+        water: f64,
+        heat: f64,
     },
     SetVar {
         name: String,
@@ -91,6 +112,54 @@ pub const HOST_FNS: &[HostFn] = &[
     HostFn {
         name: "set_grip",
         arity: 2,
+    },
+    HostFn {
+        name: "density",
+        arity: 1,
+    },
+    HostFn {
+        name: "surface_of",
+        arity: 1,
+    },
+    HostFn {
+        name: "wetness",
+        arity: 1,
+    },
+    HostFn {
+        name: "wear",
+        arity: 1,
+    },
+    HostFn {
+        name: "heat",
+        arity: 1,
+    },
+    HostFn {
+        name: "burnt",
+        arity: 1,
+    },
+    HostFn {
+        name: "look",
+        arity: 1,
+    },
+    HostFn {
+        name: "set_wetness",
+        arity: 2,
+    },
+    HostFn {
+        name: "set_wear",
+        arity: 2,
+    },
+    HostFn {
+        name: "set_heat",
+        arity: 2,
+    },
+    HostFn {
+        name: "add_zone",
+        arity: 8,
+    },
+    HostFn {
+        name: "fractures",
+        arity: 0,
     },
     HostFn {
         name: "body_pos",
@@ -162,6 +231,8 @@ pub const HOST_FNS: &[HostFn] = &[
 /// and the keys held.
 pub struct SimHost {
     pub world: World,
+    /// Surface states, wetting, heat and fracture (ADR-0091); `None` runs the plain world.
+    pub materials: Option<MaterialSystem>,
     pub vars: Vars,
     pub scene: Scene,
     frame: FrameId,
@@ -215,6 +286,7 @@ impl SimHost {
         let frame = engine_sdk::FrameRegistry::new().root();
         Self {
             world,
+            materials: None,
             vars,
             scene: Scene::new(),
             frame,
@@ -225,6 +297,46 @@ impl SimHost {
             committed: Vec::new(),
             held: BTreeSet::new(),
         }
+    }
+
+    /// Install a surface library: its table replaces the world's, and every body spawned with
+    /// a material of a surface's name is tracked as that surface.
+    ///
+    /// # Errors
+    /// The world refuses the table.
+    pub fn with_surfaces(
+        mut self,
+        library: SurfaceLibrary,
+    ) -> Result<Self, physics_materials::MaterialError> {
+        self.materials = Some(MaterialSystem::new(library, &mut self.world)?);
+        Ok(self)
+    }
+
+    /// Spawn `d` and track it as the surface called like its material, if there is one.
+    fn spawn(&mut self, d: BodyDesc, material: &str) -> Result<(), String> {
+        let id = self.world.add(d).map_err(|e| e.to_string())?;
+        if let Some(m) = &mut self.materials
+            && let Some(surface) = m.library().index(material)
+        {
+            m.track(&self.world, id, surface);
+        }
+        Ok(())
+    }
+
+    /// A tracked body (material state is read and set only on those).
+    fn tracked(&self, a: &[Value], i: usize) -> Result<(BodyId, &MaterialSystem), String> {
+        let id = self.body(a, i)?;
+        let m = self
+            .materials
+            .as_ref()
+            .ok_or("this world has no surface library")?;
+        if m.surface_of(id).is_none() {
+            return Err(format!(
+                "body {} has no surface state (spawn it with a surface material)",
+                id.0
+            ));
+        }
+        Ok((id, m))
     }
 
     /// The body ids a script may name now: the existing ones and those it spawned this call.
@@ -287,7 +399,7 @@ impl SimHost {
                     BodyDesc::fixed(shape, v3(*at))
                 };
                 d.material = material(&self.world, m)?;
-                self.world.add(d).map_err(|e| e.to_string())?;
+                self.spawn(d, m)?;
             }
             Cmd::SpawnBox {
                 at,
@@ -304,7 +416,7 @@ impl SimHost {
                     BodyDesc::fixed(shape, v3(*at))
                 };
                 d.material = material(&self.world, m)?;
-                self.world.add(d).map_err(|e| e.to_string())?;
+                self.spawn(d, m)?;
             }
             Cmd::SetVelocity { body, v } => {
                 let id = BodyId(*body);
@@ -327,6 +439,39 @@ impl SimHost {
                 .world
                 .set_grip(BodyId(*body), *grip)
                 .map_err(|e| e.to_string())?,
+            Cmd::SetWet { body, value }
+            | Cmd::SetWear { body, value }
+            | Cmd::SetHeat { body, value } => {
+                let m = self
+                    .materials
+                    .as_mut()
+                    .ok_or("this world has no surface library")?;
+                let id = BodyId(*body);
+                let mut st = m.state(id).ok_or("body has no surface state")?;
+                match c {
+                    Cmd::SetWet { .. } => st.wetness = value.clamp(0.0, 1.0),
+                    Cmd::SetWear { .. } => st.wear = value.clamp(0.0, 1.0),
+                    _ => st.heat = value.max(0.0),
+                }
+                m.set_state(id, st);
+            }
+            Cmd::AddZone {
+                min,
+                max,
+                water,
+                heat,
+            } => {
+                let m = self
+                    .materials
+                    .as_mut()
+                    .ok_or("this world has no surface library")?;
+                m.zones.push(Zone {
+                    min: *min,
+                    max: *max,
+                    water: *water,
+                    heat: *heat,
+                });
+            }
             Cmd::SetVar { name, text } => {
                 self.vars.set(name, text).map_err(|e| e.to_string())?;
             }
@@ -430,6 +575,107 @@ impl Host for SimHost {
                 let body = self.body(&a, 0)?.0;
                 self.queue(Cmd::Remove { body });
                 Ok(Value::Unit)
+            }
+            "density" => {
+                let n = text(&a, 0)?;
+                let m = self
+                    .materials
+                    .as_ref()
+                    .ok_or("this world has no surface library")?;
+                let i = m
+                    .library()
+                    .index(&n)
+                    .ok_or_else(|| format!("unknown surface `{n}`"))?;
+                Ok(Value::Float(m.library().surfaces[i].density))
+            }
+            "surface_of" => {
+                let (id, m) = self.tracked(&a, 0)?;
+                let s = m.surface_of(id).unwrap_or(0);
+                Ok(Value::Str(m.library().surfaces[s].name.clone()))
+            }
+            "wetness" | "wear" | "heat" | "burnt" => {
+                let (id, m) = self.tracked(&a, 0)?;
+                let st = m.state(id).unwrap_or_default();
+                Ok(Value::Float(match name {
+                    "wetness" => st.wetness,
+                    "wear" => st.wear,
+                    "heat" => st.heat,
+                    _ => st.burnt,
+                }))
+            }
+            "look" => {
+                let (id, m) = self.tracked(&a, 0)?;
+                let st = m.state(id).unwrap_or_default();
+                let s = m.surface_of(id).unwrap_or(0);
+                let l = m.library().surfaces[s].look(&st);
+                let rgb = |c: [f32; 3]| {
+                    Value::Array(c.iter().map(|v| Value::Float(f64::from(*v))).collect())
+                };
+                Ok(Value::map([
+                    ("albedo", rgb(l.albedo)),
+                    ("roughness", Value::Float(f64::from(l.roughness))),
+                    ("metallic", Value::Float(f64::from(l.metallic))),
+                    ("emissive", rgb(l.emissive)),
+                ]))
+            }
+            "set_wetness" | "set_wear" | "set_heat" => {
+                let (id, _) = self.tracked(&a, 0)?;
+                let value = num(&a, 1)?;
+                let body = id.0;
+                self.queue(match name {
+                    "set_wetness" => Cmd::SetWet { body, value },
+                    "set_wear" => Cmd::SetWear { body, value },
+                    _ => Cmd::SetHeat { body, value },
+                });
+                Ok(Value::Unit)
+            }
+            "add_zone" => {
+                if self.materials.is_none() {
+                    return Err("this world has no surface library".into());
+                }
+                let [x0, y0, z0, x1, y1, z1, water, heat] = nums::<8>(&a, 0)?;
+                if !(0.0..=1.0).contains(&water) {
+                    return Err("water must be between 0 and 1".into());
+                }
+                self.queue(Cmd::AddZone {
+                    min: [x0.min(x1), y0.min(y1), z0.min(z1)],
+                    max: [x0.max(x1), y0.max(y1), z0.max(z1)],
+                    water,
+                    heat,
+                });
+                Ok(Value::Unit)
+            }
+            "fractures" => {
+                let m = self
+                    .materials
+                    .as_ref()
+                    .ok_or("this world has no surface library")?;
+                Ok(Value::Array(
+                    m.events
+                        .iter()
+                        .map(
+                            |physics_materials::Event::Fractured {
+                                 body,
+                                 impact,
+                                 shards,
+                             }| {
+                                Value::map([
+                                    ("body", Value::Int(i64::from(body.0))),
+                                    ("impact", Value::Float(*impact)),
+                                    (
+                                        "shards",
+                                        Value::Array(
+                                            shards
+                                                .iter()
+                                                .map(|s| Value::Int(i64::from(s.0)))
+                                                .collect(),
+                                        ),
+                                    ),
+                                ])
+                            },
+                        )
+                        .collect(),
+                ))
             }
             "set_grip" => {
                 let body = self.body(&a, 0)?.0;

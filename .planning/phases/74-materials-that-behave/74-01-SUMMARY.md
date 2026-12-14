@@ -1,0 +1,3 @@
+# 74-01 summary
+
+Done as planned. Findings: RON reads `[u32; 3]` as a tuple `( , , )`, not a list; a rubber ball's own rolling resistance (0.02) hid the difference between grounds, so the rolling test uses a steel ball; the default 60 Hz step lets a ball released a few millimetres above the floor hop higher than it fell (the speculative contact counts that step's gravity in the approach speed), which is an existing property of `physics-core` recorded as a limit in ADR-0091, and the tests drop from heights where it does not matter. First sphere sheet looked at: wet rows darker and glossier, worn rougher, hot rows glow, burnt dark; glass albedo was made darker so it reads against the floor.

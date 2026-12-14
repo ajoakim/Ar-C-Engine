@@ -158,13 +158,13 @@ Phases 68-70, 3 plans, 12/12 requirements satisfied: a power meter, percent and 
 **Goal**: One definition drives physics and look; wetness, wear and heat change grip and appearance through one rule.
 **Requirements**: MAT-01, MAT-02, MAT-03
 **Plans**: 1 plan
-- [ ] 74-01-PLAN.md - `physics-materials` surface definition and state (ADR-0091)
+- [x] 74-01-PLAN.md - `physics-materials` surface definition and state (ADR-0091)
 
 ### Phase 75: Fracture and script access
 **Goal**: Breakable bodies split into shards under an impact threshold; scripts read and set material state.
 **Requirements**: FRG-01, FRG-02, FRG-03
 **Plans**: 1 plan
-- [ ] 75-01-PLAN.md - fracture, script bindings, `material_demo` (ADR-0092)
+- [x] 75-01-PLAN.md - fracture, script bindings, `material_demo` (ADR-0092)
 
 ### Phase 76: Pictures, gates, docs and milestone gate
 **Goal**: Visual gates with negative controls, contact sheets, docs and wiki, audit and tag.
@@ -588,8 +588,8 @@ Plans:
 | 71. Script core | v1.14 | 1/1 | Complete | 2026-12-13 |
 | 72. Host layer and bindings | v1.14 | 1/1 | Complete | 2026-12-13 |
 | 73. Scripted pool | v1.14 | 1/1 | Complete | 2026-12-13 |
-| 74. Materials that behave | v1.14 | 0/1 | Planned | - |
-| 75. Fracture and script access | v1.14 | 0/1 | Planned | - |
+| 74. Materials that behave | v1.14 | 1/1 | Complete | 2026-12-13 |
+| 75. Fracture and script access | v1.14 | 1/1 | Complete | 2026-12-13 |
 | 76. Pictures, gates, docs and milestone gate | v1.14 | 0/1 | Planned | - |
 
 ### Phase 16: GPU offload (USER-PRIORITISED)
