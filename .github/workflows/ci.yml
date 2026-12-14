@@ -199,6 +199,17 @@ jobs:
         env:
           ARC_REQUIRE_ADAPTER: ${{ matrix.require_adapter }}
         run: cargo test -p engine-render-wgpu --locked --test pbr_gpu -- --nocapture --test-threads=1
+      # Software-adapter audit (Phase 81, ADR-0098): tests that once skipped on WARP and lavapipe run there now.
+      - name: Verify GPU parity tests on the software adapter
+        if: github.event_name != 'workflow_dispatch' || !inputs.update_goldens
+        env:
+          ARC_REQUIRE_ADAPTER: ${{ matrix.require_adapter }}
+          ARC_SOFTWARE: "1"
+        run: |
+          cargo test -p engine-render-wgpu --locked --test gpu_cull --test post_gpu -- --test-threads=1
+          cargo test -p planetary-core --locked --test gpu_colour_parity --test gpu_colour_bench -- --test-threads=1
+          cargo test -p planetary-dataset --locked --test gpu_colour_parity -- --test-threads=1
+          cargo test -p planetary-app --locked --test gpu_colour_draw --test gpu_colour_review -- --test-threads=1
       # Material lab (Phase 47): CPU-versus-GPU parity (all OSes, hardware too) and goldens. The
       # CPU golden is shared by every OS (macOS included); the GPU golden needs a software adapter.
       - name: Verify material lab GPU pass (FXC on Windows, explicit)

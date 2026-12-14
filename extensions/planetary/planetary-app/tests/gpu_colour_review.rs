@@ -562,10 +562,18 @@ fn review(label: &str, b: &mut WgpuBackend) -> f64 {
 #[test]
 fn gpu_colour_renders_like_the_cpu_colour_on_the_software_adapter() {
     let Ok(mut b) = WgpuBackend::new_offscreen_software(W, H) else {
+        assert!(
+            !std::env::var("ARC_REQUIRE_ADAPTER").is_ok_and(|v| v == "1"),
+            "no software adapter"
+        );
         println!("SKIP gpu_colour_review: no software adapter");
         return;
     };
     if !b.program_supported(planetary_core::gpu_colour::STORAGE_BUFFERS) {
+        assert!(
+            !std::env::var("ARC_REQUIRE_ADAPTER").is_ok_and(|v| v == "1"),
+            "software adapter cannot run the kernel"
+        );
         println!("SKIP gpu_colour_review: software adapter cannot run the kernel");
         return;
     }

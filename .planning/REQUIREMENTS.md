@@ -31,8 +31,8 @@ Scope rule: no workarounds, every cause is found (a skipped test or a loosened t
 - [x] **TIN-03**: docs name the keys and the command syntax; ADR-0097
 
 ### GPD: Stale software-adapter debt (Phase 81)
-- [ ] **GPD-01**: Every stale "WARP crashes" comment and skip in `desert_golden`, `frame_baseline_planet`, `gpu_cull`, `post_gpu` and `gpu_colour_*` is audited by running the test on the software adapter; passing tests are enforced with `ARC_REQUIRE_ADAPTER`, failing ones are root-caused
-- [ ] **GPD-02**: The `terrain_relief` access violation in `d3d10warp.dll` is shrunk to a repro and its cause found (a fix, or an upstream-ready repro with the fix path) with no skip
+- [x] **GPD-01**: Every stale "WARP crashes" comment and skip in `desert_golden`, `frame_baseline_planet`, `gpu_cull`, `post_gpu` and `gpu_colour_*` is audited by running the test on the software adapter; passing tests are enforced with `ARC_REQUIRE_ADAPTER`, failing ones are root-caused
+- [x] **GPD-02**: The `terrain_relief` access violation in `d3d10warp.dll` is shrunk to a repro and its cause found (a fix, or an upstream-ready repro with the fix path) with no skip
 
 ### GAT: Milestone gate (Phase 82)
 - [ ] **GAT-10**: README, `docs/limitations.md`, `docs/sdk-usage.md`, wiki pages and the ADR index updated; the gates pass

@@ -1,10 +1,14 @@
 //! Planet frame baseline (Phase 22 plan 22-01): bit-exact hashes of the generated-planet reference
 //! views (desert, ice, airless rocky at orbit, limb and near-surface, HDR post on, GPU cull as the
-//! app configures it) captured BEFORE the render graph migration. Hardware adapter output on this
-//! machine (WARP crashes on the planetary pipeline); a changed hash is a regression to explain.
+//! app configures it) captured BEFORE the render graph migration. The hash file is hardware adapter
+//! output on this machine: a bit-exact hash holds only for the adapter that wrote it, so the hashes
+//! are compared on a hardware adapter only. On a software adapter (WARP, lavapipe; the planetary
+//! pipeline renders there, audited in Phase 81, ADR-0098) the same views are rendered and checked
+//! instead: not black, and the GPU-cull desert view equals the CPU-cull one within a small tolerance.
 //!
 //! - `ARC_UPDATE_GOLDENS=1`: write `tests/golden/<os>/frame_baseline_planet_hashes.txt`.
 //! - `ARC_REQUIRE_GOLDENS=1`: a missing hash file fails instead of skipping.
+//! - `ARC_SOFTWARE=1`: render on the software adapter (the checks described above).
 //! - `ARC_BASELINE_DIR=<dir>`: also write every view as a PNG there.
 
 #[path = "support/review_view.rs"]
@@ -31,8 +35,14 @@ fn fnv(bytes: &[u8]) -> u64 {
     })
 }
 
-fn render(arch: Archetype, pose: &view::Pose, gpu_cull: bool) -> Option<Vec<u8>> {
-    let backend = match WgpuBackend::new_offscreen(W, H) {
+/// The view and whether it came from a software adapter.
+fn render(arch: Archetype, pose: &view::Pose, gpu_cull: bool) -> Option<(Vec<u8>, bool)> {
+    let made = if env_flag("ARC_SOFTWARE") {
+        WgpuBackend::new_offscreen_software(W, H)
+    } else {
+        WgpuBackend::new_offscreen(W, H)
+    };
+    let backend = match made {
         Ok(b) => b,
         Err(e) => {
             assert!(!env_flag("ARC_REQUIRE_ADAPTER"), "no adapter: {e}");
@@ -40,10 +50,7 @@ fn render(arch: Archetype, pose: &view::Pose, gpu_cull: bool) -> Option<Vec<u8>>
             return None;
         }
     };
-    if backend.capabilities().software {
-        println!("SKIP frame_baseline_planet: software adapter");
-        return None;
-    }
+    let software = backend.capabilities().software;
     let profile = PlanetProfile::from_seed(1, Some(arch));
     let mut s = AppSettings::default();
     s.set_generated(&profile).expect("generated planet");
@@ -79,7 +86,7 @@ fn render(arch: Archetype, pose: &view::Pose, gpu_cull: bool) -> Option<Vec<u8>>
     }
     let rgba = rt.backend().read_offscreen_rgba8().expect("readback");
     app.shutdown();
-    Some(rgba)
+    Some((rgba, software))
 }
 
 fn hash_file() -> PathBuf {
@@ -94,6 +101,8 @@ fn hash_file() -> PathBuf {
 fn planet_frame_baseline_hashes_are_unchanged() {
     let dir = std::env::var("ARC_BASELINE_DIR").ok().map(PathBuf::from);
     let mut lines = Vec::new();
+    let mut software = false;
+    let mut desert: Vec<(String, Vec<u8>)> = Vec::new();
     let runs = [
         (Archetype::Desert, false),
         (Archetype::Ice, false),
@@ -102,9 +111,10 @@ fn planet_frame_baseline_hashes_are_unchanged() {
     ];
     for (arch, gpu_cull) in runs {
         for pose in view::POSES.iter().take(3) {
-            let Some(img) = render(arch, pose, gpu_cull) else {
+            let Some((img, sw)) = render(arch, pose, gpu_cull) else {
                 return;
             };
+            software = sw;
             assert!(
                 img.chunks(4).any(|p| p[..3] != [0, 0, 0]),
                 "{arch:?} {} rendered black",
@@ -117,7 +127,29 @@ fn planet_frame_baseline_hashes_are_unchanged() {
                 view::write_png(&d.join(format!("{name}.png")), &img, W, H);
             }
             lines.push(format!("{name} {:016x}", fnv(&img)));
+            if arch == Archetype::Desert {
+                desert.push((format!("{}{cull}", pose.name), img));
+            }
         }
+    }
+    if software {
+        // A bit-exact hash is per adapter; here the GPU cull must show what the CPU cull shows.
+        for (name, a) in desert.iter().filter(|(n, _)| !n.ends_with("_gpucull")) {
+            let (_, b) = desert
+                .iter()
+                .find(|(n, _)| *n == format!("{name}_gpucull"))
+                .expect("gpu cull view");
+            let bad = a
+                .chunks(4)
+                .zip(b.chunks(4))
+                .filter(|(p, q)| (0..4).any(|c| p[c].abs_diff(q[c]) > 4))
+                .count();
+            assert!(
+                (bad as f64) / f64::from(W * H) <= 0.005,
+                "{name}: gpu cull differs from cpu cull in {bad} pixels"
+            );
+        }
+        return;
     }
     let text = lines.join("\n") + "\n";
     let path = hash_file();

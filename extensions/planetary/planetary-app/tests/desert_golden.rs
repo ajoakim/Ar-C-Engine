@@ -5,7 +5,9 @@
 //!
 //! - `ARC_UPDATE_GOLDENS=1`: rewrite the goldens (only for an intended desert change).
 //! - `ARC_REQUIRE_GOLDENS=1`: a missing image golden fails instead of skipping.
-//! - `ARC_GEN_SOFTWARE=1`: render on the software adapter (default: hardware, WARP crashes here).
+//! - `ARC_GEN_SOFTWARE=1`: render on the software adapter (default: the default adapter). WARP renders
+//!   the planetary pipeline and matches the hardware golden within the tolerance (audited in
+//!   Phase 81, ADR-0098; about 80 s in release).
 //! - `ARC_REQUIRE_ADAPTER=1`: a missing adapter fails instead of skipping.
 
 #[path = "support/review_view.rs"]
@@ -192,9 +194,8 @@ fn render(pose: &view::Pose, backend: WgpuBackend) -> Vec<u8> {
 #[test]
 fn desert_image_golden() {
     for pose in view::POSES.iter().take(3) {
-        // Deviation from the plan: WARP crashes (STATUS_ILLEGAL_INSTRUCTION) on the planetary
-        // pipeline on this machine, so the default is the hardware adapter; set
-        // `ARC_GEN_SOFTWARE=1` for the software adapter. Goldens are per-machine GPU output.
+        // The default is the default adapter; `ARC_GEN_SOFTWARE=1` picks the software adapter
+        // (it passes against the same golden, Phase 81). Goldens are per-machine GPU output.
         let backend = match if env_flag("ARC_GEN_SOFTWARE") {
             WgpuBackend::new_offscreen_software(W, H)
         } else {

@@ -3,8 +3,9 @@
 //! land colour of the drawn meshes on the GPU; the picture is compared with the all-CPU picture
 //! (the tile adds low-amplitude zero-mean detail, so the bound is on the mean colour shift and
 //! on the share of strongly different pixels, not on equality) and the images are written to
-//! `ARC_DUMP_DIR` for review. Skips without the local dataset, on software and paravirtual
-//! adapters and without compute.
+//! `ARC_DUMP_DIR` for review. `ARC_SOFTWARE=1` runs it on the software adapter. Skips without the
+//! local dataset; a paravirtual adapter or one without compute skips, or fails with
+//! `ARC_REQUIRE_ADAPTER=1`.
 
 use std::path::{Path, PathBuf};
 
@@ -26,21 +27,28 @@ struct Out {
 }
 
 fn run(gpu: GpuGen, size: (u32, u32), capture: &[u64]) -> Option<Out> {
-    let backend = match WgpuBackend::new_offscreen(size.0, size.1) {
+    let require = std::env::var("ARC_REQUIRE_ADAPTER").is_ok_and(|v| v == "1");
+    let made = if std::env::var("ARC_SOFTWARE").is_ok_and(|v| v == "1") {
+        WgpuBackend::new_offscreen_software(size.0, size.1)
+    } else {
+        WgpuBackend::new_offscreen(size.0, size.1)
+    };
+    let backend = match made {
         Ok(b) => b,
         Err(e) => {
+            assert!(!require, "no adapter: {e}");
             eprintln!("SKIP gpu_colour_draw_render: no GPU adapter ({e})");
             return None;
         }
     };
-    if backend.capabilities().software
-        || backend
-            .adapter_summary()
-            .to_lowercase()
-            .contains("paravirtual")
+    if backend
+        .adapter_summary()
+        .to_lowercase()
+        .contains("paravirtual")
         || !backend.capabilities().compute
     {
-        eprintln!("SKIP gpu_colour_draw_render: software, paravirtual or no compute");
+        assert!(!require, "paravirtual adapter or no compute");
+        eprintln!("SKIP gpu_colour_draw_render: paravirtual or no compute");
         return None;
     }
     let mut s = AppSettings {

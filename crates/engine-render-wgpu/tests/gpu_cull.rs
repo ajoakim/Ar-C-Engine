@@ -1,9 +1,9 @@
 //! Parity of the GPU culling kernel with its CPU twin (`engine_render::cull_visible`), plan 16-02.
 //!
-//! Runs on the hardware adapter. On a software adapter (WARP, lavapipe) or an adapter without
-//! compute and indirect execution it prints a clear message and returns: software adapters are
-//! not a performance reference and the HDR post pipeline is known to crash WARP, so nothing here
-//! touches post.
+//! Runs on the default adapter, or on the software adapter (WARP, lavapipe) with `ARC_SOFTWARE=1`
+//! (Phase 81, ADR-0098: the kernel is parity-checked there too; the old "HDR post crashes WARP"
+//! note was stale and nothing here touches post anyway). An adapter without compute and indirect
+//! execution skips with a message, or fails with `ARC_REQUIRE_ADAPTER=1`.
 
 use engine_render::{
     BOUND_PAD_M, CullBound, CullFrame, GpuCapabilities, RenderBackend, cull_visible,
@@ -43,22 +43,27 @@ impl Rng {
 }
 
 fn backend_or_skip() -> Option<WgpuBackend> {
-    let b = match WgpuBackend::new_offscreen(64, 64) {
+    let require = std::env::var("ARC_REQUIRE_ADAPTER").is_ok_and(|v| v == "1");
+    let made = if std::env::var("ARC_SOFTWARE").is_ok_and(|v| v == "1") {
+        WgpuBackend::new_offscreen_software(64, 64)
+    } else {
+        WgpuBackend::new_offscreen(64, 64)
+    };
+    let b = match made {
         Ok(b) => b,
         Err(e) => {
+            assert!(!require, "no adapter: {e}");
             eprintln!("SKIP gpu_cull: no GPU adapter ({e})");
             return None;
         }
     };
     let c: GpuCapabilities = b.capabilities();
-    if c.software {
-        eprintln!(
-            "SKIP gpu_cull: {} is a software adapter; run on a hardware adapter",
+    if !c.gpu_cull() {
+        assert!(
+            !require,
+            "{} lacks compute or indirect execution",
             b.adapter_summary()
         );
-        return None;
-    }
-    if !c.gpu_cull() {
         eprintln!(
             "SKIP gpu_cull: {} lacks compute or indirect execution ({c:?}); the CPU path runs",
             b.adapter_summary()

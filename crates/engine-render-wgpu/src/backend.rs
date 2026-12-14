@@ -92,6 +92,50 @@ fn backend_err(e: impl std::fmt::Display) -> RenderError {
 
 /// First asynchronous GPU error (uncaptured validation/OOM error or device loss), reported by
 /// the next `submit` instead of wgpu's default panic.
+/// One software device at a time (Phase 81, ADR-0098). WARP (`d3d10warp.dll`) corrupts memory on its
+/// own worker threads, with an access violation, when two devices of one process render at the same
+/// time (reproduced in about 3 of 100 cold launches of a test that renders on four threads). A
+/// software backend therefore holds this gate from creation to drop; a thread that already holds it
+/// (a test comparing two software backends) passes through, other threads wait.
+static SOFTWARE_GATE: (
+    Mutex<(Option<std::thread::ThreadId>, usize)>,
+    std::sync::Condvar,
+) = (Mutex::new((None, 0)), std::sync::Condvar::new());
+
+struct SoftwareGate;
+
+impl SoftwareGate {
+    fn enter() -> Self {
+        let me = std::thread::current().id();
+        let mut st = SOFTWARE_GATE
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        while st.1 > 0 && st.0 != Some(me) {
+            st = SOFTWARE_GATE
+                .1
+                .wait(st)
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+        }
+        *st = (Some(me), st.1 + 1);
+        Self
+    }
+}
+
+impl Drop for SoftwareGate {
+    fn drop(&mut self) {
+        let mut st = SOFTWARE_GATE
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        st.1 -= 1;
+        if st.1 == 0 {
+            st.0 = None;
+            SOFTWARE_GATE.1.notify_all();
+        }
+    }
+}
+
 type ErrorSlot = Arc<Mutex<Option<RenderError>>>;
 
 fn store_error(slot: &ErrorSlot, err: RenderError) {
@@ -398,6 +442,8 @@ pub struct WgpuBackend {
     #[cfg(feature = "egui-overlay")]
     overlay: crate::overlay::OverlayState,
     text: crate::text_pass::TextState,
+    /// Last field: dropped after the device. `Some` only for software offscreen backends.
+    software_gate: Option<SoftwareGate>,
 }
 
 impl WgpuBackend {
@@ -595,6 +641,7 @@ impl WgpuBackend {
                 "offscreen size must be non-zero".into(),
             ));
         }
+        let gate = software.then(SoftwareGate::enter);
         let instance = wgpu::Instance::new(instance_descriptor(software));
         let adapter = if rt {
             crate::rt::pick_adapter(&instance).ok_or_else(|| {
@@ -627,6 +674,7 @@ impl WgpuBackend {
             policy,
         )?;
         backend.present_info = PresentInfo::offscreen(present);
+        backend.software_gate = gate;
         backend.reconfigure()?;
         tracing::info!(adapter = %backend.adapter_summary(), ?color_format, software, "wgpu offscreen backend ready");
         Ok(backend)
@@ -858,6 +906,7 @@ impl WgpuBackend {
             #[cfg(feature = "egui-overlay")]
             overlay: crate::overlay::OverlayState::default(),
             text: crate::text_pass::TextState::default(),
+            software_gate: None,
         })
     }
 

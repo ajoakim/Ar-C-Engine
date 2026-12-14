@@ -339,6 +339,8 @@ For applications: with `engine-sdk` feature `egui-overlay`, `App::settings_menu(
 
 ## Tests, goldens and benchmarks
 
+Software adapter (Phase 81, ADR-0098): `ARC_SOFTWARE=1` makes `gpu_cull`, `post_gpu`, `frame_baseline_planet`, `gpu_colour_draw_render` and `pbr_gpu` use the software adapter (WARP, lavapipe); `ARC_GEN_SOFTWARE=1` does the same for `desert_golden`; `ARC_REQUIRE_ADAPTER=1` makes a missing adapter fail instead of skip. Only one software device exists in a process at a time (WARP corrupts memory when two render at once), so software tests run one after another inside a test binary. Local audit commands: `ARC_SOFTWARE=1 ARC_REQUIRE_ADAPTER=1 cargo test --release -p planetary-app --test frame_baseline_planet` (about 330 s) and `ARC_GEN_SOFTWARE=1 ARC_REQUIRE_ADAPTER=1 cargo test --release -p planetary-app --test desert_golden` (about 80 s).
+
 ```sh
 cargo test --workspace --locked                      # all unit and integration tests
 cargo test -p xtask --locked --test docs_policy      # documentation policy tests

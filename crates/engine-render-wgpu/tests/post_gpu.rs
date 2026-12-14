@@ -1,5 +1,6 @@
-//! GPU readback tests for the HDR post chain (plan 15-01). Ignored by default (CI has no
-//! adapter); they use the software adapter when `ARC_SOFTWARE=1` and the default one otherwise.
+//! GPU readback tests for the HDR post chain (plan 15-01). They use the software adapter when
+//! `ARC_SOFTWARE=1` (CI does; passes on WARP and lavapipe, Phase 81, ADR-0098) and the default one
+//! otherwise; without an adapter they skip, or fail with `ARC_REQUIRE_ADAPTER=1`.
 
 use engine_render::{
     BufferDesc, BufferUsage, DirectionalLight, DistanceFog, DrawCommand, FramePacket, Mat3, Mat4,
@@ -10,15 +11,26 @@ use engine_render_wgpu::WgpuBackend;
 
 const W: usize = 96;
 
-fn backend() -> WgpuBackend {
-    let b = if std::env::var("ARC_SOFTWARE").is_ok_and(|v| v == "1") {
+fn backend() -> Option<WgpuBackend> {
+    let made = if std::env::var("ARC_SOFTWARE").is_ok_and(|v| v == "1") {
         WgpuBackend::new_offscreen_software(W as u32, W as u32)
     } else {
         WgpuBackend::new_offscreen(W as u32, W as u32)
+    };
+    match made {
+        Ok(b) => {
+            println!("adapter: {}", b.adapter_summary());
+            Some(b)
+        }
+        Err(e) => {
+            assert!(
+                !std::env::var("ARC_REQUIRE_ADAPTER").is_ok_and(|v| v == "1"),
+                "no adapter: {e}"
+            );
+            println!("SKIP post_gpu: no adapter: {e}");
+            None
+        }
     }
-    .expect("offscreen backend");
-    println!("adapter: {}", b.adapter_summary());
-    b
 }
 
 /// A lit quad covering the left half of the screen, facing the light.
@@ -111,9 +123,10 @@ fn render(b: &mut WgpuBackend, p: &FramePacket, post: Option<&PostSettings>) -> 
 }
 
 #[test]
-#[ignore = "requires a GPU adapter; run with cargo test -p engine-render-wgpu -- --ignored"]
 fn post_space_is_black_not_the_clear_colour_and_exposure_brightens() {
-    let mut b = backend();
+    let Some(mut b) = backend() else {
+        return;
+    };
     let p = scene(&mut b);
     let legacy = render(&mut b, &p, None);
     assert!(
@@ -136,9 +149,10 @@ fn post_space_is_black_not_the_clear_colour_and_exposure_brightens() {
 }
 
 #[test]
-#[ignore = "requires a GPU adapter; run with cargo test -p engine-render-wgpu -- --ignored"]
 fn post_stars_appear_in_space_only_and_are_finite() {
-    let mut b = backend();
+    let Some(mut b) = backend() else {
+        return;
+    };
     let p = scene(&mut b);
     let img = render(&mut b, &p, Some(&post(0.0, 0.0, 1.0)));
     let mut lit = 0;
@@ -156,9 +170,10 @@ fn post_stars_appear_in_space_only_and_are_finite() {
 }
 
 #[test]
-#[ignore = "requires a GPU adapter; run with cargo test -p engine-render-wgpu -- --ignored"]
 fn post_bloom_spreads_light_past_the_edge_of_a_bright_surface() {
-    let mut b = backend();
+    let Some(mut b) = backend() else {
+        return;
+    };
     let p = scene(&mut b);
     let off = render(&mut b, &p, Some(&post(3.0, 0.0, 0.0)));
     let on = render(&mut b, &p, Some(&post(3.0, 0.5, 0.0)));
@@ -171,9 +186,10 @@ fn post_bloom_spreads_light_past_the_edge_of_a_bright_surface() {
 }
 
 #[test]
-#[ignore = "requires a GPU adapter; run with cargo test -p engine-render-wgpu -- --ignored"]
 fn post_off_after_on_restores_the_legacy_image_exactly() {
-    let mut b = backend();
+    let Some(mut b) = backend() else {
+        return;
+    };
     let p = scene(&mut b);
     let before = render(&mut b, &p, None);
     let _ = render(&mut b, &p, Some(&post(0.0, 0.1, 1.0)));
@@ -185,10 +201,11 @@ fn post_off_after_on_restores_the_legacy_image_exactly() {
 /// (more with every frame, never past the clamp), a scene already at the key is left alone, and
 /// turning it off restores the fixed exposure.
 #[test]
-#[ignore = "requires a GPU adapter; run with cargo test -p engine-render-wgpu -- --ignored"]
 fn post_auto_exposure_brightens_dark_scenes_within_its_clamp() {
     use engine_render::AutoExposure;
-    let mut b = backend();
+    let Some(mut b) = backend() else {
+        return;
+    };
     let mut p = scene(&mut b);
     // A dim scene (mean radiance 0.01, a twentieth of the key).
     p.light.intensity = 0.02;

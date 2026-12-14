@@ -144,6 +144,10 @@ fn check(b: &mut WgpuBackend, label: &str) {
 #[test]
 fn gpu_colour_reaches_the_vertex_buffer_software_adapter() {
     let Ok(mut b) = WgpuBackend::new_offscreen_software(64, 64) else {
+        assert!(
+            !std::env::var("ARC_REQUIRE_ADAPTER").is_ok_and(|v| v == "1"),
+            "no software adapter"
+        );
         println!("SKIP gpu_colour_draw: no software adapter");
         return;
     };
