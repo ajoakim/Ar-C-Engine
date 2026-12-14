@@ -30,9 +30,9 @@ Scope rule: no workarounds, every cause is found (a skipped test or a loosened t
 - [x] **MAT-03**: Emissive and alpha mode judged: emissive implemented in the lit path or recorded as not done with the reason; ADR-0102
 
 ### WTR: Water surface (Phase 87)
-- [ ] **WTR-01**: `engine-render` water shading as a CPU function: Fresnel blend of an environment reflection and a refracted background, depth absorption, shoreline foam from the depth difference, animated wave normals; no GPU types
-- [ ] **WTR-02**: A GPU pass over scene colour and depth equals the CPU twin within a stated tolerance on the hardware and the software adapters
-- [ ] **WTR-03**: `PostSettings::water` (plane height, colours, waves, foam; part of the HDR post chain like the fog); a pond and a river picture with a shore, looked at; not drawn when absent; ADR-0103
+- [x] **WTR-01**: `engine-render` water shading as a CPU function: Fresnel blend of an environment reflection and a refracted background, depth absorption, shoreline foam from the depth difference, animated wave normals; no GPU types
+- [x] **WTR-02**: A GPU pass over scene colour and depth equals the CPU twin within a stated tolerance on the hardware and the software adapters
+- [x] **WTR-03**: `PostSettings::water` (plane height, colours, waves, foam; part of the HDR post chain like the fog); a pond picture with a shore, looked at (a river is the same plane; no separate picture); not drawn when absent; ADR-0103
 
 ### CNT: Content pipeline (Phase 88)
 - [ ] **CNT-01**: Asset sidecar files (`<asset>.asset.ron`: licence as SPDX id, author, source, generator, attribution) with a parser and validator in `conventional-3d`

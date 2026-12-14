@@ -502,7 +502,7 @@ Goal: what both demonstration scenes need and the engine lacks (promoted from ba
 - [x] **Phase 84: Mesh level of detail** (LOD-01..03, ADR-0100)
 - [x] **Phase 85: Image-based lighting** (IBL-01..03, ADR-0101)
 - [x] **Phase 86: glTF PBR materials on import** (MAT-01..03, ADR-0102)
-- [ ] **Phase 87: Water surface** (WTR-01..03, ADR-0103)
+- [x] **Phase 87: Water surface** (WTR-01..03, ADR-0103)
 - [ ] **Phase 88: Content pipeline** (CNT-01..02, ADR-0104)
 - [ ] **Phase 89: Milestone gate** (GAT-12, GAT-13)
 
@@ -588,7 +588,7 @@ Goal: what both demonstration scenes need and the engine lacks (promoted from ba
 | 84. Mesh level of detail | v1.16 | 1/1 | Complete | 2026-12-14 |
 | 85. Image-based lighting | v1.16 | 1/1 | Complete | 2026-12-14 |
 | 86. glTF PBR materials on import | v1.16 | 1/1 | Complete | 2026-12-14 |
-| 87. Water surface | v1.16 | 0/1 | Planned | - |
+| 87. Water surface | v1.16 | 1/1 | Complete | 2026-12-14 |
 | 88. Content pipeline | v1.16 | 0/1 | Planned | - |
 | 89. Milestone gate | v1.16 | 0/1 | Planned | - |
 

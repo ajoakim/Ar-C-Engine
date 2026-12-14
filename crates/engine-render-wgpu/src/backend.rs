@@ -337,6 +337,8 @@ pub struct WgpuBackend {
     oit: Option<crate::oit::OitState>,
     /// Froxel fog state, built on the first frame that asks for it (Phase 28).
     fog: Option<crate::fog::FogState>,
+    /// Water plane state, built on the first frame that asks for it (Phase 87).
+    water: Option<crate::water::WaterState>,
     /// Draws that moved by themselves since the last frame (one-shot, Phase 27).
     motion_in: Vec<engine_render::DrawMotion>,
     /// Transparent draws for the next submit (one-shot).
@@ -843,6 +845,7 @@ impl WgpuBackend {
             finish: None,
             oit: None,
             fog: None,
+            water: None,
             motion_in: Vec::new(),
             transparent_in: None,
             hist_off: false,
@@ -1956,8 +1959,24 @@ impl WgpuBackend {
             self.fog = Some(crate::fog::FogState::new(&self.device, HDR_FORMAT, f.grid));
         }
         let fog_size = self.render_size();
+        // Water plane (Phase 87): needs the HDR chain.
+        let water_cfg: Option<engine_render::WaterSettings> = self
+            .post
+            .as_ref()
+            .and_then(|p| p.water.clone())
+            .filter(|w| {
+                let ok = w.validate().is_ok();
+                if !ok {
+                    tracing::warn!("water settings out of range, water skipped");
+                }
+                ok && hdr
+            });
+        if water_cfg.is_some() && self.water.is_none() {
+            self.water = Some(crate::water::WaterState::new(&self.device, HDR_FORMAT));
+        }
         let flags = FrameFlags {
             fog: fog_cfg.is_some(),
+            water: water_cfg.is_some(),
             size: self.render_size(),
             hdr,
             cull: self.culler.is_some() && self.cull_frame.is_some(),
@@ -2624,6 +2643,36 @@ impl WgpuBackend {
                             &self.device,
                             &mut encoder,
                             chain.composite_view(),
+                            ts,
+                        );
+                    }
+                }
+                frame_graph::WATER => {
+                    if let (Some(water), Some(cfg), Some(post), Some(chain), Some(depth)) = (
+                        self.water.as_mut(),
+                        water_cfg.as_ref(),
+                        self.post.as_ref(),
+                        self.post_chain.as_ref(),
+                        self.depth.as_ref(),
+                    ) {
+                        let pass_ts = stamps.pass(frame_graph::WATER);
+                        let ts = pass_ts.as_ref().and_then(|t| t.writes(true, true)).map(
+                            |(set, b, e)| wgpu::RenderPassTimestampWrites {
+                                query_set: set,
+                                beginning_of_pass_write_index: b,
+                                end_of_pass_write_index: e,
+                            },
+                        );
+                        water.record(
+                            &self.device,
+                            &self.queue,
+                            &mut encoder,
+                            cfg,
+                            post,
+                            chain.composite_texture(),
+                            chain.composite_view(),
+                            &depth.1,
+                            chain.size(),
                             ts,
                         );
                     }

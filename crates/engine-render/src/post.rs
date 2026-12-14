@@ -15,6 +15,7 @@ use crate::error::RenderError;
 use crate::fog::FogSettings;
 use crate::grade::GradeSettings;
 use crate::taa::TaaSettings;
+use crate::water::WaterSettings;
 
 /// Tone-mapping curve applied after exposure.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -97,6 +98,9 @@ pub struct PostSettings {
     /// Froxel volumetric fog (`None` = off, the default; Phase 28). Needs compute; without it
     /// the fog is skipped.
     pub fog: Option<FogSettings>,
+    /// Water plane (`None` = off, the default; Phase 87). Needs the HDR chain: without `post`
+    /// nothing is drawn.
+    pub water: Option<WaterSettings>,
 }
 
 /// Veiling glare of a bright point source (here the sun) as a sum of blur levels of the HDR scene.
@@ -395,6 +399,7 @@ impl Default for PostSettings {
             taa: None,
             prev_view_proj: Mat4::IDENTITY,
             fog: None,
+            water: None,
         }
     }
 }

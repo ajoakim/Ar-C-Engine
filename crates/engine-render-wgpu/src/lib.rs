@@ -34,6 +34,7 @@ mod target;
 mod text_pass;
 mod tile_array;
 mod tile_decode;
+mod water;
 
 pub use backend::WgpuBackend;
 pub use caps::CapPolicy;

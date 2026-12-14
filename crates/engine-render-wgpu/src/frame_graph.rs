@@ -37,6 +37,7 @@ pub(crate) const CLOUDS: &str = "clouds";
 pub(crate) const RT_TRACE: &str = "rt-trace";
 pub(crate) const DENOISE: &str = "denoise";
 pub(crate) const SKY: &str = "sky";
+pub(crate) const WATER: &str = "water";
 pub(crate) const FOG_APPLY: &str = "fog-apply";
 pub(crate) const OIT_ACCUM: &str = "oit-accum";
 pub(crate) const OIT_RESOLVE: &str = "oit-resolve";
@@ -52,7 +53,7 @@ pub(crate) const TEXT: &str = "text";
 pub(crate) const OVERLAY: &str = "overlay";
 
 /// Every pass name the frame can run, in declaration (recording) order.
-const ALL: [&str; 37] = [
+const ALL: [&str; 38] = [
     CULL,
     INST_CULL,
     CLUSTER_CULL,
@@ -77,6 +78,7 @@ const ALL: [&str; 37] = [
     RT_TRACE,
     DENOISE,
     SKY,
+    WATER,
     FOG_APPLY,
     OIT_ACCUM,
     OIT_RESOLVE,
@@ -155,6 +157,8 @@ pub(crate) struct FrameFlags {
     pub oit: bool,
     /// The froxel fog passes run (Phase 28): three compute kernels and the apply pass.
     pub fog: bool,
+    /// The water plane pass runs (Phase 87).
+    pub water: bool,
 }
 
 /// Declare the frame for `flags`.
@@ -371,7 +375,7 @@ pub(crate) fn declare(flags: FrameFlags) -> RenderGraph {
     } else {
         &["ldr-a"]
     };
-    let passes: [(&str, &[&str], &[&str]); 37] = [
+    let passes: [(&str, &[&str], &[&str]); 38] = [
         (CULL, &[], &["draw-args"]),
         (INST_CULL, &[], &["inst-args"]),
         (CLUSTER_CULL, &[], &["cluster-lists"]),
@@ -421,6 +425,7 @@ pub(crate) fn declare(flags: FrameFlags) -> RenderGraph {
             &["scene-hdr", "bloom-0", DEPTH, "atmo-luts", "rt-vis"],
             &["hdr-b"],
         ),
+        (WATER, &[DEPTH, "hdr-b"], &["hdr-b"]),
         (FOG_APPLY, &["fog-volume", DEPTH, "hdr-b"], &["hdr-b"]),
         (
             OIT_ACCUM,
@@ -477,6 +482,7 @@ pub(crate) fn declare(flags: FrameFlags) -> RenderGraph {
         (FOG_INJECT, flags.fog),
         (FOG_LIGHT, flags.fog),
         (FOG_INTEGRATE, flags.fog),
+        (WATER, flags.water),
         (FOG_APPLY, flags.fog),
         (VELOCITY, on(flags.finish.taa)),
         (TAA, on(flags.finish.taa)),
@@ -539,6 +545,7 @@ pub(crate) fn glare_bloom_sharing(size: (u32, u32)) -> Vec<Option<usize>> {
         finish: FinishPlan::default(),
         oit: false,
         fog: false,
+        water: false,
     };
     let Ok(compiled) = declare(flags).compile() else {
         return vec![None; glare_levels(size.0, size.1)];
@@ -612,6 +619,7 @@ mod tests {
             finish: FinishPlan::default(),
             oit: false,
             fog: false,
+            water: false,
         }
     }
 
@@ -692,6 +700,19 @@ mod tests {
             !order(f).contains(&FOG_APPLY),
             "no fog without the hdr chain"
         );
+    }
+
+    #[test]
+    fn the_water_pass_runs_between_the_sky_and_the_fog_and_only_with_the_hdr_chain() {
+        let mut f = flags(true, false, false, all_post());
+        assert!(!order(f).contains(&WATER));
+        f.water = true;
+        f.fog = true;
+        let o = order(f);
+        let at = |n| o.iter().position(|p| *p == n).expect(n);
+        assert!(at(SKY) < at(WATER) && at(WATER) < at(FOG_APPLY) && at(FOG_APPLY) < at(COMPOSITE));
+        f.hdr = false;
+        assert!(!order(f).contains(&WATER), "no water without the hdr chain");
     }
 
     #[test]

@@ -100,6 +100,7 @@ pub use engine_render::{
 pub use engine_render::{
     TILE_SIZE_NOTE, TileArray, TileArrayDesc, TileOutput, choose_tile_output, edge_aligned_uv,
 };
+pub use engine_render::{WaterSettings, WaterTap, water_shade};
 /// Generic asynchronous streaming (re-export of `engine-streaming`).
 pub use engine_streaming as streaming;
 pub use engine_world::{

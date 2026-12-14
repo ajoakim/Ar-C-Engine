@@ -37,6 +37,7 @@ mod taa;
 mod text;
 mod tile_array;
 mod tile_payload;
+mod water;
 
 pub use ao::{
     AO_MAX_DENOISE, AO_SLICES, AO_STEPS, AoFrame, AoSettings, DepthImage, ao_factor,
@@ -160,4 +161,7 @@ pub use tile_payload::{
     Quant, TILE_DECODE_WORKGROUP, TILE_HEADER_BYTES, TILE_MAGIC, TILE_MAX_NODES, TILE_MIN_NODES,
     TILE_PAYLOAD_VERSION, TileDecodeWorkload, TileHeader, TileMode, TilePayloadError, data_bytes,
     decode_tile_payload, encode_tile_payload, parse_tile_payload, tile_decode_tolerance,
+};
+pub use water::{
+    WaterSettings, WaterTap, refraction_offset_px, water_hit, water_normal, water_shade,
 };

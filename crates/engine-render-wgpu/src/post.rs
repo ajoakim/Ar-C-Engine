@@ -921,6 +921,10 @@ impl PostChain {
     }
 
     /// The composited image the sky pass writes (the transparent layer is blended onto it).
+    pub(crate) fn composite_texture(&self) -> &wgpu::Texture {
+        &self.hdr_b.0
+    }
+
     pub(crate) fn composite_view(&self) -> &wgpu::TextureView {
         &self.hdr_b.1
     }

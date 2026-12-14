@@ -99,3 +99,5 @@ Known limitations of the engine and its reference applications, consolidated fro
 - Image-based lighting (Phase 85, ADR-0101). The environment is rebuilt on the CPU when it changes (about 0.1 s), there is no capture from the scene or reflection probes, the mirror level is 32 x 32 octahedral texels (soft), the sun disc is not resolved (the glow is 1.6 degrees wide), rough metals lose a little energy (no multi-scattering), the L2 irradiance clamps at 0 near a very bright sun, and only `lit_textured` uses it (not the atmosphere composite).
 
 - glTF materials (Phase 86, ADR-0102). Alpha mask, emissive textures, `KHR_texture_transform`, a second texture coordinate set, `KHR_materials_clearcoat` and other material extensions and glTF's occlusion strength are not imported; a base-colour-only material stays on the plain path; materials that share a texture upload it once each.
+
+- Water (Phase 87, ADR-0103). A horizontal plane in the HDR post chain: the reflection is a sky gradient you pass (no mirrored geometry, no IBL), no depth write (fog, AO and TAA see the bottom), no flow, caustics or underwater view, one plane per frame, not drawn without `post`.
