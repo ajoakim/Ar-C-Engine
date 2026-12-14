@@ -49,3 +49,22 @@ fn env_string_applies_to_a_variable_registered_later() {
         .unwrap();
     assert_eq!(scene.vars.get_float("probe.gain"), Some(3.0));
 }
+
+/// HOT-02: text typed through the runtime's input path sets a variable, the app sees no key
+/// while the console is open, and the console draws as labels.
+#[test]
+fn typed_console_line_sets_a_var_through_runtime_input() {
+    let mut rt = Runtime::new(Engine::new(EngineConfig::default()), NullBackend::new()).unwrap();
+    let mut app = Probe::default();
+    rt.setup(&mut app).unwrap();
+    let key = |key| InputEvent::KeyPressed { key, repeat: false };
+    rt.handle_input(&mut app, &key(KeyCode::Backquote));
+    for c in "set probe.gain 3".chars() {
+        rt.handle_input(&mut app, &InputEvent::Text(c));
+    }
+    rt.handle_input(&mut app, &key(KeyCode::Enter));
+    assert!(rt.scene_mut().console.is_open());
+    assert!(!rt.scene_mut().console.labels().is_empty());
+    rt.frame(&mut app, 0.016).unwrap();
+    assert_eq!(app.seen, [3.0]);
+}

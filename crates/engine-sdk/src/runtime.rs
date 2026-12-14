@@ -129,6 +129,9 @@ impl<B: RenderBackend> Runtime<B> {
         if let InputEvent::Resized { width, height } = *event {
             self.backend.resize(width, height);
         }
+        if self.scene.console.handle(event, &mut self.scene.vars) {
+            return;
+        }
         self.scene.stage = UpdateStage::Input;
         app.input(event, &mut self.scene);
     }
@@ -273,7 +276,8 @@ impl<B: RenderBackend> Runtime<B> {
         drop(packet_span);
         let packet_ms = ms(t);
         self.backend.set_post(post.as_ref());
-        let labels = std::mem::take(&mut self.scene.labels);
+        let mut labels = std::mem::take(&mut self.scene.labels);
+        labels.extend(self.scene.console.labels());
         let text = engine_render::layout_labels(
             &labels,
             &self.scene.frames,

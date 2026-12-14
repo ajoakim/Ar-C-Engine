@@ -11,7 +11,7 @@ use winit::window::{Window, WindowId};
 use crate::error::{HandlerError, PlatformError};
 use crate::input::{
     InputEvent, translate_cursor, translate_key, translate_mouse_button, translate_resize,
-    translate_wheel,
+    translate_text, translate_wheel,
 };
 use crate::window::PlatformWindow;
 
@@ -122,6 +122,18 @@ impl ApplicationHandler for Runner<'_> {
             WindowEvent::KeyboardInput { event, .. } => {
                 self.handler
                     .input(translate_key(event.physical_key, event.state, event.repeat));
+                if event.state == winit::event::ElementState::Pressed
+                    && let Some(text) = &event.text
+                {
+                    for e in translate_text(text) {
+                        self.handler.input(e);
+                    }
+                }
+            }
+            WindowEvent::Ime(winit::event::Ime::Commit(text)) => {
+                for e in translate_text(&text) {
+                    self.handler.input(e);
+                }
             }
             WindowEvent::MouseInput { state, button, .. } => {
                 self.handler.input(translate_mouse_button(button, state));

@@ -34,6 +34,9 @@ pub enum KeyCode {
     F,
     P,
     Period,
+    /// The key left of 1 (toggles the console).
+    Backquote,
+    Backspace,
     Other,
 }
 
@@ -53,14 +56,30 @@ pub enum MouseButton {
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum InputEvent {
-    KeyPressed { key: KeyCode, repeat: bool },
-    KeyReleased { key: KeyCode },
+    KeyPressed {
+        key: KeyCode,
+        repeat: bool,
+    },
+    KeyReleased {
+        key: KeyCode,
+    },
     MouseButtonPressed(MouseButton),
     MouseButtonReleased(MouseButton),
-    CursorMoved { x: f64, y: f64 },
-    MouseWheel { lines_x: f32, lines_y: f32 },
-    Resized { width: u32, height: u32 },
+    CursorMoved {
+        x: f64,
+        y: f64,
+    },
+    MouseWheel {
+        lines_x: f32,
+        lines_y: f32,
+    },
+    Resized {
+        width: u32,
+        height: u32,
+    },
     Focused(bool),
+    /// One typed character (keyboard text or an IME commit), never a control character.
+    Text(char),
     CloseRequested,
 }
 
@@ -90,6 +109,8 @@ pub(crate) fn translate_physical_key(key: PhysicalKey) -> KeyCode {
             K::KeyF => KeyCode::F,
             K::KeyP => KeyCode::P,
             K::Period => KeyCode::Period,
+            K::Backquote => KeyCode::Backquote,
+            K::Backspace => KeyCode::Backspace,
             _ => KeyCode::Other,
         },
         PhysicalKey::Unidentified(_) => KeyCode::Other,
@@ -106,6 +127,14 @@ pub(crate) fn translate_key(
         ElementState::Pressed => InputEvent::KeyPressed { key, repeat },
         ElementState::Released => InputEvent::KeyReleased { key },
     }
+}
+
+/// The characters of typed text as events; control characters (Enter, Tab, Backspace, Esc) are
+/// keys, not text.
+pub(crate) fn translate_text(text: &str) -> impl Iterator<Item = InputEvent> + '_ {
+    text.chars()
+        .filter(|c| !c.is_control())
+        .map(InputEvent::Text)
 }
 
 pub(crate) fn translate_mouse_button(
@@ -204,6 +233,23 @@ mod tests {
         assert_eq!(
             translate_physical_key(PhysicalKey::Code(WK::ArrowUp)),
             KeyCode::Up
+        );
+    }
+
+    #[test]
+    fn text_events_skip_control_characters() {
+        let got: Vec<_> = translate_text("a\n1\u{8}é\t").collect();
+        assert_eq!(
+            got,
+            vec![
+                InputEvent::Text('a'),
+                InputEvent::Text('1'),
+                InputEvent::Text('é')
+            ]
+        );
+        assert_eq!(
+            translate_physical_key(PhysicalKey::Code(winit::keyboard::KeyCode::Backquote)),
+            KeyCode::Backquote
         );
     }
 

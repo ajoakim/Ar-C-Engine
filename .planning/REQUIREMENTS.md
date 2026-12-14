@@ -19,16 +19,16 @@ Scope rule: no workarounds, every cause is found (a skipped test or a loosened t
 - [x] **FST-03**: Tests for right ball, wrong group, the eight first and a miss; the golden traces of existing scenes are not changed by the record (ADR-0095)
 
 ### TXT: In-scene text (Phase 79)
-- [ ] **TXT-01**: `engine-render` has a built-in 5x7 font, glyph layout, a CPU rasteriser and screen and world-anchored labels (no GPU types); the lab's label font is the same table
-- [ ] **TXT-02**: A GPU text pass in `engine-render-wgpu` equals the CPU rasteriser byte for byte on the hardware and the software adapters (all 256 grey levels, clipping, shadows, a growing batch)
-- [ ] **TXT-03**: `SceneState::labels` is exposed through `engine-sdk` and drawn every frame by the runtime
-- [ ] **TXT-04**: The pool window shows the power as percent and m/s on the meter and labels the contact points of the prediction; pictures rendered and looked at
-- [ ] **TXT-05**: docs, ADR-0096, tests in CI
+- [x] **TXT-01**: `engine-render` has a built-in 5x7 font, glyph layout, a CPU rasteriser and screen and world-anchored labels (no GPU types); the lab's label font is the same table
+- [x] **TXT-02**: A GPU text pass in `engine-render-wgpu` equals the CPU rasteriser byte for byte on the hardware and the software adapters (all 256 grey levels, clipping, shadows, a growing batch)
+- [x] **TXT-03**: `SceneState::labels` is exposed through `engine-sdk` and drawn every frame by the runtime
+- [x] **TXT-04**: The pool window shows the power as percent and m/s on the meter and labels the contact points of the prediction; pictures rendered and looked at
+- [x] **TXT-05**: docs, ADR-0096, tests in CI
 
 ### TIN: Console text entry (Phase 80)
-- [ ] **TIN-01**: `engine-platform` turns winit text and IME events into `InputEvent::Text` and `Ime` events
-- [ ] **TIN-02**: The debug console (HOT-02) can type a command that sets a `Var`, with injected-event tests
-- [ ] **TIN-03**: docs name the keys and the command syntax; ADR-0097
+- [x] **TIN-01**: `engine-platform` turns winit text and IME events into `InputEvent::Text` and `Ime` events
+- [x] **TIN-02**: The debug console (HOT-02) can type a command that sets a `Var`, with injected-event tests
+- [x] **TIN-03**: docs name the keys and the command syntax; ADR-0097
 
 ### GPD: Stale software-adapter debt (Phase 81)
 - [ ] **GPD-01**: Every stale "WARP crashes" comment and skip in `desert_golden`, `frame_baseline_planet`, `gpu_cull`, `post_gpu` and `gpu_colour_*` is audited by running the test on the software adapter; passing tests are enforced with `ARC_REQUIRE_ADAPTER`, failing ones are root-caused
