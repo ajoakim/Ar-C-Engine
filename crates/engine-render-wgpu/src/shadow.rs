@@ -340,6 +340,10 @@ pub(crate) fn frame_group(
                 binding: 10,
                 resource: wgpu::BindingResource::TextureView(r.local_view),
             },
+            wgpu::BindGroupEntry {
+                binding: 11,
+                resource: r.lighting.ibl.as_entire_binding(),
+            },
         ],
     })
 }

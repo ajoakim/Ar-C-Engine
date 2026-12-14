@@ -273,6 +273,8 @@ pub(crate) fn create_bind_group_layouts(device: &wgpu::Device) -> BindGroupLayou
                 },
                 count: None,
             },
+            // Phase 85 (ADR-0101): the image-based lighting environment.
+            frag_storage(11),
         ],
     });
     let draw = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {

@@ -16,6 +16,7 @@ mod grade;
 mod graph;
 mod handles;
 mod histogram;
+mod ibl;
 mod instancing;
 mod light;
 mod lighting;
@@ -89,6 +90,10 @@ pub use histogram::{
     HIST_MIN_EV, HIST_MIN_LIT, build_histogram, histogram_bin, histogram_mean_luminance, luminance,
     sample_grid, sample_pixel,
 };
+pub use ibl::{
+    Environment, IBL_BYTES, IBL_LEVEL_OFFSET, IBL_LEVEL_RES, IBL_LEVELS, IBL_TEXELS, IBL_WORDS,
+    IblFrame, IblSettings, SkyGradient, oct_decode, oct_encode,
+};
 pub use instancing::{
     ExtractedBatch, INSTANCE_CULL_WORKGROUP, InstanceBatch, InstanceCullFrame, InstanceCullInput,
     InstanceCullWorkload, InstanceSettings, InstanceTransform, MAX_INSTANCE_BATCHES,
@@ -115,7 +120,7 @@ pub use oit::{
 };
 pub use pbr::{
     ENV_GROUND, ENV_SKY, MIN_ROUGHNESS, PbrLight, PbrMap, PbrMaterialDesc, PbrSurface,
-    coat_transmission, environment, pbr_light, pbr_shade,
+    coat_transmission, environment, pbr_light, pbr_shade, pbr_shade_ibl,
 };
 pub use post::{
     AutoExposure, GlarePsf, PostSettings, RayTracingSettings, Tonemap, aces_channel, grade_rgb,

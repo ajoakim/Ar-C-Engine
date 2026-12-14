@@ -101,6 +101,12 @@ pub struct SceneState {
     pub probes: Option<engine_render::ProbeVolume>,
     /// Switch for `probes`.
     pub probe_settings: engine_render::ProbeSettings,
+    /// Image-based lighting environment (diffuse irradiance and prefiltered specular; ADR-0101).
+    /// Used in place of the constant ambient when `ibl.enabled`; a baked probe volume, when also
+    /// enabled, still wins for the diffuse term.
+    pub environment: Option<std::sync::Arc<engine_render::Environment>>,
+    /// Switch and intensity for `environment`.
+    pub ibl: engine_render::IblSettings,
     /// Cascaded shadows of the primary sun `light` (off by default).
     pub shadows: engine_render::ShadowSettings,
     /// Screen-space contact shadows toward the primary sun (off by default).
@@ -173,6 +179,8 @@ impl SceneState {
             console: crate::Console::default(),
             probes: None,
             probe_settings: engine_render::ProbeSettings::default(),
+            environment: None,
+            ibl: engine_render::IblSettings::default(),
             shadows: engine_render::ShadowSettings::default(),
             contact_shadows: engine_render::ContactShadowSettings::default(),
             fog: DistanceFog::default(),

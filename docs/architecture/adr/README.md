@@ -100,5 +100,6 @@ To add an ADR, copy `0000-template.md` to the next free number (4-digit zero-pad
 | [0098](0098-software-adapter-audit.md) | Software-adapter audit and the WARP concurrency crash | accepted |
 | [0099](0099-instance-scatter-and-foliage.md) | Instance scatter and foliage | accepted |
 | [0100](0100-mesh-level-of-detail.md) | Mesh level of detail | accepted |
+| [0101](0101-image-based-lighting.md) | Image-based lighting | accepted |
 
 The LOD transition technique (WS-05) is the combination of [ADR-0010](0010-terrain-lod-skirts-and-shared-border-sampling.md) (skirts, shared-border sampling) and [ADR-0014](0014-vertex-morph-attribute-geomorphing.md) (geomorphing), extended by [ADR-0031](0031-appearance-morph.md) (appearance morph).

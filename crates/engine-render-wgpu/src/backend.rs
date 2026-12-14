@@ -378,6 +378,8 @@ pub struct WgpuBackend {
     ao: Option<crate::ao::AoState>,
     /// Id of the probe volume currently in the storage buffer.
     probes_uploaded: u64,
+    /// Id of the image-based lighting environment currently in its storage buffer.
+    ibl_uploaded: u64,
     /// The frame bind group points at the real shadow map (rebuilt when the map changes).
     frame_group_map: Option<MapKeys>,
     /// Storage buffers behind the Phase 26 lighting bindings of the frame group.
@@ -868,6 +870,7 @@ impl WgpuBackend {
             contact: None,
             ao: None,
             probes_uploaded: 0,
+            ibl_uploaded: 0,
             frame_group_map: None,
             lighting_buffers,
             local_dummy,
@@ -1061,6 +1064,17 @@ impl WgpuBackend {
             ext.probe_origin = [p.origin_rel.x, p.origin_rel.y, p.origin_rel.z, v.spacing];
             ext.probe_dims = [v.dims[0], v.dims[1], v.dims[2], 0];
             ext.probe_params = [p.strength, 0.0, 0.0, 0.0];
+        }
+        if let Some(ibl) = lighting.ibl.as_ref() {
+            if self.ibl_uploaded != ibl.env.id() {
+                self.queue.write_buffer(
+                    &self.lighting_buffers.ibl,
+                    0,
+                    bytemuck::cast_slice(&ibl.env.gpu_words()),
+                );
+                self.ibl_uploaded = ibl.env.id();
+            }
+            ext.probe_params[1] = ibl.intensity;
         }
         self.queue
             .write_buffer(&self.lighting_buffers.ext, 0, bytemuck::bytes_of(&ext));

@@ -165,6 +165,44 @@ fn env_fresnel(f0: Vec3, roughness: f32, ndv: f32) -> Vec3 {
 /// coat.
 #[must_use]
 pub fn pbr_shade(s: &PbrSurface, n: Vec3, v: Vec3, lights: &[(Vec3, Vec3)], ambient: Vec3) -> Vec3 {
+    let r = (n * (2.0 * n.dot(v)) - v).normalize();
+    let env = environment(ambient, r);
+    shade_with(s, n, v, lights, ambient, env, env)
+}
+
+/// Like [`pbr_shade`] with the ambient light taken from an image-based [`crate::Environment`]
+/// (ADR-0101): diffuse from its irradiance at `n`, the base reflection from its specular map at the
+/// surface roughness and the coat reflection at the coat roughness, all scaled by `intensity`.
+#[must_use]
+pub fn pbr_shade_ibl(
+    s: &PbrSurface,
+    n: Vec3,
+    v: Vec3,
+    lights: &[(Vec3, Vec3)],
+    env: &crate::Environment,
+    intensity: f32,
+) -> Vec3 {
+    let r = (n * (2.0 * n.dot(v)) - v).normalize();
+    shade_with(
+        s,
+        n,
+        v,
+        lights,
+        env.irradiance(n) * intensity,
+        env.specular(r, s.roughness) * intensity,
+        env.specular(r, s.clearcoat_roughness) * intensity,
+    )
+}
+
+fn shade_with(
+    s: &PbrSurface,
+    n: Vec3,
+    v: Vec3,
+    lights: &[(Vec3, Vec3)],
+    ambient: Vec3,
+    env: Vec3,
+    env_coat: Vec3,
+) -> Vec3 {
     let ndv = n.dot(v).max(1.0e-4);
     let mut irradiance = Vec3::ZERO;
     let mut spec = Vec3::ZERO;
@@ -175,16 +213,14 @@ pub fn pbr_shade(s: &PbrSurface, n: Vec3, v: Vec3, lights: &[(Vec3, Vec3)], ambi
         spec += radiance * t.specular;
         coat += radiance * t.coat;
     }
-    let r = (n * (2.0 * n.dot(v)) - v).normalize();
     let f0 = base_f0(s);
-    let env = environment(ambient, r);
     let spec_occlusion = s.occlusion;
     let env_spec = env * env_fresnel(f0, s.roughness, ndv) * spec_occlusion;
     let base = diffuse_colour(s) * (irradiance + ambient * s.occlusion) + spec + env_spec;
     let mut out = base * coat_transmission(s, ndv) + coat;
     if s.clearcoat > 0.0 {
         let fc = COAT_F0 + (1.0 - COAT_F0) * pow5(1.0 - saturate(ndv));
-        out += environment(ambient, r) * (s.clearcoat * fc * spec_occlusion);
+        out += env_coat * (s.clearcoat * fc * spec_occlusion);
     }
     out
 }

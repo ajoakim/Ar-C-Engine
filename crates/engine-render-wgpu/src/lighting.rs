@@ -49,7 +49,7 @@ pub(crate) struct ExtUniform {
     /// Probe volume origin (camera-relative) and spacing.
     pub probe_origin: [f32; 4],
     pub probe_dims: [u32; 4],
-    /// x strength.
+    /// x probe strength, y image-based lighting intensity (0 = off).
     pub probe_params: [f32; 4],
     /// x normal bias in texels, y tile resolution.
     pub local2: [f32; 4],
@@ -115,6 +115,7 @@ pub(crate) struct LightingBuffers {
     pub ext: wgpu::Buffer,
     pub local_vp: wgpu::Buffer,
     pub probes: wgpu::Buffer,
+    pub ibl: wgpu::Buffer,
 }
 
 impl LightingBuffers {
@@ -140,6 +141,7 @@ impl LightingBuffers {
             }),
             local_vp: storage("local-shadow-vp", MAX_LOCAL_TILES * 64),
             probes: storage("probe-volume", MAX_PROBES * 64),
+            ibl: storage("ibl-environment", engine_render::IBL_BYTES),
         }
     }
 }

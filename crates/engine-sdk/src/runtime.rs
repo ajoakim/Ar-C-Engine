@@ -320,6 +320,10 @@ impl<B: RenderBackend> Runtime<B> {
                 )?),
                 _ => None,
             },
+            ibl: match (&self.scene.environment, self.scene.ibl.enabled) {
+                (Some(e), true) => Some(engine_render::IblFrame::of(e, &self.scene.ibl)?),
+                _ => None,
+            },
             ao: if self.scene.ao.enabled {
                 Some(engine_render::AoFrame::of(
                     &self.scene.camera,

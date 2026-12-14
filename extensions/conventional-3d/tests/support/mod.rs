@@ -2,6 +2,7 @@
 #![allow(dead_code)]
 
 pub mod meadow;
+pub mod shot;
 
 use conventional_3d::procedural::{checker_texture, cube_mesh};
 

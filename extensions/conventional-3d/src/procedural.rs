@@ -90,6 +90,40 @@ pub fn checker_texture(size: u32, a: [u8; 4], b: [u8; 4]) -> ImportedTexture {
     }
 }
 
+/// A UV sphere of `radius` at the origin with `rings` x `segments` quads, smooth normals, uv in
+/// `[0, 1]` (counter-clockwise outward).
+#[must_use]
+pub fn sphere_mesh(radius: f32, rings: u32, segments: u32) -> ImportedMesh {
+    let (rings, segments) = (rings.max(2), segments.max(3));
+    let mut vertices = Vec::with_capacity(((rings + 1) * (segments + 1)) as usize);
+    for r in 0..=rings {
+        let phi = std::f32::consts::PI * r as f32 / rings as f32;
+        for k in 0..=segments {
+            let a = std::f32::consts::TAU * k as f32 / segments as f32;
+            let n = [phi.sin() * a.cos(), phi.cos(), phi.sin() * a.sin()];
+            vertices.push(VertexPosNormalUv {
+                position: [n[0] * radius, n[1] * radius, n[2] * radius],
+                normal: n,
+                uv: [k as f32 / segments as f32, r as f32 / rings as f32],
+            });
+        }
+    }
+    let mut indices = Vec::with_capacity((rings * segments * 6) as usize);
+    for r in 0..rings {
+        for k in 0..segments {
+            let a = r * (segments + 1) + k;
+            let (b, c, d) = (a + 1, a + segments + 1, a + segments + 2);
+            indices.extend_from_slice(&[a, b, c, b, d, c]);
+        }
+    }
+    ImportedMesh {
+        vertices,
+        indices,
+        material: None,
+        tangents: None,
+    }
+}
+
 /// A square heightfield spanning `+-half_extent` in X and Z with `cells` x `cells` quads, heights
 /// from `height(x, z)`, normals from central differences, uv in `[0, 1]` (counter-clockwise up).
 #[must_use]
@@ -229,6 +263,29 @@ mod tests {
             );
             assert!(g[1] > 0.0);
         }
+    }
+
+    #[test]
+    fn sphere_mesh_faces_outward_with_unit_normals() {
+        let m = sphere_mesh(2.0, 8, 12);
+        for v in &m.vertices {
+            let r = (v.position[0].powi(2) + v.position[1].powi(2) + v.position[2].powi(2)).sqrt();
+            assert!((r - 2.0).abs() < 1e-4 && (dot(v.normal, v.normal) - 1.0).abs() < 1e-4);
+        }
+        let mut outward = 0;
+        let mut counted = 0;
+        for tri in m.indices.chunks(3) {
+            let p: Vec<_> = tri.iter().map(|&i| m.vertices[i as usize]).collect();
+            let g = cross(
+                sub(p[1].position, p[0].position),
+                sub(p[2].position, p[0].position),
+            );
+            if dot(g, g) > 1e-10 {
+                counted += 1;
+                outward += usize::from(dot(g, p[0].position) > 0.0);
+            }
+        }
+        assert_eq!(outward, counted, "every non-degenerate triangle faces out");
     }
 
     #[test]

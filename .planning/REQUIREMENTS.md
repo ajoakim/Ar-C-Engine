@@ -20,9 +20,9 @@ Scope rule: no workarounds, every cause is found (a skipped test or a loosened t
 - [x] **LOD-03**: Instance batches split per level every frame (`lod_batches`), the forest of Phase 83 uses it and draws fewer triangles at the same picture within a stated difference; ADR-0100
 
 ### IBL: Image-based lighting (Phase 85)
-- [ ] **IBL-01**: `engine-render` builds an environment (order-2 spherical-harmonic irradiance plus a roughness-prefiltered specular map) from a radiance function or an equirectangular image on the CPU, no GPU types; irradiance of a constant sky is that constant, energy is conserved within a stated bound
-- [ ] **IBL-02**: The lit shader samples it for ambient diffuse and specular reflection; GPU equals the CPU twin within a stated tolerance on the hardware and the software adapters; a storage buffer, no new texture binding
-- [ ] **IBL-03**: `SceneState::environment` in `engine-sdk`; sphere sheet picture for roughness 0 to 1, metal and dielectric, looked at; docs and ADR-0101
+- [x] **IBL-01**: `engine-render` builds an environment (order-2 spherical-harmonic irradiance plus a roughness-prefiltered specular map) from a radiance function or an equirectangular image on the CPU, no GPU types; irradiance of a constant sky is that constant, energy is conserved within a stated bound
+- [x] **IBL-02**: The lit shader samples it for ambient diffuse and specular reflection; GPU equals the CPU twin within a stated tolerance on the hardware and the software adapters; a storage buffer, no new texture binding
+- [x] **IBL-03**: `SceneState::environment` in `engine-sdk`; sphere sheet picture for roughness 0 to 1, metal and dielectric, looked at; docs and ADR-0101
 
 ### MAT: glTF PBR materials on import (Phase 86)
 - [ ] **MAT-01**: Importing a glTF material keeps base colour, normal, occlusion and metallic-roughness maps and factors: the maps are repacked to the engine's occlusion-roughness-metallic layout (any size mix) and uploaded as a PBR material

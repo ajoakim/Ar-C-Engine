@@ -43,7 +43,11 @@ impl App for Scene {
     }
 
     fn update(&mut self, _dt: f64, s: &mut SceneState) -> AppControl {
-        if let Some(made) = self.made.as_mut().filter(|_| self.with_instances && self.use_lod) {
+        if let Some(made) = self
+            .made
+            .as_mut()
+            .filter(|_| self.with_instances && self.use_lod)
+        {
             let view = meadow::lod_view(self.size.1);
             s.instances = made
                 .lod

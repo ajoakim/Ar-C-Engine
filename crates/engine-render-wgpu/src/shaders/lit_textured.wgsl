@@ -46,6 +46,10 @@ struct Ext {
 @group(0) @binding(8) var<storage, read> local_vp: array<mat4x4<f32>>;
 @group(0) @binding(9) var<storage, read> probes: array<vec4<f32>>;
 @group(0) @binding(10) var local_map: texture_depth_2d_array;
+// Phase 85 (ADR-0101): the image-based lighting environment (`engine_render::Environment`): nine
+// irradiance coefficients, then five octahedral specular levels. `ext.probe_params.y` is its
+// intensity and 0 when it is off.
+@group(0) @binding(11) var<storage, read> ibl: array<vec4<f32>>;
 @group(1) @binding(0) var<uniform> draw: Draw;
 @group(2) @binding(0) var base_tex: texture_2d<f32>;
 @group(2) @binding(1) var base_smp: sampler;
@@ -418,10 +422,92 @@ fn probe_ambient(rel: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
   return max(sh0 + sh1 * n.y + sh2 * n.z + sh3 * n.x, vec3<f32>(0.0)) * ext.probe_params.x;
 }
 
-// The ambient term: the constant of the frame, or the baked probe volume when one is bound.
+// ---- Phase 85: image-based lighting (the CPU twin is `engine_render::ibl`) --------------------
+fn ibl_irradiance(n: vec3<f32>) -> vec3<f32> {
+  var out = ibl[0].xyz * 0.282095;
+  out = out + ibl[1].xyz * (0.488603 * n.y);
+  out = out + ibl[2].xyz * (0.488603 * n.z);
+  out = out + ibl[3].xyz * (0.488603 * n.x);
+  out = out + ibl[4].xyz * (1.092548 * n.x * n.y);
+  out = out + ibl[5].xyz * (1.092548 * n.y * n.z);
+  out = out + ibl[6].xyz * (0.315392 * (3.0 * n.z * n.z - 1.0));
+  out = out + ibl[7].xyz * (1.092548 * n.x * n.z);
+  out = out + ibl[8].xyz * (0.546274 * (n.x * n.x - n.y * n.y));
+  return max(out, vec3<f32>(0.0)) * ext.probe_params.y;
+}
+fn ibl_level_res(l: u32) -> i32 {
+  if (l < 2u) { return 32; }
+  if (l == 2u) { return 16; }
+  if (l == 3u) { return 8; }
+  return 4;
+}
+fn ibl_level_offset(l: u32) -> u32 {
+  if (l == 0u) { return 0u; }
+  if (l == 1u) { return 1024u; }
+  if (l == 2u) { return 2048u; }
+  if (l == 3u) { return 2304u; }
+  return 2368u;
+}
+fn ibl_texel(l: u32, i0: i32, j0: i32) -> vec3<f32> {
+  let n = ibl_level_res(l);
+  var i = i0;
+  var j = j0;
+  if (i < 0) {
+    i = -1 - i;
+    j = n - 1 - j;
+  } else if (i >= n) {
+    i = 2 * n - 1 - i;
+    j = n - 1 - j;
+  }
+  if (j < 0) {
+    j = -1 - j;
+    i = n - 1 - i;
+  } else if (j >= n) {
+    j = 2 * n - 1 - j;
+    i = n - 1 - i;
+  }
+  i = clamp(i, 0, n - 1);
+  j = clamp(j, 0, n - 1);
+  return ibl[9u + ibl_level_offset(l) + u32(j * n + i)].xyz;
+}
+fn ibl_sample(l: u32, d: vec3<f32>) -> vec3<f32> {
+  let s = abs(d.x) + abs(d.y) + abs(d.z);
+  let x = d.x / s;
+  let z = d.z / s;
+  var a = x;
+  var b = z;
+  if (d.y < 0.0) {
+    a = (1.0 - abs(z)) * select(-1.0, 1.0, x >= 0.0);
+    b = (1.0 - abs(x)) * select(-1.0, 1.0, z >= 0.0);
+  }
+  let nf = f32(ibl_level_res(l));
+  let fx = (a * 0.5 + 0.5) * nf - 0.5;
+  let fy = (b * 0.5 + 0.5) * nf - 0.5;
+  let x0 = floor(fx);
+  let y0 = floor(fy);
+  let tx = fx - x0;
+  let ty = fy - y0;
+  let i = i32(x0);
+  let j = i32(y0);
+  let top = mix(ibl_texel(l, i, j), ibl_texel(l, i + 1, j), tx);
+  let bottom = mix(ibl_texel(l, i, j + 1), ibl_texel(l, i + 1, j + 1), tx);
+  return mix(top, bottom, ty);
+}
+fn ibl_specular(d: vec3<f32>, roughness: f32) -> vec3<f32> {
+  let lf = clamp(roughness, 0.0, 1.0) * 4.0;
+  let l0 = min(u32(floor(lf)), 3u);
+  let t = lf - f32(l0);
+  return mix(ibl_sample(l0, d), ibl_sample(l0 + 1u, d), t) * ext.probe_params.y;
+}
+
+// The ambient term: the baked probe volume when one is bound, else the image-based environment,
+// else the constant of the frame.
 fn ambient_at(rel: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
   if (ext.mode.w != 0u) {
     return probe_ambient(rel, n);
+  }
+  if (ext.probe_params.y > 0.0) {
+    return ibl_irradiance(n);
   }
   return frame.ambient.xyz;
 }
@@ -531,12 +617,17 @@ fn main_pbr(i: VsOut) -> vec4<f32> {
   let amb = ambient_at(i.rel, n);
   let ndv = max(dot(n, v), 1.0e-4);
   let r = n * (2.0 * dot(n, v)) - v;
-  let env = pbr_environment(amb, r);
+  var env = pbr_environment(amb, r);
+  var env_coat = env;
+  if (ext.probe_params.y > 0.0) {
+    env = ibl_specular(r, rough);
+    env_coat = select(env, ibl_specular(r, g_coat_rough), g_coat_k > 0.0);
+  }
   let top = max(vec3<f32>(1.0 - rough), g_f0);
   let fr = g_f0 + (top - g_f0) * pbr_pow5(1.0 - clamp(ndv, 0.0, 1.0));
   let base = tex.rgb * (1.0 - metal) * (direct + extra + amb * occl) + g_spec + env * fr * occl;
   let fcv = 0.04 + 0.96 * pbr_pow5(1.0 - clamp(ndv, 0.0, 1.0));
-  var color = vec4<f32>(base * (1.0 - g_coat_k * fcv) + g_coat + env * (g_coat_k * fcv * occl), tex.a);
+  var color = vec4<f32>(base * (1.0 - g_coat_k * fcv) + g_coat + env_coat * (g_coat_k * fcv * occl), tex.a);
   if (shadow.params.x > 0.5 && shadow.bias.z > 0.5) {
     color = vec4<f32>(color.rgb * shadow_tint(dot(i.rel, shadow.cam_fwd.xyz)), color.a);
   }

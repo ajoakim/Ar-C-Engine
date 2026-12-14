@@ -17,6 +17,8 @@ pub struct LightingFrame {
     pub ao: Option<crate::ao::AoFrame>,
     /// Baked irradiance volume replacing the constant ambient.
     pub probes: Option<crate::probe::ProbeFrame>,
+    /// Image-based lighting: the environment's irradiance and prefiltered specular.
+    pub ibl: Option<crate::ibl::IblFrame>,
 }
 
 impl LightingFrame {
@@ -27,5 +29,6 @@ impl LightingFrame {
             && self.local_shadows.is_none()
             && self.ao.is_none()
             && self.probes.is_none()
+            && self.ibl.is_none()
     }
 }
