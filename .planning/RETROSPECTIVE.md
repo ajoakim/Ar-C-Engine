@@ -381,6 +381,40 @@
 
 ---
 
+## Milestone: v1.14 - Scripting and material simulation
+
+**Shipped:** 2026-12-13
+**Phases:** 6 | **Plans:** 6
+
+### What Was Built
+- A Rhai script layer with a budget counted in operations, typed errors with file and line, and hot reload that keeps state; a host layer under `apps/`; a scripted pool game and a scene script
+- A surface library that drives physics and look, per-body wet, worn and hot state, and breakable glass and ceramic
+- Picture gates with negative controls, a window test on the software adapter, documentation tests
+
+### What Worked
+- Buffering a script's changes as commands applied after an `Ok` call made rollback, tracing and replay one mechanism
+- Putting state in one place (`this`) let hot reload keep a running game
+- Looking at the pictures found real problems: samples taken after everything stopped moving, a glowing body that kept its white colour, shards that broke again
+
+### What Was Inefficient
+- The first window test used all the memory of the machine (an offscreen adapter with no present queues frames without bound) and was killed before it showed why; a probe with and without readback found it in minutes
+- A test that waited for the phase to leave Rolling never returned because the autoplaying script struck the next shot in the same frame
+
+### Patterns Established
+- Decide shot or step boundaries from counts (shots played), not from phase edges
+- A gate's scripts and temp files get one directory per call when tests run on parallel threads
+- Test dependencies and documentation against the source (flags, function names, env vars)
+
+### Key Lessons
+1. A golden that depends on which test ran concurrently is not a golden: isolate every input of a rendering helper.
+2. When a physical result looks wrong (a ball hopping higher than it fell), reproduce it in the bare engine before deciding where the bug is, and record it as a limit if it is the engine's.
+3. Pick controls that change content, then run them on the first golden; all 21 were rejected the first time, and that was checked on the contact sheet too.
+
+### Cost Observations
+- Not recorded for this milestone.
+
+---
+
 ## Cross-Milestone Trends
 
 ### Process Evolution
@@ -399,6 +433,7 @@
 | v1.11 | n/a | 6 | Replay traces and a picture gate with negative controls; looked at every picture; benches recorded not asserted |
 | v1.12 | n/a | 4 | Extended the engine's lit path instead of promoting lab code; played input is data, so sessions reuse the replay gate |
 | v1.13 | n/a | 3 | Prediction runs the real solver on a clone, so equality with the played shot is a bit-for-bit test; an observation hook instead of inference |
+| v1.14 | n/a | 6 | Script changes as buffered commands (one mechanism for rollback, trace and replay); gates and docs tested against the source |
 
 ### Top Lessons (Verified Across Milestones)
 

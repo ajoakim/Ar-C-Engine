@@ -1,5 +1,21 @@
 # Milestones
 
+## v1.14 Scripting and material simulation (Shipped: 2026-12-13)
+
+**Delivered:** A sandboxed, deterministic script layer (Rhai: closed host surface, per-call operation budget with no clock, typed errors with file and line, hot reload that keeps script state), a host layer under `apps/` where scripting meets the physics world, and two demonstrations: a pool game whose rules (scratch, turn, groups, the eight ball) and autoplayer are a script that is edited while the window runs, and a scene script that spawns bodies. Materials that behave: one RON surface definition gives the physics contact table, density and PBR look; wetness, wear, heat and char change grip and appearance through one rule and are advanced from zones and lost energy; glass and ceramic break into momentum-conserving shards; scripts read and set the state and see fractures. Every scripted run is a trace that replays without the script.
+
+**Phases completed:** 6 phases (71-76), 6 plans, 22 of 22 requirements satisfied (ADR-0087 to ADR-0093)
+
+**Key accomplishments:**
+
+1. A new dependency rule (apps may use several families, nothing may depend on an app) keeps the core and the extensions free of each other.
+2. `physics-core` gained `remove`, per-body grip and a per-step impact impulse without changing any existing golden hash.
+3. A picture gate with 21 negative controls over five pictures, a window test on the software adapter enforced in CI, and a documentation test that every flag, environment variable and script function is in `docs/sdk-usage.md`.
+
+**Known gaps (tech debt):** Rhai is not hardened against hostile code; no foul for the wrong first contact; fixed fracture patterns; heat does not conduct; the default 60 Hz step hops a ball released a few millimetres above the floor; the PBR sheet golden was made on Windows only; nothing was pushed, so hosted CI is untested. See `milestones/v1.14-MILESTONE-AUDIT.md`.
+
+---
+
 ## v1.13 Pool game: force and prediction (Shipped: 2026-12-13)
 
 **Delivered:** Force control for the cue (a power meter on the rail, percent and m/s in the title, coarse and fine adjustment, mouse pull-back and release) and a shot prediction: the shot is played ahead on a clone of the game with the real solver (spin and squirt included) and drawn on the cloth two interactions deep, the cue ball to its first contact with a ghost ring, then the struck ball and the deflected cue ball to their next contact, with markers and distinct colours; `F` shows or hides it, `X` switches the depth, `--predict` sets the start.

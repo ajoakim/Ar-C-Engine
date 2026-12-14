@@ -2,14 +2,14 @@
 gsd_state_version: 1.0
 milestone: v1.14
 milestone_name: Scripting and material simulation
-status: in_progress
+status: shipped
 last_updated: "2026-12-13T00:00:00.000Z"
 last_activity: 2026-12-13
 progress:
-  total_phases: 3
-  completed_phases: 3
-  total_plans: 3
-  completed_plans: 3
+  total_phases: 6
+  completed_phases: 6
+  total_plans: 6
+  completed_plans: 6
   percent: 100
 ---
 
@@ -24,10 +24,10 @@ See: .planning/PROJECT.md (updated 2026-12-12, v1.11 started)
 
 ## Current Position
 
-Phase: 75 (complete)
+Phase: 76 (complete)
 Plan: -
-Status: Milestone v1.13 shipped and tagged locally 2026-12-13 (phases 68 to 70, force control and shot prediction, ADR-0084 to 0086), next milestone not chosen; Milestone v1.12 shipped and tagged locally (phases 64 to 67, ADR-0080 to 0083); earlier: phases 58 to 63 complete (world, collision, solver, materials, ball dynamics, pool table and live window; ADR-0073 to 0078); Milestone v1.11 shipped and tagged; next milestone not chosen
-Last activity: 2026-12-13 - v1.13 closed
+Status: Milestone v1.14 shipped and tagged locally 2026-12-13 (phases 71 to 76, scripting and material simulation, ADR-0087 to 0093), next milestone not chosen; Milestone v1.13 shipped and tagged locally 2026-12-13 (phases 68 to 70, force control and shot prediction, ADR-0084 to 0086), next milestone not chosen; Milestone v1.12 shipped and tagged locally (phases 64 to 67, ADR-0080 to 0083); earlier: phases 58 to 63 complete (world, collision, solver, materials, ball dynamics, pool table and live window; ADR-0073 to 0078); Milestone v1.11 shipped and tagged; next milestone not chosen
+Last activity: 2026-12-13 - v1.14 closed
 
 ## Performance Metrics
 
@@ -64,6 +64,7 @@ Last activity: 2026-12-13 - v1.13 closed
 - 73: Scripted pool (ADR-0090). Rules owned by the script through `PlaySession` external-rules mode; snapshot read, commands queued and applied after an Ok call; the session stays an ordinary `Replay`. Shot end found by shot count. Window tests on the software adapter must read the frame back now and then.
 - 74: Materials (ADR-0091). One `surfaces.ron` gives pair table, density and look; `SurfaceState` (wetness, wear, heat, char) advanced after each step from zones and lost mechanical energy; `Surface::grip` and `Surface::look` read it; known limit: default 60 Hz step hops a ball released a few mm above the floor.
 - 75: Fracture and script access (ADR-0092). Breakable surfaces replace a body by momentum-conserving shards when `World::impact` passes the threshold; scripts read and set state and read `fractures()`; `SceneTrace.surfaces` makes the replay advance the same states without the script.
+- 76: Gates and docs (ADR-0093). Five pictures with 21 negative controls (CPU ray traced, the PBR sheet with a libm bound), a docs test against the source, CI steps for the gate and the window test; the offscreen adapter needs a periodic readback in window tests; temp files one directory per call.
 - 71: Script layer (ADR-0087, ADR-0088). Rhai in a raw engine, no libm maths, per-call operation budget, host trait with commit and rollback, `this` state, polled hot reload; host crates live under `apps/` (rule R7). v1.14 scope (2026-12-13): scripting then material simulation, phases 71-76.
 - 70: Prediction in the window (ADR-0086). Slab polylines simplified to 0.6 mm, 14 mm wide, per-leg heights; ghost ring, markers; `F`, `X`, `--predict`. v1.13 closed with 12 of 12 requirements, tech debt accepted; pictures by looking.
 

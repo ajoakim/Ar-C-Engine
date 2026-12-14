@@ -4,7 +4,7 @@ A general-purpose 3D engine in Rust: a strictly layered core, and specialised ca
 
 **The core-value rule.** The engine core stays general-purpose and independent of every specialised capability (planetary rendering, physics, scripting, an editor). Extensions depend on the core through `engine-sdk`; the core never names an extension. `cargo xtask check-deps` and a CI canary that deletes the planetary crates and still builds the conventional app enforce this.
 
-> **Status: early development, APIs will change.** Milestones v1.0 to v1.12 are shipped (see [status](#status-by-milestone)). Local verification has been Windows-first; hosted CI covers Linux, macOS and Windows.
+> **Status: early development, APIs will change.** Milestones v1.0 to v1.14 are shipped (see [status](#status-by-milestone)). Local verification has been Windows-first; hosted CI covers Linux, macOS and Windows.
 
 The long-form documentation is the **[project wiki](https://github.com/ajoakim/Ar-C-Engine/wiki)**; its source is [docs/wiki/](docs/wiki/Home.md) and is published with `scripts/sync-wiki.sh`.
 
@@ -28,7 +28,14 @@ Material lab (nine real CC0 scans, rendered identically by a CPU reference and a
 | ![The pool window with the cue aimed at the rack](docs/images/physics/pool/live_aim.png) | ![A break, twelve frames](docs/images/physics/pool/break/sheet.png) |
 | `pool_demo --scene break --aim`: the cue, aim line and rack in the engine's lit PBR path | `pool_demo --scene break`: ray-traced frames of the break |
 
-More pictures are on the wiki: [Home](docs/wiki/Home.md), [Planetary](docs/wiki/Planetary.md), [Material-Lab](docs/wiki/Material-Lab.md), [Physics-and-Pool](docs/wiki/Physics-and-Pool.md).
+Scripting and materials (v1.14): a pool game whose rules are a Rhai script, and surfaces that wet, wear, heat and break:
+
+| | |
+|---|---|
+| ![Eight surfaces dry, wet, worn, hot and burnt](docs/images/materials/material_sheet.png) | ![Glass and ceramic breaking](docs/images/materials/materials_fracture.png) |
+| `material_demo --scene sheet` | `material_demo --scene fracture` |
+
+More pictures are on the wiki: [Home](docs/wiki/Home.md), [Scripting-and-Materials](docs/wiki/Scripting-and-Materials.md), [Planetary](docs/wiki/Planetary.md), [Material-Lab](docs/wiki/Material-Lab.md), [Physics-and-Pool](docs/wiki/Physics-and-Pool.md).
 
 ## Quick start
 
@@ -50,6 +57,9 @@ Requires [rustup](https://rustup.rs); `rust-toolchain.toml` pins the toolchain (
 | Pool break, window | `cargo run --release -p physics-demo --example pool_demo -- --scene break --live` |
 | Pool, play with a cue | `cargo run --release -p physics-demo --example pool_demo -- --scene break --aim --save-session session.replay.ron` |
 | Replay a trace bit for bit | `cargo run --release -p physics-demo --example pool_demo -- --verify session.replay.ron` |
+| Scripted pool (rules as a script), window | `cargo run --release -p scripted-demos --example scripted_pool -- --live` |
+| Scripted pool, pictures and trace | `cargo run --release -p scripted-demos --example scripted_pool -- --shots 4 --record pool.replay.ron` |
+| Materials: sheet, slide, fracture | `cargo run --release -p scripted-demos --example material_demo -- --scene fracture` |
 | Layer and canary rules | `cargo xtask check-deps` and `cargo xtask check-canary`; licences with `cargo deny check` |
 
 Every flag of every example, the `App` API and the settings menu are in [docs/sdk-usage.md](docs/sdk-usage.md). Real-Earth packs are baked locally with `planetary-bake` and are never committed; see the [wiki](docs/wiki/Planetary.md) and [ADR-0021](docs/architecture/adr/0021-dataset-backed-planets.md).
@@ -66,7 +76,7 @@ Dependencies point down only; a crate may depend on crates of a strictly lower t
 | 3 | `engine-spatial`, `engine-render`, `engine-streaming` |
 | 4 | `engine-render-wgpu` (only `wgpu` user), `debug-ui` |
 | 5 | `engine-sdk`, the public facade |
-| Extensions | `extensions/conventional-3d` (meshes, lights, materials, material lab); `extensions/planetary/*` (`planetary-core`, `-dataset`, `-terrain`, `-app`, `-bake`); `extensions/physics/*` (`physics-core`, `physics-demo`) |
+| Extensions | `extensions/conventional-3d` (meshes, lights, materials, material lab); `extensions/planetary/*` (`planetary-core`, `-dataset`, `-terrain`, `-app`, `-bake`); `extensions/physics/*` (`physics-core`, `physics-demo`, `physics-materials`); `extensions/scripting/script-core`; `apps/scripted-demos` (the host where scripting meets physics) |
 
 Detail and the machine-checked table: [docs/architecture-overview.md](docs/architecture-overview.md) and [docs/architecture/dependency-direction.md](docs/architecture/dependency-direction.md).
 
@@ -89,8 +99,10 @@ Truth source: [.planning/MILESTONES.md](.planning/MILESTONES.md).
 | v1.10 Material lab II | 2026-12-12 | Nine CC0 scans, threaded CPU renderer, mips, AO, IBL, relief, visual regression gate |
 | v1.11 Physics foundations | 2026-12-12 | Deterministic rigid-body extension, pool table, replay traces and picture gate |
 | v1.12 Pool game: look and play | 2026-12-13 | PBR in the lit path, pool window look, cue aiming and replayable played sessions |
+| v1.13 Force control and prediction | 2026-12-13 | Pull-back force control, a shot predicted on a clone of the game and drawn in the window |
+| v1.14 Scripting and material simulation | 2026-12-13 | Sandboxed Rhai scripts with hot reload, a scripted pool game, surfaces that wet, wear, heat and break |
 
-Known gaps are recorded per milestone in `.planning/milestones/` and in [docs/limitations.md](docs/limitations.md). Direction after v1.12: [docs/game-engine-roadmap.md](docs/game-engine-roadmap.md).
+Known gaps are recorded per milestone in `.planning/milestones/` and in [docs/limitations.md](docs/limitations.md). Direction after v1.14: [docs/game-engine-roadmap.md](docs/game-engine-roadmap.md).
 
 ## Testing and CI gates
 

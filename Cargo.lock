@@ -2590,6 +2590,7 @@ dependencies = [
  "physics-core",
  "physics-demo",
  "physics-materials",
+ "png",
  "ron",
  "script-core",
  "serde",

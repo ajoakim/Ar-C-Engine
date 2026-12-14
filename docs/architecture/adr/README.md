@@ -92,5 +92,6 @@ To add an ADR, copy `0000-template.md` to the next free number (4-digit zero-pad
 | [0090](0090-scripted-pool.md) | A pool game whose rules are a script | accepted |
 | [0091](0091-surface-materials.md) | One surface definition for physics and look, with state | accepted |
 | [0092](0092-fracture-and-script-access.md) | Fracture, and scripts that read and set material state | accepted |
+| [0093](0093-scripting-visual-gate.md) | Gate for scripted scenes and materials | accepted |
 
 The LOD transition technique (WS-05) is the combination of [ADR-0010](0010-terrain-lod-skirts-and-shared-border-sampling.md) (skirts, shared-border sampling) and [ADR-0014](0014-vertex-morph-attribute-geomorphing.md) (geomorphing), extended by [ADR-0031](0031-appearance-morph.md) (appearance morph).

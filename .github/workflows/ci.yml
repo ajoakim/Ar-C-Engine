@@ -218,6 +218,10 @@ jobs:
         env:
           ARC_REQUIRE_ADAPTER: ${{ matrix.require_adapter }}
         run: cargo test -p scripted-demos --locked --release --test live -- --nocapture
+      # Scripting and material pictures with negative controls (GAT-07, ADR-0093): CPU rendered; failures write target/image-diff/scripting-gate-*.png
+      - name: Verify scripting visual gate
+        if: github.event_name != 'workflow_dispatch' || !inputs.update_goldens
+        run: cargo test -p scripted-demos --locked --release --test gate --test usage_doc -- --nocapture
       # Visual regression gate (REG-01, ADR-0072): runs inside the gpu_lab step above (the reference sheet
       # on the software adapter against the shared CPU golden, plus negative controls that must fail).
       - name: Upload image-diff artifacts

@@ -17,6 +17,8 @@ Source of truth: [.planning/MILESTONES.md](https://github.com/ajoakim/Ar-C-Engin
 | v1.10 Material lab II | 2026-12-12 | Nine CC0 scans, threaded CPU renderer with BVH, mips, AO, IBL, relief, regression gate |
 | v1.11 Physics foundations | 2026-12-12 | Deterministic rigid-body extension, pool table, replay traces, picture gate |
 | v1.12 Pool game: look and play | 2026-12-13 | PBR in the lit path, pool window look, cue aiming, replayable played sessions |
+| v1.13 Force control and prediction | 2026-12-13 | Pull-back force control, a shot predicted on a clone of the game and drawn in the window |
+| v1.14 Scripting and material simulation | 2026-12-13 | Sandboxed Rhai scripts with hot reload, a scripted pool game, surfaces that wet, wear, heat and break |
 
 ## Open items
 

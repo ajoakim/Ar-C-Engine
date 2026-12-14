@@ -87,5 +87,15 @@ Every architecture decision record in `docs/architecture/adr/`, with the title f
 | [0081](https://github.com/ajoakim/Ar-C-Engine/blob/master/docs/architecture/adr/0081-pool-materials-and-lighting.md) | Pool scene materials, lamps and the look of the window | accepted |
 | [0082](https://github.com/ajoakim/Ar-C-Engine/blob/master/docs/architecture/adr/0082-cue-aiming-and-ball-in-hand.md) | Cue, aiming, ball in hand and played-session replay | accepted |
 | [0083](https://github.com/ajoakim/Ar-C-Engine/blob/master/docs/architecture/adr/0083-played-session-gate.md) | Gate for the played window | accepted |
+| [0084](https://github.com/ajoakim/Ar-C-Engine/blob/master/docs/architecture/adr/0084-force-control.md) | Force control in the pool window | accepted |
+| [0085](https://github.com/ajoakim/Ar-C-Engine/blob/master/docs/architecture/adr/0085-shot-prediction.md) | Shot prediction on a clone of the game | accepted |
+| [0086](https://github.com/ajoakim/Ar-C-Engine/blob/master/docs/architecture/adr/0086-prediction-in-the-window.md) | The prediction in the pool window | accepted |
+| [0087](https://github.com/ajoakim/Ar-C-Engine/blob/master/docs/architecture/adr/0087-script-layer.md) | A sandboxed, budgeted, deterministic script layer (Rhai) | accepted |
+| [0088](https://github.com/ajoakim/Ar-C-Engine/blob/master/docs/architecture/adr/0088-host-layer.md) | A host layer under `apps/` where extension families meet | accepted |
+| [0089](https://github.com/ajoakim/Ar-C-Engine/blob/master/docs/architecture/adr/0089-host-bindings.md) | Host bindings: engine variables, scene, input and the physics world | accepted |
+| [0090](https://github.com/ajoakim/Ar-C-Engine/blob/master/docs/architecture/adr/0090-scripted-pool.md) | A pool game whose rules are a script | accepted |
+| [0091](https://github.com/ajoakim/Ar-C-Engine/blob/master/docs/architecture/adr/0091-surface-materials.md) | One surface definition for physics and look, with state | accepted |
+| [0092](https://github.com/ajoakim/Ar-C-Engine/blob/master/docs/architecture/adr/0092-fracture-and-script-access.md) | Fracture, and scripts that read and set material state | accepted |
+| [0093](https://github.com/ajoakim/Ar-C-Engine/blob/master/docs/architecture/adr/0093-scripting-visual-gate.md) | Gate for scripted scenes and materials | accepted |
 
-By area: 0001-0010 conventions, layout and the first renderer; 0011-0027 the planet and its look; 0028-0050 GPU compute, lighting, atmosphere and GPU generation; 0051-0059 runtime foundations and content tooling; 0060-0072 the material lab; 0073-0083 physics and the pool demo.
+By area: 0001-0010 conventions, layout and the first renderer; 0011-0027 the planet and its look; 0028-0050 GPU compute, lighting, atmosphere and GPU generation; 0051-0059 runtime foundations and content tooling; 0060-0072 the material lab; 0073-0086 physics and the pool demo; 0087-0093 scripting and material simulation.

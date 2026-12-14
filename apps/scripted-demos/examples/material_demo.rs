@@ -6,17 +6,13 @@
 //! several states.
 
 use engine_sdk::Vars;
-use physics_core::{BodyKind, DVec3, World, WorldConfig};
+use physics_core::{DVec3, World, WorldConfig};
 use physics_demo::{Camera, Image, render};
 use physics_materials::{SurfaceLibrary, SurfaceState, Swatch, render_spheres};
-use scripted_demos::{SceneTrace, ScriptedSim, SimHost, draw_world};
+use scripted_demos::{SceneTrace, ScriptedSim, SimHost, draw_world, surface_color};
 use std::path::Path;
 
 const USAGE: &str = "usage: material_demo [--scene slide|fracture|sheet] [--out <dir>] [--ticks <n>] [--frames <1..24>] [--size <w>x<h>] [--script <file.rhai>] [--record <trace.ron>]\n       material_demo --verify <trace.ron>";
-
-fn srgb(c: f32) -> u8 {
-    (f64::from(c).clamp(0.0, 1.0).sqrt() * 255.0 + 0.5) as u8
-}
 
 /// The PBR sphere sheet: rows are surfaces, columns are states (dry and clean, wet, worn, hot).
 fn sheet(out: &Path) -> Result<(), String> {
@@ -142,19 +138,7 @@ fn run() -> Result<(), String> {
         // A picture of the state before tick `i` (the first is the start).
         if i % every == 0 && shots.len() < frames as usize {
             let h = sim.host.borrow();
-            let draw = draw_world(&h.world, |b| {
-                let Some(m) = &h.materials else {
-                    return [200, 200, 200];
-                };
-                let (Some(s), Some(st)) = (m.surface_of(b.id), m.state(b.id)) else {
-                    return [200, 200, 200];
-                };
-                let l = m.library().surfaces[s].look(&st);
-                // Albedo lit by a fixed light; a glowing body shows the glow instead of its colour.
-                let glow = l.emissive.iter().cloned().fold(0.0, f32::max).min(1.0);
-                let lit = if b.kind == BodyKind::Static { 0.8 } else { 1.6 };
-                [0, 1, 2].map(|k| srgb(l.albedo[k] * lit * (1.0 - glow) + l.emissive[k]))
-            });
+            let draw = draw_world(&h.world, |b| surface_color(&h, b));
             shots.push(render(&draw, &cam, size.0, size.1));
         }
         sim.tick();

@@ -14,7 +14,7 @@ mod pool;
 mod sim;
 mod trace;
 
-pub use draw::{default_color, draw_world};
+pub use draw::{default_color, draw_world, surface_color};
 pub use host::{Cmd, HOST_FNS, SimHost};
 pub use live::ScriptedLive;
 pub use pool::{POOL_FNS, PoolCmd, PoolHost, PoolScripting, Report};

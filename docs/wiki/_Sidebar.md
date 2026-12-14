@@ -6,6 +6,7 @@
 - [Material Lab](Material-Lab)
 - [Planetary](Planetary)
 - [Physics and Pool](Physics-and-Pool)
+- [Scripting and Materials](Scripting-and-Materials)
 - [Assets and Scenes](Assets-and-Scenes)
 - [Testing and CI](Testing-and-CI)
 - [ADR Index](ADR-Index)
