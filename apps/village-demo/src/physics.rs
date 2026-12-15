@@ -290,7 +290,7 @@ mod tests {
 
     #[test]
     fn a_pushed_tankard_shatters_and_the_ball_scatters_the_pins() {
-        let mut g = run(4.0);
+        let mut g = run(29.0);
         let (broken, shards) = g.broken();
         assert!(
             broken >= 1 && shards >= 3,
@@ -320,8 +320,8 @@ mod tests {
 
     #[test]
     fn the_run_repeats_bit_for_bit() {
-        let (a, b) = (run(1.5), run(1.5));
-        assert!(a.steps() >= 90);
+        let (a, b) = (run(27.5), run(27.5));
+        assert!(a.steps() >= 1600);
         assert_eq!(a.hashes(), b.hashes());
     }
 

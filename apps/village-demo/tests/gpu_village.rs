@@ -64,6 +64,28 @@ fn diff_share(a: &Frame, b: &Frame) -> f64 {
     bad as f64 / a.rgba.len() as f64
 }
 
+/// Two renders of the same options are the same picture. The software adapter is bit exact; a
+/// hardware GPU leaves a few silhouette pixels of the blended smoke one level apart between runs
+/// (measured: 17 of 388 800 channels, none with smoke hidden), so there a hair of difference is
+/// allowed and nothing more.
+fn assert_repeats(a: &Frame, b: &Frame, what: &str) {
+    if std::env::var("ARC_SOFTWARE").is_ok_and(|v| v == "1") {
+        assert_eq!(a.rgba, b.rgba, "{what} repeats");
+        return;
+    }
+    let worst = a
+        .rgba
+        .iter()
+        .zip(&b.rgba)
+        .map(|(x, y)| x.abs_diff(*y))
+        .max()
+        .unwrap_or(0);
+    assert!(
+        worst <= 2 && diff_share(a, b) < 1e-4,
+        "{what} repeats: worst {worst}"
+    );
+}
+
 #[test]
 fn the_village_is_a_dusk_picture_that_changes_with_shot_and_weather_and_repeats() {
     let Some(dry) = shot("square", Weather::Dry) else {
@@ -85,7 +107,7 @@ fn the_village_is_a_dusk_picture_that_changes_with_shot_and_weather_and_repeats(
     assert!(mean_luma(&wet) < m, "wet {} vs dry {m}", mean_luma(&wet));
     // The same options give the same bits.
     let again = shot("square", Weather::Dry).expect("adapter");
-    assert_eq!(dry.rgba, again.rgba, "a render repeats");
+    assert_repeats(&dry, &again, "square");
 }
 
 #[test]
@@ -155,8 +177,73 @@ fn the_game_room_changes_as_the_script_plays() {
         };
         render(opts, 1, 1.0 / 60.0).expect("render").1
     };
-    let (before, after) = (at(0.0), at(2.4));
+    let (before, after) = (at(24.0), at(28.4));
     let share = diff_share(&before, &after);
     println!("game picture differs in {share:.4} of the channels");
     assert!(share > 0.002, "pins and shards moved: {share}");
+}
+
+#[test]
+fn the_wheel_the_sign_and_the_smoke_move_with_scene_time() {
+    if backend((16, 16)).is_err() {
+        assert!(
+            std::env::var("ARC_REQUIRE_ADAPTER").as_deref() != Ok("1"),
+            "no adapter"
+        );
+        println!("SKIP: no adapter");
+        return;
+    }
+    let at = |shot: &str, start_s: f32| {
+        let opts = Options {
+            shot: shot.to_owned(),
+            size: SIZE,
+            start_s,
+            ..Options::default()
+        };
+        render(opts, 1, 1.0 / 60.0).expect("render").1
+    };
+    for shot in ["mill", "church", "tavern"] {
+        let (a, b) = (at(shot, 0.0), at(shot, 2.0));
+        let share = diff_share(&a, &b);
+        println!("{shot}: {share:.4} of the channels differ after two seconds");
+        assert!(share > 0.001, "{shot} is still: {share}");
+        // The same time is the same picture. The software adapter is bit exact; a hardware GPU
+        // leaves a few silhouette pixels of the blended smoke one level apart between runs
+        // (measured: 17 of 388 800 channels), so there a hair of difference is allowed.
+        assert_repeats(&b, &at(shot, 2.0), shot);
+    }
+}
+
+#[test]
+fn the_tour_moves_the_camera_through_the_tavern_door() {
+    if backend((16, 16)).is_err() {
+        assert!(
+            std::env::var("ARC_REQUIRE_ADAPTER").as_deref() != Ok("1"),
+            "no adapter"
+        );
+        println!("SKIP: no adapter");
+        return;
+    }
+    let at = |start_s: f32| {
+        let opts = Options {
+            size: SIZE,
+            start_s,
+            tour: Some(village_demo::tour::default_tour()),
+            ..Options::default()
+        };
+        render(opts, 1, 1.0 / 60.0).expect("render").1
+    };
+    // Outside at 13 s (the facade), inside at 25 s (firelight): the pictures are far apart and
+    // the room is darker and warmer than the street.
+    let (out, inside) = (at(13.0), at(25.0));
+    println!(
+        "tour luma outside {:.1} inside {:.1}",
+        mean_luma(&out),
+        mean_luma(&inside)
+    );
+    assert!(diff_share(&out, &inside) > 0.5);
+    let n = (inside.rgba.len() / 4) as f32;
+    let red = inside.rgba.chunks(4).map(|p| f32::from(p[0])).sum::<f32>() / n;
+    let blue = inside.rgba.chunks(4).map(|p| f32::from(p[2])).sum::<f32>() / n;
+    assert!(red > 1.6 * blue, "inside is warm: {red} {blue}");
 }

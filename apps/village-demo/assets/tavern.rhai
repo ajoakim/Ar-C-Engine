@@ -29,11 +29,12 @@ fn on_init() {
 }
 
 fn on_tick(step) {
-    // Push the first tankard over the table edge; roll the ball down the lane.
-    if step == 20 {
+    // At 25 s (the tour is inside by then) push the first tankard over the table edge; a second
+    // later roll the ball down the lane.
+    if step == 1500 {
         set_velocity(2, 0.0, 0.0, 2.2);
     }
-    if step == 40 {
+    if step == 1560 {
         set_velocity(this.ball, -7.5, 0.0, 0.0);
     }
     for f in fractures() {

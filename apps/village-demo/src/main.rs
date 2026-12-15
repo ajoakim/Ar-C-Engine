@@ -2,7 +2,7 @@
 //! `--live` it opens a window.
 //!
 //! `village [--shot <name|all>] [--out <dir>] [--size <w>x<h>] [--weather dry|wet|snow]
-//! [--sun <degrees>] [--time <seconds>] [--frames <n>] [--assets <dir>] [--script <file.rhai>] [--live]`
+//! [--sun <degrees>] [--time <seconds>] [--frames <n>] [--assets <dir>] [--script <file.rhai>] [--tour <file.ron>] [--live]`
 #![allow(clippy::result_large_err)]
 
 use std::path::{Path, PathBuf};
@@ -54,6 +54,7 @@ fn run() -> Result<(), String> {
             "--frames" => frames = v.parse().ok().filter(|n| *n >= 1).ok_or(USAGE)?,
             "--assets" => opts.assets = PathBuf::from(v),
             "--script" => opts.script = PathBuf::from(v),
+            "--tour" => opts.tour = Some(PathBuf::from(v)),
             _ => return Err(USAGE.into()),
         }
     }
@@ -66,6 +67,21 @@ fn run() -> Result<(), String> {
             ..AppConfig::default()
         };
         return run_app(Village::live(opts), config).map_err(|e| e.to_string());
+    }
+    if let Some(path) = opts.tour.clone() {
+        // One picture at every key of the tour.
+        let tour = village_demo::tour::Tour::load(&path)?;
+        for (i, k) in tour.keys.iter().enumerate() {
+            let o = Options {
+                start_s: k.t as f32,
+                ..opts.clone()
+            };
+            let (_, frame) = render(o, frames, 1.0 / 60.0).map_err(|e| e.to_string())?;
+            let file = out.join(format!("tour_{i:02}.png"));
+            write_png(Path::new(&file), &frame)?;
+            println!("{} (key {i} at {} s)", file.display(), k.t);
+        }
+        return Ok(());
     }
     let shots: Vec<String> = if all {
         SHOTS.iter().map(|s| (*s).to_owned()).collect()

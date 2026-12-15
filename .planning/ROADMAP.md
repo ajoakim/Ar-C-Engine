@@ -510,8 +510,8 @@ Goal: the first demonstration scene, a dusk village with a lit tavern, built fro
 - [x] **Phase 91: Dusk lighting and tavern interior** (VIL-05..06, ADR-0106)
 - [x] **Phase 92: Material states: wet, snow, char** (VIL-07, ADR-0107)
 - [x] **Phase 93: Tavern physics and scripts** (VIL-08..09, ADR-0108)
-- [ ] **Phase 94: Animated props** (VIL-10, ADR-0109)
-- [ ] **Phase 95: Camera tour and live window** (VIL-11..12, ADR-0110)
+- [x] **Phase 94: Animated props** (VIL-10, ADR-0109)
+- [x] **Phase 95: Camera tour and live window** (VIL-11..12, ADR-0110)
 - [ ] **Phase 96: Showcase and milestone gate** (VIL-13, GAT-14, GAT-15)
 
 ## Progress
@@ -603,8 +603,8 @@ Goal: the first demonstration scene, a dusk village with a lit tavern, built fro
 | 91. Dusk lighting and tavern interior | v1.17 | 1/1 | Complete | 2026-12-14 |
 | 92. Material states: wet, snow, char | v1.17 | 1/1 | Complete | 2026-12-14 |
 | 93. Tavern physics and scripts | v1.17 | 1/1 | Complete | 2026-12-14 |
-| 94. Animated props | v1.17 | 0/1 | Planned | - |
-| 95. Camera tour and live window | v1.17 | 0/1 | Planned | - |
+| 94. Animated props | v1.17 | 1/1 | Complete | 2026-12-14 |
+| 95. Camera tour and live window | v1.17 | 1/1 | Complete | 2026-12-14 |
 | 96. Showcase and milestone gate | v1.17 | 0/1 | Planned | - |
 
 ### Phase 16: GPU offload (USER-PRIORITISED)

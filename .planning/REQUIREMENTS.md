@@ -18,9 +18,9 @@ Scope rule: no workarounds, every cause is found (a skipped test or a loosened t
 - [x] **VIL-07**: Wet, snow and char variants driven by the material state system, each seen in a picture (ADR-0107)
 - [x] **VIL-08**: Tavern physics: tankards shatter and a skittles game plays through a Rhai script on the existing scripted-demos host; bodies drawn as lit meshes (ADR-0108)
 - [x] **VIL-09**: The physics run replays bit for bit
-- [ ] **VIL-10**: Animated sign, smoke and waterwheel from explicit time (ADR-0109)
-- [ ] **VIL-11**: A scripted camera tour from RON keyframes and a live window with a fly camera (ADR-0110)
-- [ ] **VIL-12**: Tour flags documented and tested
+- [x] **VIL-10**: Animated sign, smoke and waterwheel from explicit time (ADR-0109)
+- [x] **VIL-11**: A scripted camera tour from RON keyframes and a live window with a fly camera (ADR-0110)
+- [x] **VIL-12**: Tour flags documented and tested
 - [ ] **VIL-13**: Showcase images in `docs/images/village`, wiki page, README, limitations
 
 ### GAT: Milestone gate (Phase 96)

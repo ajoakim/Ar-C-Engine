@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use conventional_3d::FlyCamera;
 use engine_sdk::prelude::*;
-use engine_sdk::{InstanceBatch, Light};
+use engine_sdk::{InstanceBatch, Light, MeshHandle};
 
 use crate::build::{self, Assembled};
 use crate::look::{self, Weather};
@@ -28,6 +28,8 @@ pub struct Options {
     pub size: (u32, u32),
     /// The Rhai script that runs the tavern game room.
     pub script: PathBuf,
+    /// A camera tour (RON keyframes) that replaces the shot's camera.
+    pub tour: Option<PathBuf>,
 }
 
 impl Default for Options {
@@ -40,6 +42,7 @@ impl Default for Options {
             assets: look::materials_dir(),
             size: (1280, 720),
             script: crate::physics::default_script(),
+            tour: None,
         }
     }
 }
@@ -67,7 +70,7 @@ pub fn shot(name: &str, tavern: &build::Tavern) -> Option<(DVec3, DVec3)> {
         "square" => w([-12.5, 2.3, 10.5], [20.0, 3.4, -4.0]),
         "tavern" => w([5.0, 2.0, 8.5], [24.0, 2.8, 0.5]),
         "interior" => t([1.5, 1.6, 2.6], [-6.0, 1.1, -0.3]),
-        "mill" => w([-14.0, 3.2, 32.0], [-30.0, 3.0, 46.0]),
+        "mill" => w([-20.0, 3.0, 55.5], [-30.0, 1.6, 48.6]),
         "church" => w([-2.0, 2.4, -2.0], [8.0, 9.0, -26.0]),
         "aerial" => w([-62.0, 36.0, 66.0], [0.0, 0.0, 0.0]),
         "game" => t([1.2, 1.3, 1.0], [-3.8, 0.15, 3.3]),
@@ -104,10 +107,12 @@ pub struct Village {
     built: Option<Assembled>,
     eye: DVec3,
     fly: Option<FlyCamera>,
+    tour: Option<crate::tour::Tour>,
     game: Option<crate::physics::Game>,
     meshes: Option<crate::physics::Meshes>,
     surfaces: std::collections::BTreeMap<conventional_3d::kit::Surface, MaterialId>,
     static_items: usize,
+    smoke: Option<(MeshHandle, Vec<MaterialId>)>,
     sky_ibl: f32,
     sky_ambient: [f32; 3],
     quit: bool,
@@ -125,10 +130,12 @@ impl Village {
             built: None,
             eye: DVec3::ZERO,
             fly: None,
+            tour: None,
             game: None,
             meshes: None,
             surfaces: std::collections::BTreeMap::new(),
             static_items: 0,
+            smoke: None,
             sky_ibl: 1.0,
             sky_ambient: [0.0; 3],
             quit: false,
@@ -149,6 +156,35 @@ impl Village {
     #[must_use]
     pub fn built(&self) -> Option<&Assembled> {
         self.built.as_ref()
+    }
+
+    /// Turn the wheel, swing the sign and lay out the smoke for the scene time.
+    fn animate(&self, scene: &mut SceneState) {
+        let (Some(b), Some((mesh, levels))) = (&self.built, &self.smoke) else {
+            return;
+        };
+        let t = self.time_s;
+        for i in &b.wheel.items {
+            scene.items[*i].rotation =
+                b.wheel.rest * Quat::from_rotation_z(crate::anim::wheel_angle(t));
+        }
+        for i in &b.sign.items {
+            scene.items[*i].rotation =
+                b.sign.rest * Quat::from_rotation_x(crate::anim::sign_angle(t));
+        }
+        let root = scene.frames.root();
+        for (c, top) in b.chimneys.iter().enumerate() {
+            for k in 0..crate::anim::PUFFS {
+                let p = crate::anim::puff(c, k, *top, t);
+                let at = DVec3::new(f64::from(p.at.x), f64::from(p.at.y), f64::from(p.at.z));
+                let Ok(pos) = WorldPos::new(root, at) else {
+                    continue;
+                };
+                let mut it = RenderItem::new(*mesh, pos).with_material(levels[p.level]);
+                it.scale = Vec3::splat(p.radius);
+                scene.items.push(it);
+            }
+        }
     }
 
     fn lights(&self, scene: &SceneState) -> Vec<Light> {
@@ -190,10 +226,31 @@ impl App for Village {
         if let Some(f) = self.fly.as_mut() {
             (f.yaw, f.pitch) = look_angles(eye, target);
         }
+        if let Some(path) = &self.opts.tour {
+            let tour = crate::tour::Tour::load(path).map_err(SdkError::App)?;
+            let (e, g) = tour.at(f64::from(self.opts.start_s), &built.tavern);
+            scene.camera = Camera::new(WorldPos::new(scene.frames.root(), e)?);
+            scene.camera.orientation = look_at(e, g);
+            self.tour = Some(tour);
+            self.fly = None;
+        }
         self.built = Some(built);
         self.surfaces = looks.surface.clone();
         self.static_items = scene.items.len();
         self.meshes = Some(crate::physics::Meshes::new(res)?);
+        // Smoke: a unit sphere and a material per alpha level (the transparent pass sorts them).
+        let ball = conventional_3d::procedural::sphere_mesh(1.0, 8, 12);
+        let mesh = res.create_lit_mesh("smoke", &ball.vertices, &ball.indices)?;
+        let mut levels = Vec::new();
+        for l in 0..crate::anim::LEVELS {
+            levels.push(scene.add_material(Material {
+                base_color: [0.42, 0.4, 0.4, crate::anim::level_alpha(l)],
+                roughness: 1.0,
+                ..Material::default()
+            })?);
+        }
+        scene.oit.enabled = true;
+        self.smoke = Some((mesh, levels));
         let mut game = crate::physics::Game::open(&self.opts.script).map_err(SdkError::App)?;
         // Run the game room up to the start time, so a picture can show what happened.
         for _ in 0..(self.opts.start_s * 60.0).round() as u32 {
@@ -218,6 +275,13 @@ impl App for Village {
 
     fn update(&mut self, dt: f64, scene: &mut SceneState) -> AppControl {
         self.time_s += dt as f32;
+        if let (Some(t), Some(b)) = (&self.tour, &self.built) {
+            let (e, g) = t.at(f64::from(self.time_s), &b.tavern);
+            if let Ok(p) = WorldPos::new(scene.frames.root(), e) {
+                scene.camera.position = p;
+                scene.camera.orientation = look_at(e, g);
+            }
+        }
         if let Some(f) = self.fly.as_mut() {
             let _ = f.update(dt, &mut scene.camera);
         }
@@ -236,6 +300,7 @@ impl App for Village {
                 scene.items.extend(items);
             }
         }
+        self.animate(scene);
         sky::refresh(scene, eye, self.time_s, self.opts.sun_deg);
         if let Some(b) = &self.built {
             // Indoors the sky's ambient and sun fade out: the room is lit by its own flames.

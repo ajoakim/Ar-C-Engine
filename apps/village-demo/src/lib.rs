@@ -4,12 +4,14 @@
 //! animated props and a scripted camera tour.
 #![allow(clippy::result_large_err)]
 
+pub mod anim;
 pub mod build;
 pub mod headless;
 pub mod look;
 pub mod physics;
 pub mod scene;
 pub mod sky;
+pub mod tour;
 pub mod world;
 
 pub use scene::{Options, Village};
