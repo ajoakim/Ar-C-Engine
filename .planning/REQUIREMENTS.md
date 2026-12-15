@@ -21,8 +21,8 @@ Scope rule: no workarounds, every cause is found (a skipped test or a loosened t
 - [x] **VIL-10**: Animated sign, smoke and waterwheel from explicit time (ADR-0109)
 - [x] **VIL-11**: A scripted camera tour from RON keyframes and a live window with a fly camera (ADR-0110)
 - [x] **VIL-12**: Tour flags documented and tested
-- [ ] **VIL-13**: Showcase images in `docs/images/village`, wiki page, README, limitations
+- [x] **VIL-13**: Showcase images in `docs/images/village`, wiki page, README, limitations
 
 ### GAT: Milestone gate (Phase 96)
-- [ ] **GAT-14**: README, `docs/limitations.md`, `docs/sdk-usage.md`, wiki, ADR indexes and CI updated; the gates pass
-- [ ] **GAT-15**: Milestone audit, archive, MILESTONES and RETROSPECTIVE entries, annotated tag `v1.17` (nothing pushed)
+- [x] **GAT-14**: README, `docs/limitations.md`, `docs/sdk-usage.md`, wiki, ADR indexes and CI updated; the gates pass
+- [x] **GAT-15**: Milestone audit, archive, MILESTONES and RETROSPECTIVE entries, annotated tag `v1.17` (nothing pushed)

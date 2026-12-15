@@ -1,5 +1,21 @@
 # Milestones
 
+## v1.17 German village demonstration (Shipped: 2026-12-14)
+
+**Delivered:** The first demonstration scene: a small German village at dusk (`apps/village-demo`). A procedural Rust building kit makes half-timbered houses, a church, a mill with a water wheel, a bridge, props and a furnished tavern from specifications and seeds (no modelling tool is installed); a layout on a height function adds a square, streets, a stream, forests and a burnt barn. It draws with the v1.16 foundations (scatter with LOD, image-based lighting, water) plus cascaded shadows, fog and clustered lights; the tavern is lit by a flickering fire and lamps while the sky's ambient fades out indoors. Wet, snow and char variants come from the material state library. A Rhai script on the scripted-demos host runs a game room where a tankard shatters and a ball scatters nine pins, replaying bit for bit. The wheel, a swinging sign and chimney smoke move from scene time, and a keyframed camera tour (or a fly camera in a window) shows it all.
+
+**Phases completed:** 7 phases (90-96), 7 plans, 15 of 15 requirements satisfied (ADR-0105 to ADR-0110)
+
+**Key accomplishments:**
+
+1. A picture was looked at after every change and the look tuned instead of any tolerance; the pictures found a chimney stack filling the hearth, lights wrongly added to every house and an interior as bright as the street.
+2. Time is explicit everywhere (waves, flicker, smoke, wheel, sign, physics, tour), so a picture at `--time t` is reproducible; the physics run is bit identical across runs.
+3. A spline tour that dipped under the ground was caught by a test and replaced by an eased straight path.
+
+**Known gaps (tech debt):** boxes, beams and lathes only, no GLB export of the kit; indoors by camera position, no light through walls; wet is subtle; no rain or falling snow; pins and tankards are boxes in the physics, no sound or player input; on a hardware adapter two renders of a frame with smoke differ in a few silhouette pixels (software adapter exact, cause not found); the live window was not used interactively; a white band shows at the far horizon of the aerial shot; nothing was pushed. See `milestones/v1.17-MILESTONE-AUDIT.md`.
+
+---
+
 ## v1.16 Demonstration foundations (Shipped: 2026-12-14)
 
 **Delivered:** What a conventional showcase scene needs and the engine lacked. Seeded instance scatter with slope, height and density masks and foliage meshes (conifer, broadleaf, grass, rice) draw a meadow of nearly nine thousand instances where the GPU cull equals the CPU cull; mesh level of detail (vertex-clustering chains, screen-space error with hysteresis, per-level batches) halves the triangles with a picture that stays close. Image-based lighting (SH irradiance and prefiltered specular from a procedural or equirect environment) lights the lit path, with a CPU twin that equals the GPU. glTF materials keep their normal, metallic-roughness and occlusion maps, factors and emissive on import. A water plane in the post chain (Fresnel blend of reflection and refraction, absorption, foam, waves) has a CPU twin and a pond picture. Asset sidecars record each committed file's licence and a test enforces them.

@@ -2,15 +2,15 @@
 gsd_state_version: 1.0
 milestone: v1.17
 milestone_name: German village demonstration
-status: in progress
+status: shipped
 last_updated: "2026-12-14T00:00:00.000Z"
 last_activity: 2026-12-14
 progress:
   total_phases: 7
-  completed_phases: 6
+  completed_phases: 7
   total_plans: 7
-  completed_plans: 6
-  percent: 86
+  completed_plans: 7
+  percent: 100
 ---
 
 # Project State
@@ -20,13 +20,13 @@ progress:
 See: .planning/PROJECT.md (updated 2026-12-12; v1.16 opened 2026-12-14)
 
 **Core value:** The engine core stays general-purpose and independent of any specialized capability (planetary, physics, scripting).
-**Current focus:** v1.17 German village demonstration, phase 95 done
+**Current focus:** v1.17 shipped; next milestone not chosen
 
 ## Current Position
 
-Phase: 95 (complete)
+Phase: 96 (complete)
 Plan: -
-Status: Milestone v1.17 German village demonstration opened 2026-12-14 (phases 90 to 96, ADR-0105 to 0110); Milestone v1.16 Demonstration foundations shipped and tagged locally 2026-12-14 (phases 83 to 89: scatter and foliage, mesh LOD, IBL, glTF PBR materials, water, content pipeline, gate; ADR-0099 to 0104); Milestone v1.15 shipped and tagged locally 2026-12-13 (phases 77 to 82, debt paydown and in-scene text, ADR-0094 to 0098), next milestone not chosen; Milestone v1.14 shipped and tagged locally 2026-12-13 (phases 71 to 76, scripting and material simulation, ADR-0087 to 0093), next milestone not chosen; Milestone v1.13 shipped and tagged locally 2026-12-13 (phases 68 to 70, force control and shot prediction, ADR-0084 to 0086), next milestone not chosen; Milestone v1.12 shipped and tagged locally (phases 64 to 67, ADR-0080 to 0083); earlier: phases 58 to 63 complete (world, collision, solver, materials, ball dynamics, pool table and live window; ADR-0073 to 0078); Milestone v1.11 shipped and tagged; next milestone not chosen
+Status: Milestone v1.17 German village demonstration shipped and tagged locally 2026-12-14 (phases 90 to 96, ADR-0105 to 0110), next milestone not chosen; Milestone v1.16 Demonstration foundations shipped and tagged locally 2026-12-14 (phases 83 to 89: scatter and foliage, mesh LOD, IBL, glTF PBR materials, water, content pipeline, gate; ADR-0099 to 0104); Milestone v1.15 shipped and tagged locally 2026-12-13 (phases 77 to 82, debt paydown and in-scene text, ADR-0094 to 0098), next milestone not chosen; Milestone v1.14 shipped and tagged locally 2026-12-13 (phases 71 to 76, scripting and material simulation, ADR-0087 to 0093), next milestone not chosen; Milestone v1.13 shipped and tagged locally 2026-12-13 (phases 68 to 70, force control and shot prediction, ADR-0084 to 0086), next milestone not chosen; Milestone v1.12 shipped and tagged locally (phases 64 to 67, ADR-0080 to 0083); earlier: phases 58 to 63 complete (world, collision, solver, materials, ball dynamics, pool table and live window; ADR-0073 to 0078); Milestone v1.11 shipped and tagged; next milestone not chosen
 Last activity: 2026-12-14 - v1.16 closed
 
 ## Performance Metrics

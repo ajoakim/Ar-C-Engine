@@ -21,6 +21,7 @@ Source of truth: [.planning/MILESTONES.md](https://github.com/ajoakim/Ar-C-Engin
 | v1.14 Scripting and material simulation | 2026-12-13 | Sandboxed Rhai scripts with hot reload, a scripted pool game, surfaces that wet, wear, heat and break |
 | v1.15 Debt paydown and in-scene text | 2026-12-13 | Corrected contact rebound, first-contact fouls, in-scene text, a typed console, software-adapter tests enforced and a WARP crash fixed |
 | v1.16 Demonstration foundations | 2026-12-14 | Instance scatter and foliage, mesh LOD, image-based lighting, glTF PBR materials, water, asset sidecars with licences |
+| v1.17 German village demonstration | 2026-12-14 | Procedural building kit, dusk village with a firelit tavern, wet/snow/char states, scripted tavern physics, animated props, camera tour |
 
 ## Open items
 

@@ -4,7 +4,7 @@ A general-purpose 3D engine in Rust: a strictly layered core, and specialised ca
 
 **The core-value rule.** The engine core stays general-purpose and independent of every specialised capability (planetary rendering, physics, scripting, an editor). Extensions depend on the core through `engine-sdk`; the core never names an extension. `cargo xtask check-deps` and a CI canary that deletes the planetary crates and still builds the conventional app enforce this.
 
-> **Status: early development, APIs will change.** Milestones v1.0 to v1.16 are shipped (see [status](#status-by-milestone)). Local verification has been Windows-first; hosted CI covers Linux, macOS and Windows.
+> **Status: early development, APIs will change.** Milestones v1.0 to v1.17 are shipped (see [status](#status-by-milestone)). Local verification has been Windows-first; hosted CI covers Linux, macOS and Windows.
 
 The long-form documentation is the **[project wiki](https://github.com/ajoakim/Ar-C-Engine/wiki)**; its source is [docs/wiki/](docs/wiki/Home.md) and is published with `scripts/sync-wiki.sh`.
 
@@ -43,6 +43,13 @@ Demonstration foundations (v1.16): what a conventional showcase scene needs. See
 |---|---|
 | ![A meadow of scattered trees and grass](docs/images/meadow-scatter.png) | ![A pond with a foam rim](docs/images/water-pond.png) |
 | `gpu_scatter`: 8879 instances in four batches | `gpu_water`: the pond basin filled by `PostSettings::water` |
+
+German village demonstration (v1.17): a dusk village built from a procedural Rust building kit, the v1.16 foundations, firelit tavern interior, wet, snow and char material states, a script-driven tankard-and-skittles game room, animated wheel, sign and smoke, and a camera tour (`apps/village-demo`, [wiki](docs/wiki/German-Village.md)).
+
+| | |
+|---|---|
+| ![The market square at dusk](docs/images/village/square.png) | ![Inside the tavern](docs/images/village/interior.png) |
+| `village --shot square` | `village --shot interior` |
 
 More pictures are on the wiki: [Home](docs/wiki/Home.md), [Scripting-and-Materials](docs/wiki/Scripting-and-Materials.md), [Planetary](docs/wiki/Planetary.md), [Material-Lab](docs/wiki/Material-Lab.md), [Physics-and-Pool](docs/wiki/Physics-and-Pool.md).
 
@@ -112,8 +119,9 @@ Truth source: [.planning/MILESTONES.md](.planning/MILESTONES.md).
 | v1.14 Scripting and material simulation | 2026-12-13 | Sandboxed Rhai scripts with hot reload, a scripted pool game, surfaces that wet, wear, heat and break |
 | v1.15 Debt paydown and in-scene text | 2026-12-13 | Corrected contact rebound, first-contact fouls, in-scene text, a typed console, software-adapter tests enforced and a WARP crash fixed |
 | v1.16 Demonstration foundations | 2026-12-14 | Instance scatter and foliage, mesh LOD, image-based lighting, glTF PBR materials, water, asset sidecars with licences |
+| v1.17 German village demonstration | 2026-12-14 | Procedural building kit, dusk village with a firelit tavern, wet/snow/char states, scripted tavern physics, animated props, camera tour |
 
-Known gaps are recorded per milestone in `.planning/milestones/` and in [docs/limitations.md](docs/limitations.md). Direction after v1.16: [docs/game-engine-roadmap.md](docs/game-engine-roadmap.md).
+Known gaps are recorded per milestone in `.planning/milestones/` and in [docs/limitations.md](docs/limitations.md). Direction after v1.17: [docs/game-engine-roadmap.md](docs/game-engine-roadmap.md).
 
 ## Testing and CI gates
 

@@ -19,7 +19,7 @@
 - ✅ **v1.14 Scripting and material simulation** — Phases 71-76 (shipped 2026-12-13, tech debt accepted) — [archive](milestones/v1.14-ROADMAP.md)
 - ✅ **v1.15 Debt paydown and in-scene text** — Phases 77-82 (shipped 2026-12-13, tech debt accepted) — [archive](milestones/v1.15-ROADMAP.md)
 - ✅ **v1.16 Demonstration foundations** — Phases 83-89 (shipped 2026-12-14, tech debt accepted) — [archive](milestones/v1.16-ROADMAP.md)
-- 🚧 **v1.17 German village demonstration** — Phases 90-96 (in progress, started 2026-12-14)
+- ✅ **v1.17 German village demonstration** — Phases 90-96 (shipped 2026-12-14, tech debt accepted) — [archive](milestones/v1.17-ROADMAP.md)
 - ⭐ **Phase 14 Real Earth: dataset-backed planet** — user-prioritised next (decided 2026-11-28); see below
 - ⭐ **Phase 15 Atmosphere, lighting and post (photographic orbit look)** - user-prioritised (decided 2026-11-28, after the user could not see a credible orbit view); see below
 - ⭐ **Phase 16 GPU offload (profile, compute framework, GPU-driven draw, GPU tile generation spike)** - user-prioritised (decided 2026-11-29: "focus on offloading work to the GPU from the CPU"); see below
@@ -502,17 +502,12 @@ Phases 83-89, 7 plans, 22/22 requirements satisfied (ADR-0099 to ADR-0104): seed
 
 </details>
 
-### v1.17 German village demonstration (Phases 90-96, in progress)
+<details>
+<summary>✅ v1.17 German village demonstration (Phases 90-96) — SHIPPED 2026-12-14</summary>
 
-Goal: the first demonstration scene, a dusk village with a lit tavern, built from the v1.16 foundations (promoted from backlog 999.38; geometry is generated procedurally in Rust, no Blender or Sculta).
+Phases 90-96, 7 plans, 15/15 requirements satisfied (ADR-0105 to ADR-0110): a procedural building kit and a dusk village with a firelit tavern, wet, snow and char states, a script-driven tankard and skittles game room, animated wheel, sign and smoke, and a camera tour. Details: [milestones/v1.17-ROADMAP.md](milestones/v1.17-ROADMAP.md).
 
-- [x] **Phase 90: Building kit, village layout and demo app** (VIL-01..04, ADR-0105)
-- [x] **Phase 91: Dusk lighting and tavern interior** (VIL-05..06, ADR-0106)
-- [x] **Phase 92: Material states: wet, snow, char** (VIL-07, ADR-0107)
-- [x] **Phase 93: Tavern physics and scripts** (VIL-08..09, ADR-0108)
-- [x] **Phase 94: Animated props** (VIL-10, ADR-0109)
-- [x] **Phase 95: Camera tour and live window** (VIL-11..12, ADR-0110)
-- [ ] **Phase 96: Showcase and milestone gate** (VIL-13, GAT-14, GAT-15)
+</details>
 
 ## Progress
 
@@ -605,7 +600,7 @@ Goal: the first demonstration scene, a dusk village with a lit tavern, built fro
 | 93. Tavern physics and scripts | v1.17 | 1/1 | Complete | 2026-12-14 |
 | 94. Animated props | v1.17 | 1/1 | Complete | 2026-12-14 |
 | 95. Camera tour and live window | v1.17 | 1/1 | Complete | 2026-12-14 |
-| 96. Showcase and milestone gate | v1.17 | 0/1 | Planned | - |
+| 96. Showcase and milestone gate | v1.17 | 1/1 | Complete | 2026-12-14 |
 
 ### Phase 16: GPU offload (USER-PRIORITISED)
 **Goal**: Move CPU work to the GPU where measurement says it pays, behind a capability negotiation with a CPU fallback, with the CPU function remaining the single source of truth for collision and gameplay (roadmap pillar GC).

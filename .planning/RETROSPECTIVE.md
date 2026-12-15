@@ -484,6 +484,38 @@
 
 ---
 
+## Milestone: v1.17 - German village demonstration
+
+**Shipped:** 2026-12-14
+**Phases:** 7 | **Plans:** 7
+
+### What Was Built
+- A procedural building kit and a village layout rendered by a headless and a live program
+- A firelit tavern interior, wet, snow and char states, a script-driven game room, animated props and a camera tour
+
+### What Worked
+- Rendering every shot and reading it caught problems no test would: a chimney filling the hearth, every house lit as if it had a hearth, an interior as bright as the street
+- Pure functions of explicit time (animation, tour, flicker) made pictures reproducible and tests small
+- Reusing the scripted-demos host meant the physics game needed a script and a drawing adapter, not a new simulation
+
+### What Was Inefficient
+- Debug renders take 20 to 30 s each and the software adapter takes minutes per picture, so a full software run of the GPU tests had to be abandoned locally
+- A search-and-replace hit the wrong match twice because two arms of a `match` looked alike; reading the result back caught it
+
+### Patterns Established
+- A demo is an app under `apps/` with a headless mode that writes pictures and a test that names every flag in the usage document
+- Shots are named camera setups, and a `--time` flag shows any instant
+
+### Key Lessons
+1. Make a camera or layout error visible by looking, then fix the cause (the tour spline overshoot, the chimney, the lamps) before touching a threshold.
+2. A repeat-render test needs to know the adapter: the software adapter is bit exact, a hardware GPU may not be for blended transparency.
+3. Time the long suites before relying on them: software-adapter GPU tests of eight renders are not a local gate.
+
+### Cost Observations
+- Not recorded for this milestone.
+
+---
+
 ## Cross-Milestone Trends
 
 ### Process Evolution
@@ -505,6 +537,7 @@
 | v1.14 | n/a | 6 | Script changes as buffered commands (one mechanism for rollback, trace and replay); gates and docs tested against the source |
 | v1.15 | n/a | 6 | Failure counts before and after every guessed fix; stale claims rerun and enforced; GPU path equals CPU twin byte for byte |
 | v1.16 | n/a | 7 | CPU twin per GPU path compared per pixel; every picture looked at and the look tuned, not the tolerance; crate guard tests run each phase |
+| v1.17 | n/a | 7 | Every shot rendered and read; time explicit everywhere; one flag-and-doc test per app |
 
 ### Top Lessons (Verified Across Milestones)
 
