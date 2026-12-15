@@ -134,6 +134,7 @@ pub fn tavern_spec() -> HouseSpec {
         roof: RoofKind::Thatch,
         overhang: 0.55,
         chimney: Some(-5.1),
+        chimney_from: 3.0,
         door_x: 0.0,
         open_door: true,
         window: [1.0, 1.15, 0.95],

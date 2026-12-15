@@ -87,3 +87,27 @@ fn the_village_is_a_dusk_picture_that_changes_with_shot_and_weather_and_repeats(
     let again = shot("square", Weather::Dry).expect("adapter");
     assert_eq!(dry.rgba, again.rgba, "a render repeats");
 }
+
+#[test]
+fn the_tavern_is_lit_by_its_own_fire_and_lamps() {
+    let Some(f) = shot("interior", Weather::Dry) else {
+        return;
+    };
+    let n = (f.rgba.len() / 4) as f32;
+    let mean = |c: usize| f.rgba.chunks(4).map(|p| f32::from(p[c])).sum::<f32>() / n;
+    let (r, b) = (mean(0), mean(2));
+    println!(
+        "interior mean red {r:.1} blue {b:.1}, luma {:.1}",
+        mean_luma(&f)
+    );
+    assert!(r > 1.6 * b, "firelight is warm: red {r} blue {b}");
+    assert!(mean_luma(&f) > 30.0, "the room is lit");
+    assert!(
+        warm_bright(&f) > 0.002,
+        "flames and lamps are bright: {}",
+        warm_bright(&f)
+    );
+    // The sky's ambient is shut out: indoors is darker than the square outside.
+    let out = shot("square", Weather::Dry).expect("adapter");
+    assert!(mean_luma(&f) < mean_luma(&out), "indoors is darker than the square");
+}

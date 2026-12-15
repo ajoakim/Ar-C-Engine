@@ -34,9 +34,24 @@ pub struct Tavern {
     pub yaw: f32,
     /// Interior marks, in building coordinates.
     pub hearth: kit::Hearth,
+    /// Half the footprint in building coordinates (x, z).
+    pub half: [f32; 2],
 }
 
 impl Tavern {
+    /// How far indoors a point is, 0 outside and 1 well inside (a short ramp across the walls).
+    #[must_use]
+    pub fn indoors(&self, p: Vec3) -> f32 {
+        let l = Quat::from_rotation_y(-self.yaw) * (p - self.at);
+        let d = (self.half[0] - l.x.abs()).min(self.half[1] - l.z.abs());
+        let t = ((d + 0.3) / 1.2).clamp(0.0, 1.0);
+        if l.y < -0.5 || l.y > 6.0 {
+            0.0
+        } else {
+            t * t * (3.0 - 2.0 * t)
+        }
+    }
+
     /// A point given in the tavern's own coordinates, in the world.
     #[must_use]
     pub fn to_world(&self, p: Vec3) -> Vec3 {
@@ -326,6 +341,7 @@ pub fn assemble(
             at: Vec3::ZERO,
             yaw: 0.0,
             hearth: kit::tavern_interior(1.0, 1.0, 1.0).1,
+            half: [0.0, 0.0],
         },
         triangles: 0,
     };
@@ -367,7 +383,17 @@ pub fn assemble(
                     at,
                     yaw: b.yaw,
                     hearth,
+                    half: [spec.width * 0.5, spec.depth * 0.5],
                 };
+                // Firelight and the hanging lamps: the room is lit from inside against the dusk.
+                out.lamps.push((
+                    place(out.tavern.hearth.fire + Vec3::new(0.0, 0.7, 0.0)),
+                    [1.0, 0.42, 0.12],
+                    9.0,
+                ));
+                for l in out.tavern.hearth.lamps {
+                    out.lamps.push((place(l), [0.55, 0.32, 0.15], 8.0));
+                }
                 out.chimneys.push(place(Vec3::new(
                     -5.1,
                     2.0 * spec.storey + spec.pitch * 5.4 + 1.2,
@@ -543,4 +569,25 @@ pub fn assemble(
     }
     foliage_layers(res, scene, &mut out)?;
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn indoors_is_one_inside_the_walls_and_zero_outside_and_below_the_ground() {
+        let t = Tavern {
+            at: Vec3::new(10.0, 0.0, 5.0),
+            yaw: 0.7,
+            hearth: kit::tavern_interior(12.0, 9.0, 3.0).1,
+            half: [6.0, 4.5],
+        };
+        let inside = t.to_world(Vec3::new(1.0, 1.6, 0.5));
+        assert_eq!(t.indoors(inside), 1.0);
+        assert_eq!(t.indoors(t.to_world(Vec3::new(9.0, 1.6, 0.0))), 0.0);
+        assert_eq!(t.indoors(t.to_world(Vec3::new(1.0, -2.0, 0.0))), 0.0);
+        let wall = t.indoors(t.to_world(Vec3::new(5.9, 1.6, 0.0)));
+        assert!(wall > 0.0 && wall < 1.0, "{wall}");
+    }
 }

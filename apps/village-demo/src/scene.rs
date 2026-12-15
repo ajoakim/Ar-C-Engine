@@ -63,7 +63,7 @@ pub fn shot(name: &str, tavern: &build::Tavern) -> Option<(DVec3, DVec3)> {
     Some(match name {
         "square" => w([-12.5, 2.3, 10.5], [20.0, 3.4, -4.0]),
         "tavern" => w([5.0, 2.0, 8.5], [24.0, 2.8, 0.5]),
-        "interior" => t([1.0, 1.65, 3.2], [-5.0, 1.2, -0.4]),
+        "interior" => t([1.5, 1.6, 2.6], [-6.0, 1.1, -0.3]),
         "mill" => w([-14.0, 3.2, 32.0], [-30.0, 3.0, 46.0]),
         "church" => w([-2.0, 2.4, -2.0], [8.0, 9.0, -26.0]),
         "aerial" => w([-62.0, 36.0, 66.0], [0.0, 0.0, 0.0]),
@@ -95,6 +95,8 @@ pub struct Village {
     built: Option<Assembled>,
     eye: DVec3,
     fly: Option<FlyCamera>,
+    sky_ibl: f32,
+    sky_ambient: [f32; 3],
     quit: bool,
     /// Triangles of the static village (for reports).
     pub static_triangles: usize,
@@ -110,6 +112,8 @@ impl Village {
             built: None,
             eye: DVec3::ZERO,
             fly: None,
+            sky_ibl: 1.0,
+            sky_ambient: [0.0; 3],
             quit: false,
             static_triangles: 0,
         }
@@ -152,6 +156,8 @@ impl App for Village {
         let built = build::assemble(res, scene, &looks, snow)?;
         self.static_triangles = built.triangles;
         sky::setup(scene, self.opts.sun_deg, snow)?;
+        self.sky_ibl = scene.ibl.intensity;
+        self.sky_ambient = scene.light.ambient;
         scene.instancing.gpu_cull = true;
         scene.instances = built.plain.clone();
         let (eye, target) = shot(&self.opts.shot, &built.tavern).ok_or_else(|| {
@@ -192,6 +198,13 @@ impl App for Village {
         let eye = scene.camera.position.local();
         self.eye = eye;
         sky::refresh(scene, eye, self.time_s, self.opts.sun_deg);
+        if let Some(b) = &self.built {
+            // Indoors the sky's ambient and sun fade out: the room is lit by its own flames.
+            let k = b.tavern.indoors(eye.as_vec3());
+            let dim = 1.0 - 0.85 * k;
+            scene.ibl.intensity = self.sky_ibl * dim;
+            scene.light.ambient = self.sky_ambient.map(|a| a * dim);
+        }
         scene.lights = self.lights(scene);
         if let Some(b) = self.built.as_mut() {
             let v = crate::scene::lod_view(self.opts.size.1);

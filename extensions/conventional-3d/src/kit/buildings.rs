@@ -391,6 +391,9 @@ pub struct HouseSpec {
     pub overhang: f32,
     /// A chimney at this x offset from the middle.
     pub chimney: Option<f32>,
+    /// Height the chimney stack starts at (0 for a stack from the ground, higher when a hearth
+    /// inside stands below it).
+    pub chimney_from: f32,
     /// Door position along the front, from the middle.
     pub door_x: f32,
     /// Whether the front has a door at all.
@@ -419,6 +422,7 @@ impl Default for HouseSpec {
             roof: RoofKind::Thatch,
             overhang: 0.45,
             chimney: Some(2.0),
+            chimney_from: 0.0,
             door_x: 0.0,
             door: true,
             open_door: false,
@@ -547,7 +551,11 @@ pub fn house(spec: &HouseSpec) -> Parts {
     if let Some(cx) = spec.chimney {
         let y_top = top + spec.pitch * d_top * 0.5 + 1.0;
         let s = out.on(Surface::Stone);
-        s.cuboid(v(cx - 0.42, 0.0, -0.42), v(cx + 0.42, y_top, 0.42), 0.8);
+        s.cuboid(
+            v(cx - 0.42, spec.chimney_from, -0.42),
+            v(cx + 0.42, y_top, 0.42),
+            0.8,
+        );
         s.cuboid(
             v(cx - 0.52, y_top, -0.52),
             v(cx + 0.52, y_top + 0.14, 0.52),

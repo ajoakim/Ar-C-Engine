@@ -169,3 +169,20 @@ pub fn point(
         range,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_flame_flickers_around_one_without_going_dark() {
+        let v: Vec<f32> = (0..600).map(|i| flicker(i as f32 / 60.0, 0.0)).collect();
+        assert!(v.iter().all(|x| (0.7..1.3).contains(x)));
+        assert!(v.windows(2).any(|w| (w[0] - w[1]).abs() > 0.01), "it moves");
+        assert_ne!(
+            flicker(1.0, 0.0),
+            flicker(1.0, 1.7),
+            "lights are out of step"
+        );
+    }
+}

@@ -507,7 +507,7 @@ Phases 83-89, 7 plans, 22/22 requirements satisfied (ADR-0099 to ADR-0104): seed
 Goal: the first demonstration scene, a dusk village with a lit tavern, built from the v1.16 foundations (promoted from backlog 999.38; geometry is generated procedurally in Rust, no Blender or Sculta).
 
 - [x] **Phase 90: Building kit, village layout and demo app** (VIL-01..04, ADR-0105)
-- [ ] **Phase 91: Dusk lighting and tavern interior** (VIL-05..06, ADR-0106)
+- [x] **Phase 91: Dusk lighting and tavern interior** (VIL-05..06, ADR-0106)
 - [ ] **Phase 92: Material states: wet, snow, char** (VIL-07, ADR-0107)
 - [ ] **Phase 93: Tavern physics and scripts** (VIL-08..09, ADR-0108)
 - [ ] **Phase 94: Animated props** (VIL-10, ADR-0109)
@@ -600,7 +600,7 @@ Goal: the first demonstration scene, a dusk village with a lit tavern, built fro
 | 88. Content pipeline | v1.16 | 1/1 | Complete | 2026-12-14 |
 | 89. Milestone gate | v1.16 | 1/1 | Complete | 2026-12-14 |
 | 90. Building kit, village layout and demo app | v1.17 | 1/1 | Complete | 2026-12-14 |
-| 91. Dusk lighting and tavern interior | v1.17 | 0/1 | Planned | - |
+| 91. Dusk lighting and tavern interior | v1.17 | 1/1 | Complete | 2026-12-14 |
 | 92. Material states: wet, snow, char | v1.17 | 0/1 | Planned | - |
 | 93. Tavern physics and scripts | v1.17 | 0/1 | Planned | - |
 | 94. Animated props | v1.17 | 0/1 | Planned | - |
