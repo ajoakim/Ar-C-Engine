@@ -8,7 +8,7 @@
             appearance: (albedo: (0.62, 0.55, 0.45), roughness: 0.95),
             contact: (friction: 0.6, static_friction: 0.7, restitution: 0.1),
             wetting: (absorb: 0.7, dry_rate: 0.03, grip: 0.8, darken: 0.62, gloss: 0.55),
-            heat: (specific_heat: 900.0, friction_heating: 30.0, cool_rate: 0.05, char_at: 250.0, char_rate: 0.02, char_albedo: 0.18, char_grip: 1.0),
+            heat: (specific_heat: 900.0, friction_heating: 30.0, cool_rate: 0.05, char_at: 250.0, char_rate: 0.02, char_albedo: 0.05, char_grip: 1.0),
         ),
         (
             name: "thatch", density: 200.0,
@@ -22,20 +22,20 @@
             appearance: (albedo: (0.55, 0.22, 0.14), roughness: 0.7),
             contact: (friction: 0.5, static_friction: 0.6, restitution: 0.2),
             wetting: (absorb: 0.3, dry_rate: 0.06, grip: 0.7, darken: 0.65, gloss: 0.45),
-            heat: (specific_heat: 900.0, friction_heating: 30.0, cool_rate: 0.08, char_at: 400.0, char_rate: 0.01, char_albedo: 0.3, char_grip: 1.0),
+            heat: (specific_heat: 900.0, friction_heating: 30.0, cool_rate: 0.08, char_at: 400.0, char_rate: 0.01, char_albedo: 0.12, char_grip: 1.0),
         ),
         (
             name: "stone", density: 2500.0,
             appearance: (albedo: (0.34, 0.33, 0.31), roughness: 0.9),
             contact: (friction: 0.6, static_friction: 0.7, restitution: 0.2),
             wetting: (absorb: 0.4, dry_rate: 0.04, grip: 0.75, darken: 0.6, gloss: 0.5),
-            heat: (specific_heat: 800.0, friction_heating: 30.0, cool_rate: 0.04, char_at: 300.0, char_rate: 0.01, char_albedo: 0.35, char_grip: 1.0),
+            heat: (specific_heat: 800.0, friction_heating: 30.0, cool_rate: 0.04, char_at: 300.0, char_rate: 0.01, char_albedo: 0.15, char_grip: 1.0),
         ),
         (
             name: "cobble", density: 2400.0,
             appearance: (albedo: (0.3, 0.29, 0.27), roughness: 0.85),
             contact: (friction: 0.65, static_friction: 0.75, restitution: 0.15),
-            wetting: (absorb: 0.9, dry_rate: 0.03, grip: 0.7, darken: 0.5, gloss: 0.35),
+            wetting: (absorb: 0.9, dry_rate: 0.03, grip: 0.7, darken: 0.4, gloss: 0.85),
             heat: (specific_heat: 800.0, friction_heating: 30.0, cool_rate: 0.04, char_at: 400.0, char_rate: 0.01, char_albedo: 0.4, char_grip: 1.0),
         ),
         (

@@ -286,7 +286,16 @@ pub fn build(
             {
                 continue;
             }
-            let (tint, rough_k) = state_factors(&lib, d.surface, state);
+            let (mut tint, mut rough_k) = state_factors(&lib, d.surface, state);
+            if std::ptr::eq(state, &burnt) {
+                // Soot over the char.
+                tint = tint.map(|t| t * 0.6);
+            }
+            if weather == Weather::Snow && s == Surface::Paving {
+                // A dusting of snow on the cobbles: lighter, matt.
+                tint = [2.4, 2.5, 2.8];
+                rough_k = 1.0;
+            }
             let pack = d.pack.map(|p| &packs[p]);
             let (base, normal, orm) = match (pack, s) {
                 (Some(m), _) => (&m.base, m.normal.as_ref(), m.orm.as_ref()),

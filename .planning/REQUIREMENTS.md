@@ -15,7 +15,7 @@ Scope rule: no workarounds, every cause is found (a skipped test or a loosened t
 - [x] **VIL-04**: `docs/sdk-usage.md` names every flag; a test fails when it does not; a GPU test renders the square (lit windows, shot and weather change the picture, a render repeats bit for bit); ADR-0105
 - [x] **VIL-05**: Clustered point lights with firelight flicker light the tavern interior against the cold dusk; haze in the interior shot; picture looked at (ADR-0106)
 - [x] **VIL-06**: Interior and exterior shots of the tavern kept as showcase pictures
-- [ ] **VIL-07**: Wet, snow and char variants driven by the material state system, each seen in a picture (ADR-0107)
+- [x] **VIL-07**: Wet, snow and char variants driven by the material state system, each seen in a picture (ADR-0107)
 - [ ] **VIL-08**: Tavern physics: tankards shatter and a skittles game plays through a Rhai script on the existing scripted-demos host; bodies drawn as lit meshes (ADR-0108)
 - [ ] **VIL-09**: The physics run replays bit for bit
 - [ ] **VIL-10**: Animated sign, smoke and waterwheel from explicit time (ADR-0109)

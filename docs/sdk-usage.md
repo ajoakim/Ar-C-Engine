@@ -176,7 +176,7 @@ cargo run --release -p village-demo --bin village -- --shot tavern --weather wet
 cargo run --release -p village-demo --bin village -- --live
 ```
 
-Flags: `--shot <name|all>` (square, tavern, interior, mill, church, aerial, stream; default square), `--out <dir>` (default `target/village`), `--size <w>x<h>` (default 1280x720), `--weather dry|wet|snow`, `--sun <degrees>` (sun elevation, default 4), `--time <seconds>` (scene time of the first frame), `--frames <n>` (frames rendered before the picture is kept, default 3), `--assets <dir>` (material maps), `--live` (a window with the fly camera: WASD, right mouse to look, Shift to go faster, Esc quits). Environment variables: `ARC_REQUIRE_ADAPTER=1` makes `tests/gpu_village.rs` fail instead of skip without an adapter and `ARC_SCENE_PNG_DIR=<dir>` makes it write its pictures.
+Flags: `--shot <name|all>` (square, tavern, interior, mill, church, aerial, stream, barn; default square), `--out <dir>` (default `target/village`), `--size <w>x<h>` (default 1280x720), `--weather dry|wet|snow`, `--sun <degrees>` (sun elevation, default 4), `--time <seconds>` (scene time of the first frame), `--frames <n>` (frames rendered before the picture is kept, default 3), `--assets <dir>` (material maps), `--live` (a window with the fly camera: WASD, right mouse to look, Shift to go faster, Esc quits). Environment variables: `ARC_REQUIRE_ADAPTER=1` makes `tests/gpu_village.rs` fail instead of skip without an adapter and `ARC_SCENE_PNG_DIR=<dir>` makes it write its pictures.
 
 ## Writing an application
 

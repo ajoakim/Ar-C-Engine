@@ -43,7 +43,7 @@ impl Default for Options {
 
 /// The camera shots by name: an eye and a target in the world, or in the tavern's own frame.
 pub const SHOTS: &[&str] = &[
-    "square", "tavern", "interior", "mill", "church", "aerial", "stream",
+    "square", "tavern", "interior", "mill", "church", "aerial", "stream", "barn",
 ];
 
 /// Eye and target of a shot (`None` for an unknown name). The tavern shots need the tavern.
@@ -67,6 +67,11 @@ pub fn shot(name: &str, tavern: &build::Tavern) -> Option<(DVec3, DVec3)> {
         "mill" => w([-14.0, 3.2, 32.0], [-30.0, 3.0, 46.0]),
         "church" => w([-2.0, 2.4, -2.0], [8.0, 9.0, -26.0]),
         "aerial" => w([-62.0, 36.0, 66.0], [0.0, 0.0, 0.0]),
+        "barn" => {
+            let (ex, ez) = (36.0, 22.0);
+            let y = f64::from(crate::world::height(ex as f32, ez as f32)) + 2.0;
+            (DVec3::new(ex, y, ez), DVec3::new(50.0, y + 0.8, 30.0))
+        }
         "stream" => w([14.5, 3.4, 49.0], [-14.0, 0.5, 62.0]),
         _ => return None,
     })

@@ -508,7 +508,7 @@ Goal: the first demonstration scene, a dusk village with a lit tavern, built fro
 
 - [x] **Phase 90: Building kit, village layout and demo app** (VIL-01..04, ADR-0105)
 - [x] **Phase 91: Dusk lighting and tavern interior** (VIL-05..06, ADR-0106)
-- [ ] **Phase 92: Material states: wet, snow, char** (VIL-07, ADR-0107)
+- [x] **Phase 92: Material states: wet, snow, char** (VIL-07, ADR-0107)
 - [ ] **Phase 93: Tavern physics and scripts** (VIL-08..09, ADR-0108)
 - [ ] **Phase 94: Animated props** (VIL-10, ADR-0109)
 - [ ] **Phase 95: Camera tour and live window** (VIL-11..12, ADR-0110)
@@ -601,7 +601,7 @@ Goal: the first demonstration scene, a dusk village with a lit tavern, built fro
 | 89. Milestone gate | v1.16 | 1/1 | Complete | 2026-12-14 |
 | 90. Building kit, village layout and demo app | v1.17 | 1/1 | Complete | 2026-12-14 |
 | 91. Dusk lighting and tavern interior | v1.17 | 1/1 | Complete | 2026-12-14 |
-| 92. Material states: wet, snow, char | v1.17 | 0/1 | Planned | - |
+| 92. Material states: wet, snow, char | v1.17 | 1/1 | Complete | 2026-12-14 |
 | 93. Tavern physics and scripts | v1.17 | 0/1 | Planned | - |
 | 94. Animated props | v1.17 | 0/1 | Planned | - |
 | 95. Camera tour and live window | v1.17 | 0/1 | Planned | - |

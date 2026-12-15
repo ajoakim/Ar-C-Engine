@@ -83,6 +83,10 @@ type Statics = BTreeMap<(Surface, bool), MeshBuilder>;
 
 fn add(statics: &mut Statics, parts: &Parts, yaw: f32, at: Vec3, burnt: bool, snow: bool) {
     for (s, m) in &parts.0 {
+        // A burnt building has no lit panes.
+        if burnt && *s == Surface::Window {
+            continue;
+        }
         if *s == Surface::Snow && !snow {
             continue;
         }

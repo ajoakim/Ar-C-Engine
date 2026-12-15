@@ -109,5 +109,29 @@ fn the_tavern_is_lit_by_its_own_fire_and_lamps() {
     );
     // The sky's ambient is shut out: indoors is darker than the square outside.
     let out = shot("square", Weather::Dry).expect("adapter");
-    assert!(mean_luma(&f) < mean_luma(&out), "indoors is darker than the square");
+    assert!(
+        mean_luma(&f) < mean_luma(&out),
+        "indoors is darker than the square"
+    );
+}
+
+#[test]
+fn snow_brightens_the_village_and_the_burnt_barn_is_dark() {
+    let Some(dry) = shot("square", Weather::Dry) else {
+        return;
+    };
+    let snow = shot("square", Weather::Snow).expect("adapter");
+    println!(
+        "mean luma dry {:.1} snow {:.1}",
+        mean_luma(&dry),
+        mean_luma(&snow)
+    );
+    assert!(mean_luma(&snow) > 1.05 * mean_luma(&dry), "snow is lighter");
+    // The barn wall (below the roof, left of the middle) is charred: far darker than plaster.
+    let barn = shot("barn", Weather::Dry).expect("adapter");
+    let (w, h) = (SIZE.0 as usize, SIZE.1 as usize);
+    let at = |f: &Frame, x: usize, y: usize| luma(&f.rgba[(y * w + x) * 4..][..4]);
+    let wall = at(&barn, w * 45 / 100, h * 52 / 100);
+    println!("barn wall luma {wall:.1}");
+    assert!(wall < 80.0, "a burnt wall is dark: {wall}");
 }
