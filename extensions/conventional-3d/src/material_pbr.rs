@@ -68,6 +68,56 @@ pub fn repack_orm(
     })
 }
 
+/// The maps of a material pack as the engine's PBR path takes them: base colour, normal and the
+/// occlusion-roughness-metallic map (Phase 90, ADR-0105).
+#[derive(Debug, Clone)]
+pub struct PackMaps {
+    /// Base colour (sRGB).
+    pub base: ImportedTexture,
+    /// Tangent-space normal (linear).
+    pub normal: Option<ImportedTexture>,
+    /// Occlusion (R), roughness (G), metallic (B).
+    pub orm: Option<ImportedTexture>,
+}
+
+/// Repack the maps of `m` (roughness and metallic each in the red channel of their own file) for
+/// `create_pbr_material`. `None` when the pack has no albedo.
+#[must_use]
+pub fn pack_maps(m: &crate::material_file::MaterialData) -> Option<PackMaps> {
+    let base = m.albedo.clone()?;
+    // The roughness and metallic maps become one glTF-style metallic-roughness texture.
+    let mr = match (&m.roughness, &m.metallic) {
+        (None, None) => None,
+        (r, mt) => {
+            let t = r.as_ref().or(mt.as_ref())?;
+            let at = |tex: &Option<ImportedTexture>, i: usize, default: u8| {
+                tex.as_ref().map_or(default, |t| t.rgba8[i * 4])
+            };
+            let same = |tex: &Option<ImportedTexture>| {
+                tex.as_ref()
+                    .is_none_or(|x| x.width == t.width && x.height == t.height)
+            };
+            if !same(r) || !same(mt) {
+                return None;
+            }
+            let rgba8 = (0..(t.width * t.height) as usize)
+                .flat_map(|i| [0, at(r, i, 255), at(mt, i, 0), 255])
+                .collect();
+            Some(ImportedTexture {
+                width: t.width,
+                height: t.height,
+                rgba8,
+            })
+        }
+    };
+    let orm = repack_orm(m.ao.as_ref(), mr.as_ref());
+    Some(PackMaps {
+        base,
+        normal: m.normal.clone(),
+        orm,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

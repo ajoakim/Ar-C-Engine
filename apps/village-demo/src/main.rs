@@ -1,0 +1,102 @@
+//! `village`: the demonstration village. Headless by default (`--out <dir>` writes pictures); with
+//! `--live` it opens a window.
+//!
+//! `village [--shot <name|all>] [--out <dir>] [--size <w>x<h>] [--weather dry|wet|snow]
+//! [--sun <degrees>] [--time <seconds>] [--frames <n>] [--assets <dir>] [--live]`
+#![allow(clippy::result_large_err)]
+
+use std::path::{Path, PathBuf};
+
+use engine_sdk::{AppConfig, WindowConfig, run_app};
+use village_demo::headless::{render, write_png};
+use village_demo::look::Weather;
+use village_demo::scene::{Options, SHOTS, Village};
+
+const USAGE: &str = "usage: village [--shot <name|all>] [--out <dir>] [--size <w>x<h>] [--weather dry|wet|snow] [--sun <degrees>] [--time <seconds>] [--frames <n>] [--assets <dir>] [--live]";
+
+fn run() -> Result<(), String> {
+    let mut opts = Options::default();
+    let (mut out, mut all, mut frames, mut live) =
+        (PathBuf::from("docs/images/village"), false, 3_u32, false);
+    let mut args = std::env::args().skip(1);
+    while let Some(flag) = args.next() {
+        if flag == "--live" {
+            live = true;
+            continue;
+        }
+        let v = args.next().ok_or(USAGE)?;
+        match flag.as_str() {
+            "--shot" if v == "all" => all = true,
+            "--shot" => opts.shot = v,
+            "--out" => out = PathBuf::from(v),
+            "--size" => {
+                let (w, h) = v.split_once('x').ok_or(USAGE)?;
+                opts.size = (
+                    w.parse().ok().filter(|n| *n >= 64).ok_or(USAGE)?,
+                    h.parse().ok().filter(|n| *n >= 64).ok_or(USAGE)?,
+                );
+            }
+            "--weather" => opts.weather = Weather::parse(&v).ok_or(USAGE)?,
+            "--sun" => {
+                opts.sun_deg = v
+                    .parse()
+                    .ok()
+                    .filter(|d: &f32| (-6.0..=60.0).contains(d))
+                    .ok_or(USAGE)?
+            }
+            "--time" => {
+                opts.start_s = v
+                    .parse()
+                    .ok()
+                    .filter(|t: &f32| t.is_finite() && *t >= 0.0)
+                    .ok_or(USAGE)?
+            }
+            "--frames" => frames = v.parse().ok().filter(|n| *n >= 1).ok_or(USAGE)?,
+            "--assets" => opts.assets = PathBuf::from(v),
+            _ => return Err(USAGE.into()),
+        }
+    }
+    if live {
+        let config = AppConfig {
+            window: WindowConfig {
+                title: "village".into(),
+                ..WindowConfig::default()
+            },
+            ..AppConfig::default()
+        };
+        return run_app(Village::live(opts), config).map_err(|e| e.to_string());
+    }
+    let shots: Vec<String> = if all {
+        SHOTS.iter().map(|s| (*s).to_owned()).collect()
+    } else {
+        vec![opts.shot.clone()]
+    };
+    for s in shots {
+        let o = Options {
+            shot: s.clone(),
+            ..opts.clone()
+        };
+        let (_, frame) = render(o, frames, 1.0 / 60.0).map_err(|e| e.to_string())?;
+        let path = out.join(format!("{s}.png"));
+        write_png(Path::new(&path), &frame)?;
+        println!(
+            "{} ({}x{}{})",
+            path.display(),
+            frame.size.0,
+            frame.size.1,
+            if frame.software {
+                ", software adapter"
+            } else {
+                ""
+            }
+        );
+    }
+    Ok(())
+}
+
+fn main() {
+    if let Err(e) = run() {
+        eprintln!("{e}");
+        std::process::exit(if e.starts_with("usage") { 2 } else { 1 });
+    }
+}

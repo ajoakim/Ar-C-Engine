@@ -19,6 +19,7 @@
 - ✅ **v1.14 Scripting and material simulation** — Phases 71-76 (shipped 2026-12-13, tech debt accepted) — [archive](milestones/v1.14-ROADMAP.md)
 - ✅ **v1.15 Debt paydown and in-scene text** — Phases 77-82 (shipped 2026-12-13, tech debt accepted) — [archive](milestones/v1.15-ROADMAP.md)
 - ✅ **v1.16 Demonstration foundations** — Phases 83-89 (shipped 2026-12-14, tech debt accepted) — [archive](milestones/v1.16-ROADMAP.md)
+- 🚧 **v1.17 German village demonstration** — Phases 90-96 (in progress, started 2026-12-14)
 - ⭐ **Phase 14 Real Earth: dataset-backed planet** — user-prioritised next (decided 2026-11-28); see below
 - ⭐ **Phase 15 Atmosphere, lighting and post (photographic orbit look)** - user-prioritised (decided 2026-11-28, after the user could not see a credible orbit view); see below
 - ⭐ **Phase 16 GPU offload (profile, compute framework, GPU-driven draw, GPU tile generation spike)** - user-prioritised (decided 2026-11-29: "focus on offloading work to the GPU from the CPU"); see below
@@ -501,6 +502,18 @@ Phases 83-89, 7 plans, 22/22 requirements satisfied (ADR-0099 to ADR-0104): seed
 
 </details>
 
+### v1.17 German village demonstration (Phases 90-96, in progress)
+
+Goal: the first demonstration scene, a dusk village with a lit tavern, built from the v1.16 foundations (promoted from backlog 999.38; geometry is generated procedurally in Rust, no Blender or Sculta).
+
+- [x] **Phase 90: Building kit, village layout and demo app** (VIL-01..04, ADR-0105)
+- [ ] **Phase 91: Dusk lighting and tavern interior** (VIL-05..06, ADR-0106)
+- [ ] **Phase 92: Material states: wet, snow, char** (VIL-07, ADR-0107)
+- [ ] **Phase 93: Tavern physics and scripts** (VIL-08..09, ADR-0108)
+- [ ] **Phase 94: Animated props** (VIL-10, ADR-0109)
+- [ ] **Phase 95: Camera tour and live window** (VIL-11..12, ADR-0110)
+- [ ] **Phase 96: Showcase and milestone gate** (VIL-13, GAT-14, GAT-15)
+
 ## Progress
 
 | Phase | Milestone | Plans Complete | Status | Completed |
@@ -586,6 +599,13 @@ Phases 83-89, 7 plans, 22/22 requirements satisfied (ADR-0099 to ADR-0104): seed
 | 87. Water surface | v1.16 | 1/1 | Complete | 2026-12-14 |
 | 88. Content pipeline | v1.16 | 1/1 | Complete | 2026-12-14 |
 | 89. Milestone gate | v1.16 | 1/1 | Complete | 2026-12-14 |
+| 90. Building kit, village layout and demo app | v1.17 | 1/1 | Complete | 2026-12-14 |
+| 91. Dusk lighting and tavern interior | v1.17 | 0/1 | Planned | - |
+| 92. Material states: wet, snow, char | v1.17 | 0/1 | Planned | - |
+| 93. Tavern physics and scripts | v1.17 | 0/1 | Planned | - |
+| 94. Animated props | v1.17 | 0/1 | Planned | - |
+| 95. Camera tour and live window | v1.17 | 0/1 | Planned | - |
+| 96. Showcase and milestone gate | v1.17 | 0/1 | Planned | - |
 
 ### Phase 16: GPU offload (USER-PRIORITISED)
 **Goal**: Move CPU work to the GPU where measurement says it pays, behind a capability negotiation with a CPU fallback, with the CPU function remaining the single source of truth for collision and gameplay (roadmap pillar GC).
@@ -894,7 +914,11 @@ Note: CELL-03 and CELL-04 partial from v1.6. Detail: `.planning/milestones/v1.6-
 **Plans:** 0 plans
 Note: partials and limits are in `.planning/milestones/v1.7-MILESTONE-AUDIT.md`, ADR-0051 to ADR-0055 and `docs/limitations.md`.
 
-### Phase 999.38: Engine demonstration: small German village with a tavern (BACKLOG)
+### Phase 999.38: Engine demonstration: small German village with a tavern (PROMOTED)
+
+Promoted to milestone v1.17, Phases 90-96 (2026-12-14) on instruction, with Rust-generated geometry instead of Blender or Sculta (none is installed).
+
+(original text)
 
 **Goal:** A showcase scene that exercises the renderer, physics, scripting and materials together: half-timbered houses around a market square, a well, a church, a stream and mill, and a tavern lit from inside (clustered lights, firelight against a cold dusk, volumetric haze), cobble, plaster, timber, thatch and iron materials, snow and wet variants through the material state system, tavern props with physics (barrels, tankards that shatter, a skittles game), animated props (swinging sign, smoke, waterwheel) and a scripted camera tour. First of the two demonstration scenes; models are built with the headless tools (Blender CLI or Sculta, GLB output only; Sculta is GPL-3.0 so it stays an external tool and is never linked).
 **Requirements:** TBD

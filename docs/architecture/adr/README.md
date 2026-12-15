@@ -104,5 +104,6 @@ To add an ADR, copy `0000-template.md` to the next free number (4-digit zero-pad
 | [0102](0102-gltf-pbr-materials-on-import.md) | glTF PBR materials on import | accepted |
 | [0103](0103-water-surface.md) | Water surface | accepted |
 | [0104](0104-content-pipeline-and-asset-sidecars.md) | Content pipeline and asset sidecars | accepted |
+| [0105](0105-village-building-kit.md) | Village building kit and demo app | accepted |
 
 The LOD transition technique (WS-05) is the combination of [ADR-0010](0010-terrain-lod-skirts-and-shared-border-sampling.md) (skirts, shared-border sampling) and [ADR-0014](0014-vertex-morph-attribute-geomorphing.md) (geomorphing), extended by [ADR-0031](0031-appearance-morph.md) (appearance morph).

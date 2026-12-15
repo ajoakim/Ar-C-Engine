@@ -1,0 +1,89 @@
+//! The village renders on a real adapter (Phase 90, ADR-0105): a dusk picture of the square with
+//! lit windows against a darker sky and ground, a picture that changes with the shot and with the
+//! weather, and a second render with the same options that is bit-identical. Skips without an
+//! adapter unless `ARC_REQUIRE_ADAPTER=1`; `ARC_SCENE_PNG_DIR` writes the pictures.
+#![allow(clippy::result_large_err)]
+
+use village_demo::headless::{Frame, backend, render, write_png};
+use village_demo::look::Weather;
+use village_demo::scene::Options;
+
+const SIZE: (u32, u32) = (480, 270);
+
+fn shot(name: &str, weather: Weather) -> Option<Frame> {
+    if backend((16, 16)).is_err() {
+        assert!(
+            std::env::var("ARC_REQUIRE_ADAPTER").as_deref() != Ok("1"),
+            "{name}: no adapter"
+        );
+        println!("SKIP {name}: no adapter");
+        return None;
+    }
+    let opts = Options {
+        shot: name.to_owned(),
+        weather,
+        size: SIZE,
+        ..Options::default()
+    };
+    let (_, frame) = render(opts, 3, 1.0 / 60.0).expect("render");
+    if let Ok(dir) = std::env::var("ARC_SCENE_PNG_DIR") {
+        write_png(
+            &std::path::Path::new(&dir).join(format!("village_{name}_{}.png", weather.name())),
+            &frame,
+        )
+        .expect("png");
+    }
+    Some(frame)
+}
+
+fn luma(p: &[u8]) -> f32 {
+    0.2126 * f32::from(p[0]) + 0.7152 * f32::from(p[1]) + 0.0722 * f32::from(p[2])
+}
+
+fn mean_luma(f: &Frame) -> f32 {
+    f.rgba.chunks(4).map(luma).sum::<f32>() / (f.rgba.len() / 4) as f32
+}
+
+/// Share of pixels that are bright and warm (lit windows and lanterns).
+fn warm_bright(f: &Frame) -> f32 {
+    let n = f
+        .rgba
+        .chunks(4)
+        .filter(|p| p[0] > 235 && p[1] > 170 && p[2] < 235 && p[0] > p[2])
+        .count();
+    n as f32 / (f.rgba.len() / 4) as f32
+}
+
+fn diff_share(a: &Frame, b: &Frame) -> f64 {
+    let bad = a
+        .rgba
+        .iter()
+        .zip(&b.rgba)
+        .filter(|(x, y)| x.abs_diff(**y) > 2)
+        .count();
+    bad as f64 / a.rgba.len() as f64
+}
+
+#[test]
+fn the_village_is_a_dusk_picture_that_changes_with_shot_and_weather_and_repeats() {
+    let Some(dry) = shot("square", Weather::Dry) else {
+        return;
+    };
+    let m = mean_luma(&dry);
+    let warm = warm_bright(&dry);
+    println!("mean luma {m:.1}, warm bright share {warm:.4}");
+    assert!(
+        m > 25.0 && m < 190.0,
+        "a dusk picture is neither black nor white: {m}"
+    );
+    assert!(warm > 0.0005, "lit windows show: {warm}");
+    // A different shot is a different picture.
+    let tavern = shot("tavern", Weather::Dry).expect("adapter");
+    assert!(diff_share(&dry, &tavern) > 0.3);
+    // Rain darkens the village.
+    let wet = shot("square", Weather::Wet).expect("adapter");
+    assert!(mean_luma(&wet) < m, "wet {} vs dry {m}", mean_luma(&wet));
+    // The same options give the same bits.
+    let again = shot("square", Weather::Dry).expect("adapter");
+    assert_eq!(dry.rgba, again.rgba, "a render repeats");
+}

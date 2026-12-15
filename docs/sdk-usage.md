@@ -164,6 +164,20 @@ scripts/update-scripting-goldens.sh
 
 Environment variables: `ARC_UPDATE_GOLDENS=1` rewrites the scripting picture goldens (`apps/scripted-demos/tests/golden`) and writes `target/image-diff/scripting-contact-sheet.png`; `ARC_PHYSICS_PNG_DIR=<absolute dir>` makes the window test (`apps/scripted-demos/tests/live.rs`) write its pictures; `ARC_REQUIRE_ADAPTER=1` makes that test fail instead of skip when there is no software adapter. The window test takes about three minutes on the software adapter. The gate is described in [scripting-visual-gate.md](scripting-visual-gate.md).
 
+### German village demonstration (v1.17, ADR-0105)
+
+A dusk village with a half-timbered square, church, mill, stream and a tavern, built from the procedural kit in `conventional_3d::kit` and run by `apps/village-demo`.
+
+```sh
+# every shot to PNG (hardware adapter, or ARC_SOFTWARE=1)
+cargo run --release -p village-demo --bin village -- --shot all --out docs/images/village
+# one shot in the rain, then the window
+cargo run --release -p village-demo --bin village -- --shot tavern --weather wet
+cargo run --release -p village-demo --bin village -- --live
+```
+
+Flags: `--shot <name|all>` (square, tavern, interior, mill, church, aerial, stream; default square), `--out <dir>` (default `target/village`), `--size <w>x<h>` (default 1280x720), `--weather dry|wet|snow`, `--sun <degrees>` (sun elevation, default 4), `--time <seconds>` (scene time of the first frame), `--frames <n>` (frames rendered before the picture is kept, default 3), `--assets <dir>` (material maps), `--live` (a window with the fly camera: WASD, right mouse to look, Shift to go faster, Esc quits). Environment variables: `ARC_REQUIRE_ADAPTER=1` makes `tests/gpu_village.rs` fail instead of skip without an adapter and `ARC_SCENE_PNG_DIR=<dir>` makes it write its pictures.
+
 ## Writing an application
 
 An application implements `engine_sdk::App` and is driven either by `run_app` (window and surface) or by a `Runtime` over any backend (headless).

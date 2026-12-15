@@ -13,6 +13,7 @@ pub mod fly_camera;
 pub mod foliage;
 pub mod import;
 pub mod instances;
+pub mod kit;
 pub mod lab;
 pub mod lab_assets;
 mod lab_bvh;

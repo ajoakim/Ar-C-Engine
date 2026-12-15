@@ -190,6 +190,59 @@ pub fn noise_texture(size: u32, base: [u8; 3], amount: u8) -> ImportedTexture {
     }
 }
 
+/// Straw thatch: a colour map and a matching normal map of long stalks running along `v`
+/// (deterministic; Phase 90). `size` is the edge in texels.
+#[must_use]
+pub fn straw_textures(size: u32, base: [u8; 3]) -> (ImportedTexture, ImportedTexture) {
+    let n = size as usize;
+    let hash = |x: u32, y: u32| {
+        let mut h = x.wrapping_mul(0x9E37_79B1) ^ y.wrapping_mul(0x85EB_CA77) ^ 0x1234_5678;
+        h ^= h >> 15;
+        h = h.wrapping_mul(0x2C1B_3C6D);
+        h ^= h >> 13;
+        (h & 0xFFFF) as f32 / 65535.0
+    };
+    // A height map of stalks: a few texels wide across, long along v, each with its own offset.
+    let mut height = vec![0.0f32; n * n];
+    for y in 0..n {
+        for x in 0..n {
+            let stalk = hash((x / 2) as u32, 7);
+            let along = ((y as f32 + stalk * 60.0) / (14.0 + stalk * 40.0)).fract();
+            let cross = ((x % 2) as f32 - 0.5).abs();
+            height[y * n + x] =
+                0.55 * stalk + 0.35 * along + 0.1 * hash(x as u32, y as u32) - cross * 0.2;
+        }
+    }
+    let mut albedo = Vec::with_capacity(n * n * 4);
+    let mut normal = Vec::with_capacity(n * n * 4);
+    for y in 0..n {
+        for x in 0..n {
+            let h = |dx: usize, dy: usize| height[((y + dy) % n) * n + (x + dx) % n];
+            let (gx, gy) = (h(1, 0) - h(n - 1, 0), h(0, 1) - h(0, n - 1));
+            let len = (gx * gx * 9.0 + gy * gy * 9.0 + 1.0).sqrt();
+            let v = |c: f32| ((c * 0.5 + 0.5) * 255.0).round() as u8;
+            normal.extend_from_slice(&[v(-gx * 3.0 / len), v(-gy * 3.0 / len), v(1.0 / len), 255]);
+            let shade = 0.55 + 0.7 * height[y * n + x];
+            for c in base {
+                albedo.push((f32::from(c) * shade).clamp(0.0, 255.0) as u8);
+            }
+            albedo.push(255);
+        }
+    }
+    (
+        ImportedTexture {
+            width: size,
+            height: size,
+            rgba8: albedo,
+        },
+        ImportedTexture {
+            width: size,
+            height: size,
+            rgba8: normal,
+        },
+    )
+}
+
 /// A single textured cube model built without any file.
 #[must_use]
 pub fn procedural_cube_model() -> ImportedModel {

@@ -21,6 +21,7 @@ members = [
     "extensions/physics/physics-materials",
     "extensions/scripting/script-core",
     "apps/scripted-demos",
+    "apps/village-demo",
     "extensions/planetary/planetary-core",
     "extensions/planetary/planetary-dataset",
     "extensions/planetary/planetary-terrain",
@@ -64,6 +65,8 @@ physics-core = { path = "extensions/physics/physics-core" }
 physics-materials = { path = "extensions/physics/physics-materials" }
 physics-demo = { path = "extensions/physics/physics-demo" }
 script-core = { path = "extensions/scripting/script-core" }
+conventional-3d = { path = "extensions/conventional-3d" }
+scripted-demos = { path = "apps/scripted-demos" }
 cargo_metadata = "0.23.1"
 glam = { version = "0.34.3", features = ["serde"] }
 tracing = "0.1.44"
@@ -106,3 +109,26 @@ opt-level = 2
 # The pool pictures are ray traced on the CPU; unoptimised they take seconds each (ADR-0079).
 [profile.dev.package.physics-demo]
 opt-level = 2
+
+# The village demonstration builds its meshes and decodes about ten 512 px material packs at start;
+# unoptimised that took a minute (Phase 90).
+[profile.dev.package.conventional-3d]
+opt-level = 2
+
+[profile.dev.package.village-demo]
+opt-level = 2
+
+[profile.dev.package.image]
+opt-level = 3
+
+[profile.dev.package.png]
+opt-level = 3
+
+[profile.dev.package.fdeflate]
+opt-level = 3
+
+[profile.dev.package.flate2]
+opt-level = 3
+
+[profile.dev.package.miniz_oxide]
+opt-level = 3

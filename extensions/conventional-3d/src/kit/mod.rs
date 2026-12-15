@@ -1,0 +1,226 @@
+//! A building kit that emits meshes (Phase 90, ADR-0105): timber-framed houses, a church, a well,
+//! a mill with its wheel, a bridge and the props of a tavern, all built in Rust from boxes, beams
+//! and solids of revolution, so no modelling tool is needed.
+//!
+//! Every builder returns [`Parts`]: one mesh per [`Surface`] (plaster, timber, thatch, ...). The
+//! application gives each surface a material and places the parts. Origin of a building is the
+//! middle of its footprint at ground level, the front faces +Z, units metres. Geometry is
+//! deterministic: the same specification gives the same bits.
+
+mod builder;
+mod buildings;
+mod props;
+mod terrain;
+
+use std::collections::BTreeMap;
+
+use engine_sdk::{Quat, Vec3};
+
+pub use builder::MeshBuilder;
+pub use buildings::{
+    HouseSpec, Opening, RoofKind, bridge, church, house, mill_house, panel, waterwheel,
+};
+pub use props::{
+    Hearth, barrel, bench, bottle, bucket, crate_box, fence, hay_bale, lantern_post, sign_board,
+    skittle, stall, table, tankard, tavern_interior, well,
+};
+pub use terrain::{ribbon, tiled_terrain};
+
+/// What a part of a building is made of; the application picks a material for each.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Surface {
+    /// Rough white plaster between the timbers.
+    Plaster,
+    /// Dark oak beams, frames, doors and shutters.
+    Timber,
+    /// Straw thatch.
+    Thatch,
+    /// Clay roof tiles.
+    Tile,
+    /// Cut stone: plinths, chimneys, wells, the church.
+    Stone,
+    /// Cobbles.
+    Paving,
+    /// Planks: floors, bridges, props.
+    Plank,
+    /// Wrought iron: hoops, hinges, lantern frames.
+    Iron,
+    /// Window panes lit from inside (emissive at dusk).
+    Window,
+    /// Cloth: awnings and banners.
+    Cloth,
+    /// Snow cover on roofs and sills (drawn only in the snow state).
+    Snow,
+    /// Embers and flames of a hearth (emissive).
+    Fire,
+    /// Glazed pottery and glass: tankards, bottles.
+    Ceramic,
+}
+
+/// One mesh builder per surface.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Parts(pub BTreeMap<Surface, MeshBuilder>);
+
+impl Parts {
+    /// Nothing yet.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The builder of `surface`, created on first use.
+    pub fn on(&mut self, surface: Surface) -> &mut MeshBuilder {
+        self.0.entry(surface).or_default()
+    }
+
+    /// Append every part of `other` rotated by `rotation` and moved by `at`.
+    pub fn place(&mut self, other: &Parts, rotation: Quat, at: Vec3) {
+        for (s, m) in &other.0 {
+            self.on(*s).append(m, rotation, at);
+        }
+    }
+
+    /// Append every part of `other` moved by `at`.
+    pub fn place_at(&mut self, other: &Parts, at: Vec3) {
+        self.place(other, Quat::IDENTITY, at);
+    }
+
+    /// Triangles over all surfaces.
+    #[must_use]
+    pub fn triangles(&self) -> usize {
+        self.0.values().map(MeshBuilder::triangles).sum()
+    }
+
+    /// Lowest and highest point over all surfaces.
+    #[must_use]
+    pub fn bounds(&self) -> (Vec3, Vec3) {
+        let (mut lo, mut hi) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
+        for m in self.0.values().filter(|m| !m.is_empty()) {
+            let (a, b) = m.bounds();
+            lo = lo.min(a);
+            hi = hi.max(b);
+        }
+        (lo, hi)
+    }
+}
+
+/// A small deterministic hash to pick variations from a seed.
+#[must_use]
+pub fn hash01(seed: u32, k: u32) -> f32 {
+    let mut h = seed.wrapping_mul(0x9E37_79B1) ^ k.wrapping_mul(0x85EB_CA77);
+    h ^= h >> 15;
+    h = h.wrapping_mul(0x2C1B_3C6D);
+    h ^= h >> 12;
+    h = h.wrapping_mul(0x297A_2D39);
+    h ^= h >> 15;
+    (h >> 8) as f32 / (1u32 << 24) as f32
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every part is well formed: indices in range, unit normals, finite positions.
+    fn check(name: &str, p: &Parts) {
+        assert!(p.triangles() > 0, "{name} is empty");
+        for (s, m) in &p.0 {
+            for t in &m.indices {
+                assert!(
+                    (*t as usize) < m.vertices.len(),
+                    "{name} {s:?}: index out of range"
+                );
+            }
+            for v in &m.vertices {
+                let n = Vec3::from(v.normal);
+                assert!(Vec3::from(v.position).is_finite(), "{name} {s:?}");
+                assert!(
+                    (n.length() - 1.0).abs() < 1e-3,
+                    "{name} {s:?}: normal {n:?}"
+                );
+            }
+            assert_eq!(m.indices.len() % 3, 0);
+        }
+    }
+
+    #[test]
+    fn every_builder_makes_well_formed_geometry() {
+        let spec = HouseSpec::default();
+        check("house", &house(&spec));
+        check("church", &church());
+        check("mill", &mill_house().0);
+        check("wheel", &waterwheel(2.3, 0.7, 12));
+        check("bridge", &bridge(11.0, 4.4, 1.6, 2.0));
+        check("barrel", &barrel(0.95, 0.38));
+        check("crate", &crate_box(0.7));
+        check("bale", &hay_bale(0.6, 1.1));
+        check("bench", &bench(1.5, 0.45));
+        check("table", &table(1.6, 0.8, 0.78));
+        check("well", &well(1.2));
+        check("stall", &stall(2.6, 1.8, 1));
+        check("fence", &fence(8.0));
+        check("lantern", &lantern_post(3.4).0);
+        check("sign", &sign_board().0);
+        check("tankard", &tankard());
+        check("bottle", &bottle());
+        check("skittle", &skittle());
+        check("tavern", &tavern_interior(12.0, 9.0, 3.0).0);
+    }
+
+    #[test]
+    fn the_same_specification_gives_the_same_bits_and_a_seed_changes_the_house() {
+        let a = HouseSpec::default();
+        assert_eq!(house(&a), house(&a));
+        let b = HouseSpec {
+            seed: 2,
+            ..a.clone()
+        };
+        assert_ne!(house(&a), house(&b));
+    }
+
+    #[test]
+    fn a_house_stays_within_its_footprint_and_roof() {
+        let s = HouseSpec::default();
+        let (lo, hi) = house(&s).bounds();
+        let reach_x = s.width * 0.5 + 0.6;
+        let reach_z = s.depth * 0.5 + s.jetty + s.overhang + 0.6;
+        assert!(lo.x > -reach_x && hi.x < reach_x, "{lo:?} {hi:?}");
+        assert!(lo.z > -reach_z && hi.z < reach_z, "{lo:?} {hi:?}");
+        assert!(
+            lo.y >= -1.01 && hi.y > s.storey * s.floors as f32,
+            "{lo:?} {hi:?}"
+        );
+        // Windows light up: every house has lit panes, thatch or tile, timber and plaster.
+        let p = house(&s);
+        for surface in [
+            Surface::Window,
+            Surface::Timber,
+            Surface::Plaster,
+            Surface::Thatch,
+            Surface::Stone,
+        ] {
+            assert!(
+                p.0.get(&surface).is_some_and(|m| !m.is_empty()),
+                "{surface:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_open_door_has_no_leaf_and_a_closed_one_has() {
+        let closed = house(&HouseSpec::default());
+        let open = house(&HouseSpec {
+            open_door: true,
+            ..HouseSpec::default()
+        });
+        let planks = |p: &Parts| p.0.get(&Surface::Plank).map_or(0, MeshBuilder::triangles);
+        assert!(planks(&closed) > planks(&open));
+    }
+
+    #[test]
+    fn hash01_is_in_range_and_spread() {
+        let v: Vec<f32> = (0..1000).map(|k| hash01(7, k)).collect();
+        assert!(v.iter().all(|x| (0.0..1.0).contains(x)));
+        let mean = v.iter().sum::<f32>() / 1000.0;
+        assert!((mean - 0.5).abs() < 0.05, "{mean}");
+    }
+}

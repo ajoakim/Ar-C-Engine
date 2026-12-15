@@ -219,6 +219,7 @@ jobs:
         run: |
           cargo test -p conventional-3d --locked --test gpu_scatter --test gpu_ibl --test gpu_materials --test gpu_water -- --test-threads=1
           cargo test -p engine-render-wgpu --locked --test ibl_gpu --test water_gpu -- --test-threads=1
+          cargo test -p village-demo --locked --test gpu_village -- --test-threads=1
       # Material lab (Phase 47): CPU-versus-GPU parity (all OSes, hardware too) and goldens. The
       # CPU golden is shared by every OS (macOS included); the GPU golden needs a software adapter.
       - name: Verify material lab GPU pass (FXC on Windows, explicit)
