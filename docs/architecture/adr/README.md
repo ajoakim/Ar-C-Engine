@@ -107,5 +107,6 @@ To add an ADR, copy `0000-template.md` to the next free number (4-digit zero-pad
 | [0105](0105-village-building-kit.md) | Village building kit and demo app | accepted |
 | [0106](0106-tavern-interior-lighting.md) | Tavern interior lighting | accepted |
 | [0107](0107-village-material-states.md) | Material states in the village | accepted |
+| [0108](0108-tavern-game-room-physics.md) | Tavern game room: physics driven by a script | accepted |
 
 The LOD transition technique (WS-05) is the combination of [ADR-0010](0010-terrain-lod-skirts-and-shared-border-sampling.md) (skirts, shared-border sampling) and [ADR-0014](0014-vertex-morph-attribute-geomorphing.md) (geomorphing), extended by [ADR-0031](0031-appearance-morph.md) (appearance morph).

@@ -552,7 +552,7 @@ pub fn tavern_interior(w: f32, d: f32, h: f32) -> (Parts, Hearth) {
         Hearth {
             fire,
             table: tables[0] + v(0.0, 0.78, 0.0),
-            lane: v(hx - 1.0, 0.03, hz - 0.2),
+            lane: v(hx - 1.0, 0.03, hz - 1.2),
             lamps,
         },
     )

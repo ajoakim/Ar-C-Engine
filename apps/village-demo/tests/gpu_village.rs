@@ -135,3 +135,28 @@ fn snow_brightens_the_village_and_the_burnt_barn_is_dark() {
     println!("barn wall luma {wall:.1}");
     assert!(wall < 80.0, "a burnt wall is dark: {wall}");
 }
+
+#[test]
+fn the_game_room_changes_as_the_script_plays() {
+    if backend((16, 16)).is_err() {
+        assert!(
+            std::env::var("ARC_REQUIRE_ADAPTER").as_deref() != Ok("1"),
+            "no adapter"
+        );
+        println!("SKIP: no adapter");
+        return;
+    }
+    let at = |start_s: f32| {
+        let opts = Options {
+            shot: "game".to_owned(),
+            size: SIZE,
+            start_s,
+            ..Options::default()
+        };
+        render(opts, 1, 1.0 / 60.0).expect("render").1
+    };
+    let (before, after) = (at(0.0), at(2.4));
+    let share = diff_share(&before, &after);
+    println!("game picture differs in {share:.4} of the channels");
+    assert!(share > 0.002, "pins and shards moved: {share}");
+}

@@ -2,7 +2,7 @@
 //! `--live` it opens a window.
 //!
 //! `village [--shot <name|all>] [--out <dir>] [--size <w>x<h>] [--weather dry|wet|snow]
-//! [--sun <degrees>] [--time <seconds>] [--frames <n>] [--assets <dir>] [--live]`
+//! [--sun <degrees>] [--time <seconds>] [--frames <n>] [--assets <dir>] [--script <file.rhai>] [--live]`
 #![allow(clippy::result_large_err)]
 
 use std::path::{Path, PathBuf};
@@ -53,6 +53,7 @@ fn run() -> Result<(), String> {
             }
             "--frames" => frames = v.parse().ok().filter(|n| *n >= 1).ok_or(USAGE)?,
             "--assets" => opts.assets = PathBuf::from(v),
+            "--script" => opts.script = PathBuf::from(v),
             _ => return Err(USAGE.into()),
         }
     }

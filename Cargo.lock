@@ -3191,6 +3191,7 @@ dependencies = [
  "physics-materials",
  "png",
  "ron",
+ "script-core",
  "scripted-demos",
  "serde",
 ]

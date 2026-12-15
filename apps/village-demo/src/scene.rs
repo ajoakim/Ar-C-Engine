@@ -26,6 +26,8 @@ pub struct Options {
     pub assets: PathBuf,
     /// Frame size in pixels (for level-of-detail selection).
     pub size: (u32, u32),
+    /// The Rhai script that runs the tavern game room.
+    pub script: PathBuf,
 }
 
 impl Default for Options {
@@ -37,13 +39,14 @@ impl Default for Options {
             start_s: 0.0,
             assets: look::materials_dir(),
             size: (1280, 720),
+            script: crate::physics::default_script(),
         }
     }
 }
 
 /// The camera shots by name: an eye and a target in the world, or in the tavern's own frame.
 pub const SHOTS: &[&str] = &[
-    "square", "tavern", "interior", "mill", "church", "aerial", "stream", "barn",
+    "square", "tavern", "interior", "mill", "church", "aerial", "stream", "barn", "game",
 ];
 
 /// Eye and target of a shot (`None` for an unknown name). The tavern shots need the tavern.
@@ -67,6 +70,7 @@ pub fn shot(name: &str, tavern: &build::Tavern) -> Option<(DVec3, DVec3)> {
         "mill" => w([-14.0, 3.2, 32.0], [-30.0, 3.0, 46.0]),
         "church" => w([-2.0, 2.4, -2.0], [8.0, 9.0, -26.0]),
         "aerial" => w([-62.0, 36.0, 66.0], [0.0, 0.0, 0.0]),
+        "game" => t([1.2, 1.3, 1.0], [-3.8, 0.15, 3.3]),
         "barn" => {
             let (ex, ez) = (36.0, 22.0);
             let y = f64::from(crate::world::height(ex as f32, ez as f32)) + 2.0;
@@ -100,6 +104,10 @@ pub struct Village {
     built: Option<Assembled>,
     eye: DVec3,
     fly: Option<FlyCamera>,
+    game: Option<crate::physics::Game>,
+    meshes: Option<crate::physics::Meshes>,
+    surfaces: std::collections::BTreeMap<conventional_3d::kit::Surface, MaterialId>,
+    static_items: usize,
     sky_ibl: f32,
     sky_ambient: [f32; 3],
     quit: bool,
@@ -117,6 +125,10 @@ impl Village {
             built: None,
             eye: DVec3::ZERO,
             fly: None,
+            game: None,
+            meshes: None,
+            surfaces: std::collections::BTreeMap::new(),
+            static_items: 0,
             sky_ibl: 1.0,
             sky_ambient: [0.0; 3],
             quit: false,
@@ -179,6 +191,15 @@ impl App for Village {
             (f.yaw, f.pitch) = look_angles(eye, target);
         }
         self.built = Some(built);
+        self.surfaces = looks.surface.clone();
+        self.static_items = scene.items.len();
+        self.meshes = Some(crate::physics::Meshes::new(res)?);
+        let mut game = crate::physics::Game::open(&self.opts.script).map_err(SdkError::App)?;
+        // Run the game room up to the start time, so a picture can show what happened.
+        for _ in 0..(self.opts.start_s * 60.0).round() as u32 {
+            game.advance(1.0 / 60.0);
+        }
+        self.game = Some(game);
         Ok(())
     }
 
@@ -202,6 +223,19 @@ impl App for Village {
         }
         let eye = scene.camera.position.local();
         self.eye = eye;
+        if let (Some(g), Some(m), Some(b)) = (
+            self.game.as_mut(),
+            self.meshes.as_ref(),
+            self.built.as_ref(),
+        ) {
+            g.advance(dt);
+            scene.items.truncate(self.static_items);
+            let surfaces = &self.surfaces;
+            let mat = |s| surfaces[&s];
+            if let Ok(items) = g.items(&b.tavern, m, &mat, scene.frames.root()) {
+                scene.items.extend(items);
+            }
+        }
         sky::refresh(scene, eye, self.time_s, self.opts.sun_deg);
         if let Some(b) = &self.built {
             // Indoors the sky's ambient and sun fade out: the room is lit by its own flames.

@@ -15,6 +15,7 @@ physics-core.workspace = true
 physics-materials.workspace = true
 png.workspace = true
 ron.workspace = true
+script-core.workspace = true
 scripted-demos.workspace = true
 serde.workspace = true
 
