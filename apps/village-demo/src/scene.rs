@@ -57,7 +57,7 @@ impl Default for Options {
             script: crate::physics::default_script(),
             tour: None,
             photo: Some(look::photo_dir()),
-            tonemap: Tonemap::Filmic,
+            tonemap: Tonemap::Aces,
             grain: 0.05,
             aberration: 0.003,
             bump: true,

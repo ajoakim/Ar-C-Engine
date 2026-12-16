@@ -2,6 +2,7 @@
 
 ## Milestones
 
+- ✅ **v1.19 Photoreal materials** — Phases 103-106 (shipped 2026-12-15, tech debt accepted) — [archive](milestones/v1.19-ROADMAP.md)
 - ✅ **v1.18 Village overhaul** — Phases 97-102 (shipped 2026-12-15, tech debt accepted) — [archive](milestones/v1.18-ROADMAP.md)
 - ✅ **v1.0 Engine Prototype** — Phases 1-8 incl. 7.1 (shipped 2026-11-27) — [archive](milestones/v1.0-ROADMAP.md)
 - ✅ **v1.1 Visual Fidelity & Flight** — Phases 9-16 (shipped 2026-12-05, audit gaps accepted) — [archive](milestones/v1.1-ROADMAP.md)

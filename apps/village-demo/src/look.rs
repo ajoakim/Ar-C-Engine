@@ -324,13 +324,13 @@ fn photo(s: Surface) -> Option<Ph> {
     let dirt = Some(([38, 32, 24], 0.7));
     let moss = Some(([52, 66, 30], 0.55));
     match s {
-        Surface::Plaster => p("plaster_white", [1.0, 0.97, 0.9], 0.5, 1.0, None),
-        Surface::PlasterOchre => p("plaster_ochre", [1.25, 1.05, 0.75], 0.5, 1.0, None),
-        Surface::PlasterPeach => p("plaster_white", [1.0, 0.72, 0.55], 0.5, 1.0, None),
-        Surface::PlasterBlue => p("plaster_grey", [0.62, 0.78, 1.1], 0.5, 1.0, None),
-        Surface::PlasterGreen => p("plaster_grey", [0.78, 1.02, 0.7], 0.5, 1.0, None),
-        Surface::PlasterCream => p("plaster_beige", [1.25, 1.12, 0.85], 0.5, 1.0, None),
-        Surface::PlasterRose => p("plaster_rose", [1.2, 0.9, 0.85], 0.5, 1.0, None),
+        Surface::Plaster => p("plaster_grey", [1.35, 1.3, 1.2], 0.35, 1.6, None),
+        Surface::PlasterOchre => p("plaster_ochre", [1.35, 1.1, 0.8], 0.35, 1.6, None),
+        Surface::PlasterPeach => p("plaster_rose", [1.55, 1.2, 1.0], 0.35, 1.6, None),
+        Surface::PlasterBlue => p("plaster_grey", [0.85, 1.05, 1.4], 0.35, 1.6, None),
+        Surface::PlasterGreen => p("plaster_grey", [1.0, 1.3, 0.95], 0.35, 1.6, None),
+        Surface::PlasterCream => p("plaster_beige", [1.4, 1.3, 1.0], 0.35, 1.6, None),
+        Surface::PlasterRose => p("plaster_rose", [1.35, 1.0, 0.95], 0.35, 1.6, None),
         Surface::Timber => p("timber_rough", [0.8, 0.62, 0.5], 0.5, 1.0, None),
         Surface::TimberRed => p("timber_rough", [1.1, 0.55, 0.4], 0.5, 1.0, None),
         Surface::Plank => p("timber_planks", [1.5, 1.2, 0.9], 0.5, 1.0, None),
@@ -341,7 +341,7 @@ fn photo(s: Surface) -> Option<Ph> {
         Surface::Stone => p("stone_old", [0.8; 3], 1.0, 1.0, moss),
         Surface::Ashlar => p("stone_ashlar", [0.85, 0.8, 0.74], 1.5, 1.0, None),
         Surface::Paving => p("cobble_a", [1.0; 3], 0.8, 1.2, dirt),
-        Surface::Iron => p("iron_rust", [0.32, 0.3, 0.28], 1.0, 1.0, None),
+        Surface::Iron => p("iron_rust", [0.16, 0.15, 0.14], 1.0, 1.0, None),
         Surface::Bark => p("bark_oak", [0.8, 0.75, 0.7], 1.0, 1.2, None),
         _ => None,
     }
@@ -634,7 +634,7 @@ pub fn build(
         [2.6, 2.7, 3.0]
     } else {
         let k = if ground_photo.is_some() {
-            [0.72, 0.78, 0.6]
+            [0.75, 1.0, 0.55]
         } else {
             [0.5, 0.72, 0.38]
         };

@@ -1,0 +1,36 @@
+#!/usr/bin/env python3
+"""Render the village pictures of docs/images/village (run `cargo build --release -p village-demo`
+first): every shot at 1280x720, then the side-by-side comparisons (bump off | on, dry | wet) and the
+four times of day. Needs Pillow."""
+import os, subprocess, sys, tempfile
+from PIL import Image
+
+EXE = os.path.abspath("target/release/village" + (".exe" if os.name == "nt" else ""))
+OUT = sys.argv[1] if len(sys.argv) > 1 else "docs/images/village"
+
+
+def shot(name, out, *extra, size="960x540"):
+    subprocess.run([EXE, "--shot", name, "--out", out, "--size", size, *extra], check=True, stdout=subprocess.DEVNULL)
+    return Image.open(os.path.join(out, name + ".png")).convert("RGB")
+
+
+def grid(path, tiles, cols):
+    w, h = tiles[0].size
+    img = Image.new("RGB", (w * cols, h * ((len(tiles) + cols - 1) // cols)))
+    for i, t in enumerate(tiles):
+        img.paste(t, ((i % cols) * w, (i // cols) * h))
+    img.save(os.path.join(OUT, path))
+
+
+subprocess.run([EXE, "--shot", "all", "--out", OUT], check=True, stdout=subprocess.DEVNULL)
+with tempfile.TemporaryDirectory() as t:
+    shot("square", t, "--weather", "snow", size="1280x720").save(os.path.join(OUT, "square-snow.png"))
+    for name, file in [("cobbles", "bump-cobbles.png"), ("roofs", "bump-roofs.png"), ("wall", "bump-wall.png")]:
+        grid(file, [shot(name, t, "--no-bump"), shot(name, t)], 2)
+    grid("wet-dry-cobbles.png", [shot("cobbles", t), shot("cobbles", t, "--weather", "wet")], 2)
+    grid("times-of-day.png", [
+        shot("street", t, "--sun", "8", "--azimuth", "340"),
+        shot("street", t, "--sun", "55"),
+        shot("street", t, "--sun", "10"),
+        shot("street", t, "--sun", "4"),
+    ], 2)

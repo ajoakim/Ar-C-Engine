@@ -538,6 +538,7 @@
 | v1.15 | n/a | 6 | Failure counts before and after every guessed fix; stale claims rerun and enforced; GPU path equals CPU twin byte for byte |
 | v1.16 | n/a | 7 | CPU twin per GPU path compared per pixel; every picture looked at and the look tuned, not the tolerance; crate guard tests run each phase |
 | v1.17 | n/a | 7 | Every shot rendered and read; time explicit everywhere; one flag-and-doc test per app |
+| v1.19 | n/a | 4 | Assets fetched, looked at and the unused ones dropped; tint, scale and tone map chosen from rendered pictures against the references (Hable filmic was tried and rejected); decode cache added after a 16-minute test run |
 | v1.18 | n/a | 6 | Rejected output redone against reference photographs; a tolerance was root-caused by bisecting the renderer path (OIT off, 1 puff, 3 puffs, f32) instead of kept |
 
 ### Top Lessons (Verified Across Milestones)

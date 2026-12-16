@@ -1,4 +1,4 @@
-# German village demonstration (v1.17, overhauled in v1.18)
+# German village demonstration (v1.17, overhauled in v1.18, photographic materials in v1.19)
 
 A small village at dusk, built to show the engine's pieces working together: a procedural building kit, the v1.16 foundations (scatter, level of detail, image-based lighting, glTF-style PBR materials, water), clustered point lights, the material state system (wet, snow, char), physics driven by a script and a scripted camera tour. It is an app, `apps/village-demo` (nothing may depend on it), and all geometry is generated in Rust: no modelling tool is needed.
 
@@ -23,9 +23,13 @@ v1.18 rebuilt the town to show the engine's materials, bump mapping and sky ligh
 | ![The mill](images/village/mill.png) | ![Snow](images/village/square-snow.png) |
 | The wheel dips into the stream | `--weather snow` |
 
+## Photographic materials (v1.19)
+
+v1.19 replaced the procedural maps with scanned CC0 texture sets from [Poly Haven](https://polyhaven.com) (16 sets at 1K in `assets/photo`, each with its licence, author, source and retrieval date; ADR-0114): cobbles, three weathered plasters tinted into the town palette, oak beams and planks, terracotta tiles, slate, reed, rough and dressed stone, rusty iron, moss and earth, oak bark. Textures repeat at their real size, every building gets its own phase of the pattern, dirt and moss are baked into the crevices of the cobbles and stone from the occlusion maps, and the picture gets ACES tone mapping with a little film grain and chromatic aberration (ADR-0115; `--grain`, `--aberration`, `--tonemap`). `--procedural-textures` draws the v1.18 maps again.
+
 ## Materials, bump mapping and sky (v1.18)
 
-Every surface has procedural albedo, normal, roughness and occlusion maps from one height field (`conventional_3d::texgen`). The left half of each picture is `--no-bump` (flat normals), the right half the normal maps.
+In v1.18 every surface had procedural albedo, normal, roughness and occlusion maps from one height field (`conventional_3d::texgen`, still the fallback). The left half of each picture is `--no-bump` (flat normals), the right half the normal maps.
 
 ![Cobbles with and without bump](images/village/bump-cobbles.png)
 ![Roof slate and tiles with and without bump](images/village/bump-roofs.png)
@@ -41,12 +45,14 @@ The same street at sunrise, noon, golden hour and the blue hour (`--sun`, `--azi
 | ![The market square](images/village/square.png) | ![The tavern front](images/village/tavern.png) |
 | ![The river crossing](images/village/bridge.png) | ![The valley from above](images/village/aerial.png) |
 
-Remaining gaps against the reference photographs: window openings are painted, leaves are geometric cards (no alpha cut-out), streets are straight, there is no ruined abbey, and the forest is thinner and darker than a photograph.
+Remaining gaps against the reference photographs: window openings are painted, leaves are geometric cards (no alpha cut-out, conifer needles are still procedural), streets are straight, there is no ruined abbey, the forest is thinner and darker than a photograph, there is no parallax relief or depth of field, and the geometry is plainer than real buildings (no dirt streaks, drainage, cables or signs of use). The v1.19 audit lists the differences in detail.
 
 ## Run it
 
 ```sh
 cargo run --release -p village-demo --bin village -- --shot all --out docs/images/village
+# every picture of this page, including the comparisons:
+python scripts/village_pictures.py docs/images/village
 cargo run --release -p village-demo --bin village -- --tour apps/village-demo/assets/tour.ron --out target/tour
 cargo run --release -p village-demo --bin village -- --live --tour apps/village-demo/assets/tour.ron
 ```

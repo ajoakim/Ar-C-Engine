@@ -53,6 +53,6 @@ fn every_set_is_cc0_attributed_loadable_and_listed() {
         total += dir_bytes(&e.path());
         n += 1;
     }
-    assert!(n >= 20, "only {n} sets");
+    assert!(n >= 16, "only {n} sets");
     assert!(total < 45 * 1024 * 1024, "{total} bytes");
 }

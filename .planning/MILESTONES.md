@@ -1,5 +1,15 @@
 # Milestones
 
+## v1.19 Photoreal materials (Shipped: 2026-12-15)
+
+**Delivered:** The village is drawn with scanned CC0 photographic PBR textures (16 Poly Haven sets at 1K under `assets/photo`, each with licence, author, source URL and retrieval date, enforced by a test; fetched by `scripts/fetch_polyhaven.py`) instead of procedural noise: cobbles, three weathered plasters tinted into the palette, beams and planks, terracotta, slate, reed, stone, iron, moss and earth, bark. Textures repeat at real-world size with a per-building phase and dirt or moss baked into the crevices; `--procedural-textures` keeps the v1.18 maps. The grade pass gained film grain and chromatic aberration with a CPU twin, GPU parity tests on the software adapter and an enforcing CI step. Pictures were re-rendered and compared with the reference photographs.
+
+**Phases completed:** 4 phases (103-106), 4 of 4 requirements satisfied with cuts (ADR-0114, ADR-0115)
+
+**Known gaps (tech debt):** no parallax or displacement (no height slot in the lit path), no depth of field, leaf cards and needles still procedural, no CC0 foliage or props, ACES kept over Hable filmic, per-surface GPU copies of the maps, nothing pushed. See `milestones/v1.19-MILESTONE-AUDIT.md`.
+
+---
+
 ## v1.18 Village overhaul (Shipped: 2026-12-15)
 
 **Delivered:** The v1.17 village was rebuilt to show the engine's materials, bump mapping and sky. A town kit v2 (seeded house types, steep roofs, jetties, real half-timbering, oriels, turrets, signs, lanterns, a clock gate, stone bridge with twin gate towers, wall, castle) and a row-based layout enclose narrow cobbled streets around a half-timbered square on a river terrace with vineyards and wooded hills. Real branching trees (oak, round, poplar, fir, spruce) are scattered with LOD. Every surface has procedural albedo, normal, roughness and occlusion maps (irregular cobbles with a wet variant, plaster, tiles, slate, timber, ashlar, bark, iron); `--no-bump` and `--azimuth` give the bump on/off and time-of-day pictures. The smoke jitter of v1.17 was traced to half-precision order-dependent OIT accumulation; a 32-bit accumulator removed it and the test tolerance.
