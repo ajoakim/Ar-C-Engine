@@ -1,8 +1,10 @@
-# German village demonstration (v1.17)
+# German village demonstration (v1.17, overhauled in v1.18)
 
 A small village at dusk, built to show the engine's pieces working together: a procedural building kit, the v1.16 foundations (scatter, level of detail, image-based lighting, glTF-style PBR materials, water), clustered point lights, the material state system (wet, snow, char), physics driven by a script and a scripted camera tour. It is an app, `apps/village-demo` (nothing may depend on it), and all geometry is generated in Rust: no modelling tool is needed.
 
-![The market square at dusk](images/village/square.png)
+![A narrow cobbled street at dusk](images/village/street.png)
+
+v1.18 rebuilt the town to show the engine's materials, bump mapping and sky lighting: varied half-timbered, plastered and stone houses in rows around narrow cobbled streets, a clock gate, a market square, a stone bridge with twin gate towers over the river, vineyard terraces, a castle on the hill and real branching trees (ADR-0111, ADR-0112). It is meant to be comparable in kind to old-town photographs, not to match them; see the gaps below.
 
 ## What is in it
 
@@ -20,6 +22,26 @@ A small village at dusk, built to show the engine's pieces working together: a p
 | The hearth and lamps against the dusk | A shattered tankard and the scattered pins |
 | ![The mill](images/village/mill.png) | ![Snow](images/village/square-snow.png) |
 | The wheel dips into the stream | `--weather snow` |
+
+## Materials, bump mapping and sky (v1.18)
+
+Every surface has procedural albedo, normal, roughness and occlusion maps from one height field (`conventional_3d::texgen`). The left half of each picture is `--no-bump` (flat normals), the right half the normal maps.
+
+![Cobbles with and without bump](images/village/bump-cobbles.png)
+![Roof slate and tiles with and without bump](images/village/bump-roofs.png)
+![Ashlar wall with and without bump](images/village/bump-wall.png)
+![Dry and wet cobbles](images/village/wet-dry-cobbles.png)
+
+The same street at sunrise, noon, golden hour and the blue hour (`--sun`, `--azimuth`): the atmosphere colours the sun, the sky and the haze, and image-based lighting tints the materials in shade.
+
+![Four times of day](images/village/times-of-day.png)
+
+| | |
+|---|---|
+| ![The market square](images/village/square.png) | ![The tavern front](images/village/tavern.png) |
+| ![The river crossing](images/village/bridge.png) | ![The valley from above](images/village/aerial.png) |
+
+Remaining gaps against the reference photographs: window openings are painted, leaves are geometric cards (no alpha cut-out), streets are straight, there is no ruined abbey, and the forest is thinner and darker than a photograph.
 
 ## Run it
 

@@ -1,67 +1,99 @@
-//! The village on the ground: terrain height, the stream, where the buildings stand and the
-//! streets run. CPU data only; nothing here knows the renderer.
+//! The town on the ground (v1.18, ADR-0111): terrain height with a river terrace, the hills, the
+//! terraced vineyards and the castle hill; where the rows of houses stand, the streets that run
+//! between them, the gate, walls, bridge and church. CPU data only; nothing here knows the
+//! renderer.
 
-use conventional_3d::kit::{HouseSpec, RoofKind, Surface};
+use conventional_3d::kit::{HouseSpec, RoofKind, Surface, TownSpec, hash01};
 
-/// Height of the water plane (the stream and the mill pond).
+/// Height of the water plane (the river).
 pub const WATER_LEVEL: f32 = 0.0;
-/// Height of the flat ground the village stands on.
-pub const PLATEAU: f32 = 1.6;
-/// Radius of the flat ground around the square.
-pub const FLAT_RADIUS: f32 = 42.0;
+/// Height of the flat river terrace the town stands on.
+pub const PLATEAU: f32 = 3.0;
 /// Half-size of the terrain square.
-pub const HALF_EXTENT: f32 = 200.0;
-/// Half-size of the coarse terrain beyond it.
-pub const FAR_EXTENT: f32 = 900.0;
+pub const HALF_EXTENT: f32 = 260.0;
+/// The market square: x0, z0, x1, z1.
+pub const SQUARE: [f32; 4] = [-13.0, -10.0, 13.0, 10.0];
+/// Centre of the castle hill.
+pub const CASTLE_HILL: [f32; 2] = [-110.0, -130.0];
+/// Where the mill stands.
+pub const MILL_AT: [f32; 2] = [-30.0, 56.0];
+/// Height of the ground under the mill.
+pub const MILL_GROUND: f32 = 0.9;
+/// The road crosses the river here.
+pub const BRIDGE_X: f32 = 0.0;
+/// Spans and span length of the bridge.
+pub const BRIDGE_SPANS: (u32, f32) = (4, 7.0);
 
 fn smooth(a: f32, b: f32, x: f32) -> f32 {
     let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
 }
 
-/// Where the stream's middle line is at `x`.
+/// Where the river's middle line is at `x`.
 #[must_use]
-pub fn stream_z(x: f32) -> f32 {
-    55.0 + 4.0 * (x * 0.034).sin() + 1.6 * (x * 0.09 + 1.0).sin()
+pub fn river_z(x: f32) -> f32 {
+    74.0 + 3.5 * (x * 0.028).sin() + 1.2 * (x * 0.07 + 1.0).sin()
 }
 
-/// Middle of the mill pond, where the stream widens.
-pub const POND: [f32; 3] = [-30.0, 54.5, 9.0];
+/// How far (x, z) is inside the town's terrace: under 1 is flat ground.
+fn terrace_radius(x: f32, z: f32) -> f32 {
+    let (dx, dz) = ((x + 9.0) / 76.0, (z - 5.0) / 64.0);
+    (dx * dx + dz * dz).sqrt()
+}
+
+/// Share (0 to 1) of the terraced vineyard slope at (x, z).
+#[must_use]
+pub fn vineyard_mask(x: f32, z: f32) -> f32 {
+    smooth(-62.0, -78.0, z)
+        * smooth(-135.0, -112.0, z)
+        * smooth(-45.0, -28.0, x)
+        * smooth(105.0, 85.0, x)
+}
 
 /// Ground height at (x, z).
 #[must_use]
 pub fn height(x: f32, z: f32) -> f32 {
+    let r_e = terrace_radius(x, z);
+    let flat = 1.0 - smooth(0.95, 1.3, r_e);
+    let rolling = 0.35 * (x * 0.07).sin() * (z * 0.06).cos() + 0.18 * (x * 0.19 + z * 0.13).sin();
     let r = (x * x + z * z).sqrt();
-    let rolling = 0.3 * (x * 0.07).sin() * (z * 0.06).cos() + 0.15 * (x * 0.19 + z * 0.13).sin();
-    // Hills rise beyond the village, higher to the north and the east.
-    let rise = smooth(FLAT_RADIUS + 18.0, 150.0, r);
-    // A bowl of mountains far out hides the end of the terrain.
-    let ring = 70.0
-        * smooth(130.0, 420.0, r)
+    // Wooded hills behind the town (north) and either side; the south bank stays lower.
+    let ridge = 0.6 + 0.4 * ((x * 0.021 + 0.6).sin() * (z * 0.017 - 0.4).cos());
+    let north = 62.0 * smooth(-48.0, -190.0, z) * ridge;
+    let sides = 26.0 * smooth(70.0, 190.0, x.abs()) * smooth(95.0, -40.0, z) * ridge;
+    let bumps = 5.0 * (x * 0.05 + z * 0.043).sin().abs() * smooth(60.0, 120.0, r);
+    let (cx, cz) = (x - CASTLE_HILL[0], z - CASTLE_HILL[1]);
+    let castle = 58.0 * (-((cx * cx + cz * cz) / (46.0 * 46.0))).exp();
+    let ring = 110.0
+        * smooth(170.0, 420.0, r)
         * (0.6 + 0.4 * ((x * 0.011).sin() * (z * 0.013 + 1.0).cos()));
-    let hills = ring
-        + 16.0 * rise * (0.55 + 0.45 * ((x * 0.021 + 0.6).sin() * (z * 0.017 - 0.4).cos()))
-        + 5.0 * rise * (x * 0.05 + z * 0.043).sin().abs()
-        + 9.0 * smooth(40.0, 120.0, -z) * rise;
-    let flat = 1.0 - smooth(FLAT_RADIUS - 14.0, FLAT_RADIUS, r);
-    let base = PLATEAU + (rolling * (1.0 - flat)) + hills + 0.0 * flat;
-    // The stream and its pond: the bed lies below the water, the banks come up in a smooth ramp.
-    let d = (z - stream_z(x)).abs();
-    let mut carve = 1.0 - smooth(2.4, 6.6, d);
-    let dp = ((x - POND[0]).powi(2) + (z - POND[1]).powi(2)).sqrt();
-    carve = carve.max(1.0 - smooth(POND[2] - 3.5, POND[2] + 1.5, dp));
-    // Far out the stream closes (a gorge in the mountains), so no slit crosses the ring of hills.
-    carve *= 1.0 - smooth(230.0, 330.0, r);
-    let bed = -1.9;
-    base + (bed - base) * carve
+    let hills = north + sides + bumps + castle + ring;
+    let mut h = PLATEAU + (rolling + hills) * (1.0 - flat) + 0.15 * rolling * flat;
+    // Vineyard terraces: the slope turns into steps of about 2.4 m.
+    let m = vineyard_mask(x, z);
+    if m > 0.0 {
+        let step = 2.4;
+        let q = h / step;
+        let f = q - q.floor();
+        let terr = step * (q.floor() + smooth(0.7, 1.0, f));
+        h += (terr - h) * m;
+    }
+    // The mill's terrace, lower than the town, beside the water.
+    let dm = ((x - MILL_AT[0]).powi(2) + (z - MILL_AT[1]).powi(2)).sqrt();
+    h += (MILL_GROUND - h) * (1.0 - smooth(7.5, 16.0, dm));
+    // The river and its banks; far out it closes into a gorge.
+    let d = (z - river_z(x)).abs();
+    let carve = (1.0 - smooth(11.0, 17.0, d)) * (1.0 - smooth(230.0, 330.0, r));
+    let bed = -2.0;
+    h + (bed - h) * carve
 }
 
 /// A building to place.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Kind {
-    /// A half-timbered house.
-    House(HouseSpec),
-    /// The tavern: a house with a furnished ground floor.
+    /// A town house.
+    House(TownSpec),
+    /// The tavern: a house of the old kit with a furnished ground floor.
     Tavern(HouseSpec),
     /// The church with its tower.
     Church,
@@ -69,6 +101,12 @@ pub enum Kind {
     Mill,
     /// A burnt-out barn: charred timber and soot (the char material state).
     Barn(HouseSpec),
+    /// The gate tower with a clock: a passage along its local z, `[w, d, h, passage]`.
+    Gate([f32; 4]),
+    /// A round tower: radius, height, roof height, onion roof.
+    Tower([f32; 3], bool),
+    /// A stretch of wall along local x: length and height.
+    Wall(f32, f32),
 }
 
 /// A building at (x, z), turned by `yaw` about Y (front faces +z at yaw 0).
@@ -83,16 +121,17 @@ pub struct Placed {
 }
 
 impl Placed {
-    /// Half sizes (x, z) of the footprint before turning.
+    /// Half sizes (x, z) of the footprint before turning (the walls, not the eaves).
     #[must_use]
     pub fn half(&self) -> [f32; 2] {
         match &self.kind {
-            Kind::House(s) | Kind::Tavern(s) | Kind::Barn(s) => [
-                s.width * 0.5 + s.overhang,
-                s.depth * 0.5 + s.jetty.max(s.overhang),
-            ],
-            Kind::Church => [3.7, 12.8],
+            Kind::House(s) => [s.width * 0.5, s.depth * 0.5 + s.jetty],
+            Kind::Tavern(s) | Kind::Barn(s) => [s.width * 0.5, s.depth * 0.5 + s.jetty],
+            Kind::Church => [3.7, 12.4],
             Kind::Mill => [5.5, 4.2],
+            Kind::Gate(g) => [g[0] * 0.5, g[1] * 0.5],
+            Kind::Tower(t, _) => [t[0], t[0]],
+            Kind::Wall(l, _) => [*l * 0.5, 0.7],
         }
     }
 
@@ -108,19 +147,6 @@ impl Placed {
     }
 }
 
-fn house(w: f32, d: f32, floors: u32, roof: RoofKind, seed: u32) -> HouseSpec {
-    HouseSpec {
-        width: w,
-        depth: d,
-        floors,
-        roof,
-        seed,
-        chimney: Some(w * 0.25),
-        door_x: (seed % 3) as f32 * 0.6 - 0.6,
-        ..HouseSpec::default()
-    }
-}
-
 /// The tavern's specification (also needed by its interior).
 #[must_use]
 pub fn tavern_spec() -> HouseSpec {
@@ -131,123 +157,197 @@ pub fn tavern_spec() -> HouseSpec {
         storey: 3.0,
         jetty: 0.5,
         pitch: 0.8,
-        roof: RoofKind::Thatch,
+        roof: RoofKind::Tile,
         overhang: 0.55,
         chimney: Some(-5.1),
         chimney_from: 3.0,
         door_x: 0.0,
         open_door: true,
         window: [1.0, 1.15, 0.95],
+        wall: Surface::PlasterOchre,
         seed: 31,
         ..HouseSpec::default()
     }
 }
 
-/// Every building of the village.
+/// The tavern's outside in the town kit: the same walls, door and storeys as `tavern_spec`.
+#[must_use]
+pub fn tavern_town_spec() -> TownSpec {
+    use conventional_3d::kit::{Pattern, RoofShape};
+    let mut s = TownSpec::from_seed(31, 12.0, 9.0, 2);
+    s.ground = 3.0;
+    s.storey = 3.0;
+    s.jetty = 0.5;
+    s.pitch = 1.0;
+    s.roof = RoofShape::Gable;
+    s.roofing = Surface::Tile;
+    s.gable_front = false;
+    s.plaster = Surface::PlasterOchre;
+    s.timber = Surface::Timber;
+    s.pattern = Pattern::Cross;
+    s.framed = true;
+    s.stone_ground = false;
+    s.dormers = 2;
+    s.chimney = Some(-5.1);
+    s.oriel = None;
+    s.turret = None;
+    s.balcony = false;
+    s.shutters = true;
+    s.flower_boxes = true;
+    s.sign = false;
+    s.door = Some(0.5);
+    s.open_door = true;
+    s.drainpipe = false;
+    s
+}
+
+/// A row of houses along a street edge: `p0` is the left end of the line seen from the street,
+/// `yaw` the way the fronts face, `len` the length to fill. Widths vary and are scaled to fill
+/// the length exactly; storeys and depths follow hashes of `seed`.
+fn row(
+    out: &mut Vec<Placed>,
+    p0: [f32; 2],
+    yaw: f32,
+    len: f32,
+    seed: u32,
+    floors: [u32; 2],
+    stagger: f32,
+) {
+    let (s, c) = yaw.sin_cos();
+    let (u, f) = ([c, -s], [s, c]);
+    let mut widths = Vec::new();
+    let mut sum = 0.0;
+    let mut i = 0;
+    while sum < len - 3.0 {
+        let w = 4.6 + 4.2 * hash01(seed, 100 + i);
+        widths.push(w);
+        sum += w;
+        i += 1;
+    }
+    if widths.is_empty() {
+        widths.push(len);
+        sum = len;
+    }
+    let k = len / sum;
+    let mut x = 0.0;
+    for (i, w) in widths.iter().enumerate() {
+        let w = w * k;
+        let hs = seed.wrapping_mul(31).wrapping_add(i as u32 * 7 + 1);
+        let depth = 8.0 + 2.6 * hash01(hs, 3);
+        let nf = floors[0] + (hash01(hs, 4) * (floors[1] - floors[0] + 1) as f32) as u32;
+        let nf = nf.min(floors[1]);
+        let mut spec = TownSpec::from_seed(hs, (w - 0.1).max(3.0), depth, nf);
+        if (i == 0 || i + 1 == widths.len()) && hash01(hs, 9) > 0.55 && w > 5.0 {
+            spec.turret = Some(if i == 0 { -1 } else { 1 });
+        }
+        let back = stagger * hash01(hs, 5);
+        let mid = x + w * 0.5;
+        let p = [p0[0] + u[0] * mid, p0[1] + u[1] * mid];
+        let d = depth * 0.5 + back;
+        out.push(Placed {
+            kind: Kind::House(spec),
+            at: [p[0] - f[0] * d, p[1] - f[1] * d],
+            yaw,
+        });
+        x += w;
+    }
+}
+
+/// Every building of the town.
 #[must_use]
 pub fn buildings() -> Vec<Placed> {
     use std::f32::consts::{FRAC_PI_2, PI};
-    let h = |w, d, f, r, s| Kind::House(house(w, d, f, r, s));
-    vec![
-        // North side of the square (they face +z).
-        Placed {
-            kind: h(8.0, 6.5, 2, RoofKind::Thatch, 1),
-            at: [-21.0, -17.5],
-            yaw: 0.0,
-        },
-        Placed {
-            kind: h(7.0, 6.0, 2, RoofKind::Tile, 2),
-            at: [-9.0, -17.0],
-            yaw: 0.0,
-        },
-        Placed {
-            kind: Kind::Church,
-            at: [8.0, -30.0],
-            yaw: 0.0,
-        },
-        Placed {
-            kind: h(8.5, 6.5, 2, RoofKind::Thatch, 4),
-            at: [24.0, -18.0],
-            yaw: 0.0,
-        },
-        // West side (they face +x).
-        Placed {
-            kind: h(7.0, 6.0, 2, RoofKind::Tile, 5),
-            at: [-20.0, -4.0],
+    let mut b: Vec<Placed> = Vec::new();
+    // The market square: rows on its four sides with the streets' mouths between them.
+    row(&mut b, [-13.0, -10.0], 0.0, 14.75, 11, [3, 4], 0.0);
+    row(&mut b, [6.25, -10.0], 0.0, 6.75, 12, [3, 4], 0.0);
+    row(&mut b, [13.0, -10.0], -FRAC_PI_2, 3.9, 13, [3, 4], 0.0);
+    row(&mut b, [13.0, 6.1], -FRAC_PI_2, 3.9, 14, [3, 4], 0.0);
+    row(&mut b, [13.0, 10.0], PI, 10.25, 15, [3, 4], 0.0);
+    row(&mut b, [-2.75, 10.0], PI, 10.25, 16, [3, 4], 0.0);
+    row(&mut b, [-13.0, 10.0], FRAC_PI_2, 7.5, 17, [3, 4], 0.0);
+    row(&mut b, [-13.0, -2.5], FRAC_PI_2, 7.5, 18, [3, 4], 0.0);
+    b.push(Placed {
+        kind: Kind::Tavern(tavern_spec()),
+        at: [17.5, 0.0],
+        yaw: -FRAC_PI_2,
+    });
+    // The west street to the gate: two long rows.
+    row(&mut b, [-62.5, -2.7], 0.0, 38.0, 21, [2, 4], 0.7);
+    row(&mut b, [-24.5, 2.7], PI, 38.0, 22, [2, 4], 0.7);
+    // The north street to the church.
+    row(&mut b, [1.75, -22.0], FRAC_PI_2, 14.0, 23, [2, 4], 0.4);
+    row(&mut b, [6.25, -36.0], -FRAC_PI_2, 14.0, 24, [2, 4], 0.4);
+    b.push(Placed {
+        kind: Kind::Church,
+        at: [4.0, -48.2],
+        yaw: 0.0,
+    });
+    // The south road to the bridge.
+    row(&mut b, [-2.7, 50.0], FRAC_PI_2, 28.0, 25, [2, 3], 0.5);
+    row(&mut b, [2.7, 22.0], -FRAC_PI_2, 28.0, 26, [2, 3], 0.5);
+    // Lanes behind the main streets: south-west, east and north-east.
+    row(&mut b, [-62.0, 33.3], 0.0, 36.0, 27, [2, 3], 0.6);
+    row(&mut b, [-26.0, 38.7], PI, 36.0, 28, [2, 3], 0.6);
+    row(&mut b, [14.0, 33.3], 0.0, 36.0, 29, [2, 3], 0.6);
+    row(&mut b, [50.0, 38.7], PI, 36.0, 30, [2, 3], 0.6);
+    row(&mut b, [18.0, -29.7], 0.0, 32.0, 31, [2, 3], 0.6);
+    row(&mut b, [50.0, -24.3], PI, 32.0, 32, [2, 3], 0.6);
+    // The gate tower with its clock, the walls and the corner towers.
+    b.push(Placed {
+        kind: Kind::Gate([8.0, 7.0, 15.5, 3.8]),
+        at: [-66.0, 0.0],
+        yaw: FRAC_PI_2,
+    });
+    for (z, s) in [(44.0f32, 1.0f32), (-44.0, -1.0)] {
+        b.push(Placed {
+            kind: Kind::Wall(36.0, 6.5),
+            at: [-66.0, s * 23.0],
             yaw: FRAC_PI_2,
-        },
-        Placed {
-            kind: h(8.0, 6.5, 2, RoofKind::Thatch, 6),
-            at: [-20.5, 9.0],
-            yaw: FRAC_PI_2,
-        },
-        // South side (they face -z).
-        Placed {
-            kind: h(8.0, 6.0, 2, RoofKind::Thatch, 7),
-            at: [-8.0, 18.0],
-            yaw: PI,
-        },
-        Placed {
-            kind: h(7.0, 6.5, 2, RoofKind::Tile, 8),
-            at: [3.5, 18.5],
-            yaw: PI,
-        },
-        Placed {
-            kind: h(8.0, 6.0, 2, RoofKind::Thatch, 9),
-            at: [26.0, 22.0],
-            yaw: PI,
-        },
-        // East side: the tavern faces the square (-x).
-        Placed {
-            kind: Kind::Tavern(tavern_spec()),
-            at: [27.0, 0.0],
-            yaw: -FRAC_PI_2,
-        },
-        // Outlying cottages.
-        Placed {
-            kind: h(6.5, 5.0, 1, RoofKind::Thatch, 11),
-            at: [-38.0, 6.0],
-            yaw: FRAC_PI_2,
-        },
-        Placed {
-            kind: h(6.5, 5.0, 1, RoofKind::Thatch, 12),
-            at: [-34.0, -26.0],
-            yaw: 0.3,
-        },
-        Placed {
-            kind: h(7.0, 5.5, 2, RoofKind::Tile, 13),
-            at: [42.0, -14.0],
-            yaw: -FRAC_PI_2,
-        },
-        Placed {
-            kind: h(6.5, 5.0, 1, RoofKind::Thatch, 14),
-            at: [40.0, 18.0],
-            yaw: PI + 0.2,
-        },
-        // Mill: its +x side (with the wheel) faces the stream, to the south.
-        Placed {
-            kind: Kind::Mill,
-            at: [-30.0, 43.0],
-            yaw: -FRAC_PI_2,
-        },
-        // The burnt barn at the edge.
-        Placed {
-            kind: Kind::Barn(HouseSpec {
-                width: 10.0,
-                depth: 7.0,
-                floors: 1,
-                storey: 3.4,
-                jetty: 0.0,
-                pitch: 0.8,
-                chimney: None,
-                seed: 21,
-                wall: Surface::Plaster,
-                ..HouseSpec::default()
-            }),
-            at: [50.0, 30.0],
-            yaw: 0.5,
-        },
-    ]
+        });
+        b.push(Placed {
+            kind: Kind::Tower([2.8, 9.0, 6.0], false),
+            at: [-66.0, z],
+            yaw: 0.0,
+        });
+    }
+    // The bridge gate: a gatehouse between twin round towers at the town end of the bridge.
+    b.push(Placed {
+        kind: Kind::Gate([7.0, 4.0, 8.5, 4.0]),
+        at: [BRIDGE_X, 57.0],
+        yaw: 0.0,
+    });
+    for s in [-1.0f32, 1.0] {
+        b.push(Placed {
+            kind: Kind::Tower([2.5, 11.0, 6.5], true),
+            at: [BRIDGE_X + s * 6.3, 57.0],
+            yaw: 0.0,
+        });
+    }
+    // Mill by the water: its +x side (with the wheel) faces the river, to the south.
+    b.push(Placed {
+        kind: Kind::Mill,
+        at: MILL_AT,
+        yaw: -FRAC_PI_2,
+    });
+    // The burnt barn at the edge of the town.
+    b.push(Placed {
+        kind: Kind::Barn(HouseSpec {
+            width: 10.0,
+            depth: 7.0,
+            floors: 1,
+            storey: 3.4,
+            jetty: 0.0,
+            pitch: 0.8,
+            chimney: None,
+            seed: 21,
+            wall: Surface::Plaster,
+            ..HouseSpec::default()
+        }),
+        at: [72.0, 38.0],
+        yaw: 0.5,
+    });
+    b
 }
 
 /// A street as a polyline (x, z) and its width.
@@ -259,9 +359,6 @@ pub struct Street {
     pub width: f32,
 }
 
-/// The market square: a cobbled rectangle.
-pub const SQUARE: [f32; 4] = [-15.0, -12.5, 15.0, 12.5];
-
 /// The streets (the square is separate).
 #[must_use]
 pub fn streets() -> Vec<Street> {
@@ -270,22 +367,30 @@ pub fn streets() -> Vec<Street> {
         width,
     };
     vec![
-        // To the bridge and over the stream.
+        // The west street, through the gate and on to the country.
         s(
-            &[[12.0, 12.0], [13.0, 26.0], [10.0, 42.0], [9.0, 70.0]],
-            4.4,
+            &[[-13.0, 0.0], [-66.0, 0.0], [-100.0, -3.0], [-140.0, -8.0]],
+            5.6,
         ),
-        // West road.
+        // The north street to the church.
+        s(&[[4.0, -10.0], [4.0, -37.0]], 4.7),
+        // The south road, over the bridge.
+        s(&[[0.0, 10.0], [0.0, 56.0]], 5.6),
+        s(&[[0.0, 88.0], [1.0, 105.0], [8.0, 140.0]], 5.2),
+        // The lane to the mill and the lanes behind the main streets.
         s(
-            &[[-15.0, 0.0], [-38.0, 1.0], [-60.0, -6.0], [-90.0, -10.0]],
-            3.6,
+            &[
+                [-12.0, 12.0],
+                [-18.0, 25.0],
+                [-23.0, 36.0],
+                [-24.0, 44.0],
+                [-28.0, 53.0],
+            ],
+            3.4,
         ),
-        // East road past the tavern.
-        s(&[[15.0, 9.5], [38.0, 9.5], [62.0, 12.0], [100.0, 8.0]], 3.8),
-        // North road to the church door.
-        s(&[[8.0, -12.5], [8.0, -17.0]], 3.0),
-        // A lane to the mill.
-        s(&[[-14.0, 10.0], [-24.0, 30.0], [-28.0, 40.0]], 2.6),
+        s(&[[-64.0, 36.0], [-23.0, 36.0]], 5.0),
+        s(&[[14.0, 36.0], [56.0, 36.0]], 5.0),
+        s(&[[18.0, -27.0], [56.0, -27.0]], 5.0),
     ]
 }
 
@@ -297,6 +402,9 @@ pub fn occupied(x: f32, z: f32, margin: f32) -> bool {
         && z > SQUARE[1] - margin
         && z < SQUARE[3] + margin
     {
+        return true;
+    }
+    if terrace_radius(x, z) < 1.02 && z < 60.0 {
         return true;
     }
     if buildings().iter().any(|b| b.contains(x, z, margin)) {
@@ -314,10 +422,44 @@ pub fn occupied(x: f32, z: f32, margin: f32) -> bool {
     })
 }
 
-/// Whether (x, z) is in the stream or the pond (water) with `margin` around.
+/// Whether (x, z) is in the river (water) with `margin` around.
 #[must_use]
 pub fn in_water(x: f32, z: f32, margin: f32) -> bool {
     height(x, z) < WATER_LEVEL + margin
+}
+
+/// Vine rows on the terraces: (x, z, yaw) of each 5 m row, along the contours.
+#[must_use]
+pub fn vine_rows() -> Vec<(f32, f32, f32)> {
+    let mut out = Vec::new();
+    let mut z = -130.0f32;
+    while z < -60.0 {
+        let mut x = -44.0f32;
+        while x < 104.0 {
+            let (jx, jz) = (
+                hash01(x as u32 ^ 0x55, z as u32) * 2.0,
+                hash01(z as u32, x as u32) * 0.6,
+            );
+            let (px, pz) = (x + jx, z + jz);
+            let m = vineyard_mask(px, pz);
+            let h = height(px, pz);
+            let f = (h / 2.4).fract();
+            // Only on the flat part of a step, not on its riser.
+            if m > 0.85 && (0.1..0.6).contains(&f) && h > 6.0 {
+                let e = 1.0;
+                let (gx, gz) = (
+                    height(px + e, pz) - height(px - e, pz),
+                    height(px, pz + e) - height(px, pz - e),
+                );
+                // The contour direction is perpendicular to the gradient.
+                let yaw = (-gz).atan2(gx) * 0.0 + (gx).atan2(gz) + std::f32::consts::FRAC_PI_2;
+                out.push((px, pz, yaw));
+            }
+            x += 6.0;
+        }
+        z += 1.9;
+    }
+    out
 }
 
 #[cfg(test)]
@@ -325,55 +467,88 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_village_stands_on_flat_ground_above_the_water() {
+    fn the_town_stands_on_the_dry_terrace_and_the_river_is_deep_and_wide() {
         for b in buildings() {
             let (x, z) = (b.at[0], b.at[1]);
             if matches!(b.kind, Kind::Mill | Kind::Barn(_)) {
                 continue;
             }
             assert!(
-                (height(x, z) - PLATEAU).abs() < 0.8,
+                (height(x, z) - PLATEAU).abs() < 1.2,
                 "{b:?} at {}",
                 height(x, z)
             );
         }
-        assert!(height(0.0, stream_z(0.0)) < WATER_LEVEL - 1.0, "stream bed");
+        assert!(height(0.0, river_z(0.0)) < WATER_LEVEL - 1.0, "river bed");
         assert!(height(0.0, 0.0) > WATER_LEVEL + 1.0);
-        // Only the stream and the pond are below the water: sample the rest of the village.
-        for i in -40..40 {
-            for j in -40..15 {
-                let (x, z) = (i as f32 * 2.0, j as f32 * 2.0);
+        for i in -30..20 {
+            for j in -20..28 {
+                let (x, z) = (i as f32 * 3.0, j as f32 * 2.0);
                 assert!(height(x, z) > WATER_LEVEL + 0.3, "dry land at {x} {z}");
             }
         }
+        // A wide river: the water is at least twenty metres across at the bridge.
+        let wet = (0..60)
+            .filter(|k| in_water(BRIDGE_X, 55.0 + *k as f32, 0.0))
+            .count();
+        assert!(wet >= 20, "{wet} m of water");
     }
 
     #[test]
     fn no_two_buildings_overlap_and_none_stands_in_the_street_or_square() {
         let b = buildings();
         for (i, a) in b.iter().enumerate() {
-            // Corners and centre of `a` against every other footprint.
             let h = a.half();
             let (s, c) = a.yaw.sin_cos();
-            for (lx, lz) in [
-                (0.0, 0.0),
-                (h[0], h[1]),
-                (-h[0], h[1]),
-                (h[0], -h[1]),
-                (-h[0], -h[1]),
-            ] {
-                let (x, z) = (a.at[0] + c * lx + s * lz, a.at[1] - s * lx + c * lz);
-                for (j, o) in b.iter().enumerate() {
+            // A grid of points inside `a`, shrunk a little, against every other footprint.
+            for gx in -2..=2 {
+                for gz in -2..=2 {
+                    let (lx, lz) = (h[0] * 0.9 * gx as f32 / 2.0, h[1] * 0.9 * gz as f32 / 2.0);
+                    let (x, z) = (a.at[0] + c * lx + s * lz, a.at[1] - s * lx + c * lz);
+                    for (j, o) in b.iter().enumerate() {
+                        assert!(
+                            i == j || !o.contains(x, z, 0.0),
+                            "buildings {i} {:?} and {j} {:?} overlap at {x:.1} {z:.1}",
+                            a.kind,
+                            o.kind
+                        );
+                    }
                     assert!(
-                        i == j || !o.contains(x, z, 0.5),
-                        "buildings {i} and {j} overlap"
+                        !(x > SQUARE[0] + 0.3
+                            && x < SQUARE[2] - 0.3
+                            && z > SQUARE[1] + 0.3
+                            && z < SQUARE[3] - 0.3),
+                        "building {i} is in the square"
                     );
                 }
-                assert!(
-                    !(x > SQUARE[0] && x < SQUARE[2] && z > SQUARE[1] && z < SQUARE[3]),
-                    "building {i} is in the square"
-                );
             }
         }
+    }
+
+    #[test]
+    fn the_streets_are_enclosed_by_houses_on_both_sides() {
+        // Walking down the west street, every few metres there is a house within 8 m on each side.
+        let b = buildings();
+        for k in 0..12 {
+            let x = -26.0 - k as f32 * 2.8;
+            for side in [-1.0f32, 1.0] {
+                let near = b.iter().any(|p| p.contains(x, side * 6.0, 0.3));
+                assert!(near, "no house at x {x} on side {side}");
+            }
+        }
+        assert!(
+            buildings()
+                .iter()
+                .filter(|p| matches!(p.kind, Kind::House(_)))
+                .count()
+                >= 40
+        );
+    }
+
+    #[test]
+    fn vineyards_have_many_rows_on_the_hillside() {
+        let rows = vine_rows();
+        assert!(rows.len() > 40, "{} rows", rows.len());
+        assert!(rows.iter().all(|r| r.0.is_finite() && r.2.is_finite()));
     }
 }

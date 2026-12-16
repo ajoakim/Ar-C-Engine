@@ -1,5 +1,15 @@
 # Milestones
 
+## v1.18 Village overhaul (Shipped: 2026-12-15)
+
+**Delivered:** The v1.17 village was rebuilt to show the engine's materials, bump mapping and sky. A town kit v2 (seeded house types, steep roofs, jetties, real half-timbering, oriels, turrets, signs, lanterns, a clock gate, stone bridge with twin gate towers, wall, castle) and a row-based layout enclose narrow cobbled streets around a half-timbered square on a river terrace with vineyards and wooded hills. Real branching trees (oak, round, poplar, fir, spruce) are scattered with LOD. Every surface has procedural albedo, normal, roughness and occlusion maps (irregular cobbles with a wet variant, plaster, tiles, slate, timber, ashlar, bark, iron); `--no-bump` and `--azimuth` give the bump on/off and time-of-day pictures. The smoke jitter of v1.17 was traced to half-precision order-dependent OIT accumulation; a 32-bit accumulator removed it and the test tolerance.
+
+**Phases completed:** 6 phases (97-102), 7 of 7 requirements satisfied (ADR-0111 to ADR-0113)
+
+**Known gaps (tech debt):** painted window openings, geometric leaf cards (no alpha cut-out), straight streets, no ruined abbey, simplified half-hip, half-precision OIT remains where 32-bit blending is unsupported, a white river-bank line in aerial shots. See `milestones/v1.18-MILESTONE-AUDIT.md`.
+
+---
+
 ## v1.17 German village demonstration (Shipped: 2026-12-14)
 
 **Delivered:** The first demonstration scene: a small German village at dusk (`apps/village-demo`). A procedural Rust building kit makes half-timbered houses, a church, a mill with a water wheel, a bridge, props and a furnished tavern from specifications and seeds (no modelling tool is installed); a layout on a height function adds a square, streets, a stream, forests and a burnt barn. It draws with the v1.16 foundations (scatter with LOD, image-based lighting, water) plus cascaded shadows, fog and clustered lights; the tavern is lit by a flickering fire and lamps while the sky's ambient fades out indoors. Wet, snow and char variants come from the material state library. A Rhai script on the scripted-demos host runs a game room where a tankard shatters and a ball scatters nine pins, replaying bit for bit. The wheel, a swinging sign and chimney smoke move from scene time, and a keyframed camera tour (or a fly camera in a window) shows it all.

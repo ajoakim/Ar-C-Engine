@@ -2,10 +2,11 @@
 //! instance batches in the scene, and the list of things that move or glow (ADR-0105, ADR-0106).
 
 use std::collections::BTreeMap;
-use std::f32::consts::{FRAC_PI_2, PI};
+use std::f32::consts::FRAC_PI_2;
 
-use conventional_3d::foliage::{self, FoliageMesh};
-use conventional_3d::kit::{self, MeshBuilder, Parts, Surface};
+use conventional_3d::foliage;
+use conventional_3d::import::ImportedMesh;
+use conventional_3d::kit::{self, MeshBuilder, Parts, Surface, TreeKind};
 use conventional_3d::mesh_lod::{LodBatch, LodMeshLevel, build_chain};
 use conventional_3d::scatter::{ScatterRegion, ScatterSettings, scatter_batch};
 use engine_sdk::prelude::*;
@@ -101,13 +102,237 @@ fn ground_at(x: f32, z: f32) -> f32 {
     world::height(x, z)
 }
 
-fn upload_foliage(
+/// Whether trees may stand at (x, z): outside the town, the vineyards, the castle and the water.
+fn wooded(x: f64, z: f64, clear: [f32; 2]) -> bool {
+    let (xf, zf) = (x as f32, z as f32);
+    (xf - clear[0]).hypot(zf - clear[1]) > 18.0
+        && !world::occupied(xf, zf, 5.0)
+        && !world::in_water(xf, zf, 1.2)
+        && world::vineyard_mask(xf, zf) < 0.05
+        && ((xf - world::CASTLE_HILL[0]).powi(2) + (zf - world::CASTLE_HILL[1]).powi(2)).sqrt()
+            > 24.0
+}
+
+/// A slow field in [0, 1] that mixes the species into groves.
+fn grove(x: f64, z: f64, k: f64) -> f64 {
+    0.5 + 0.25 * ((x * 0.021 + k).sin() + (z * 0.017 - k * 1.3).cos())
+}
+
+/// One species of tree as two level-of-detail batches (bark and foliage) at the same places.
+#[allow(clippy::too_many_arguments)]
+fn tree_layer(
     res: &mut Resources<'_>,
     scene: &mut SceneState,
-    f: &FoliageMesh,
-    label: &'static str,
-) -> Result<(MeshHandle, MaterialId), SdkError> {
-    let tex = foliage::palette_texture(&f.palette);
+    looks: &Looks,
+    out: &mut Assembled,
+    kind: TreeKind,
+    seed: u32,
+    region: f64,
+    settings: ScatterSettings,
+    mask: &dyn Fn(f64, f64) -> bool,
+    ratios: &'static [f32],
+) -> Result<(), SdkError> {
+    let root = scene.frames.root();
+    let t = kit::tree(kind, seed);
+    let leaf_surface = if matches!(kind, TreeKind::Fir | TreeKind::Spruce) {
+        Surface::Needle
+    } else {
+        Surface::Leaf
+    };
+    let g = move |x: f64, z: f64| {
+        mask(x, z)
+            .then(|| f64::from(ground_at(x as f32, z as f32)))
+            .filter(|h| *h > f64::from(WATER_LEVEL) + 0.4)
+    };
+    let sizes = ScatterRegion {
+        min: [-region, -region],
+        max: [region, region],
+    };
+    for (mesh, surface) in [(&t.bark, Surface::Bark), (&t.leaves, leaf_surface)] {
+        let handle = res.create_lit_mesh("tree", &mesh.vertices, &mesh.indices)?;
+        let material = looks.surface[&surface];
+        let batch = scatter_batch(
+            handle,
+            material,
+            mesh,
+            root,
+            DVec3::ZERO,
+            &sizes,
+            &settings,
+            &g,
+        )
+        .map_err(|e| SdkError::App(e.to_string()))?;
+        if batch.items.is_empty() {
+            continue;
+        }
+        out.lod
+            .push(lod_batch(res, mesh, handle, material, batch.items, ratios)?);
+    }
+    Ok(())
+}
+
+fn lod_batch(
+    res: &mut Resources<'_>,
+    mesh: &ImportedMesh,
+    handle: MeshHandle,
+    material: MaterialId,
+    items: Vec<engine_sdk::InstanceTransform>,
+    ratios: &[f32],
+) -> Result<LodBatch, SdkError> {
+    let chain = build_chain(mesh, ratios).map_err(|e| SdkError::App(e.into()))?;
+    let mut levels = Vec::new();
+    for (k, lv) in chain.iter().enumerate() {
+        let m = if k == 0 {
+            handle
+        } else {
+            res.create_lit_mesh("tree", &lv.mesh.vertices, &lv.mesh.indices)?
+        };
+        let (bound_center, bound_radius) =
+            bounding_sphere(lv.mesh.vertices.iter().map(|v| v.position));
+        levels.push(LodMeshLevel {
+            mesh: m,
+            bound_center,
+            bound_radius,
+            error: lv.error,
+            triangles: lv.triangles,
+        });
+    }
+    LodBatch::new(levels, material, items).map_err(|e| SdkError::App(e.into()))
+}
+
+/// Trees and grass: oaks, limes and poplars in the valley, firs and spruces on the hills, and
+/// tufts of grass in the open.
+fn foliage_layers(
+    res: &mut Resources<'_>,
+    scene: &mut SceneState,
+    looks: &Looks,
+    out: &mut Assembled,
+    clear: [f32; 2],
+) -> Result<(), SdkError> {
+    let root = scene.frames.root();
+    let s = |seed: u64, cell: f64, spacing: f64, density: f32, scale: [f32; 2]| ScatterSettings {
+        seed,
+        cell,
+        min_spacing: spacing,
+        density,
+        scale,
+        tilt_max: 0.04,
+        max_slope: 0.9,
+        ..ScatterSettings::default()
+    };
+    const RATIOS: &[f32] = &[0.35, 0.12];
+    // Hills: firs and spruces above the valley floor, oaks and limes below and in the groves.
+    tree_layer(
+        res,
+        scene,
+        looks,
+        out,
+        TreeKind::Fir,
+        1,
+        250.0,
+        s(11, 9.0, 5.8, 0.75, [0.8, 1.3]),
+        &|x, z| {
+            wooded(x, z, clear)
+                && (f64::from(ground_at(x as f32, z as f32)) > 14.0 || grove(x, z, 1.0) > 0.62)
+        },
+        RATIOS,
+    )?;
+    tree_layer(
+        res,
+        scene,
+        looks,
+        out,
+        TreeKind::Fir,
+        2,
+        250.0,
+        s(12, 9.0, 5.8, 0.6, [0.8, 1.3]),
+        &|x, z| {
+            wooded(x, z, clear)
+                && (f64::from(ground_at(x as f32, z as f32)) > 14.0 || grove(x, z, 2.0) > 0.62)
+        },
+        RATIOS,
+    )?;
+    tree_layer(
+        res,
+        scene,
+        looks,
+        out,
+        TreeKind::Spruce,
+        3,
+        250.0,
+        s(13, 9.0, 5.8, 0.6, [0.8, 1.25]),
+        &|x, z| wooded(x, z, clear) && f64::from(ground_at(x as f32, z as f32)) > 20.0,
+        RATIOS,
+    )?;
+    tree_layer(
+        res,
+        scene,
+        looks,
+        out,
+        TreeKind::Oak,
+        4,
+        250.0,
+        s(14, 10.0, 7.0, 0.7, [0.8, 1.25]),
+        &|x, z| {
+            wooded(x, z, clear)
+                && f64::from(ground_at(x as f32, z as f32)) < 30.0
+                && z < 100.0
+                && grove(x, z, 3.0) > 0.42
+        },
+        RATIOS,
+    )?;
+    tree_layer(
+        res,
+        scene,
+        looks,
+        out,
+        TreeKind::Oak,
+        5,
+        250.0,
+        s(15, 10.0, 7.0, 0.5, [0.8, 1.25]),
+        &|x, z| {
+            wooded(x, z, clear)
+                && f64::from(ground_at(x as f32, z as f32)) < 30.0
+                && z < 100.0
+                && grove(x, z, 5.0) > 0.45
+        },
+        RATIOS,
+    )?;
+    tree_layer(
+        res,
+        scene,
+        looks,
+        out,
+        TreeKind::Round,
+        6,
+        250.0,
+        s(16, 10.0, 7.0, 0.6, [0.8, 1.25]),
+        &|x, z| {
+            wooded(x, z, clear)
+                && f64::from(ground_at(x as f32, z as f32)) < 26.0
+                && z < 100.0
+                && grove(x, z, 7.0) > 0.4
+        },
+        RATIOS,
+    )?;
+    tree_layer(
+        res,
+        scene,
+        looks,
+        out,
+        TreeKind::Poplar,
+        7,
+        140.0,
+        s(17, 9.0, 6.0, 0.55, [0.9, 1.2]),
+        &|x, z| {
+            let d = (z as f32 - world::river_z(x as f32)).abs();
+            wooded(x, z, clear) && (14.0..30.0).contains(&d) && z > 40.0
+        },
+        RATIOS,
+    )?;
+    // Grass tufts in the open near the town.
+    let tuft = foliage::grass_tuft(12, 0.2, 0.32);
+    let tex = foliage::palette_texture(&tuft.palette);
     let texture = res.create_texture("palette", tex.width, tex.height, &tex.rgba8)?;
     let material = scene.add_material(Material {
         base_color: [1.0; 4],
@@ -115,139 +340,37 @@ fn upload_foliage(
         roughness: 1.0,
         ..Material::default()
     })?;
-    let mesh = res.create_lit_mesh(label, &f.mesh.vertices, &f.mesh.indices)?;
-    Ok((mesh, material))
-}
-
-fn forest(x: f64, z: f64) -> bool {
-    let r = (x * x + z * z).sqrt();
-    r > 85.0 && ((x * 0.03 + 1.0).sin() * (z * 0.027).sin() > -0.15 || r > 140.0)
-}
-
-/// Trees and grass: conifers on the hills, broadleaf trees and tufts of grass in the open.
-fn foliage_layers(
-    res: &mut Resources<'_>,
-    scene: &mut SceneState,
-    out: &mut Assembled,
-) -> Result<(), SdkError> {
-    let root = scene.frames.root();
-    struct Layer {
-        name: &'static str,
-        mesh: FoliageMesh,
-        region: ScatterRegion,
-        settings: ScatterSettings,
-        mask: fn(f64, f64) -> bool,
-        lod: Option<&'static [f32]>,
-    }
-    let big = |r: f64| ScatterRegion {
-        min: [-r, -r],
-        max: [r, r],
+    let mesh = res.create_lit_mesh("grass", &tuft.mesh.vertices, &tuft.mesh.indices)?;
+    let ground = move |x: f64, z: f64| {
+        (wooded(x, z, clear)
+            || (!world::occupied(x as f32, z as f32, 0.6)
+                && !world::in_water(x as f32, z as f32, 0.3)))
+        .then(|| f64::from(ground_at(x as f32, z as f32)))
+        .filter(|h| *h > f64::from(WATER_LEVEL) + 0.3)
     };
-    let layers = [
-        Layer {
-            name: "conifer",
-            mesh: foliage::conifer(10.0, 4),
-            region: big(240.0),
-            settings: ScatterSettings {
-                seed: 11,
-                cell: 7.0,
-                min_spacing: 4.5,
-                density: 0.9,
-                scale: [0.7, 1.4],
-                tilt_max: 0.04,
-                ..ScatterSettings::default()
-            },
-            mask: |x, z| forest(x, z) && !world::in_water(x as f32, z as f32, 1.0),
-            lod: Some(&[0.5, 0.2]),
+    let batch = scatter_batch(
+        mesh,
+        material,
+        &tuft.mesh,
+        root,
+        DVec3::ZERO,
+        &ScatterRegion {
+            min: [-90.0, -70.0],
+            max: [90.0, 130.0],
         },
-        Layer {
-            name: "broadleaf",
-            mesh: foliage::broadleaf(7.0, 6),
-            region: big(110.0),
-            settings: ScatterSettings {
-                seed: 23,
-                cell: 14.0,
-                min_spacing: 9.0,
-                density: 0.55,
-                scale: [0.8, 1.2],
-                tilt_max: 0.05,
-                ..ScatterSettings::default()
-            },
-            mask: |x, z| {
-                let r = (x * x + z * z).sqrt();
-                r > 30.0
-                    && !forest(x, z)
-                    && !world::occupied(x as f32, z as f32, 4.0)
-                    && !world::in_water(x as f32, z as f32, 1.5)
-            },
-            lod: Some(&[0.5, 0.2]),
+        &ScatterSettings {
+            seed: 37,
+            cell: 1.2,
+            min_spacing: 0.7,
+            density: 0.5,
+            scale: [0.7, 1.4],
+            tilt_max: 0.25,
+            ..ScatterSettings::default()
         },
-        Layer {
-            name: "grass",
-            mesh: foliage::grass_tuft(12, 0.2, 0.32),
-            region: big(80.0),
-            settings: ScatterSettings {
-                seed: 37,
-                cell: 1.0,
-                min_spacing: 0.55,
-                density: 0.7,
-                scale: [0.7, 1.4],
-                tilt_max: 0.25,
-                ..ScatterSettings::default()
-            },
-            mask: |x, z| {
-                !forest(x, z)
-                    && !world::occupied(x as f32, z as f32, 0.6)
-                    && !world::in_water(x as f32, z as f32, 0.3)
-            },
-            lod: None,
-        },
-    ];
-    for l in layers {
-        let (mesh, material) = upload_foliage(res, scene, &l.mesh, l.name)?;
-        let mask = l.mask;
-        let g = move |x: f64, z: f64| {
-            mask(x, z)
-                .then(|| f64::from(ground_at(x as f32, z as f32)))
-                .filter(|h| *h > f64::from(WATER_LEVEL) + 0.2)
-        };
-        let batch = scatter_batch(
-            mesh,
-            material,
-            &l.mesh.mesh,
-            root,
-            DVec3::ZERO,
-            &l.region,
-            &l.settings,
-            &g,
-        )
-        .map_err(|e| SdkError::App(e.to_string()))?;
-        let Some(ratios) = l.lod else {
-            out.plain.push(batch);
-            continue;
-        };
-        let chain = build_chain(&l.mesh.mesh, ratios).map_err(|e| SdkError::App(e.into()))?;
-        let mut levels = Vec::new();
-        for (k, lv) in chain.iter().enumerate() {
-            let m = if k == 0 {
-                mesh
-            } else {
-                res.create_lit_mesh(l.name, &lv.mesh.vertices, &lv.mesh.indices)?
-            };
-            let (bound_center, bound_radius) =
-                bounding_sphere(lv.mesh.vertices.iter().map(|v| v.position));
-            levels.push(LodMeshLevel {
-                mesh: m,
-                bound_center,
-                bound_radius,
-                error: lv.error,
-                triangles: lv.triangles,
-            });
-        }
-        out.lod.push(
-            LodBatch::new(levels, material, batch.items).map_err(|e| SdkError::App(e.into()))?,
-        );
-    }
+        &ground,
+    )
+    .map_err(|e| SdkError::App(e.to_string()))?;
+    out.plain.push(batch);
     Ok(())
 }
 
@@ -276,16 +399,41 @@ fn mover(
     Ok(Mover { items, pivot, rest })
 }
 
-/// Build everything static and report what moves.
+/// Pave a polyline: resampled so the ribbon follows the ground.
+fn pave(paving: &mut MeshBuilder, points: &[[f32; 2]], width: f32) {
+    let mut pts = Vec::new();
+    for w in points.windows(2) {
+        let n = ((w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]) / 2.0)
+            .ceil()
+            .max(1.0) as u32;
+        for i in 0..n {
+            let t = i as f32 / n as f32;
+            pts.push([
+                w[0][0] + (w[1][0] - w[0][0]) * t,
+                w[0][1] + (w[1][1] - w[0][1]) * t,
+            ]);
+        }
+    }
+    pts.push(*points.last().expect("a street has points"));
+    paving.append_at(
+        &kit::ribbon(&pts, width, 1.6, 0.04, &world::height),
+        Vec3::ZERO,
+    );
+}
+
+/// Build everything static and report what moves. `night` (0 by day, 1 at night) scales the
+/// lights that burn in the windows and lanterns.
 pub fn assemble(
     res: &mut Resources<'_>,
     scene: &mut SceneState,
     looks: &Looks,
     snow: bool,
+    night: f32,
+    clear: [f32; 2],
 ) -> Result<Assembled, SdkError> {
     let root = scene.frames.root();
     // Terrain.
-    let terrain = kit::tiled_terrain(world::HALF_EXTENT, 260, 6.0, &world::height);
+    let terrain = kit::tiled_terrain(world::HALF_EXTENT, 346, 6.0, &world::height);
     let mesh = res.create_lit_mesh("terrain", &terrain.vertices, &terrain.indices)?;
     scene
         .items
@@ -301,25 +449,7 @@ pub fn assemble(
         Vec3::ZERO,
     );
     for s in world::streets() {
-        // Resample so the ribbon follows the ground.
-        let mut pts = Vec::new();
-        for w in s.points.windows(2) {
-            let n = ((w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]) / 2.5)
-                .ceil()
-                .max(1.0) as u32;
-            for i in 0..n {
-                let t = i as f32 / n as f32;
-                pts.push([
-                    w[0][0] + (w[1][0] - w[0][0]) * t,
-                    w[0][1] + (w[1][1] - w[0][1]) * t,
-                ]);
-            }
-        }
-        pts.push(*s.points.last().expect("a street has points"));
-        paving.append_at(
-            &kit::ribbon(&pts, s.width, 1.6, 0.04, &world::height),
-            Vec3::ZERO,
-        );
+        pave(&mut paving, &s.points, s.width);
     }
     let mut statics = Statics::new();
     statics
@@ -350,38 +480,87 @@ pub fn assemble(
         triangles: 0,
     };
     let warm = [1.0, 0.55, 0.22];
+    let lit = |k: f32| if night > 0.05 { k * night } else { 0.0 };
+    let _ = lit;
     // Buildings.
     let mut wheel_at = None;
     let mut sign_at: Option<(Vec3, f32)> = None;
-    for b in world::buildings() {
+    for (n, b) in world::buildings().iter().enumerate() {
         let at = Vec3::new(b.at[0], ground_at(b.at[0], b.at[1]), b.at[1]);
         let rot = Quat::from_rotation_y(b.yaw);
         let place = |p: Vec3| rot * p + at;
-        let mut front_light = |width: f32, depth: f32, h: f32, range: f32| {
-            out.lamps
-                .push((place(Vec3::new(0.0, h, depth * 0.5 + 1.6)), warm, range));
-            let _ = width;
-        };
         match &b.kind {
             Kind::House(spec) => {
-                add(&mut statics, &kit::house(spec), b.yaw, at, false, snow);
-                front_light(spec.width, spec.depth, 1.6, 7.0);
-                if let Some(cx) = spec.chimney {
-                    let top =
-                        spec.floors as f32 * spec.storey + spec.pitch * spec.depth * 0.5 + 1.2;
-                    out.chimneys.push(place(Vec3::new(cx, top, 0.0)));
+                let (parts, lamps) = kit::townhouse(spec);
+                add(&mut statics, &parts, b.yaw, at, false, snow);
+                for l in lamps {
+                    out.lamps.push((place(l), [1.0, 0.6, 0.26], 8.0));
+                }
+                // The glow of the lit windows on the street in front.
+                if kit::hash01(spec.seed, 77) > 0.35 {
+                    out.lamps.push((
+                        place(Vec3::new(0.0, 2.4, spec.depth * 0.5 + 1.6)),
+                        warm,
+                        9.0,
+                    ));
+                }
+                if let Some(cx) = spec.chimney
+                    && n % 3 == 0
+                {
+                    let ridge = spec.ridge_height() + 1.9;
+                    let local = if spec.gable_front {
+                        Vec3::new(0.0, ridge, -cx)
+                    } else {
+                        Vec3::new(cx, ridge, 0.0)
+                    };
+                    out.chimneys.push(place(local));
                 }
             }
             Kind::Barn(spec) => add(&mut statics, &kit::house(spec), b.yaw, at, true, snow),
             Kind::Church => add(&mut statics, &kit::church(), b.yaw, at, false, snow),
+            Kind::Gate(g) => {
+                add(
+                    &mut statics,
+                    &kit::clock_gate(g[0], g[1], g[2], g[3]),
+                    b.yaw,
+                    at,
+                    false,
+                    snow,
+                );
+                out.lamps
+                    .push((place(Vec3::new(0.0, 4.2, -g[1] * 0.5 + 0.2)), warm, 9.0));
+                out.lamps
+                    .push((place(Vec3::new(0.0, 3.6, g[1] * 0.5 + 0.6)), warm, 8.0));
+            }
+            Kind::Tower(t, onion) => {
+                add(
+                    &mut statics,
+                    &kit::round_tower(t[0], t[1], t[2], *onion, Surface::PlasterCream),
+                    b.yaw,
+                    at,
+                    false,
+                    snow,
+                );
+            }
+            Kind::Wall(len, h) => {
+                add(
+                    &mut statics,
+                    &kit::town_wall(*len, *h),
+                    b.yaw,
+                    at - rot * Vec3::new(*len * 0.5, 0.0, 0.0),
+                    false,
+                    snow,
+                );
+            }
             Kind::Mill => {
                 let (parts, axle) = kit::mill_house();
                 add(&mut statics, &parts, b.yaw, at, false, snow);
                 wheel_at = Some(place(axle));
             }
             Kind::Tavern(spec) => {
+                let ts = world::tavern_town_spec();
                 let (inside, hearth) = kit::tavern_interior(spec.width, spec.depth, spec.storey);
-                add(&mut statics, &kit::house(spec), b.yaw, at, false, snow);
+                add(&mut statics, &kit::townhouse(&ts).0, b.yaw, at, false, snow);
                 add(&mut statics, &inside, b.yaw, at, false, snow);
                 out.tavern = Tavern {
                     at,
@@ -398,11 +577,8 @@ pub fn assemble(
                 for l in out.tavern.hearth.lamps {
                     out.lamps.push((place(l), [0.55, 0.32, 0.15], 8.0));
                 }
-                out.chimneys.push(place(Vec3::new(
-                    -5.1,
-                    2.0 * spec.storey + spec.pitch * 5.4 + 1.2,
-                    0.0,
-                )));
+                out.chimneys
+                    .push(place(Vec3::new(-5.1, ts.ridge_height() + 1.9, 0.0)));
                 sign_at = Some((
                     place(Vec3::new(
                         spec.door_x + 2.6,
@@ -418,7 +594,7 @@ pub fn assemble(
                     &bracket,
                     b.yaw - FRAC_PI_2,
                     place(Vec3::new(
-                        spec.door_x + 2.6 - 0.0,
+                        spec.door_x + 2.6,
                         spec.storey - 0.35,
                         spec.depth * 0.5 + 0.05,
                     )),
@@ -428,108 +604,127 @@ pub fn assemble(
             }
         }
     }
-    // The square: a well, stalls, lanterns and barrels.
+    // The square: a fountain, lamps, cafe tables, flower pots and barrels.
+    let g0 = |x: f32, z: f32| Vec3::new(x, ground_at(x, z), z);
     add(
         &mut statics,
-        &kit::well(1.2),
+        &kit::fountain(2.2),
         0.0,
-        Vec3::new(0.0, ground_at(0.0, 0.0), 0.0),
+        g0(0.0, 0.0),
         false,
         snow,
     );
-    for (x, z, yaw, seed) in [
-        (-8.0f32, -6.0f32, 0.3f32, 1u32),
-        (-9.0, 5.5, -0.2, 2),
-        (7.5, -6.5, 0.1, 3),
+    let (lamp_post, flame) = kit::street_lamp(3.8);
+    for (x, z) in [
+        (-9.5f32, -7.5f32),
+        (9.5, -7.5),
+        (-9.5, 7.5),
+        (9.5, 7.5),
+        (0.0, -9.0),
+        (0.0, 9.0),
+        (-30.0, 0.0),
+        (-45.0, 0.0),
+        (4.0, -26.0),
+        (0.0, 30.0),
+        (0.0, 44.0),
     ] {
+        let at = g0(x, z);
+        add(&mut statics, &lamp_post, 0.0, at, false, snow);
+        out.lamps.push((at + flame, [1.0, 0.62, 0.28], 11.0));
+    }
+    for (i, (x, z)) in [
+        (-8.5f32, -8.4f32),
+        (-5.0, -8.4),
+        (-1.5, -8.2),
+        (7.0, -8.6),
+        (-8.0, 8.5),
+        (-4.5, 8.7),
+        (5.0, 8.6),
+        (8.5, 8.4),
+        (11.4, -2.5),
+    ]
+    .into_iter()
+    .enumerate()
+    {
         add(
             &mut statics,
-            &kit::stall(2.6, 1.8, seed),
-            yaw,
-            Vec3::new(x, ground_at(x, z) + 0.05, z),
+            &kit::cafe_set(i as u32),
+            i as f32 * 0.9,
+            g0(x, z),
             false,
             snow,
         );
     }
-    let (lamp_post, flame) = kit::lantern_post(3.4);
-    for (x, z, yaw) in [
-        (-14.0f32, -11.0f32, 0.0f32),
-        (14.0, -11.0, PI),
-        (-14.0, 11.0, 0.0),
-        (14.0, 11.0, PI),
-        (13.0, 0.0, PI),
-        (-13.0, 0.0, 0.0),
-    ] {
-        let at = Vec3::new(x, ground_at(x, z), z);
-        add(&mut statics, &lamp_post, yaw, at, false, snow);
-        out.lamps.push((
-            at + Quat::from_rotation_y(yaw) * flame,
-            [1.0, 0.62, 0.28],
-            11.0,
-        ));
-    }
     let barrel = kit::barrel(0.95, 0.38);
     let crate_ = kit::crate_box(0.7);
     for (i, (x, z)) in [
-        (21.4f32, -7.6f32),
-        (21.6, -6.6),
-        (21.2, 7.4),
-        (21.0, 8.4),
-        (20.6, 7.6),
+        (-12.3f32, 5.0f32),
+        (-12.4, 6.0),
+        (12.4, -8.6),
+        (-1.8, 9.7),
+        (3.4, 9.8),
+        (-8.0, -9.7),
+        (-20.0, 2.0),
+        (-35.5, -2.0),
     ]
     .into_iter()
     .enumerate()
     {
         let p = if i % 2 == 0 { &barrel } else { &crate_ };
+        add(&mut statics, p, i as f32 * 0.7, g0(x, z), false, snow);
+    }
+    // Flower pots along the facades of the west street and the square.
+    for i in 0..38u32 {
+        let x = -61.0 + 1.0 * i as f32 + 0.9 * kit::hash01(7, i);
+        let side = if i % 2 == 0 { -2.55 } else { 2.55 };
+        let z = side;
         add(
             &mut statics,
-            p,
-            i as f32 * 0.7,
-            Vec3::new(x, ground_at(x, z), z),
+            &kit::flower_pot(i),
+            0.0,
+            g0(x, z),
             false,
             snow,
         );
     }
-    // A bridge where the road crosses the stream, a fence round the churchyard and hay.
-    let road_x = 9.6;
-    let sz = world::stream_z(road_x);
+    // The bridge with its parapets, at the river.
+    let (spans, span) = world::BRIDGE_SPANS;
     add(
         &mut statics,
-        &kit::bridge(11.0, 4.4, world::PLATEAU + 0.02, 2.2),
+        &kit::stone_bridge(spans, span, 6.0, world::PLATEAU + 0.12),
         FRAC_PI_2,
-        Vec3::new(road_x, 0.0, sz),
+        Vec3::new(
+            world::BRIDGE_X,
+            world::WATER_LEVEL,
+            world::river_z(world::BRIDGE_X),
+        ),
         false,
         snow,
     );
-    let fence = kit::fence(12.0);
-    for (x, z, yaw) in [
-        (-4.0f32, -14.2f32, 0.0f32),
-        (10.0, -14.2, 0.0),
-        (-6.0f32, -44.0, 0.0),
-    ] {
+    // The castle on its hill and the vineyards on the terraces.
+    let ch = world::CASTLE_HILL;
+    add(
+        &mut statics,
+        &kit::castle(),
+        0.6,
+        g0(ch[0], ch[1]) + Vec3::new(0.0, 4.0, 0.0),
+        false,
+        snow,
+    );
+    for (i, (x, z, yaw)) in world::vine_rows().into_iter().enumerate() {
         add(
             &mut statics,
-            &fence,
+            &kit::vine_row(5.0, i as u32),
             yaw,
-            Vec3::new(x, ground_at(x, z), z),
+            g0(x, z),
             false,
             snow,
         );
     }
-    let bale = kit::hay_bale(0.6, 1.1);
-    for (x, z, yaw) in [
-        (36.0f32, 30.0f32, 0.3f32),
-        (37.4, 31.0, 1.2),
-        (36.7, 29.0, 0.7),
-    ] {
-        add(
-            &mut statics,
-            &bale,
-            yaw,
-            Vec3::new(x, ground_at(x, z), z),
-            false,
-            snow,
-        );
+    // A fence round the churchyard.
+    let fence = kit::fence(12.0);
+    for (x, z, yaw) in [(-8.0f32, -37.0f32, 0.0f32), (6.0, -37.0, 0.0)] {
+        add(&mut statics, &fence, yaw, g0(x, z), false, snow);
     }
     // Upload the statics.
     for ((s, burnt), m) in statics {
@@ -555,7 +750,7 @@ pub fn assemble(
             scene,
             looks,
             &wheel,
-            DVec3::new(f64::from(p.x), 1.75, f64::from(p.z)),
+            DVec3::new(f64::from(p.x), f64::from(p.y), f64::from(p.z)),
             Quat::IDENTITY,
         )?;
     }
@@ -571,7 +766,7 @@ pub fn assemble(
             rest,
         )?;
     }
-    foliage_layers(res, scene, &mut out)?;
+    foliage_layers(res, scene, looks, &mut out, clear)?;
     Ok(out)
 }
 

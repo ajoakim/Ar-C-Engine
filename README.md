@@ -44,12 +44,12 @@ Demonstration foundations (v1.16): what a conventional showcase scene needs. See
 | ![A meadow of scattered trees and grass](docs/images/meadow-scatter.png) | ![A pond with a foam rim](docs/images/water-pond.png) |
 | `gpu_scatter`: 8879 instances in four batches | `gpu_water`: the pond basin filled by `PostSettings::water` |
 
-German village demonstration (v1.17): a dusk village built from a procedural Rust building kit, the v1.16 foundations, firelit tavern interior, wet, snow and char material states, a script-driven tankard-and-skittles game room, animated wheel, sign and smoke, and a camera tour (`apps/village-demo`, [wiki](docs/wiki/German-Village.md)).
+German village demonstration (v1.17, overhauled in v1.18 to show materials, bump mapping and sky lighting): an old town of half-timbered houses around cobbled streets built from a procedural Rust building kit, real trees, procedural PBR maps, the v1.16 foundations, firelit tavern interior, wet, snow and char material states, a script-driven tankard-and-skittles game room, animated wheel, sign and smoke, and a camera tour (`apps/village-demo`, [wiki](docs/wiki/German-Village.md)).
 
 | | |
 |---|---|
-| ![The market square at dusk](docs/images/village/square.png) | ![Inside the tavern](docs/images/village/interior.png) |
-| `village --shot square` | `village --shot interior` |
+| ![A cobbled street at dusk](docs/images/village/street.png) | ![Four times of day](docs/images/village/times-of-day.png) |
+| `village --shot street` | `--sun` and `--azimuth`: sunrise, noon, golden hour, blue hour |
 
 More pictures are on the wiki: [Home](docs/wiki/Home.md), [Scripting-and-Materials](docs/wiki/Scripting-and-Materials.md), [Planetary](docs/wiki/Planetary.md), [Material-Lab](docs/wiki/Material-Lab.md), [Physics-and-Pool](docs/wiki/Physics-and-Pool.md).
 

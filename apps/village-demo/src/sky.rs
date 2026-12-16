@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use engine_sdk::prelude::*;
 use engine_sdk::{
-    AtmosphereSettings, AtmosphereTables, ClusterSettings, ContactShadowSettings, Environment,
-    FogSettings, GradeSettings, IblSettings, Light, LocalShadowSettings, PostSettings,
+    AtmosphereSettings, AtmosphereTables, CloudSettings, ClusterSettings, ContactShadowSettings,
+    Environment, FogSettings, GradeSettings, IblSettings, Light, LocalShadowSettings, PostSettings,
     ShadowSettings, SkyGradient, Tonemap, WaterSettings,
 };
 
@@ -15,16 +15,15 @@ use crate::world::WATER_LEVEL;
 
 /// Azimuth of the sun (0 is +x, a quarter turn is +z): in the south-west.
 pub const SUN_AZIMUTH: f32 = 2.75;
+/// The default azimuth in degrees.
+pub const SUN_AZIMUTH_DEG: f32 = 157.5;
 
 /// Direction towards the sun for an elevation in degrees.
 #[must_use]
-pub fn sun_dir(elevation_deg: f32) -> Vec3 {
+pub fn sun_dir(elevation_deg: f32, azimuth_deg: f32) -> Vec3 {
     let e = elevation_deg.to_radians();
-    Vec3::new(
-        e.cos() * SUN_AZIMUTH.cos(),
-        e.sin(),
-        e.cos() * SUN_AZIMUTH.sin(),
-    )
+    let a = azimuth_deg.to_radians();
+    Vec3::new(e.cos() * a.cos(), e.sin(), e.cos() * a.sin())
 }
 
 /// A flickering factor around 1 for a flame: a few incommensurate sines (no random state).
@@ -34,31 +33,105 @@ pub fn flicker(t: f32, phase: f32) -> f32 {
     1.0 + 0.11 * (t * 11.3).sin() + 0.07 * (t * 17.9 + 1.3).sin() + 0.05 * (t * 27.1 + 0.4).sin()
 }
 
+/// The look of the sky for a sun elevation: stops from blue hour to noon, linearly mixed.
+struct Palette {
+    zenith: Vec3,
+    horizon: Vec3,
+    exposure_ev: f32,
+    fog: f32,
+    stars: f32,
+    water_sun: f32,
+}
+
+fn palette(e: f32) -> Palette {
+    // (elevation, zenith, horizon, exposure, fog density, stars)
+    #[allow(clippy::type_complexity)]
+    const STOPS: [(f32, [f32; 3], [f32; 3], f32, f32, f32); 5] = [
+        (
+            -3.0,
+            [0.03, 0.06, 0.18],
+            [0.2, 0.22, 0.36],
+            1.1,
+            0.0035,
+            0.9,
+        ),
+        (4.0, [0.05, 0.09, 0.2], [0.55, 0.3, 0.2], 0.6, 0.0035, 0.7),
+        (9.0, [0.1, 0.2, 0.5], [0.95, 0.6, 0.3], 0.0, 0.0028, 0.0),
+        (
+            20.0,
+            [0.14, 0.3, 0.75],
+            [0.75, 0.75, 0.85],
+            -0.4,
+            0.0022,
+            0.0,
+        ),
+        (
+            40.0,
+            [0.16, 0.36, 0.85],
+            [0.62, 0.74, 0.92],
+            -0.6,
+            0.0018,
+            0.0,
+        ),
+    ];
+    let e = e.clamp(STOPS[0].0, STOPS[4].0);
+    let k = STOPS.windows(2).position(|w| e <= w[1].0).unwrap_or(3);
+    let (a, b) = (STOPS[k], STOPS[k + 1]);
+    let t = ((e - a.0) / (b.0 - a.0)).clamp(0.0, 1.0);
+    let m = |x: f32, y: f32| x + (y - x) * t;
+    let v3 = |x: [f32; 3], y: [f32; 3]| Vec3::new(m(x[0], y[0]), m(x[1], y[1]), m(x[2], y[2]));
+    Palette {
+        zenith: v3(a.1, b.1),
+        horizon: v3(a.2, b.2),
+        exposure_ev: m(a.3, b.3),
+        fog: m(a.4, b.4),
+        stars: m(a.5, b.5),
+        water_sun: 1.0,
+    }
+}
+
+/// How dark it is: 0 by day, 1 at night (scales the lit windows and the lanterns).
+#[must_use]
+pub fn night(elevation_deg: f32) -> f32 {
+    ((14.0 - elevation_deg) / 12.0).clamp(0.0, 1.0)
+}
+
 /// Set up the light, the sky, the environment and the effects.
-pub fn setup(scene: &mut SceneState, elevation_deg: f32, snow: bool) -> Result<(), SdkError> {
-    let mut a = AtmosphereSettings::ground_scene(elevation_deg.to_radians(), SUN_AZIMUTH, 2.0);
+pub fn setup(
+    scene: &mut SceneState,
+    elevation_deg: f32,
+    azimuth_deg: f32,
+    snow: bool,
+) -> Result<(), SdkError> {
+    let pal = palette(elevation_deg);
+    let mut a =
+        AtmosphereSettings::ground_scene(elevation_deg.to_radians(), azimuth_deg.to_radians(), 2.0);
     a.aerial_distance_scale = 6.0;
     a.ground_albedo = if snow {
         [0.8, 0.82, 0.85]
     } else {
         [0.12, 0.13, 0.08]
     };
+    if elevation_deg > 6.0 {
+        // Daylight: a drifting layer of cumulus.
+        a.clouds = Some(CloudSettings::earth_like());
+    }
     let tables = AtmosphereTables::build(&a);
     let sun = tables.sun_light(&a, 2.0);
     scene.light = DirectionalLight {
-        direction: -sun_dir(elevation_deg),
+        direction: -sun_dir(elevation_deg, azimuth_deg),
         color: sun.color,
         intensity: 1.0,
         ambient: sun.ambient,
         specular: 0.0,
     };
     scene.clear_color = [0.02, 0.03, 0.06, 1.0];
-    // The environment seen from the ground: a dusk gradient, orange low in the south-west.
-    let to_sun = sun_dir(elevation_deg);
+    // The environment seen from the ground: the sky's gradient with the sun in it.
+    let to_sun = sun_dir(elevation_deg, azimuth_deg);
     let sky = SkyGradient {
-        zenith: Vec3::new(0.05, 0.09, 0.2),
-        horizon: Vec3::new(0.55, 0.3, 0.2),
-        ground: Vec3::new(0.05, 0.045, 0.04),
+        zenith: pal.zenith,
+        horizon: pal.horizon,
+        ground: Vec3::new(0.05, 0.045, 0.04) * (1.0 + 4.0 * (1.0 - night(elevation_deg))),
         sun_dir: to_sun,
         sun: Vec3::new(sun.color[0], sun.color[1], sun.color[2]) * 2.0,
         sun_sharpness: 6.0,
@@ -91,18 +164,18 @@ pub fn setup(scene: &mut SceneState, elevation_deg: f32, snow: bool) -> Result<(
         ..LocalShadowSettings::default()
     };
     scene.post = Some(PostSettings {
-        exposure_ev: 0.6,
-        stars: 0.7,
+        exposure_ev: pal.exposure_ev,
+        stars: pal.stars,
         tonemap: Tonemap::Aces,
         bloom_strength: 0.12,
         saturation: 1.05,
         atmosphere: Some(a),
         fog: Some(FogSettings {
-            density: 0.0035,
+            density: pal.fog,
             albedo: [0.9, 0.8, 0.75],
             anisotropy: 0.55,
             max_distance_m: 160.0,
-            ..FogSettings::uniform(0.0035)
+            ..FogSettings::uniform(pal.fog)
         }),
         grade: GradeSettings {
             vignette: 0.25,
@@ -116,8 +189,15 @@ pub fn setup(scene: &mut SceneState, elevation_deg: f32, snow: bool) -> Result<(
 
 /// Refresh what depends on the camera and the time: the atmosphere's planet centre, the fog's
 /// camera height, the water plane and its waves.
-pub fn refresh(scene: &mut SceneState, cam: DVec3, time_s: f32, elevation_deg: f32) {
-    let to_sun = sun_dir(elevation_deg);
+pub fn refresh(
+    scene: &mut SceneState,
+    cam: DVec3,
+    time_s: f32,
+    elevation_deg: f32,
+    azimuth_deg: f32,
+) {
+    let to_sun = sun_dir(elevation_deg, azimuth_deg);
+    let pal = palette(elevation_deg);
     let Some(post) = scene.post.as_mut() else {
         return;
     };
@@ -127,6 +207,9 @@ pub fn refresh(scene: &mut SceneState, cam: DVec3, time_s: f32, elevation_deg: f
             -(a.planet_radius_m + cam.y as f32),
             -(cam.z as f32),
         ];
+        if let Some(c) = a.clouds.as_mut() {
+            c.time_s = time_s;
+        }
     }
     if let Some(f) = post.fog.as_mut() {
         f.camera_height_m = cam.y as f32;
@@ -141,10 +224,14 @@ pub fn refresh(scene: &mut SceneState, cam: DVec3, time_s: f32, elevation_deg: f
         wave_amplitude_m: 0.03,
         foam_width_m: 0.12,
         foam: 0.45,
-        sky_horizon: [0.45, 0.28, 0.2],
-        sky_zenith: [0.05, 0.09, 0.2],
+        sky_horizon: pal.horizon.to_array(),
+        sky_zenith: pal.zenith.to_array(),
         sun_dir: to_sun.to_array(),
-        sun_color: [2.5, 1.2, 0.5],
+        sun_color: [
+            2.5 * pal.water_sun,
+            1.2 * pal.water_sun,
+            0.5 * pal.water_sun,
+        ],
         sun_sharpness: 300.0,
         ..WaterSettings::default()
     });

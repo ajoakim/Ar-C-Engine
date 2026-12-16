@@ -2,7 +2,7 @@
 //! `--live` it opens a window.
 //!
 //! `village [--shot <name|all>] [--out <dir>] [--size <w>x<h>] [--weather dry|wet|snow]
-//! [--sun <degrees>] [--time <seconds>] [--frames <n>] [--assets <dir>] [--script <file.rhai>] [--tour <file.ron>] [--live]`
+//! [--sun <degrees>] [--azimuth <degrees>] [--time <seconds>] [--frames <n>] [--assets <dir>] [--script <file.rhai>] [--tour <file.ron>] [--no-bump] [--live]`
 #![allow(clippy::result_large_err)]
 
 use std::path::{Path, PathBuf};
@@ -12,7 +12,7 @@ use village_demo::headless::{render, write_png};
 use village_demo::look::Weather;
 use village_demo::scene::{Options, SHOTS, Village};
 
-const USAGE: &str = "usage: village [--shot <name|all>] [--out <dir>] [--size <w>x<h>] [--weather dry|wet|snow] [--sun <degrees>] [--time <seconds>] [--frames <n>] [--assets <dir>] [--live]";
+const USAGE: &str = "usage: village [--shot <name|all>] [--out <dir>] [--size <w>x<h>] [--weather dry|wet|snow] [--sun <degrees>] [--azimuth <degrees>] [--time <seconds>] [--frames <n>] [--assets <dir>] [--no-bump] [--live]";
 
 fn run() -> Result<(), String> {
     let mut opts = Options::default();
@@ -22,6 +22,10 @@ fn run() -> Result<(), String> {
     while let Some(flag) = args.next() {
         if flag == "--live" {
             live = true;
+            continue;
+        }
+        if flag == "--no-bump" {
+            opts.bump = false;
             continue;
         }
         let v = args.next().ok_or(USAGE)?;
@@ -42,6 +46,13 @@ fn run() -> Result<(), String> {
                     .parse()
                     .ok()
                     .filter(|d: &f32| (-6.0..=60.0).contains(d))
+                    .ok_or(USAGE)?
+            }
+            "--azimuth" => {
+                opts.azimuth_deg = v
+                    .parse()
+                    .ok()
+                    .filter(|d: &f32| d.is_finite())
                     .ok_or(USAGE)?
             }
             "--time" => {

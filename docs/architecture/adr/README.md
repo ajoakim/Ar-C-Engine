@@ -110,5 +110,8 @@ To add an ADR, copy `0000-template.md` to the next free number (4-digit zero-pad
 | [0108](0108-tavern-game-room-physics.md) | Tavern game room: physics driven by a script | accepted |
 | [0109](0109-animated-props-from-scene-time.md) | Animated props from scene time | accepted |
 | [0110](0110-village-camera-tour.md) | Village camera tour and live window | accepted |
+| [0111](0111-town-kit-and-layout.md) | Town kit and layout (village overhaul) | accepted |
+| [0112](0112-trees-and-pbr-material-maps.md) | Real trees and procedural PBR material maps | accepted |
+| [0113](0113-transparency-accumulator-precision.md) | 32-bit weighted-OIT accumulation (the smoke jitter) | accepted |
 
 The LOD transition technique (WS-05) is the combination of [ADR-0010](0010-terrain-lod-skirts-and-shared-border-sampling.md) (skirts, shared-border sampling) and [ADR-0014](0014-vertex-morph-attribute-geomorphing.md) (geomorphing), extended by [ADR-0031](0031-appearance-morph.md) (appearance morph).

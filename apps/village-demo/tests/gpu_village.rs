@@ -64,26 +64,11 @@ fn diff_share(a: &Frame, b: &Frame) -> f64 {
     bad as f64 / a.rgba.len() as f64
 }
 
-/// Two renders of the same options are the same picture. The software adapter is bit exact; a
-/// hardware GPU leaves a few silhouette pixels of the blended smoke one level apart between runs
-/// (measured: 17 of 388 800 channels, none with smoke hidden), so there a hair of difference is
-/// allowed and nothing more.
+/// Two renders with the same options are the same bits, on any adapter. (A half-precision
+/// transparency accumulator used to leave a few smoke pixels one level apart between runs on
+/// hardware GPUs; the accumulator is 32-bit where the device can blend it, ADR-0113.)
 fn assert_repeats(a: &Frame, b: &Frame, what: &str) {
-    if std::env::var("ARC_SOFTWARE").is_ok_and(|v| v == "1") {
-        assert_eq!(a.rgba, b.rgba, "{what} repeats");
-        return;
-    }
-    let worst = a
-        .rgba
-        .iter()
-        .zip(&b.rgba)
-        .map(|(x, y)| x.abs_diff(*y))
-        .max()
-        .unwrap_or(0);
-    assert!(
-        worst <= 2 && diff_share(a, b) < 1e-4,
-        "{what} repeats: worst {worst}"
-    );
+    assert_eq!(a.rgba, b.rgba, "{what} repeats");
 }
 
 #[test]
@@ -207,9 +192,7 @@ fn the_wheel_the_sign_and_the_smoke_move_with_scene_time() {
         let share = diff_share(&a, &b);
         println!("{shot}: {share:.4} of the channels differ after two seconds");
         assert!(share > 0.001, "{shot} is still: {share}");
-        // The same time is the same picture. The software adapter is bit exact; a hardware GPU
-        // leaves a few silhouette pixels of the blended smoke one level apart between runs
-        // (measured: 17 of 388 800 channels), so there a hair of difference is allowed.
+        // The same time is the same picture, bit for bit.
         assert_repeats(&b, &at(shot, 2.0), shot);
     }
 }
@@ -246,4 +229,42 @@ fn the_tour_moves_the_camera_through_the_tavern_door() {
     let red = inside.rgba.chunks(4).map(|p| f32::from(p[0])).sum::<f32>() / n;
     let blue = inside.rgba.chunks(4).map(|p| f32::from(p[2])).sum::<f32>() / n;
     assert!(red > 1.6 * blue, "inside is warm: {red} {blue}");
+}
+
+#[test]
+fn bump_maps_and_the_sky_change_the_picture() {
+    if backend((16, 16)).is_err() {
+        assert!(
+            std::env::var("ARC_REQUIRE_ADAPTER").as_deref() != Ok("1"),
+            "no adapter"
+        );
+        println!("SKIP: no adapter");
+        return;
+    }
+    let with = |shot: &str, bump: bool, sun_deg: f32| {
+        let opts = Options {
+            shot: shot.to_owned(),
+            size: SIZE,
+            bump,
+            sun_deg,
+            ..Options::default()
+        };
+        render(opts, 3, 1.0 / 60.0).expect("render").1
+    };
+    // The normal maps relief the stones: the same shot with flat normals is a different picture.
+    let (bumped, flat) = (with("cobbles", true, 12.0), with("cobbles", false, 12.0));
+    let share = diff_share(&bumped, &flat);
+    println!("bump on/off differ in {share:.4} of the channels");
+    assert!(share > 0.05, "bump mapping shows: {share}");
+    // The sky lights the scene: noon is brighter than the blue hour, same view.
+    let (noon, dusk) = (with("woods", true, 55.0), with("woods", true, 2.0));
+    println!(
+        "luma noon {:.1} dusk {:.1}",
+        mean_luma(&noon),
+        mean_luma(&dusk)
+    );
+    assert!(
+        mean_luma(&noon) > 1.5 * mean_luma(&dusk),
+        "noon is brighter"
+    );
 }

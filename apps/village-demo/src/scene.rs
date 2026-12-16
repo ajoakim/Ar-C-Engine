@@ -18,6 +18,8 @@ pub struct Options {
     pub weather: Weather,
     /// Sun elevation in degrees (a low sun is dusk).
     pub sun_deg: f32,
+    /// Sun azimuth in degrees (0 is +x, 90 is +z; default 157.5, the south-west).
+    pub azimuth_deg: f32,
     /// Name of the camera shot (see `shot`).
     pub shot: String,
     /// Time of the first frame in seconds (drives the waves, the fire and the animation).
@@ -30,6 +32,8 @@ pub struct Options {
     pub script: PathBuf,
     /// A camera tour (RON keyframes) that replaces the shot's camera.
     pub tour: Option<PathBuf>,
+    /// Draw with the normal maps (off: every surface is flat shaded, for comparison).
+    pub bump: bool,
 }
 
 impl Default for Options {
@@ -37,25 +41,33 @@ impl Default for Options {
         Self {
             weather: Weather::Dry,
             sun_deg: 4.0,
+            azimuth_deg: sky::SUN_AZIMUTH_DEG,
             shot: "square".to_owned(),
             start_s: 0.0,
             assets: look::materials_dir(),
             size: (1280, 720),
             script: crate::physics::default_script(),
             tour: None,
+            bump: true,
         }
     }
 }
 
 /// The camera shots by name: an eye and a target in the world, or in the tavern's own frame.
 pub const SHOTS: &[&str] = &[
-    "square", "tavern", "interior", "mill", "church", "aerial", "stream", "barn", "game",
+    "street", "square", "tavern", "interior", "mill", "church", "aerial", "bridge", "stream",
+    "lane", "vineyard", "barn", "game", "cobbles", "wall", "roofs",
 ];
 
 /// Eye and target of a shot (`None` for an unknown name). The tavern shots need the tavern.
 #[must_use]
 pub fn shot(name: &str, tavern: &build::Tavern) -> Option<(DVec3, DVec3)> {
     let w = |e: [f64; 3], t: [f64; 3]| (DVec3::from_array(e), DVec3::from_array(t));
+    // Heights above the ground under the eye and under the target.
+    let r = |e: [f64; 3], t: [f64; 3]| {
+        let gh = |p: [f64; 3]| f64::from(crate::world::height(p[0] as f32, p[2] as f32));
+        w([e[0], e[1] + gh(e), e[2]], [t[0], t[1] + gh(t), t[2]])
+    };
     let t = |e: [f32; 3], tg: [f32; 3]| {
         let (e, tg) = (
             tavern.to_world(Vec3::from_array(e)),
@@ -67,19 +79,23 @@ pub fn shot(name: &str, tavern: &build::Tavern) -> Option<(DVec3, DVec3)> {
         )
     };
     Some(match name {
-        "square" => w([-12.5, 2.3, 10.5], [20.0, 3.4, -4.0]),
-        "tavern" => w([5.0, 2.0, 8.5], [24.0, 2.8, 0.5]),
+        "street" => r([-16.0, 1.7, 1.2], [-66.0, 7.5, -0.5]),
+        "square" => r([-10.5, 1.7, 8.2], [13.0, 5.0, -6.0]),
+        "tavern" => r([2.0, 1.8, 3.0], [14.0, 3.4, -0.5]),
         "interior" => t([1.5, 1.6, 2.6], [-6.0, 1.1, -0.3]),
-        "mill" => w([-20.0, 3.0, 55.5], [-30.0, 1.6, 48.6]),
-        "church" => w([-2.0, 2.4, -2.0], [8.0, 9.0, -26.0]),
-        "aerial" => w([-62.0, 36.0, 66.0], [0.0, 0.0, 0.0]),
+        "mill" => w([-18.0, 2.4, 67.0], [-30.0, 3.0, 58.0]),
+        "church" => r([4.6, 1.8, -12.0], [4.0, 14.0, -40.0]),
+        "aerial" => w([-30.0, 46.0, 118.0], [-14.0, 3.0, 6.0]),
+        "bridge" => r([30.0, 5.0, 100.0], [-2.0, 4.0, 66.0]),
+        "stream" => r([-46.0, 1.8, 102.0], [-4.0, 5.0, 60.0]),
+        "lane" => r([4.2, 1.7, -14.0], [3.6, 7.0, -34.0]),
+        "vineyard" => w([-14.0, 16.0, -52.0], [-26.0, 24.0, -112.0]),
         "game" => t([1.2, 1.3, 1.0], [-3.8, 0.15, 3.3]),
-        "barn" => {
-            let (ex, ez) = (36.0, 22.0);
-            let y = f64::from(crate::world::height(ex as f32, ez as f32)) + 2.0;
-            (DVec3::new(ex, y, ez), DVec3::new(50.0, y + 0.8, 30.0))
-        }
-        "stream" => w([14.5, 3.4, 49.0], [-14.0, 0.5, 62.0]),
+        "barn" => r([62.0, 1.8, 50.0], [72.0, 2.4, 38.0]),
+        "cobbles" => r([-24.0, 0.45, 1.2], [-17.0, 0.0, -0.4]),
+        "wall" => r([-26.0, 1.9, -0.6], [-27.0, 2.6, -4.6]),
+        "woods" => r([66.0, 1.7, -14.0], [96.0, 7.0, -44.0]),
+        "roofs" => r([-30.0, 13.0, 9.0], [-36.0, 12.0, 4.0]),
         _ => return None,
     })
 }
@@ -194,7 +210,7 @@ impl Village {
         let mut out = Vec::new();
         for (i, (p, c, range)) in b.lamps.iter().enumerate() {
             let k = sky::flicker(self.time_s, i as f32 * 1.7);
-            if let Some(l) = sky::point(scene, *p, *c, 5.0 * k, *range) {
+            if let Some(l) = sky::point(scene, *p, *c, 3.4 * k, *range) {
                 out.push(l);
             }
         }
@@ -205,10 +221,26 @@ impl Village {
 impl App for Village {
     fn setup(&mut self, res: &mut Resources<'_>, scene: &mut SceneState) -> Result<(), SdkError> {
         let snow = self.opts.weather == Weather::Snow;
-        let looks = look::build(res, scene, &self.opts.assets, self.opts.weather)?;
-        let built = build::assemble(res, scene, &looks, snow)?;
+        let night = sky::night(self.opts.sun_deg);
+        let looks = look::build(
+            res,
+            scene,
+            &self.opts.assets,
+            self.opts.weather,
+            night,
+            self.opts.bump,
+        )?;
+        let dummy = build::Tavern {
+            at: Vec3::ZERO,
+            yaw: 0.0,
+            hearth: conventional_3d::kit::tavern_interior(1.0, 1.0, 1.0).1,
+            half: [0.0, 0.0],
+        };
+        let clear =
+            shot(&self.opts.shot, &dummy).map_or([1.0e9; 2], |(e, _)| [e.x as f32, e.z as f32]);
+        let built = build::assemble(res, scene, &looks, snow, night, clear)?;
         self.static_triangles = built.triangles;
-        sky::setup(scene, self.opts.sun_deg, snow)?;
+        sky::setup(scene, self.opts.sun_deg, self.opts.azimuth_deg, snow)?;
         self.sky_ibl = scene.ibl.intensity;
         self.sky_ambient = scene.light.ambient;
         scene.instancing.gpu_cull = true;
@@ -301,7 +333,13 @@ impl App for Village {
             }
         }
         self.animate(scene);
-        sky::refresh(scene, eye, self.time_s, self.opts.sun_deg);
+        sky::refresh(
+            scene,
+            eye,
+            self.time_s,
+            self.opts.sun_deg,
+            self.opts.azimuth_deg,
+        );
         if let Some(b) = &self.built {
             // Indoors the sky's ambient and sun fade out: the room is lit by its own flames.
             let k = b.tavern.indoors(eye.as_vec3());
