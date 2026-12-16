@@ -1,5 +1,15 @@
 # Milestones
 
+## v1.21 Village sky, depth and form (Shipped: 2026-12-16)
+
+**Delivered:** The noon sky draws clouds: the root cause was the pole of the cloud cover map standing overhead in a ground scene, fixed in the engine by `CloudSettings::map_tilt_rad` (ADR-0122). Wet paving glosses and reflects the sky probe (ADR-0123). A depth of field pass (24-tap gather, CPU twin, GPU parity test, parity-table row) focuses every shot (ADR-0124). The village has a castle with curtain wall, towers, gatehouse and keep on a hill, a ruined abbey on a terrace, a bending west street and steeper, more varied houses with deeper jetties, dormers, oriels and chimneys (ADR-0125); new shots `sky`, `castle`, `abbey`.
+
+**Phases completed:** 5 phases (114-118), 4 of 5 requirements satisfied (parallax occlusion not done, ADR-0126; ADR-0122 to ADR-0126)
+
+**Known gaps (tech debt):** clouds are soft fibrous cover-map cumulus, not towering; no reflections of buildings in wet streets or puddles; DoF is a display-colour gather (no bokeh, no foreground spread); abbey arches are round with ring artefacts on the ashlar; only the west street bends; the castle is plain boxes and cylinders; no parallax occlusion; nothing pushed. See `milestones/v1.21-MILESTONE-AUDIT.md`.
+
+---
+
 ## v1.20 Village form and light (Shipped: 2026-12-15)
 
 **Delivered:** The village looks more like the reference photographs. Every camera was re-aimed (no lamp post through the square, a test keeps props and walls out of the lens); the default light is a blue hour (blue sky and shade, warm lanterns and windows) and the valley shots are a bright day (ADR-0116); plaster is desaturated and aged with blotches and rain streaks (ADR-0117); windows are real openings with reveals and recessed glass, dark ones have closed shutters, eaves have rafter tails, wires with lanterns cross the streets and houses lean, bow and sag by a seeded displacement (ADR-0118); the ground is a CC0 meadow with denser grass and forest and less shore foam.

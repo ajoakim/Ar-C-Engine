@@ -120,7 +120,8 @@ fn wooded(x: f64, z: f64, clear: [f32; 2]) -> bool {
         && !world::in_water(xf, zf, 1.2)
         && world::vineyard_mask(xf, zf) < 0.05
         && ((xf - world::CASTLE_HILL[0]).powi(2) + (zf - world::CASTLE_HILL[1]).powi(2)).sqrt()
-            > 24.0
+            > 30.0
+        && ((xf - world::ABBEY_AT[0]).powi(2) + (zf - world::ABBEY_AT[1]).powi(2)).sqrt() > 26.0
 }
 
 /// A slow field in [0, 1] that mixes the species into groves.
@@ -631,7 +632,7 @@ pub fn assemble(
     );
     let (lamp_post, flame) = kit::street_lamp(3.8);
     for [x, z] in world::LAMPS {
-        let at = g0(x, z);
+        let at = g0(x, z + world::bend(x));
         add(&mut statics, &lamp_post, 0.0, at, false, snow);
         out.lamps.push((at + flame, [1.0, 0.62, 0.28], 11.0));
     }
@@ -649,7 +650,14 @@ pub fn assemble(
     let crate_ = kit::crate_box(0.55);
     for (i, [x, z]) in world::CRATES.into_iter().enumerate() {
         let p = if i % 2 == 0 { &barrel } else { &crate_ };
-        add(&mut statics, p, i as f32 * 0.7, g0(x, z), false, snow);
+        add(
+            &mut statics,
+            p,
+            i as f32 * 0.7,
+            g0(x, z + world::bend(x)),
+            false,
+            snow,
+        );
     }
     // Flower pots along the facades of the west street and the square.
     for (i, [x, z]) in world::pots().into_iter().enumerate() {
@@ -716,9 +724,18 @@ pub fn assemble(
     let ch = world::CASTLE_HILL;
     add(
         &mut statics,
-        &kit::castle(),
+        &kit::castle().scaled(1.3),
         0.6,
-        g0(ch[0], ch[1]) + Vec3::new(0.0, 4.0, 0.0),
+        g0(ch[0], ch[1]),
+        false,
+        snow,
+    );
+    let ab = world::ABBEY_AT;
+    add(
+        &mut statics,
+        &kit::abbey_ruin().scaled(1.2),
+        -FRAC_PI_2,
+        g0(ab[0], ab[1]),
         false,
         snow,
     );

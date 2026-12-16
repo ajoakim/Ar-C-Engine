@@ -1,0 +1,3 @@
+# Phase 117: Castle, abbey and form
+
+New castle and ruined abbey in the kit, a castle hill with a level crown, an abbey terrace, a bending west street with its houses, lamps, pots and cables, steeper roofs, deeper jetties and more dormers, oriels and chimneys, shots `castle`, `abbey`, `sky` and a re-aimed `aerial` (ADR-0125). Three world and camera tests failed on the first attempt (hill width, jetty overlap at the square corners, a pot in the lens, an overlap between turned neighbours) and were fixed by changing the geometry (narrower hill bell, jetty at most 0.4 m, camera, half turn), not the tests; the street-enclosure test follows the bend.

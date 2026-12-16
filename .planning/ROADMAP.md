@@ -2,6 +2,7 @@
 
 ## Milestones
 
+- ✅ **v1.21 Village sky, depth and form** — Phases 114-118 (shipped 2026-12-16, tech debt accepted) — [archive](milestones/v1.21-ROADMAP.md)
 - ✅ **v1.20 Village form and light** — Phases 107-111 (shipped 2026-12-15, tech debt accepted) — [archive](milestones/v1.20-ROADMAP.md)
 - ✅ **v1.19 Photoreal materials** — Phases 103-106 (shipped 2026-12-15, tech debt accepted) — [archive](milestones/v1.19-ROADMAP.md)
 - ✅ **v1.18 Village overhaul** — Phases 97-102 (shipped 2026-12-15, tech debt accepted) — [archive](milestones/v1.18-ROADMAP.md)

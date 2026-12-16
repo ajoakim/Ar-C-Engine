@@ -519,7 +519,7 @@ fn state_factors(lib: &SurfaceLibrary, surface: &str, state: &SurfaceState) -> (
 /// film: a third of its value, floored at 0.06.
 fn wet_gloss(orm: &ImportedTexture) -> ImportedTexture {
     let mut o = orm.clone();
-    for px in o.rgba8.chunks_exact_mut(4) {
+    for px in o.rgba8.as_chunks_mut::<4>().0 {
         px[1] = (f32::from(px[1]) * 0.33).max(15.0) as u8;
     }
     o

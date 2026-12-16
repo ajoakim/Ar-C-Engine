@@ -28,7 +28,7 @@ pub use props::{
 };
 pub use terrain::{ribbon, tiled_terrain};
 pub use town::{
-    Pattern, RoofShape, TownSpec, cafe_set, castle, clock_gate, flower_pot, fountain,
+    Pattern, RoofShape, TownSpec, abbey_ruin, cafe_set, castle, clock_gate, flower_pot, fountain,
     hanging_lantern, hanging_sign, round_tower, stone_bridge, street_lamp, town_wall, townhouse,
     vine_row,
 };
@@ -134,6 +134,20 @@ impl Parts {
     /// Append every part of `other` moved by `at`.
     pub fn place_at(&mut self, other: &Parts, at: Vec3) {
         self.place(other, Quat::IDENTITY, at);
+    }
+
+    /// A copy scaled by `k` about the origin (the texture coordinates scale with it, so the
+    /// materials keep their size on the surface).
+    #[must_use]
+    pub fn scaled(&self, k: f32) -> Self {
+        let mut out = self.clone();
+        for m in out.0.values_mut() {
+            for v in &mut m.vertices {
+                v.position = v.position.map(|c| c * k);
+                v.uv = v.uv.map(|c| c * k);
+            }
+        }
+        out
     }
 
     /// Triangles over all surfaces.

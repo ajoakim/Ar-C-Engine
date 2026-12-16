@@ -121,5 +121,10 @@ To add an ADR, copy `0000-template.md` to the next free number (4-digit zero-pad
 | [0119](0119-parallax-depth-of-field-and-clouds-not-done.md) | Parallax, depth of field and the cloud layer: not done | accepted |
 | [0120](0120-repeatability-diagnostics-and-cheap-software-village-tests.md) | Repeatability diagnostics and cheap software village tests | accepted |
 | [0121](0121-deterministic-ordered-instance-cull-compaction.md) | Deterministic, ordered instance cull compaction | accepted |
+| [0122](0122-cloud-map-tilt-for-ground-scenes.md) | Cloud cover map tilt: the root cause of the empty noon sky | accepted |
+| [0123](0123-wet-paving-gloss.md) | Wet paving reflects the sky probe | accepted |
+| [0124](0124-depth-of-field.md) | Depth of field as a gather pass after the temporal resolve | accepted |
+| [0125](0125-village-form-castle-abbey-curved-street.md) | Castle, ruined abbey, curved west street and more varied houses | accepted |
+| [0126](0126-parallax-occlusion-not-done.md) | Parallax occlusion mapping: still not done | accepted |
 
 The LOD transition technique (WS-05) is the combination of [ADR-0010](0010-terrain-lod-skirts-and-shared-border-sampling.md) (skirts, shared-border sampling) and [ADR-0014](0014-vertex-morph-attribute-geomorphing.md) (geomorphing), extended by [ADR-0031](0031-appearance-morph.md) (appearance morph).

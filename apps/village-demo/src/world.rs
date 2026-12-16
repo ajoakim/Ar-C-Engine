@@ -15,6 +15,8 @@ pub const HALF_EXTENT: f32 = 260.0;
 pub const SQUARE: [f32; 4] = [-13.0, -10.0, 13.0, 10.0];
 /// Centre of the castle hill.
 pub const CASTLE_HILL: [f32; 2] = [-110.0, -130.0];
+/// Where the ruined abbey stands, on a terrace east of the town; its west front faces the town.
+pub const ABBEY_AT: [f32; 2] = [64.0, -40.0];
 /// Where the mill stands.
 pub const MILL_AT: [f32; 2] = [-30.0, 56.0];
 /// Height of the ground under the mill.
@@ -50,9 +52,21 @@ pub fn vineyard_mask(x: f32, z: f32) -> f32 {
         * smooth(105.0, 85.0, x)
 }
 
-/// Ground height at (x, z).
+/// Ground height at (x, z): the natural ground with a terrace under the abbey, so a building of that
+/// size stands level (the castle hill has a level crown of its own).
 #[must_use]
 pub fn height(x: f32, z: f32) -> f32 {
+    let level = |c: [f32; 2], r0: f32, r1: f32| {
+        let d = ((x - c[0]).powi(2) + (z - c[1]).powi(2)).sqrt();
+        (1.0 - smooth(r0, r1, d), natural_height(c[0], c[1]))
+    };
+    let (ka, ha) = level(ABBEY_AT, 20.0, 34.0);
+    let h = natural_height(x, z);
+    h + (ha - h) * ka
+}
+
+/// The ground before the building sites are levelled.
+fn natural_height(x: f32, z: f32) -> f32 {
     let r_e = terrace_radius(x, z);
     let flat = 1.0 - smooth(0.95, 1.3, r_e);
     let rolling = 0.35 * (x * 0.07).sin() * (z * 0.06).cos() + 0.18 * (x * 0.19 + z * 0.13).sin();
@@ -63,7 +77,8 @@ pub fn height(x: f32, z: f32) -> f32 {
     let sides = 26.0 * smooth(70.0, 190.0, x.abs()) * smooth(95.0, -40.0, z) * ridge;
     let bumps = 5.0 * (x * 0.05 + z * 0.043).sin().abs() * smooth(60.0, 120.0, r);
     let (cx, cz) = (x - CASTLE_HILL[0], z - CASTLE_HILL[1]);
-    let castle = 58.0 * (-((cx * cx + cz * cz) / (46.0 * 46.0))).exp();
+    // A knoll with a level crown 72 m across for the castle, falling to the ridge in 56 m.
+    let castle = 40.0 * (1.0 - smooth(36.0, 92.0, (cx * cx + cz * cz).sqrt()));
     let ring = 110.0
         * smooth(170.0, 420.0, r)
         * (0.6 + 0.4 * ((x * 0.011).sin() * (z * 0.013 + 1.0).cos()));
@@ -144,6 +159,27 @@ impl Placed {
         let (lx, lz) = (c * dx - s * dz, s * dx + c * dz);
         let h = self.half();
         lx.abs() < h[0] + margin && lz.abs() < h[1] + margin
+    }
+}
+
+/// Sideways shift (metres, along z) of the west street at `x`: a gentle S-bend between the square
+/// and the gate (zero at both ends, so the gate and the square keep their place).
+#[must_use]
+pub fn bend(x: f32) -> f32 {
+    if (-66.0..-20.0).contains(&x) {
+        3.2 * (std::f32::consts::PI * (x + 20.0) / 46.0).sin()
+    } else {
+        0.0
+    }
+}
+
+/// The angle (radians) the street's direction turns from +x at `x`.
+fn bend_angle(x: f32) -> f32 {
+    if (-66.0..-20.0).contains(&x) {
+        let k = std::f32::consts::PI / 46.0;
+        (3.2 * k * (k * (x + 20.0)).cos()).atan()
+    } else {
+        0.0
     }
 }
 
@@ -240,7 +276,26 @@ fn row(
         if (i == 0 || i + 1 == widths.len()) && hash01(hs, 9) > 0.55 && w > 5.0 {
             spec.turret = Some(if i == 0 { -1 } else { 1 });
         }
-        let back = stagger * hash01(hs, 5);
+        // Less boxy (v1.21): steeper roofs, deeper jetties, more dormers, oriels and chimneys,
+        // and a setback that breaks the line of the street.
+        spec.pitch *= 1.0 + 0.45 * hash01(hs, 40);
+        if nf > 1 {
+            spec.jetty = if hash01(hs, 41) > 0.2 {
+                0.3 + 0.1 * hash01(hs, 42)
+            } else {
+                0.0
+            };
+        }
+        if !spec.gable_front {
+            spec.dormers = 1 + (hash01(hs, 43) * 2.9) as u32;
+        }
+        if nf > 1 && w > 5.5 && spec.oriel.is_none() && hash01(hs, 44) > 0.6 {
+            spec.oriel = Some(w * (hash01(hs, 45) - 0.5) * 0.5);
+        }
+        if spec.chimney.is_none() && hash01(hs, 46) > 0.4 {
+            spec.chimney = Some(depth * (hash01(hs, 47) - 0.5) * 0.6);
+        }
+        let back = stagger * (0.4 + 1.8 * hash01(hs, 5));
         let mid = x + w * 0.5;
         let p = [p0[0] + u[0] * mid, p0[1] + u[1] * mid];
         let d = depth * 0.5 + back;
@@ -273,8 +328,15 @@ pub fn buildings() -> Vec<Placed> {
         yaw: -FRAC_PI_2,
     });
     // The west street to the gate: two long rows.
+    let first = b.len();
     row(&mut b, [-62.5, -2.7], 0.0, 38.0, 21, [2, 4], 0.7);
     row(&mut b, [-24.5, 2.7], PI, 38.0, 22, [2, 4], 0.7);
+    // Both rows follow the bend of the street (v1.21): shifted sideways and turned with it.
+    for p in &mut b[first..] {
+        p.at[1] += bend(p.at[0]);
+        // Half the street's turn: whole turns would make neighbours' corners collide.
+        p.yaw -= 0.5 * bend_angle(p.at[0]);
+    }
     // The north street to the church.
     row(&mut b, [1.75, -22.0], FRAC_PI_2, 14.0, 23, [2, 4], 0.4);
     row(&mut b, [6.25, -36.0], -FRAC_PI_2, 14.0, 24, [2, 4], 0.4);
@@ -394,7 +456,7 @@ pub fn pots() -> Vec<[f32; 2]> {
     (0..38u32)
         .map(|i| {
             let x = -61.0 + i as f32 + 0.9 * hash01(7, i);
-            [x, if i % 2 == 0 { -2.55 } else { 2.55 }]
+            [x, bend(x) + if i % 2 == 0 { -2.55 } else { 2.55 }]
         })
         .collect()
 }
@@ -405,7 +467,8 @@ pub fn cables() -> Vec<([f32; 3], [f32; 3])> {
     let mut out = Vec::new();
     let mut x = -58.0;
     while x < -28.0 {
-        out.push(([x, 5.0, -2.9], [x, 5.1, 2.9]));
+        let z = bend(x);
+        out.push(([x, 5.0, z - 2.9], [x, 5.1, z + 2.9]));
         x += 7.3;
     }
     for z in [-17.0, -26.0, -33.0] {
@@ -420,7 +483,9 @@ pub fn cables() -> Vec<([f32; 3], [f32; 3])> {
 /// Every prop that stands on the ground and could be in front of a lens (x, z).
 #[must_use]
 pub fn props() -> Vec<[f32; 2]> {
-    let mut p: Vec<[f32; 2]> = LAMPS.iter().chain(&CAFE).chain(&CRATES).copied().collect();
+    let bent = |p: &[f32; 2]| [p[0], p[1] + bend(p[0])];
+    let mut p: Vec<[f32; 2]> = LAMPS.iter().chain(&CRATES).map(bent).collect();
+    p.extend(CAFE);
     p.extend(pots());
     p.push([0.0, 0.0]); // the fountain
     p
@@ -445,7 +510,10 @@ pub fn streets() -> Vec<Street> {
     vec![
         // The west street, through the gate and on to the country.
         s(
-            &[[-13.0, 0.0], [-66.0, 0.0], [-100.0, -3.0], [-140.0, -8.0]],
+            &(0..=53)
+                .map(|i| [-13.0 - i as f32, bend(-13.0 - i as f32)])
+                .chain([[-100.0, -3.0], [-140.0, -8.0]])
+                .collect::<Vec<_>>(),
             5.6,
         ),
         // The north street to the church.
@@ -608,7 +676,7 @@ mod tests {
         for k in 0..12 {
             let x = -26.0 - k as f32 * 2.8;
             for side in [-1.0f32, 1.0] {
-                let near = b.iter().any(|p| p.contains(x, side * 6.0, 0.3));
+                let near = b.iter().any(|p| p.contains(x, bend(x) + side * 6.0, 0.3));
                 assert!(near, "no house at x {x} on side {side}");
             }
         }

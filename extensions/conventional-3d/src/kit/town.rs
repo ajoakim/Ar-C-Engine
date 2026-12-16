@@ -1920,31 +1920,220 @@ pub fn town_wall(len: f32, h: f32) -> Parts {
     out
 }
 
-/// A castle silhouette on a hill: a keep with a pyramid roof, a curtain wall and four round
-/// towers with conical roofs; seen from far away.
+/// A ridge roof along z over the box `x0..x1`, `z0..z1` with its eaves at `y`, rising `rise` to
+/// the ridge, `over` metres of overhang.
+fn ridge_roof(
+    m: &mut MeshBuilder,
+    [x0, x1]: [f32; 2],
+    [z0, z1]: [f32; 2],
+    y: f32,
+    rise: f32,
+    over: f32,
+) {
+    let xm = (x0 + x1) * 0.5;
+    let top = y + rise;
+    let (a, b) = (x0 - over, x1 + over);
+    let (f, r) = (z1 + over, z0 - over);
+    slab(
+        m,
+        &[v(a, y, f), v(xm, top, f), v(xm, top, r), v(a, y, r)],
+        0.2,
+        1.6,
+    );
+    slab(
+        m,
+        &[v(b, y, f), v(b, y, r), v(xm, top, r), v(xm, top, f)],
+        0.2,
+        1.6,
+    );
+    m.tri([v(x0, y, z1), v(x1, y, z1), v(xm, top, z1)], 1.2);
+    m.tri([v(x1, y, z0), v(x0, y, z0), v(xm, top, z0)], 1.2);
+}
+
+/// Merlons along a wall top at height `y`: `along_x` walls run from `a` to `b` in x at z = `c`,
+/// the others in z at x = `c`; every other 1.3 m block stands 1.1 m high on the outer edge.
+fn merlons(m: &mut MeshBuilder, along_x: bool, a: f32, b: f32, c: f32, y: f32, out: f32) {
+    let n = ((b - a) / 2.6).floor().max(1.0) as u32;
+    for i in 0..n {
+        let t = a + 1.3 + 2.6 * i as f32;
+        let (lo, hi) = (c.min(c + out * 0.7), c.max(c + out * 0.7));
+        if along_x {
+            m.cuboid(v(t, y, lo), v(t + 1.3, y + 1.1, hi), 1.0);
+        } else {
+            m.cuboid(v(lo, y, t), v(hi, y + 1.1, t + 1.3), 1.0);
+        }
+    }
+}
+
+/// A castle on a hilltop (v1.21): a curtain wall round a courtyard with merlons, four round corner
+/// towers with conical roofs, a gatehouse with an arched passage on the +z side, a square keep with
+/// a hipped roof and a corner turret, and a tiled hall along the east wall. About 42 by 32 m; its
+/// ground level is y = 0 and a plinth runs 3 m below it to meet a slope.
 #[must_use]
 pub fn castle() -> Parts {
     let mut out = Parts::new();
+    let (hx, hz, t) = (21.0f32, 16.0f32, 1.8f32);
+    let wall_h = 9.0;
     let a = out.on(Surface::Ashlar);
-    a.cuboid(v(-14.0, -6.0, -10.0), v(14.0, 9.0, 10.0), 3.0);
-    a.cuboid(v(-5.0, 9.0, -5.0), v(5.0, 24.0, 5.0), 3.0);
+    a.cuboid(
+        v(-hx - 0.6, -3.0, -hz - 0.6),
+        v(hx + 0.6, 0.0, hz + 0.6),
+        3.0,
+    );
+    // The curtain wall: north, east, west and the two halves of the south wall round the gate.
+    a.cuboid(v(-hx, 0.0, -hz), v(hx, wall_h, -hz + t), 3.0);
+    a.cuboid(v(hx - t, 0.0, -hz), v(hx, wall_h, hz), 3.0);
+    a.cuboid(v(-hx, 0.0, -hz), v(-hx + t, wall_h, hz), 3.0);
+    a.cuboid(v(-hx, 0.0, hz - t), v(-4.5, wall_h, hz), 3.0);
+    a.cuboid(v(4.5, 0.0, hz - t), v(hx, wall_h, hz), 3.0);
+    merlons(a, true, -hx, hx, -hz, wall_h, 0.7);
+    merlons(a, true, -hx, -4.5, hz - 0.7, wall_h, 0.7);
+    merlons(a, true, 4.5, hx, hz - 0.7, wall_h, 0.7);
+    merlons(a, false, -hz, hz, hx - 0.7, wall_h, 0.7);
+    merlons(a, false, -hz, hz, -hx, wall_h, 0.7);
+    // The gatehouse: higher than the wall, an arched passage, a parapet.
+    let mut gate = MeshBuilder::new();
+    arched_wall(&mut gate, 9.0, 13.0, 6.0, 4.5, 2.1, 3.6, 3.0);
+    a.append(&gate, Quat::IDENTITY, v(-4.5, 0.0, hz));
+    merlons(a, true, -4.5, 4.5, hz - 0.7, 13.0, 0.7);
+    // Round towers on the corners.
     for sx in [-1.0f32, 1.0] {
         for sz in [-1.0f32, 1.0] {
-            let t = round_tower(3.2, 13.0, 8.0, false, Surface::Ashlar);
-            out.place_at(&t, v(sx * 14.0, -2.0, sz * 10.0));
+            let tw = round_tower(3.6, 14.0, 9.0, false, Surface::Ashlar);
+            out.place_at(&tw, v(sx * hx, -1.0, sz * hz));
         }
     }
-    let mut roof = MeshBuilder::new();
-    pyramid(&mut roof, 5.0, 24.0, 10.0, 0.8);
-    out.on(Surface::Slate).append_at(&roof, Vec3::ZERO);
-    let n = 14;
     let a = out.on(Surface::Ashlar);
-    for i in 0..n {
-        let x = -14.0 + 28.0 * i as f32 / n as f32;
-        if i % 2 == 0 {
-            a.cuboid(v(x, 9.0, 9.0), v(x + 1.4, 10.0, 10.0), 1.0);
-            a.cuboid(v(x, 9.0, -10.0), v(x + 1.4, 10.0, -9.0), 1.0);
+    // The keep, with a hipped roof and a turret on its corner.
+    a.cuboid(v(-15.0, 0.0, -13.0), v(-4.0, 27.0, -2.0), 3.0);
+    a.cuboid(v(-15.3, 20.0, -13.3), v(-3.7, 21.0, -1.7), 2.0);
+    let mut roof = MeshBuilder::new();
+    pyramid(&mut roof, 5.5, 27.0, 11.0, 0.9);
+    out.on(Surface::Slate).append_at(&roof, v(-9.5, 0.0, -7.5));
+    let tur = round_tower(1.5, 31.0, 6.0, false, Surface::Ashlar);
+    out.place_at(&tur, v(-4.0, -1.0, -2.0));
+    // Slit windows on the keep faces.
+    let w = out.on(Surface::Window);
+    for k in 0..3 {
+        let x = -13.0 + 3.6 * k as f32;
+        for y in [9.0, 16.0] {
+            w.quad(
+                [
+                    v(x, y, -1.98),
+                    v(x + 0.4, y, -1.98),
+                    v(x + 0.4, y + 1.6, -1.98),
+                    v(x, y + 1.6, -1.98),
+                ],
+                1.0,
+            );
         }
+    }
+    // The hall along the east wall, roofed in tile.
+    let a = out.on(Surface::Plaster);
+    a.cuboid(v(8.0, 0.0, -11.0), v(hx - t, 10.0, 9.0), 3.0);
+    ridge_roof(
+        out.on(Surface::Tile),
+        [8.0, hx - t],
+        [-11.0, 9.0],
+        10.0,
+        5.5,
+        0.6,
+    );
+    out.on(Surface::Paving)
+        .cuboid(v(-hx + t, -0.2, -hz + t), v(hx - t, 0.06, hz - t), 2.0);
+    out
+}
+
+/// A ruined abbey church (v1.21): a nave and choir along z (about 10 by 32 m) whose side walls
+/// are arcades of pointed arches broken off at different heights, a west front with a doorway, a
+/// choir wall, a crossing tower reduced to a stump, a flagged floor and fallen stones. The west
+/// front faces +z; ground level is y = 0 with a plinth below it.
+#[must_use]
+pub fn abbey_ruin() -> Parts {
+    let mut out = Parts::new();
+    let mut walls = MeshBuilder::new();
+    // A bay with a pointed-looking arched opening, or a stump of its two piers when broken.
+    let bay =
+        |m: &mut MeshBuilder, w: f32, h: f32, t: f32, r: f32, spring: f32, yaw: f32, at: Vec3| {
+            let mut p = MeshBuilder::new();
+            if h > spring + r + 0.4 {
+                arched_wall(&mut p, w, h, t, w * 0.5, r, spring, 3.0);
+            } else {
+                let pier = (w * 0.5 - r).max(0.3);
+                p.cuboid(v(0.0, 0.0, -t), v(pier, h, 0.0), 3.0);
+                p.cuboid(v(w - pier, 0.0, -t), v(w, h * 0.6, 0.0), 3.0);
+            }
+            m.append(&p, Quat::from_rotation_y(yaw), at);
+        };
+    // West front, broken at the north corner.
+    bay(
+        &mut walls,
+        10.0,
+        15.0,
+        1.5,
+        1.9,
+        4.4,
+        0.0,
+        v(-5.0, 0.0, 16.0),
+    );
+    walls.cuboid(v(-5.0, 15.0, 14.5), v(-3.2, 17.2, 16.0), 3.0);
+    // Choir wall to the east.
+    bay(
+        &mut walls,
+        10.0,
+        12.5,
+        1.4,
+        2.2,
+        5.5,
+        PI,
+        v(5.0, 0.0, -16.0),
+    );
+    // Arcades, broken off at different heights, either side of the crossing: bay start
+    // positions along z (the +x side runs towards -z, the -x side towards +z).
+    let east_side = [(16.0, 13.2), (10.5, 9.0), (-5.0, 12.4), (-10.5, 6.4)];
+    let west_side = [(5.0, 10.5), (10.5, 13.8), (-16.0, 7.0), (-10.5, 11.6)];
+    for (z, h) in east_side {
+        bay(&mut walls, 5.5, h, 1.2, 1.3, 4.6, FRAC_PI_2, v(5.0, 0.0, z));
+    }
+    for (z, h) in west_side {
+        bay(
+            &mut walls,
+            5.5,
+            h,
+            1.2,
+            1.3,
+            4.6,
+            -FRAC_PI_2,
+            v(-5.0, 0.0, z),
+        );
+    }
+    // The crossing tower: four walls of 10 m round z = 0, none higher than 17 m.
+    for (yaw, at, h) in [
+        (0.0, v(-5.0, 0.0, 5.0), 17.0),
+        (PI, v(5.0, 0.0, -5.0), 12.0),
+        (FRAC_PI_2, v(5.0, 0.0, 5.0), 15.5),
+        (-FRAC_PI_2, v(-5.0, 0.0, -5.0), 9.5),
+    ] {
+        bay(&mut walls, 10.0, h, 1.3, 2.4, 6.2, yaw, at);
+    }
+    let a = out.on(Surface::Ashlar);
+    a.append_at(&walls, Vec3::ZERO);
+    a.cuboid(v(-6.5, -4.0, -17.5), v(6.5, -0.05, 17.5), 3.0);
+    // The flagged floor and the stones that have fallen.
+    out.on(Surface::Stone)
+        .cuboid(v(-5.0, -0.2, -16.0), v(5.0, 0.04, 16.0), 2.0);
+    let rubble = out.on(Surface::Ashlar);
+    for i in 0..60u32 {
+        let x = (hash01(7, i) - 0.5) * 17.0;
+        let z = (hash01(8, i) - 0.5) * 38.0;
+        let (sx, sy, sz) = (
+            0.35 + 0.9 * hash01(9, i),
+            0.25 + 0.5 * hash01(10, i),
+            0.3 + 0.8 * hash01(11, i),
+        );
+        let mut b = MeshBuilder::new();
+        b.cuboid(v(-sx * 0.5, 0.0, -sz * 0.5), v(sx * 0.5, sy, sz * 0.5), 1.0);
+        rubble.append(&b, Quat::from_rotation_y(hash01(12, i) * PI), v(x, 0.0, z));
     }
     out
 }
@@ -2028,6 +2217,7 @@ mod tests {
         well_formed(&stone_bridge(4, 7.0, 5.5, 3.4));
         well_formed(&town_wall(24.0, 6.0));
         well_formed(&castle());
+        well_formed(&abbey_ruin());
         well_formed(&hanging_sign(1).0);
         well_formed(&hanging_lantern().0);
         well_formed(&street_lamp(3.6).0);

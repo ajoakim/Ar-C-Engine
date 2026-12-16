@@ -55,14 +55,22 @@ v1.20 worked on the two things the reference photographs do better: the light an
 - **Plaster** (ADR-0117): desaturated, with damp blotches and rain streaks that still tile.
 - **Form** (ADR-0118): windows are cut openings with reveals and recessed glass, dark windows have their shutters closed, rafter tails under the eaves, wires with lanterns across the streets, and houses lean, bow and sag by a seeded displacement.
 - **Terrain** (phase 110): a Poly Haven meadow for the ground, denser grass and forest, less shore foam.
-- **Not done** (ADR-0119): parallax occlusion, depth of field, white clouds in the noon sky, the ruined abbey, a proper castle, curved streets, a real vineyard.
+- **Not done in v1.20** (ADR-0119, mostly done in v1.21, below): parallax occlusion, depth of field, white clouds in the noon sky, the ruined abbey, a proper castle, curved streets, a real vineyard.
 
 | | |
 |---|---|
 | ![The market square at the blue hour](images/village/square.png) | ![The west street at the blue hour](images/village/street.png) |
 | ![The river crossing by day](images/village/bridge.png) | ![The valley from above by day](images/village/aerial.png) |
 
-Remaining gaps against the reference photographs: the sky has no clouds, doors are flat leaves with no recess or steps, the walls have no placed grime or streaks under the windows, there is no parallax relief, depth of field or lens glare beyond bloom, streets are straight, the vineyard rows are dark boxes, the ground texture repeats visibly at distance, leaves are geometric cards and the forest is still less dense and darker than a photograph.
+Remaining gaps against the reference photographs (v1.20, see the v1.21 section for what changed): the sky has no clouds, doors are flat leaves with no recess or steps, the walls have no placed grime or streaks under the windows, there is no parallax relief, depth of field or lens glare beyond bloom, streets are straight, the vineyard rows are dark boxes, the ground texture repeats visibly at distance, leaves are geometric cards and the forest is still less dense and darker than a photograph.
+
+## Sky, depth and form (v1.21)
+
+- **Clouds** (ADR-0122): the noon sky was empty because a ground scene stands at the pole of the cloud cover map, where the map holds one value. `CloudSettings::map_tilt_rad` tilts the map; the village uses 1.4 rad. The `sky` shot looks up from the river and shows them.
+- **Wet cobbles** (ADR-0123): `--weather wet` makes the paving glossy so the sky probe shows in the stones.
+- **Depth of field** (ADR-0124): a gather pass with a CPU twin; the shots focus on their target distance (`--dof`, 2 px at 720 lines).
+- **Form** (ADR-0125): a castle with a curtain wall, towers, gatehouse and keep on a hill with a level crown, a ruined abbey on a terrace east of the town (shots `castle`, `abbey`, and the re-aimed `aerial`), a west street that bends, steeper roofs, deeper jetties, more dormers, oriels and chimneys.
+- **Not done** (ADR-0126): parallax occlusion; reflections of buildings in the wet street (no screen-space reflections); pointed arches in the abbey; bends in the other streets.
 
 ## Run it
 

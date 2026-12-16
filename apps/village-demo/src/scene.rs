@@ -69,7 +69,7 @@ impl Default for Options {
             grain: 0.05,
             aberration: 0.003,
             bump: true,
-            dof: 3.0,
+            dof: 2.0,
         }
     }
 }
@@ -77,7 +77,7 @@ impl Default for Options {
 /// The camera shots by name: an eye and a target in the world, or in the tavern's own frame.
 pub const SHOTS: &[&str] = &[
     "street", "square", "tavern", "interior", "mill", "church", "aerial", "bridge", "stream",
-    "lane", "vineyard", "barn", "game", "cobbles", "wall", "roofs", "sky",
+    "lane", "vineyard", "barn", "game", "cobbles", "wall", "roofs", "sky", "castle", "abbey",
 ];
 
 /// Eye and target of a shot (`None` for an unknown name). The tavern shots need the tavern.
@@ -100,13 +100,13 @@ pub fn shot(name: &str, tavern: &build::Tavern) -> Option<(DVec3, DVec3)> {
         )
     };
     Some(match name {
-        "street" => r([-19.0, 1.7, 0.2], [-66.0, 6.0, 0.0]),
+        "street" => r([-19.0, 1.7, -0.8], [-66.0, 6.0, -3.4]),
         "square" => r([-11.0, 1.7, 2.0], [12.0, 3.5, -7.0]),
         "tavern" => r([2.0, 1.8, 3.0], [14.0, 3.4, -0.5]),
         "interior" => t([1.5, 1.6, 2.6], [-6.0, 1.1, -0.3]),
         "mill" => r([-12.0, 2.0, 98.0], [-30.0, 6.0, 58.0]),
         "church" => r([-14.0, 2.0, -68.0], [4.0, 11.0, -48.0]),
-        "aerial" => w([30.0, 28.0, 112.0], [-5.0, 3.0, 30.0]),
+        "aerial" => w([40.0, 28.0, 112.0], [-4.0, 22.0, 28.0]),
         "bridge" => r([-26.0, 2.5, 98.0], [12.0, 5.5, 58.0]),
         "stream" => r([-46.0, 1.8, 102.0], [-4.0, 5.0, 60.0]),
         "lane" => r([-18.0, 1.7, 24.0], [-24.0, 4.0, 48.0]),
@@ -115,6 +115,8 @@ pub fn shot(name: &str, tavern: &build::Tavern) -> Option<(DVec3, DVec3)> {
         "barn" => r([62.0, 1.8, 50.0], [72.0, 2.4, 38.0]),
         "cobbles" => r([-24.0, 0.45, 1.2], [-17.0, 0.0, -0.4]),
         "wall" => r([-26.0, 1.9, -0.6], [-27.0, 2.6, -4.6]),
+        "castle" => w([-45.0, 45.0, 17.0], [-110.0, 62.0, -130.0]),
+        "abbey" => w([90.0, 12.0, -6.0], [64.0, 6.0, -40.0]),
         "sky" => r([-26.0, 2.5, 98.0], [10.0, 40.0, 40.0]),
         "woods" => r([66.0, 1.7, -14.0], [96.0, 7.0, -44.0]),
         "roofs" => r([-30.0, 13.0, 9.0], [-36.0, 12.0, 4.0]),
@@ -289,13 +291,15 @@ impl App for Village {
             ))
         })?;
         self.eye = eye;
-        if self.opts.tour.is_none() && self.fly.is_none() && self.opts.dof > 0.0 {
-            if let Some(post) = scene.post.as_mut() {
-                post.dof = Some(engine_sdk::DepthOfField {
-                    focus_m: ((target - eye).length() as f32).max(1.0),
-                    radius_px: (self.opts.dof * self.opts.size.1 as f32 / 720.0).min(12.0),
-                });
-            }
+        if self.opts.tour.is_none()
+            && self.fly.is_none()
+            && self.opts.dof > 0.0
+            && let Some(post) = scene.post.as_mut()
+        {
+            post.dof = Some(engine_sdk::DepthOfField {
+                focus_m: ((target - eye).length() as f32).max(1.0),
+                radius_px: (self.opts.dof * self.opts.size.1 as f32 / 720.0).min(12.0),
+            });
         }
         scene.camera = Camera::new(WorldPos::new(scene.frames.root(), eye)?);
         scene.camera.orientation = look_at(eye, target);
