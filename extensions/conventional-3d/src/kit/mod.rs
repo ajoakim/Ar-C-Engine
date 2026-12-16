@@ -257,6 +257,40 @@ mod tests {
     }
 
     #[test]
+    fn town_house_windows_are_recessed_and_old_houses_sag_a_little() {
+        use town::{TownSpec, townhouse};
+        let (mut lo, mut hi) = (f32::MAX, f32::MIN);
+        for seed in 1..40 {
+            let spec = TownSpec::from_seed(seed, 7.0, 9.0, 3);
+            let (parts, _) = townhouse(&spec);
+            // The glass of the front wall sits behind the wall plane, which is at depth / 2.
+            let front = spec.depth * 0.5;
+            let glass: Vec<f32> = [Surface::Window, Surface::Ceramic]
+                .iter()
+                .filter_map(|s| parts.0.get(s))
+                .flat_map(|m| m.vertices.iter())
+                .filter(|v| (v.position[2] - front).abs() < 0.4 && v.position[1] < spec.ground)
+                .map(|v| v.position[2] - front)
+                .collect();
+            if !glass.is_empty() {
+                assert!(glass.iter().all(|z| *z < -0.1), "seed {seed}: {glass:?}");
+            }
+            // The ridge is lower than the nominal one by a few centimetres, never by a lot.
+            let top = parts.0[&spec.roofing]
+                .vertices
+                .iter()
+                .fold(f32::MIN, |m, v| m.max(v.position[1]));
+            let d = top - spec.ridge_height();
+            assert!(d > -0.1 && d < 0.5, "seed {seed}: ridge {d}");
+            (lo, hi) = (lo.min(d), hi.max(d));
+        }
+        assert!(
+            hi - lo > 0.05,
+            "the ridges differ from house to house: {lo} {hi}"
+        );
+    }
+
+    #[test]
     fn an_open_door_has_no_leaf_and_a_closed_one_has() {
         let closed = house(&HouseSpec::default());
         let open = house(&HouseSpec {

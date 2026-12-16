@@ -399,6 +399,24 @@ pub fn pots() -> Vec<[f32; 2]> {
         .collect()
 }
 
+/// Cables across the streets: both ends (x, height above the ground, z), hung from the facades.
+#[must_use]
+pub fn cables() -> Vec<([f32; 3], [f32; 3])> {
+    let mut out = Vec::new();
+    let mut x = -58.0;
+    while x < -28.0 {
+        out.push(([x, 5.0, -2.9], [x, 5.1, 2.9]));
+        x += 7.3;
+    }
+    for z in [-17.0, -26.0, -33.0] {
+        out.push(([1.8, 5.0, z], [6.2, 5.1, z]));
+    }
+    for z in [18.0, 28.0, 38.0] {
+        out.push(([-2.8, 5.0, z], [2.8, 5.1, z]));
+    }
+    out
+}
+
 /// Every prop that stands on the ground and could be in front of a lens (x, z).
 #[must_use]
 pub fn props() -> Vec<[f32; 2]> {

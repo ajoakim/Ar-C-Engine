@@ -441,22 +441,35 @@ fn wall_face(
             door: door_slot == Some(i) && ground,
         });
     }
-    let open = slots
-        .iter()
-        .find(|s| s.door && look.open_door)
-        .map(|s| s.cx);
-    if let Some(cx) = open {
-        // A doorway you can walk through: the wall around a gap 1.25 m wide and 2.7 m high.
-        let b = out.on(body);
-        b.cuboid(v(0.0, 0.0, -0.3), v(cx - 0.625, h, 0.0), 1.6);
-        b.cuboid(v(cx + 0.625, 0.0, -0.3), v(len, h, 0.0), 1.6);
-        b.cuboid(v(cx - 0.625, 2.7, -0.3), v(cx + 0.625, h, 0.0), 1.6);
-    } else {
-        out.on(body).cuboid(v(0.0, 0.0, -0.3), v(len, h, 0.0), 1.6);
-    }
     let [ww, wh, sill0] = look.win;
     let sill = if ground { sill0 + 0.15 } else { sill0 };
     let wh = wh.min(h - sill - 0.5);
+    // The wall is cut: every window (and the open doorway of the tavern) is a real opening 0.2 m
+    // deep, so the light falls into the reveal and the glass sits back behind it.
+    let mut gaps: Vec<(f32, f32, f32, f32)> = Vec::new();
+    for s in &slots {
+        if s.door && look.open_door {
+            gaps.push((s.cx - 0.625, s.cx + 0.625, 0.0, 2.7));
+        } else if !s.door {
+            gaps.push((s.cx - ww * 0.5, s.cx + ww * 0.5, sill, sill + wh));
+        }
+    }
+    {
+        let b = out.on(body);
+        let mut piece = |xa: f32, xb: f32, ya: f32, yb: f32| {
+            if xb - xa > 1e-3 && yb - ya > 1e-3 {
+                b.cuboid(v(xa, ya, -0.3), v(xb, yb, 0.0), 1.6);
+            }
+        };
+        let mut x = 0.0;
+        for &(g0, g1, y0, y1) in &gaps {
+            piece(x, g0, 0.0, h);
+            piece(g0, g1, 0.0, y0);
+            piece(g0, g1, y1, h);
+            x = g1;
+        }
+        piece(x, len, 0.0, h);
+    }
     let timbered = look.framed && !ground;
     let post = 0.17;
     let rail = 0.17;
@@ -556,20 +569,25 @@ fn wall_face(
         };
         out.on(glass).quad(
             [
-                v(x0, y0, 0.02),
-                v(x1, y0, 0.02),
-                v(x1, y1, 0.02),
-                v(x0, y1, 0.02),
+                v(x0, y0, -0.2),
+                v(x1, y0, -0.2),
+                v(x1, y1, -0.2),
+                v(x0, y1, -0.2),
             ],
             1.0,
         );
         {
             let bars = out.on(Surface::Timber);
             let (cx, cy) = ((x0 + x1) * 0.5, (y0 + y1) * 0.5);
-            bars.cuboid(v(cx - 0.025, y0, 0.0), v(cx + 0.025, y1, 0.06), 0.5);
-            bars.cuboid(v(x0, cy - 0.025, 0.0), v(x1, cy + 0.025, 0.06), 0.5);
+            bars.cuboid(v(cx - 0.025, y0, -0.21), v(cx + 0.025, y1, -0.15), 0.5);
+            bars.cuboid(v(x0, cy - 0.025, -0.21), v(x1, cy + 0.025, -0.15), 0.5);
         }
-        if look.shutters && ww < 1.25 && hash01(look.seed + tag, 60 + k as u32) > 0.2 {
+        if look.shutters && ww < 1.25 && !lit {
+            // A dark window has its shutters closed.
+            let sh = out.on(Surface::ShutterGreen);
+            sh.cuboid(v(x0 - 0.04, y0, 0.0), v(s.cx - 0.01, y1, 0.05), 0.5);
+            sh.cuboid(v(s.cx + 0.01, y0, 0.0), v(x1 + 0.04, y1, 0.05), 0.5);
+        } else if look.shutters && ww < 1.25 && hash01(look.seed + tag, 60 + k as u32) > 0.2 {
             let sw = ww * 0.48;
             let sh = out.on(Surface::ShutterGreen);
             sh.cuboid(v(x0 - 0.1 - sw, y0, 0.0), v(x0 - 0.1, y1, 0.05), 0.5);
@@ -721,6 +739,29 @@ fn roof(out: &mut Parts, s: &RoofSpec) {
                     0.2,
                     Vec3::Y,
                     0.6,
+                );
+            }
+        }
+    }
+    // Rafter tails: the ends of the rafters under the eaves, every 0.7 m on both long sides.
+    {
+        let half = if s.shape == RoofShape::Gable {
+            s.w * 0.5 + og
+        } else {
+            s.w * 0.5 + oe
+        };
+        let n = ((2.0 * half - 0.4) / 0.7).round().max(2.0) as u32;
+        let t = out.on(Surface::Timber);
+        for i in 0..=n {
+            let x = -half + 0.2 + (2.0 * half - 0.4) * i as f32 / n as f32;
+            for sz in [-1.0f32, 1.0] {
+                t.beam(
+                    v(x, y_eave - th, sz * hd),
+                    v(x, y_eave - th + s.pitch * 0.5, sz * (hd - 0.5)),
+                    0.09,
+                    0.1,
+                    Vec3::X,
+                    0.5,
                 );
             }
         }
@@ -1057,7 +1098,38 @@ pub fn townhouse(spec: &TownSpec) -> (Parts, Vec<Vec3>) {
         out.place_at(&lamp, v(dx - 1.25, 2.55, d * 0.5));
         lamps.push(v(dx - 1.25, 2.55, d * 0.5) + flame);
     }
+    warp(&mut out, spec);
     (out, lamps)
+}
+
+/// An old house is not true: it leans a little, its walls bow and its ridge sags between the
+/// gables. A smooth, seeded displacement of every vertex of the finished house (so the windows,
+/// beams and tiles move with the wall they sit on); the eaves stay put, the ridge sags most.
+fn warp(out: &mut Parts, spec: &TownSpec) {
+    let h = |k: u32| hash01(spec.seed, 900 + k);
+    let (lean_x, lean_z) = ((h(1) - 0.5) * 0.008, (h(2) - 0.5) * 0.008);
+    let bow = (h(3) - 0.4) * 0.09;
+    let (sag, phase) = (0.04 + 0.1 * h(4), h(5) * 6.0);
+    let top = spec.wall_top();
+    let ridge = spec.ridge_height();
+    let (w, d) = (spec.width, spec.depth + 2.0 * spec.jetty);
+    let y_eave = top - spec.pitch * 0.5;
+    for m in out.0.values_mut() {
+        for vert in &mut m.vertices {
+            let p = &mut vert.position;
+            let (x, y, z) = (p[0], p[1], p[2]);
+            let up = (y / top.max(1.0)).clamp(0.0, 1.0);
+            p[0] += lean_x * y;
+            p[2] += lean_z * y + bow * (PI * (x / w + 0.5).clamp(0.0, 1.0)).sin() * up;
+            let s = ((y - y_eave) / (ridge - y_eave).max(0.5)).clamp(0.0, 1.0);
+            let u = if spec.gable_front {
+                z / (d * 0.5 + 0.35)
+            } else {
+                x / (w * 0.5 + 0.35)
+            };
+            p[1] -= s * (sag * (1.0 - (u * u).min(1.0)) + 0.025 * (u * 5.0 + phase).sin());
+        }
+    }
 }
 
 fn oriel(out: &mut Parts, ox: f32, y: f32, zf: f32, spec: &TownSpec) {

@@ -645,8 +645,8 @@ pub fn assemble(
             snow,
         );
     }
-    let barrel = kit::barrel(0.95, 0.38);
-    let crate_ = kit::crate_box(0.7);
+    let barrel = kit::barrel(0.85, 0.3);
+    let crate_ = kit::crate_box(0.55);
     for (i, [x, z]) in world::CRATES.into_iter().enumerate() {
         let p = if i % 2 == 0 { &barrel } else { &crate_ };
         add(&mut statics, p, i as f32 * 0.7, g0(x, z), false, snow);
@@ -662,6 +662,41 @@ pub fn assemble(
             false,
             snow,
         );
+    }
+    // Cables across the streets, each with a lantern hanging in the middle.
+    for (a, b) in world::cables() {
+        let mut parts = kit::Parts::new();
+        let sag = 0.35;
+        let at = |t: f32| {
+            let g = ground_at(a[0] + (b[0] - a[0]) * t, a[2] + (b[2] - a[2]) * t);
+            Vec3::new(
+                a[0] + (b[0] - a[0]) * t,
+                g + a[1] - sag * 4.0 * t * (1.0 - t),
+                a[2] + (b[2] - a[2]) * t,
+            )
+        };
+        let wire = parts.on(Surface::Iron);
+        for i in 0..10 {
+            let (p, q) = (at(i as f32 / 10.0), at((i + 1) as f32 / 10.0));
+            wire.beam(p, q, 0.014, 0.014, Vec3::X, 0.3);
+        }
+        let m = at(0.5);
+        parts.on(Surface::Iron).cuboid(
+            m - Vec3::new(0.01, 0.3, 0.01),
+            m + Vec3::new(0.01, 0.0, 0.01),
+            0.2,
+        );
+        parts.on(Surface::Window).cuboid(
+            m - Vec3::new(0.1, 0.55, 0.1),
+            m - Vec3::new(-0.1, 0.3, -0.1),
+            0.2,
+        );
+        parts.on(Surface::Iron).cuboid(
+            m - Vec3::new(0.13, 0.6, 0.13),
+            m - Vec3::new(-0.13, 0.55, -0.13),
+            0.2,
+        );
+        add(&mut statics, &parts, 0.0, Vec3::ZERO, false, snow);
     }
     // The bridge with its parapets, at the river.
     let (spans, span) = world::BRIDGE_SPANS;
