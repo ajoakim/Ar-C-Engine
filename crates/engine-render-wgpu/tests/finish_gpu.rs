@@ -8,7 +8,8 @@ use engine_render::{ColorLut, GradeSettings, PostSettings, Tonemap, tonemap_rgb}
 use support::*;
 
 const W: usize = 96;
-const OUT: &str = "C:/Users/Arpa/AppData/Local/Temp/claude/s/201196427002/scratchpad";
+/// Where the pictures for the human eye go (never a checked-in path).
+const OUT: &str = env!("CARGO_TARGET_TMPDIR");
 
 fn scene(b: &mut engine_render_wgpu::WgpuBackend) -> engine_render::FramePacket {
     let pipe = lit_pipeline(b);

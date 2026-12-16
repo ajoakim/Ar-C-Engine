@@ -13,7 +13,8 @@ fn depth() -> Mat4 {
     Mat4::from_translation(glam::Vec3::new(0.0, 0.0, 0.5))
 }
 
-const OUT: &str = "C:/Users/Arpa/AppData/Local/Temp/claude/s/201196427002/scratchpad";
+/// Where the pictures for the human eye go (never a checked-in path).
+const OUT: &str = env!("CARGO_TARGET_TMPDIR");
 
 fn settings(taa: bool, frame: u64, reset: bool) -> PostSettings {
     let mut p = post();

@@ -13,7 +13,8 @@ use glam::Vec4;
 use support::*;
 
 const W: usize = 96;
-const OUT: &str = "C:/Users/Arpa/AppData/Local/Temp/claude/s/201196427002/scratchpad";
+/// Where the pictures for the human eye go (never a checked-in path).
+const OUT: &str = env!("CARGO_TARGET_TMPDIR");
 
 /// Clip-space mapping that keeps the quad's x and y as normalised device coordinates and gives it
 /// the view depth `d` (the fragment's position.w is `1 / d`) and a reverse-Z depth of `0.1 / d`.

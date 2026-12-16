@@ -160,6 +160,7 @@ pub fn encode(v: f32) -> f32 {
 
 /// Write an RGBA8 image as a PNG (for the images the executor views).
 pub fn save_png(path: &str, w: u32, h: u32, rgba: &[u8]) {
+    std::fs::create_dir_all(std::path::Path::new(path).parent().expect("parent")).expect("png dir");
     let mut f = std::io::BufWriter::new(std::fs::File::create(path).expect("png file"));
     let mut enc = png::Encoder::new(&mut f, w, h);
     enc.set_color(png::ColorType::Rgba);

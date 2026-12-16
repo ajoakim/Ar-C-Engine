@@ -149,4 +149,5 @@ fn histogram_exposure_adapts_like_its_cpu_twin_and_off_is_unchanged() {
     assert_eq!(fb, g, "fallback frame equals the grid meter frame");
 }
 
-const OUT: &str = "C:/Users/Arpa/AppData/Local/Temp/claude/s/201196427002/scratchpad";
+/// Where the pictures for the human eye go (never a checked-in path).
+const OUT: &str = env!("CARGO_TARGET_TMPDIR");
