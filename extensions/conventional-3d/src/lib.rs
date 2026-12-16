@@ -28,6 +28,7 @@ pub mod material_file;
 pub mod material_import;
 pub mod material_pbr;
 pub mod mesh_lod;
+pub mod photo_pack;
 pub mod procedural;
 pub mod scatter;
 pub mod scene_builder;

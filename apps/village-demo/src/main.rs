@@ -2,17 +2,17 @@
 //! `--live` it opens a window.
 //!
 //! `village [--shot <name|all>] [--out <dir>] [--size <w>x<h>] [--weather dry|wet|snow]
-//! [--sun <degrees>] [--azimuth <degrees>] [--time <seconds>] [--frames <n>] [--assets <dir>] [--script <file.rhai>] [--tour <file.ron>] [--no-bump] [--live]`
+//! [--sun <degrees>] [--azimuth <degrees>] [--time <seconds>] [--frames <n>] [--assets <dir>] [--script <file.rhai>] [--tour <file.ron>] [--no-bump] [--tonemap aces|filmic|neutral|reinhard] [--grain <0..0.5>] [--aberration <0..0.05>] [--procedural-textures] [--photo-assets <dir>] [--live]`
 #![allow(clippy::result_large_err)]
 
 use std::path::{Path, PathBuf};
 
-use engine_sdk::{AppConfig, WindowConfig, run_app};
+use engine_sdk::{AppConfig, Tonemap, WindowConfig, run_app};
 use village_demo::headless::{render, write_png};
 use village_demo::look::Weather;
 use village_demo::scene::{Options, SHOTS, Village};
 
-const USAGE: &str = "usage: village [--shot <name|all>] [--out <dir>] [--size <w>x<h>] [--weather dry|wet|snow] [--sun <degrees>] [--azimuth <degrees>] [--time <seconds>] [--frames <n>] [--assets <dir>] [--no-bump] [--live]";
+const USAGE: &str = "usage: village [--shot <name|all>] [--out <dir>] [--size <w>x<h>] [--weather dry|wet|snow] [--sun <degrees>] [--azimuth <degrees>] [--time <seconds>] [--frames <n>] [--assets <dir>] [--no-bump] [--tonemap aces|filmic|neutral|reinhard] [--grain <0..0.5>] [--aberration <0..0.05>] [--procedural-textures] [--photo-assets <dir>] [--live]";
 
 fn run() -> Result<(), String> {
     let mut opts = Options::default();
@@ -26,6 +26,10 @@ fn run() -> Result<(), String> {
         }
         if flag == "--no-bump" {
             opts.bump = false;
+            continue;
+        }
+        if flag == "--procedural-textures" {
+            opts.photo = None;
             continue;
         }
         let v = args.next().ok_or(USAGE)?;
@@ -63,7 +67,31 @@ fn run() -> Result<(), String> {
                     .ok_or(USAGE)?
             }
             "--frames" => frames = v.parse().ok().filter(|n| *n >= 1).ok_or(USAGE)?,
+            "--tonemap" => {
+                opts.tonemap = match v.as_str() {
+                    "aces" => Tonemap::Aces,
+                    "filmic" => Tonemap::Filmic,
+                    "neutral" => Tonemap::Neutral,
+                    "reinhard" => Tonemap::Reinhard,
+                    _ => return Err(USAGE.into()),
+                }
+            }
+            "--grain" => {
+                opts.grain = v
+                    .parse()
+                    .ok()
+                    .filter(|g| (0.0..=0.5).contains(g))
+                    .ok_or(USAGE)?;
+            }
+            "--aberration" => {
+                opts.aberration = v
+                    .parse()
+                    .ok()
+                    .filter(|g| (0.0..=0.05).contains(g))
+                    .ok_or(USAGE)?;
+            }
             "--assets" => opts.assets = PathBuf::from(v),
+            "--photo-assets" => opts.photo = Some(PathBuf::from(v)),
             "--script" => opts.script = PathBuf::from(v),
             "--tour" => opts.tour = Some(PathBuf::from(v)),
             _ => return Err(USAGE.into()),

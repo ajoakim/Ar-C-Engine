@@ -3,9 +3,11 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 use conventional_3d::kit::Surface;
 use conventional_3d::material_pbr::pack_maps;
+use conventional_3d::photo_pack::{PhotoSet, blend_crevices, load_photo_set};
 use conventional_3d::procedural::{noise_texture, straw_textures};
 use conventional_3d::texgen::{self, MaterialMaps};
 use conventional_3d::{ImportedTexture, load_material_named};
@@ -272,8 +274,86 @@ pub fn materials_dir() -> PathBuf {
     )
 }
 
+/// Where the photographic sets are: `assets/photo` at the repository root, or `ARC_PHOTO_ASSETS`.
+#[must_use]
+pub fn photo_dir() -> PathBuf {
+    std::env::var_os("ARC_PHOTO_ASSETS").map_or_else(
+        || Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/photo"),
+        PathBuf::from,
+    )
+}
+
+/// Decoded sets of this process: a test or a tour builds many villages and JPEG decoding is the
+/// slow part of a build.
+fn cached_set(root: &Path, name: &str) -> Option<Arc<PhotoSet>> {
+    type Cache = BTreeMap<(PathBuf, String), Option<Arc<PhotoSet>>>;
+    static CACHE: Mutex<Cache> = Mutex::new(BTreeMap::new());
+    let mut cache = CACHE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    cache
+        .entry((root.to_path_buf(), name.to_owned()))
+        .or_insert_with(|| load_photo_set(root, name).ok().map(Arc::new))
+        .clone()
+}
+
+/// How a kit surface is drawn from a photographic set (v1.19, ADR-0114).
+struct Ph {
+    /// Set folder under [`photo_dir`].
+    set: &'static str,
+    /// Colour factor over the albedo.
+    tint: [f32; 3],
+    /// Photo repeats per kit UV unit (the kit's UVs are metres over its tile size).
+    uv: f32,
+    /// Normal-map strength.
+    normal: f32,
+    /// Dirt or moss in the crevices: colour (sRGB bytes) and amount.
+    grime: Option<([u8; 3], f32)>,
+}
+
+fn photo(s: Surface) -> Option<Ph> {
+    let p = |set, tint, uv, normal, grime| {
+        Some(Ph {
+            set,
+            tint,
+            uv,
+            normal,
+            grime,
+        })
+    };
+    let dirt = Some(([38, 32, 24], 0.7));
+    let moss = Some(([52, 66, 30], 0.55));
+    match s {
+        Surface::Plaster => p("plaster_white", [1.0, 0.97, 0.9], 0.5, 1.0, None),
+        Surface::PlasterOchre => p("plaster_ochre", [1.25, 1.05, 0.75], 0.5, 1.0, None),
+        Surface::PlasterPeach => p("plaster_white", [1.0, 0.72, 0.55], 0.5, 1.0, None),
+        Surface::PlasterBlue => p("plaster_grey", [0.62, 0.78, 1.1], 0.5, 1.0, None),
+        Surface::PlasterGreen => p("plaster_grey", [0.78, 1.02, 0.7], 0.5, 1.0, None),
+        Surface::PlasterCream => p("plaster_beige", [1.25, 1.12, 0.85], 0.5, 1.0, None),
+        Surface::PlasterRose => p("plaster_rose", [1.2, 0.9, 0.85], 0.5, 1.0, None),
+        Surface::Timber => p("timber_rough", [0.8, 0.62, 0.5], 0.5, 1.0, None),
+        Surface::TimberRed => p("timber_rough", [1.1, 0.55, 0.4], 0.5, 1.0, None),
+        Surface::Plank => p("timber_planks", [1.5, 1.2, 0.9], 0.5, 1.0, None),
+        Surface::ShutterGreen => p("timber_planks", [0.5, 1.0, 0.7], 0.5, 1.0, None),
+        Surface::Thatch => p("roof_thatch", [1.0; 3], 0.5, 1.0, None),
+        Surface::Tile => p("roof_clay", [1.0; 3], 0.5, 1.2, None),
+        Surface::Slate => p("roof_slate", [1.0; 3], 0.5, 1.2, None),
+        Surface::Stone => p("stone_old", [0.8; 3], 1.0, 1.0, moss),
+        Surface::Ashlar => p("stone_ashlar", [0.85, 0.8, 0.74], 1.5, 1.0, None),
+        Surface::Paving => p("cobble_a", [1.0; 3], 0.8, 1.2, dirt),
+        Surface::Iron => p("iron_rust", [0.32, 0.3, 0.28], 1.0, 1.0, None),
+        Surface::Bark => p("bark_oak", [0.8, 0.75, 0.7], 1.0, 1.2, None),
+        _ => None,
+    }
+}
+
 /// The materials of one village, by kit surface, plus the ground and a charred set.
 pub struct Looks {
+    /// Texture repeats per kit UV unit of each surface drawn from a photographic set (the others
+    /// are 1); the caller scales the surface's UVs by it.
+    pub uv_scale: BTreeMap<Surface, f32>,
+    /// The same for the terrain.
+    pub ground_uv: f32,
     /// Normal (weather) variant per kit surface.
     pub surface: BTreeMap<Surface, MaterialId>,
     /// The same with `burnt = 1` (the barn).
@@ -382,7 +462,8 @@ fn flat_normal(t: &ImportedTexture) -> ImportedTexture {
 
 /// Build the materials. `weather` sets the wetness of every surface and the colour of the ground;
 /// `glow` (0 by day, 1 at night) scales the lit windows; with `bump` false the normal maps are
-/// flat.
+/// flat. With `photos` (a directory of photographic sets) the surfaces that have one use it and
+/// the others, and every surface whose set is missing, keep the procedural maps.
 ///
 /// # Errors
 /// A pack that does not load, or an upload the backend refuses.
@@ -390,6 +471,7 @@ pub fn build(
     res: &mut Resources<'_>,
     scene: &mut SceneState,
     dir: &Path,
+    photos: Option<&Path>,
     weather: Weather,
     glow: f32,
     bump: bool,
@@ -404,6 +486,8 @@ pub fn build(
         wetness: wet.wetness,
         ..SurfaceState::default()
     };
+    let mut sets: BTreeMap<&str, Option<Arc<PhotoSet>>> = BTreeMap::new();
+    let mut uv_scale = BTreeMap::new();
     let mut packs: BTreeMap<&str, Maps> = BTreeMap::new();
     let mut maps: BTreeMap<MapKind, MaterialMaps> = BTreeMap::new();
     let (straw_base, straw_normal) = straw_textures(128, [200, 165, 95]);
@@ -415,8 +499,24 @@ pub fn build(
         rgba8: [255u8; 4].to_vec(),
     };
     for s in ALL {
-        let d = def(s);
-        match d.src {
+        let mut d = def(s);
+        let ph = photos.and_then(|root| {
+            let ph = photo(s)?;
+            let set = sets
+                .entry(ph.set)
+                .or_insert_with(|| cached_set(root, ph.set));
+            set.as_ref()?;
+            Some(ph)
+        });
+        if let Some(ph) = &ph {
+            d.tint = ph.tint;
+            d.rough = 1.0;
+            d.normal_strength = ph.normal;
+            d.metal = if s == Surface::Iron { 1.0 } else { 0.0 };
+            uv_scale.insert(s, ph.uv);
+        }
+        // A photographic surface needs no procedural maps.
+        match if ph.is_some() { Src::Flat } else { d.src } {
             Src::Pack(p) if !packs.contains_key(p) => {
                 packs.insert(p, load_maps(dir, p, true)?);
             }
@@ -452,21 +552,33 @@ pub fn build(
                 tint = [2.4, 2.5, 2.8];
                 rough_k = 1.0;
             }
+            let photo_maps = ph.as_ref().and_then(|ph| {
+                let set = sets[ph.set].as_ref()?;
+                let mut albedo = set.albedo.clone();
+                if let Some((grime, k)) = ph.grime {
+                    blend_crevices(&mut albedo, &set.orm, set.height.as_ref(), grime, k);
+                }
+                Some((albedo, set))
+            });
             let (base, normal, orm): (
                 &ImportedTexture,
                 Option<ImportedTexture>,
                 Option<&ImportedTexture>,
-            ) = match d.src {
-                Src::Pack(p) => {
-                    let m = &packs[p];
-                    (&m.base, m.normal.clone(), m.orm.as_ref())
+            ) = if let Some((albedo, set)) = &photo_maps {
+                (albedo, Some(set.normal.clone()), Some(&set.orm))
+            } else {
+                match d.src {
+                    Src::Pack(p) => {
+                        let m = &packs[p];
+                        (&m.base, m.normal.clone(), m.orm.as_ref())
+                    }
+                    Src::Maps(k) => {
+                        let m = &maps[&k];
+                        (&m.albedo, Some(m.normal.clone()), Some(&m.orm))
+                    }
+                    Src::Straw => (&straw_base, Some(straw_normal.clone()), None),
+                    Src::Flat => (&flat_base, None, None),
                 }
-                Src::Maps(k) => {
-                    let m = &maps[&k];
-                    (&m.albedo, Some(m.normal.clone()), Some(&m.orm))
-                }
-                Src::Straw => (&straw_base, Some(straw_normal.clone()), None),
-                Src::Flat => (&flat_base, None, None),
             };
             let normal = normal.map(|n| if bump { n } else { flat_normal(&n) });
             let glow_k = if s == Surface::Window { glow } else { 1.0 };
@@ -506,13 +618,27 @@ pub fn build(
         }
     }
     // The ground: mossy earth, white under snow, darker when wet.
-    let g = load_maps(dir, "ground037", true)?;
+    let photo_set = |name: &str| photos.and_then(|root| cached_set(root, name));
+    let ground_photo = photo_set("ground_moss");
+    let g = match &ground_photo {
+        Some(p) => Maps {
+            base: p.albedo.clone(),
+            normal: Some(p.normal.clone()),
+            orm: Some(p.orm.clone()),
+        },
+        None => load_maps(dir, "ground037", true)?,
+    };
     let (gt, gr) = state_factors(&lib, "ground", &wet);
     let snow = weather == Weather::Snow;
     let ground_tint = if snow {
         [2.6, 2.7, 3.0]
     } else {
-        [0.5 * gt[0], 0.72 * gt[1], 0.38 * gt[2]]
+        let k = if ground_photo.is_some() {
+            [0.72, 0.78, 0.6]
+        } else {
+            [0.5, 0.72, 0.38]
+        };
+        [k[0] * gt[0], k[1] * gt[1], k[2] * gt[2]]
     };
     let gid = res.create_pbr_material(&PbrMaterialDesc {
         label: "ground",
@@ -538,12 +664,13 @@ pub fn build(
         base_color_texture: Some(gid),
         ..Material::default()
     })?;
+    let mud_photo = photo_set("ground_dirt");
     let mud_tex = noise_texture(64, [70, 52, 36], 20);
     let mid = res.create_pbr_material(&PbrMaterialDesc {
         label: "mud",
-        base: map(&mud_tex),
-        normal: None,
-        orm: None,
+        base: map(mud_photo.as_ref().map_or(&mud_tex, |p| &p.albedo)),
+        normal: mud_photo.as_ref().map(|p| map(&p.normal)),
+        orm: mud_photo.as_ref().map(|p| map(&p.orm)),
         roughness: 0.9 * gr,
         metallic: 0.0,
         clearcoat: 0.0,
@@ -563,6 +690,8 @@ pub fn build(
         ..Material::default()
     })?;
     Ok(Looks {
+        uv_scale,
+        ground_uv: if ground_photo.is_some() { 3.0 } else { 1.0 },
         surface,
         burnt: burnt_map,
         ground,
@@ -602,6 +731,22 @@ mod tests {
             state_factors(&lib, "plaster", &SurfaceState::default()).0,
             [1.0; 3]
         );
+    }
+
+    #[test]
+    fn every_photographic_set_the_village_names_loads() {
+        let mut n = 0;
+        for s in ALL {
+            if let Some(ph) = photo(s) {
+                load_photo_set(&photo_dir(), ph.set).unwrap_or_else(|e| panic!("{s:?}: {e}"));
+                assert!(ph.uv > 0.0 && ph.normal > 0.0);
+                n += 1;
+            }
+        }
+        for set in ["ground_moss", "ground_dirt"] {
+            load_photo_set(&photo_dir(), set).unwrap();
+        }
+        assert!(n >= 15, "{n}");
     }
 
     #[test]

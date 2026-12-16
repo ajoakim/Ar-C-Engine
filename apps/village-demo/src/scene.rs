@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use conventional_3d::FlyCamera;
 use engine_sdk::prelude::*;
-use engine_sdk::{InstanceBatch, Light, MeshHandle};
+use engine_sdk::{InstanceBatch, Light, MeshHandle, Tonemap};
 
 use crate::build::{self, Assembled};
 use crate::look::{self, Weather};
@@ -32,6 +32,14 @@ pub struct Options {
     pub script: PathBuf,
     /// A camera tour (RON keyframes) that replaces the shot's camera.
     pub tour: Option<PathBuf>,
+    /// Directory of the photographic texture sets; `None` draws the procedural maps.
+    pub photo: Option<PathBuf>,
+    /// Tone-mapping curve (`aces`, `filmic`, `neutral`, `reinhard`).
+    pub tonemap: Tonemap,
+    /// Film grain amplitude (0 off, at most 0.5).
+    pub grain: f32,
+    /// Chromatic aberration (0 off, at most 0.05).
+    pub aberration: f32,
     /// Draw with the normal maps (off: every surface is flat shaded, for comparison).
     pub bump: bool,
 }
@@ -48,6 +56,10 @@ impl Default for Options {
             size: (1280, 720),
             script: crate::physics::default_script(),
             tour: None,
+            photo: Some(look::photo_dir()),
+            tonemap: Tonemap::Filmic,
+            grain: 0.05,
+            aberration: 0.003,
             bump: true,
         }
     }
@@ -226,6 +238,7 @@ impl App for Village {
             res,
             scene,
             &self.opts.assets,
+            self.opts.photo.as_deref(),
             self.opts.weather,
             night,
             self.opts.bump,
@@ -241,6 +254,11 @@ impl App for Village {
         let built = build::assemble(res, scene, &looks, snow, night, clear)?;
         self.static_triangles = built.triangles;
         sky::setup(scene, self.opts.sun_deg, self.opts.azimuth_deg, snow)?;
+        if let Some(post) = scene.post.as_mut() {
+            post.tonemap = self.opts.tonemap;
+            post.grade.grain = self.opts.grain;
+            post.grade.chromatic = self.opts.aberration;
+        }
         self.sky_ibl = scene.ibl.intensity;
         self.sky_ambient = scene.light.ambient;
         scene.instancing.gpu_cull = true;

@@ -82,6 +82,13 @@ pub struct Assembled {
 
 type Statics = BTreeMap<(Surface, bool), MeshBuilder>;
 
+/// Phase of the texture for the instance at `at`: houses with the same material do not repeat
+/// each other's pattern (in UV units, so any repeat length works).
+fn tex_offset(at: Vec3) -> [f32; 2] {
+    let h = |k: u32| kit::hash01((at.x * 7.3 + at.z * 13.1) as i32 as u32, k);
+    [h(1), h(2)]
+}
+
 fn add(statics: &mut Statics, parts: &Parts, yaw: f32, at: Vec3, burnt: bool, snow: bool) {
     for (s, m) in &parts.0 {
         // A burnt building has no lit panes.
@@ -91,10 +98,13 @@ fn add(statics: &mut Statics, parts: &Parts, yaw: f32, at: Vec3, burnt: bool, sn
         if *s == Surface::Snow && !snow {
             continue;
         }
-        statics
-            .entry((*s, burnt))
-            .or_default()
-            .append(m, Quat::from_rotation_y(yaw), at);
+        let dst = statics.entry((*s, burnt)).or_default();
+        let from = dst.vertices.len();
+        dst.append(m, Quat::from_rotation_y(yaw), at);
+        let o = tex_offset(at);
+        for v in &mut dst.vertices[from..] {
+            v.uv = [v.uv[0] + o[0], v.uv[1] + o[1]];
+        }
     }
 }
 
@@ -433,7 +443,12 @@ pub fn assemble(
 ) -> Result<Assembled, SdkError> {
     let root = scene.frames.root();
     // Terrain.
-    let terrain = kit::tiled_terrain(world::HALF_EXTENT, 346, 6.0, &world::height);
+    let terrain = kit::tiled_terrain(
+        world::HALF_EXTENT,
+        346,
+        6.0 / looks.ground_uv,
+        &world::height,
+    );
     let mesh = res.create_lit_mesh("terrain", &terrain.vertices, &terrain.indices)?;
     scene
         .items
@@ -732,6 +747,11 @@ pub fn assemble(
             continue;
         }
         out.triangles += m.triangles();
+        let k = looks.uv_scale.get(&s).copied().unwrap_or(1.0);
+        let mut m = m;
+        for v in &mut m.vertices {
+            v.uv = [v.uv[0] * k, v.uv[1] * k];
+        }
         let mat = if burnt {
             looks.burnt.get(&s).copied().unwrap_or(looks.surface[&s])
         } else {
