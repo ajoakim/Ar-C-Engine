@@ -7,6 +7,13 @@
 // mode 2 (occlusion phase 2): frustum, distance, then the depth pyramid built from the depth of
 //   the scene plus phase 1; instances not drawn in phase 1 that pass are appended; `state`
 //   becomes this frame's visibility for the next frame.
+//
+// Three entry points in one compute pass make the visible lists deterministic and in instance
+// order (ADR-0121); no output position depends on the order in which invocations retire:
+//   cull_flags   one flag per instance, the sum of the flags of each workgroup;
+//   scan_sums    exclusive prefix sum over the workgroup sums (one workgroup);
+//   scatter      instance i with flag 1 lands at (its rank among the flags) minus (the rank of its
+//                bucket's first instance), and the bucket's first instance writes the count.
 
 struct Frame {
   planes: array<vec4<f32>, 6>,
@@ -23,10 +30,16 @@ struct Batch {
 @group(0) @binding(1) var<storage, read> models: array<mat4x4<f32>>;
 @group(0) @binding(2) var<storage, read> batches: array<Batch>;
 // Five u32 per bucket: index count, instance count, first index, base vertex, first instance.
-@group(0) @binding(3) var<storage, read_write> args: array<atomic<u32>>;
+@group(0) @binding(3) var<storage, read_write> args: array<u32>;
 @group(0) @binding(4) var<storage, read_write> visible: array<u32>;
 @group(0) @binding(5) var<storage, read_write> state: array<u32>;
 @group(0) @binding(6) var hzb: texture_2d<f32>;
+@group(0) @binding(7) var<storage, read_write> flags: array<u32>;
+// One word per workgroup of 64 instances, then the total; exclusive prefix sums after scan_sums.
+@group(0) @binding(8) var<storage, read_write> sums: array<u32>;
+
+var<workgroup> sh: array<u32, 64>;
+var<workgroup> part: array<u32, 256>;
 
 fn bucket_of(i: u32) -> u32 {
   var lo = 0u;
@@ -83,32 +96,115 @@ fn occluded(s: vec4<f32>) -> bool {
   return near_z < d * 0.999;
 }
 
-fn append(b: u32, i: u32) {
-  let slot = atomicAdd(&args[frame.counts.w + b * 5u + 1u], 1u);
-  visible[batches[b].range.x + slot] = i;
+// Number of flags set before instance `j` (`j` may be the instance count).
+fn rank(j: u32) -> u32 {
+  let n = frame.counts.x;
+  if (j >= n) {
+    return sums[(n + 63u) / 64u];
+  }
+  let w = j / 64u;
+  var r = sums[w];
+  for (var k = w * 64u; k < j; k = k + 1u) {
+    r = r + flags[k];
+  }
+  return r;
 }
 
 @compute @workgroup_size(64)
-fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+fn cull_flags(
+  @builtin(global_invocation_id) gid: vec3<u32>,
+  @builtin(local_invocation_index) li: u32,
+  @builtin(workgroup_id) wid: vec3<u32>,
+) {
   let i = gid.x;
-  if (i >= frame.counts.x) {
+  var f = 0u;
+  if (i < frame.counts.x) {
+    let b = bucket_of(i);
+    let m = models[i];
+    let c = (m * vec4<f32>(batches[b].sphere.xyz, 1.0)).xyz;
+    let sc = max(length(m[0].xyz), max(length(m[1].xyz), length(m[2].xyz)));
+    let s = vec4<f32>(c, batches[b].sphere.w * sc);
+    let mode = frame.counts.z;
+    let seen = in_view(s);
+    var want = false;
+    if (mode == 0u) {
+      want = seen;
+    } else if (mode == 1u) {
+      want = seen && state[i] == 1u;
+    } else {
+      let was = state[i] == 1u;
+      let ok = seen && !occluded(s);
+      state[i] = select(0u, 1u, ok);
+      want = ok && !was;
+    }
+    f = select(0u, 1u, want);
+    flags[i] = f;
+  }
+  sh[li] = f;
+  workgroupBarrier();
+  if (li == 0u) {
+    var total = 0u;
+    for (var k = 0u; k < 64u; k = k + 1u) {
+      total = total + sh[k];
+    }
+    sums[wid.x] = total;
+  }
+}
+
+@compute @workgroup_size(256)
+fn scan_sums(@builtin(local_invocation_index) t: u32) {
+  let groups = (frame.counts.x + 63u) / 64u;
+  let chunk = (groups + 255u) / 256u;
+  let lo = min(t * chunk, groups);
+  let hi = min(lo + chunk, groups);
+  var s = 0u;
+  for (var e = lo; e < hi; e = e + 1u) {
+    s = s + sums[e];
+  }
+  part[t] = s;
+  workgroupBarrier();
+  var before = 0u;
+  for (var k = 0u; k < t; k = k + 1u) {
+    before = before + part[k];
+  }
+  var run = before;
+  for (var e = lo; e < hi; e = e + 1u) {
+    let v = sums[e];
+    sums[e] = run;
+    run = run + v;
+  }
+  if (t == 255u) {
+    sums[groups] = run;
+  }
+}
+
+@compute @workgroup_size(64)
+fn scatter(
+  @builtin(global_invocation_id) gid: vec3<u32>,
+  @builtin(local_invocation_index) li: u32,
+  @builtin(workgroup_id) wid: vec3<u32>,
+) {
+  let i = gid.x;
+  let live = i < frame.counts.x;
+  var f = 0u;
+  if (live) {
+    f = flags[i];
+  }
+  sh[li] = f;
+  workgroupBarrier();
+  if (!live) {
     return;
   }
+  var mine = sums[wid.x];
+  for (var k = 0u; k < li; k = k + 1u) {
+    mine = mine + sh[k];
+  }
   let b = bucket_of(i);
-  let m = models[i];
-  let c = (m * vec4<f32>(batches[b].sphere.xyz, 1.0)).xyz;
-  let sc = max(length(m[0].xyz), max(length(m[1].xyz), length(m[2].xyz)));
-  let s = vec4<f32>(c, batches[b].sphere.w * sc);
-  let mode = frame.counts.z;
-  let seen = in_view(s);
-  if (mode == 0u) {
-    if (seen) { append(b, i); }
-  } else if (mode == 1u) {
-    if (seen && state[i] == 1u) { append(b, i); }
-  } else {
-    let was = state[i] == 1u;
-    let ok = seen && !occluded(s);
-    state[i] = select(0u, 1u, ok);
-    if (ok && !was) { append(b, i); }
+  let first = batches[b].range.x;
+  if (f == 1u) {
+    visible[first + mine - rank(first)] = i;
+  }
+  if (i == first) {
+    args[frame.counts.w + b * 5u + 1u] = rank(first + batches[b].range.y) - mine;
   }
 }

@@ -70,6 +70,81 @@ fn check(label: &str, b: &mut WgpuBackend) {
     }
 }
 
+/// The visible lists are the CPU twin's lists, in instance order, and the same bits on every run
+/// (ADR-0121: no output position depends on the order in which invocations retire). Several
+/// buckets, their starts off the 64-instance grid, exercise the per-bucket rank.
+fn check_order(label: &str, b: &mut WgpuBackend) {
+    let mut rng = Rng(0x0121_0A5E);
+    for (n, buckets) in [(5000, 1), (5000, 7), (130, 3), (64, 2)] {
+        let inp = input(&mut rng, n, 0.0);
+        let first = b.cull_instance_lists(&inp, buckets).expect("kernel runs");
+        assert_eq!(first.len(), buckets);
+        let mut ends: Vec<usize> = (0..buckets)
+            .map(|k| {
+                if k == 0 {
+                    0
+                } else {
+                    (k * n / buckets + 13).min(n - 1)
+                }
+            })
+            .collect();
+        ends.push(n);
+        for k in 0..buckets {
+            let (lo, hi) = (ends[k], ends[k + 1]);
+            let cpu: Vec<u32> = engine_render::cull_instances(
+                &inp.frame,
+                inp.center,
+                inp.radius,
+                &inp.models[lo..hi],
+            )
+            .iter()
+            .map(|i| i + lo as u32)
+            .collect();
+            assert_eq!(first[k], cpu, "{label}: bucket {k} of {buckets} in {n}");
+        }
+        for run in 0..50 {
+            assert_eq!(
+                b.cull_instance_lists(&inp, buckets).expect("kernel runs"),
+                first,
+                "{label}: run {run} differs ({buckets} buckets of {n})"
+            );
+        }
+    }
+}
+
+fn adapter(software: bool) -> Option<WgpuBackend> {
+    let made = if software {
+        WgpuBackend::new_offscreen_software(64, 64)
+    } else {
+        WgpuBackend::new_offscreen(64, 64)
+    };
+    match made {
+        Ok(b) if engine_render::RenderBackend::capabilities(&b).instance_cull() => Some(b),
+        _ => {
+            assert!(
+                std::env::var("ARC_REQUIRE_ADAPTER").map_or(true, |v| v != "1"),
+                "no adapter that runs the instance cull"
+            );
+            println!("SKIP instance_cull_parity order: no adapter");
+            None
+        }
+    }
+}
+
+#[test]
+fn the_visible_lists_are_in_instance_order_and_repeatable_on_the_software_adapter() {
+    if let Some(mut b) = adapter(true) {
+        check_order("software", &mut b);
+    }
+}
+
+#[test]
+fn the_visible_lists_are_in_instance_order_and_repeatable_on_hardware() {
+    if let Some(mut b) = adapter(false) {
+        check_order("hardware", &mut b);
+    }
+}
+
 #[test]
 fn gpu_instance_cull_matches_its_cpu_twin_on_the_software_adapter() {
     let Ok(mut b) = WgpuBackend::new_offscreen_software(64, 64) else {

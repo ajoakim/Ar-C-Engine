@@ -3475,6 +3475,25 @@ impl WgpuBackend {
         })
     }
 
+    /// The visible lists the instance cull kernel writes for `buckets` consecutive buckets of
+    /// `input`'s instances (each in slot order). Blocks for the readback; for determinism tests.
+    ///
+    /// # Errors
+    /// Fails when the kernel is unavailable or the readback fails.
+    pub fn cull_instance_lists(
+        &mut self,
+        input: &engine_render::InstanceCullInput,
+        buckets: usize,
+    ) -> Result<Vec<Vec<u32>>, RenderError> {
+        if !self.inst.gpu_available() {
+            return Err(RenderError::Backend(
+                "instance cull kernel unavailable".into(),
+            ));
+        }
+        self.inst
+            .run_blocking_buckets(&self.device, &self.queue, &self.layouts, input, buckets)
+    }
+
     /// Visibility of every bound: the GPU kernel when the device supports it, the CPU twin
     /// otherwise or when the kernel run fails (COMP-03). Blocks for the readback like
     /// [`WgpuBackend::run_cull_kernel`]; the frame path uses the non-blocking in-frame kernel.

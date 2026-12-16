@@ -321,7 +321,7 @@ impl Kernel {
         })
     }
 
-    fn begin<'e>(
+    pub(crate) fn begin<'e>(
         &self,
         encoder: &'e mut wgpu::CommandEncoder,
         group: &wgpu::BindGroup,
@@ -343,6 +343,24 @@ impl Kernel {
         pass.set_pipeline(&pipeline);
         pass.set_bind_group(0, group, &[]);
         pass
+    }
+
+    /// Dispatches this kernel inside an open pass (kernels that run back to back, each seeing the
+    /// previous one's writes).
+    pub(crate) fn dispatch_in(
+        &self,
+        pass: &mut wgpu::ComputePass<'_>,
+        group: &wgpu::BindGroup,
+        groups: [u32; 3],
+    ) {
+        let pipeline = self
+            .pipeline
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        pass.set_pipeline(&pipeline);
+        pass.set_bind_group(0, group, &[]);
+        pass.dispatch_workgroups(groups[0], groups[1], groups[2]);
     }
 
     /// Records one dispatch of `groups` workgroups. `ts` writes pass-boundary timestamps

@@ -75,12 +75,17 @@ fn hzb_levels(w: u32, h: u32) -> u32 {
 
 pub(crate) struct Instancer {
     cull: Option<Arc<Kernel>>,
+    cull_scan: Option<Arc<Kernel>>,
+    cull_scatter: Option<Arc<Kernel>>,
     hzb_init: Option<Arc<Kernel>>,
     hzb_down: Option<Arc<Kernel>>,
     capacity: u32,
     pub(crate) models: wgpu::Buffer,
     visible: wgpu::Buffer,
     state: wgpu::Buffer,
+    /// One visibility flag per instance and the prefix sums over its workgroups (ADR-0121).
+    flags: wgpu::Buffer,
+    sums: wgpu::Buffer,
     pub(crate) draw_group: wgpu::BindGroup,
     batch_tab: wgpu::Buffer,
     pub(crate) args: wgpu::Buffer,
@@ -122,22 +127,23 @@ impl Instancer {
     ) -> Self {
         use Binding::*;
         let gpu = caps.instance_cull();
-        let cull = gpu.then(|| {
-            cache.get(
-                device,
-                "instance-cull",
-                include_str!("shaders/instance_cull.wgsl"),
-                &[
-                    Uniform,
-                    StorageRead,
-                    StorageRead,
-                    StorageReadWrite,
-                    StorageReadWrite,
-                    StorageReadWrite,
-                    Texture,
-                ],
-            )
-        });
+        let src = include_str!("shaders/instance_cull.wgsl");
+        let binds = [
+            Uniform,
+            StorageRead,
+            StorageRead,
+            StorageReadWrite,
+            StorageReadWrite,
+            StorageReadWrite,
+            Texture,
+            StorageReadWrite,
+            StorageReadWrite,
+        ];
+        let cull = gpu.then(|| cache.get_entry(device, "instance-cull", src, "cull_flags", &binds));
+        let cull_scan =
+            gpu.then(|| cache.get_entry(device, "instance-cull-scan", src, "scan_sums", &binds));
+        let cull_scatter =
+            gpu.then(|| cache.get_entry(device, "instance-cull-scatter", src, "scatter", &binds));
         let hzb_init = gpu.then(|| {
             cache.get(
                 device,
@@ -173,6 +179,7 @@ impl Instancer {
             u64::from(capacity) * 4,
             wgpu::BufferUsages::empty(),
         );
+        let (flags, sums) = Self::scan_buffers(device, capacity);
         let draw_group = Self::draw_group(device, layouts, &models, &visible);
         let frame = |label| {
             device.create_buffer(&wgpu::BufferDescriptor {
@@ -218,12 +225,16 @@ impl Instancer {
             .create_view(&wgpu::TextureViewDescriptor::default());
         Self {
             cull,
+            cull_scan,
+            cull_scatter,
             hzb_init,
             hzb_down,
             capacity,
             models,
             visible,
             state,
+            flags,
+            sums,
             draw_group,
             batch_tab: storage(
                 device,
@@ -257,6 +268,24 @@ impl Instancer {
             models_staging: Vec::new(),
             visible_staging: Vec::new(),
         }
+    }
+
+    fn scan_buffers(device: &wgpu::Device, capacity: u32) -> (wgpu::Buffer, wgpu::Buffer) {
+        (
+            storage(
+                device,
+                "instance-flags",
+                u64::from(capacity) * 4,
+                wgpu::BufferUsages::empty(),
+            ),
+            // One word per workgroup of 64 and the total.
+            storage(
+                device,
+                "instance-sums",
+                (u64::from(capacity.div_ceil(64)) + 1) * 4,
+                wgpu::BufferUsages::empty(),
+            ),
+        )
     }
 
     fn draw_group(
@@ -314,6 +343,7 @@ impl Instancer {
             u64::from(capacity) * 4,
             wgpu::BufferUsages::empty(),
         );
+        (self.flags, self.sums) = Self::scan_buffers(device, capacity);
         self.draw_group = Self::draw_group(device, layouts, &self.models, &self.visible);
         self.capacity = capacity;
         Ok(())
@@ -492,7 +522,11 @@ impl Instancer {
         phase: usize,
         ts: Option<(&wgpu::QuerySet, u32, u32)>,
     ) {
-        let Some(kernel) = &self.cull else { return };
+        let (Some(kernel), Some(scan), Some(scatter)) =
+            (&self.cull, &self.cull_scan, &self.cull_scatter)
+        else {
+            return;
+        };
         let hzb = self
             .hzb
             .as_ref()
@@ -508,14 +542,16 @@ impl Instancer {
                 self.visible.as_entire_binding(),
                 self.state.as_entire_binding(),
                 wgpu::BindingResource::TextureView(hzb),
+                self.flags.as_entire_binding(),
+                self.sums.as_entire_binding(),
             ],
         );
-        kernel.dispatch(
-            encoder,
-            &group,
-            [f.total.div_ceil(INSTANCE_CULL_WORKGROUP), 1, 1],
-            ts,
-        );
+        // One pass, three dispatches: flags, prefix sums, ordered scatter (ADR-0121).
+        let groups = [f.total.div_ceil(INSTANCE_CULL_WORKGROUP), 1, 1];
+        let mut pass = kernel.begin(encoder, &group, ts);
+        pass.dispatch_workgroups(groups[0], groups[1], groups[2]);
+        scan.dispatch_in(&mut pass, &group, [1, 1, 1]);
+        scatter.dispatch_in(&mut pass, &group, groups);
     }
 
     /// Records the depth pyramid build from `depth`.
@@ -586,10 +622,45 @@ impl Instancer {
         layouts: &BindGroupLayouts,
         input: &InstanceCullInput,
     ) -> Result<Vec<bool>, RenderError> {
+        let mut flags = vec![false; input.models.len()];
+        for i in self
+            .run_blocking_buckets(device, queue, layouts, input, 1)?
+            .concat()
+        {
+            flags[i as usize] = true;
+        }
+        Ok(flags)
+    }
+
+    /// Like [`Instancer::run_blocking`] with the instances split into `buckets` consecutive
+    /// buckets of unequal size (boundaries off the workgroup grid); returns each bucket's visible
+    /// list as the kernel wrote it, instance indices in slot order.
+    ///
+    /// # Errors
+    /// Fails when the kernel is unavailable or the readback fails.
+    pub(crate) fn run_blocking_buckets(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        layouts: &BindGroupLayouts,
+        input: &InstanceCullInput,
+        buckets: usize,
+    ) -> Result<Vec<Vec<u32>>, RenderError> {
         let n = input.models.len();
         if n == 0 {
             return Ok(Vec::new());
         }
+        let buckets = buckets.clamp(1, n);
+        // Bucket b starts at b * n / buckets, nudged by 13 so the starts are not multiples of 64.
+        let starts: Vec<usize> = (0..buckets)
+            .map(|b| {
+                if b == 0 {
+                    0
+                } else {
+                    (b * n / buckets + 13).min(n - 1)
+                }
+            })
+            .collect();
         let total =
             u32::try_from(n).map_err(|_| RenderError::Backend("too many instances".into()))?;
         self.reserve(device, layouts, total)?;
@@ -600,17 +671,20 @@ impl Instancer {
             .collect();
         queue.write_buffer(&self.models, 0, bytemuck::cast_slice(&mats));
         let c = input.center;
-        let table = [BatchData {
-            sphere: [c.x, c.y, c.z, input.radius],
-            range: [0, total, 0, 0],
-        }];
+        let end = |b: usize| starts.get(b + 1).copied().unwrap_or(n);
+        let table: Vec<BatchData> = (0..buckets)
+            .map(|b| BatchData {
+                sphere: [c.x, c.y, c.z, input.radius],
+                range: [starts[b] as u32, (end(b) - starts[b]) as u32, 0, 0],
+            })
+            .collect();
         queue.write_buffer(&self.batch_tab, 0, bytemuck::cast_slice(&table));
-        queue.write_buffer(&self.args, 0, bytemuck::cast_slice(&[0u32; 5]));
+        queue.write_buffer(&self.args, 0, &vec![0u8; buckets * 20]);
         let frame = CullFrameData {
             planes: input.frame.planes,
             view_proj: engine_render::Mat4::IDENTITY.to_cols_array_2d(),
             params: [input.frame.max_distance, 1.0, 1.0, 1.0],
-            counts: [total, 1, 0, 0],
+            counts: [total, buckets as u32, 0, 0],
         };
         queue.write_buffer(&self.frames[0], 0, bytemuck::bytes_of(&frame));
         let f = InstFrame {
@@ -626,12 +700,12 @@ impl Instancer {
         let bytes = u64::from(total) * 4;
         let out = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("instance-cull-readback"),
-            size: bytes + 20,
+            size: bytes + buckets as u64 * 20,
             usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
             mapped_at_creation: false,
         });
         encoder.copy_buffer_to_buffer(&self.visible, 0, &out, 0, bytes);
-        encoder.copy_buffer_to_buffer(&self.args, 0, &out, bytes, 20);
+        encoder.copy_buffer_to_buffer(&self.args, 0, &out, bytes, buckets as u64 * 20);
         queue.submit(Some(encoder.finish()));
         let (tx, rx) = std::sync::mpsc::channel();
         out.slice(..).map_async(wgpu::MapMode::Read, move |r| {
@@ -655,14 +729,12 @@ impl Instancer {
             .iter()
             .map(|c| u32::from_le_bytes(*c))
             .collect();
-        let count = words[n + 1] as usize;
-        let mut flags = vec![false; n];
-        for &i in words.iter().take(count.min(n)) {
-            if let Some(f) = flags.get_mut(i as usize) {
-                *f = true;
-            }
-        }
-        Ok(flags)
+        Ok((0..buckets)
+            .map(|b| {
+                let count = (words[n + b * 5 + 1] as usize).min(end(b) - starts[b]);
+                words[starts[b]..starts[b] + count].to_vec()
+            })
+            .collect())
     }
 
     /// Whether the kernel can run (compute capability and workgroup limits).
