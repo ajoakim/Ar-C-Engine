@@ -206,7 +206,7 @@ jobs:
           ARC_REQUIRE_ADAPTER: ${{ matrix.require_adapter }}
           ARC_SOFTWARE: "1"
         run: |
-          cargo test -p engine-render-wgpu --locked --test gpu_cull --test post_gpu -- --test-threads=1
+          cargo test -p engine-render-wgpu --locked --test gpu_cull --test post_gpu --test finish_gpu -- --test-threads=1
           cargo test -p planetary-core --locked --test gpu_colour_parity --test gpu_colour_bench -- --test-threads=1
           cargo test -p planetary-dataset --locked --test gpu_colour_parity -- --test-threads=1
           cargo test -p planetary-app --locked --test gpu_colour_draw --test gpu_colour_review -- --test-threads=1

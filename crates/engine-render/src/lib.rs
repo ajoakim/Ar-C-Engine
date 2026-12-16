@@ -78,8 +78,8 @@ pub use fog::{
 };
 pub use glam::{Mat3, Mat4, Quat};
 pub use grade::{
-    ColorLut, GradeSettings, MAX_LUT_SIZE, MIN_LUT_SIZE, filmic_channel, linear_to_srgb,
-    neutral_rgb, srgb_to_linear, vignette_factor,
+    ColorLut, GradeSettings, MAX_LUT_SIZE, MIN_LUT_SIZE, filmic_channel, grain_hash, grain_noise,
+    linear_to_srgb, neutral_rgb, srgb_to_linear, vignette_factor,
 };
 pub use graph::{
     BACKBUFFER, CompiledGraph, DEPTH, GraphError, Lifetime, MAIN_PASS, PassDesc, PipelineSet,

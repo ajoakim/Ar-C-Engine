@@ -220,6 +220,14 @@ pub struct GradeSettings {
     pub vignette: f32,
     /// Normalised distance from the centre (0 centre, 1 corner) where the vignette starts.
     pub vignette_radius: f32,
+    /// Film grain amplitude in `[0, 0.5]` (0 = off): the colour is multiplied by `1 + grain * n`
+    /// with `n` a triangular noise in `[-1, 1]` that depends on the pixel and `grain_seed` only.
+    pub grain: f32,
+    /// Seed of the grain (below 2^24; change it every frame for moving grain).
+    pub grain_seed: u32,
+    /// Chromatic aberration in `[0, 0.05]` (0 = off): red is sampled that fraction of the way out
+    /// from the frame centre and blue the same fraction in, so edges fringe towards the corners.
+    pub chromatic: f32,
 }
 
 impl Default for GradeSettings {
@@ -229,14 +237,39 @@ impl Default for GradeSettings {
             lut_strength: 1.0,
             vignette: 0.0,
             vignette_radius: 0.5,
+            grain: 0.0,
+            grain_seed: 0,
+            chromatic: 0.0,
         }
     }
+}
+
+/// Integer hash behind the grain (exact on the CPU and in WGSL: wrapping `u32` arithmetic).
+pub fn grain_hash(mut v: u32) -> u32 {
+    v ^= v >> 16;
+    v = v.wrapping_mul(0x7feb_352d);
+    v ^= v >> 15;
+    v = v.wrapping_mul(0x846c_a68b);
+    v ^ (v >> 16)
+}
+
+/// Triangular grain noise in `[-1, 1)` for pixel `(x, y)` and `seed`.
+pub fn grain_noise(x: u32, y: u32, seed: u32) -> f32 {
+    let h1 = grain_hash(
+        x.wrapping_add(y.wrapping_mul(0x9e37_79b1))
+            .wrapping_add(seed.wrapping_mul(0x85eb_ca6b)),
+    );
+    let h2 = grain_hash(h1 ^ 0x68e3_1da4);
+    (h1 >> 8) as f32 / 16_777_216.0 + (h2 >> 8) as f32 / 16_777_216.0 - 1.0
 }
 
 impl GradeSettings {
     /// True when the grade changes the image (the pass only exists then).
     pub fn is_active(&self) -> bool {
-        (self.lut.is_some() && self.lut_strength > 0.0) || self.vignette > 0.0
+        (self.lut.is_some() && self.lut_strength > 0.0)
+            || self.vignette > 0.0
+            || self.grain > 0.0
+            || self.chromatic > 0.0
     }
 
     /// Check every value is finite and in range.
@@ -249,7 +282,10 @@ impl GradeSettings {
             && self.vignette.is_finite()
             && (0.0..=1.0).contains(&self.vignette)
             && self.vignette_radius.is_finite()
-            && (0.0..=0.95).contains(&self.vignette_radius);
+            && (0.0..=0.95).contains(&self.vignette_radius)
+            && (0.0..=0.5).contains(&self.grain)
+            && self.grain_seed < (1 << 24)
+            && (0.0..=0.05).contains(&self.chromatic);
         if !ok {
             return Err(RenderError::InvalidLight("grade setting out of range"));
         }
@@ -273,6 +309,63 @@ impl GradeSettings {
         }
         let m = vignette_factor(uv, self.vignette, self.vignette_radius);
         [c[0] * m, c[1] * m, c[2] * m]
+    }
+}
+
+impl GradeSettings {
+    /// CPU reference of the whole pass on an image of display-linear colours (row-major, `w` by
+    /// `h`): chromatic aberration (bilinear taps with clamped edges), then [`GradeSettings::apply`]
+    /// (LUT and vignette), then the grain.
+    pub fn apply_image(&self, src: &[[f32; 3]], w: usize, h: usize) -> Vec<[f32; 3]> {
+        let at = |x: i64, y: i64| {
+            src[y.clamp(0, h as i64 - 1) as usize * w + x.clamp(0, w as i64 - 1) as usize]
+        };
+        let bilinear = |px: f32, py: f32| {
+            let (fx, fy) = (px - 0.5, py - 0.5);
+            let (x0, y0) = (fx.floor(), fy.floor());
+            let (tx, ty) = (fx - x0, fy - y0);
+            let (x0, y0) = (x0 as i64, y0 as i64);
+            let (a, b, c, d) = (
+                at(x0, y0),
+                at(x0 + 1, y0),
+                at(x0, y0 + 1),
+                at(x0 + 1, y0 + 1),
+            );
+            let mut o = [0.0; 3];
+            for k in 0..3 {
+                let top = a[k] + (b[k] - a[k]) * tx;
+                let bottom = c[k] + (d[k] - c[k]) * tx;
+                o[k] = top + (bottom - top) * ty;
+            }
+            o
+        };
+        let mut out = Vec::with_capacity(w * h);
+        for y in 0..h {
+            for x in 0..w {
+                let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
+                let mut c = src[y * w + x];
+                if self.chromatic > 0.0 {
+                    let (ox, oy) = (
+                        (px - w as f32 * 0.5) * self.chromatic,
+                        (py - h as f32 * 0.5) * self.chromatic,
+                    );
+                    c = [
+                        bilinear(px + ox, py + oy)[0],
+                        c[1],
+                        bilinear(px - ox, py - oy)[2],
+                    ];
+                }
+                let uv = [px / w as f32, py / h as f32];
+                let mut c = self.apply(c, uv);
+                if self.grain > 0.0 {
+                    let k = (1.0 + self.grain * grain_noise(x as u32, y as u32, self.grain_seed))
+                        .max(0.0);
+                    c = [c[0] * k, c[1] * k, c[2] * k];
+                }
+                out.push(c);
+            }
+        }
+        out
     }
 }
 
@@ -363,6 +456,36 @@ mod tests {
         for (a, b) in out.iter().zip([0.2, 0.4, 0.6]) {
             assert!((a - b).abs() < 2e-3, "{a} {b}");
         }
+    }
+
+    #[test]
+    fn grain_is_deterministic_zero_mean_and_bounded() {
+        let n: Vec<f32> = (0..4096).map(|i| grain_noise(i % 64, i / 64, 3)).collect();
+        assert!(n.iter().all(|v| (-1.0..1.0).contains(v)));
+        let mean = n.iter().sum::<f32>() / n.len() as f32;
+        assert!(mean.abs() < 0.03, "{mean}");
+        assert_eq!(grain_noise(5, 9, 3), grain_noise(5, 9, 3));
+        assert_ne!(grain_noise(5, 9, 3), grain_noise(5, 9, 4));
+    }
+
+    #[test]
+    fn an_image_with_no_effect_is_unchanged_and_aberration_fringes_an_edge() {
+        let (w, h) = (16, 16);
+        let img: Vec<[f32; 3]> = (0..w * h)
+            .map(|i| if i % w < 8 { [0.1; 3] } else { [0.9; 3] })
+            .collect();
+        assert_eq!(GradeSettings::default().apply_image(&img, w, h), img);
+        let g = GradeSettings {
+            chromatic: 0.05,
+            ..GradeSettings::default()
+        };
+        let o = g.apply_image(&img, w, h);
+        // Right of the centre red is taken from further out (brighter side) and blue from further
+        // in: just right of the edge at x = 8 red is already at the bright level but blue is not.
+        let p = o[8 * w + 8];
+        assert_eq!(p[1], 0.9);
+        assert!(p[0] >= p[2], "{p:?}");
+        assert!(g.is_active());
     }
 
     #[test]

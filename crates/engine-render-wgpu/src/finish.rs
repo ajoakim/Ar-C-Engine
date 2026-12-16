@@ -25,9 +25,9 @@ impl GradeUniform {
             ],
             q: [
                 g.lut.as_ref().filter(|_| on).map_or(1.0, |l| l.size as f32),
-                0.0,
-                0.0,
-                0.0,
+                g.grain,
+                g.chromatic,
+                g.grain_seed as f32,
             ],
         }
     }

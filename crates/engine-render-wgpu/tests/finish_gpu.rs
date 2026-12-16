@@ -1,5 +1,5 @@
 //! The finishing chain (Phase 27, GRADE-01): the extra tone-map operators, the 3D LUT and the
-//! vignette against their CPU references on a lit quad. They run on the software adapter too (no
+//! vignette against their CPU references on a lit quad. The grain and aberration tests run on the software adapter too (no
 //! compute is involved); a machine with no adapter at all skips.
 
 mod support;
@@ -185,4 +185,78 @@ fn the_vignette_darkens_the_corners_like_its_reference() {
         let got = f32::from(px(&v, W, x, y)[0]);
         assert!((got - want).abs() <= 3.0, "({x},{y}) gpu {got} cpu {want}");
     }
+}
+
+/// The whole frame through the CPU reference of the grade pass (`GradeSettings::apply_image` on
+/// the decoded plain frame) against the GPU frame, channel by channel.
+fn compare_with_reference(b: &mut engine_render_wgpu::WgpuBackend, g: &GradeSettings, name: &str) {
+    let p = scene(b);
+    let plain = render(b, &p, Some(&post()));
+    let got = render(b, &p, Some(&with(|s| s.grade = g.clone())));
+    save_png(&format!("{OUT}/{name}.png"), W as u32, W as u32, &got);
+    let lin: Vec<[f32; 3]> = (0..W * W)
+        .map(|i| {
+            let c = px(&plain, W, i % W, i / W);
+            [decode(c[0]), decode(c[1]), decode(c[2])]
+        })
+        .collect();
+    let want = g.apply_image(&lin, W, W);
+    let mut worst = 0.0_f32;
+    for (i, w) in want.iter().enumerate() {
+        let c = px(&got, W, i % W, i / W);
+        for ch in 0..3 {
+            worst = worst.max((f32::from(c[ch]) - encode(w[ch])).abs());
+        }
+    }
+    assert!(worst <= 3.0, "{name}: worst channel difference {worst}");
+    assert!(max_diff(&plain, &got) > 3, "{name} changed nothing");
+}
+
+#[test]
+fn film_grain_matches_its_reference_and_is_deterministic() {
+    let Some(mut b) = any_or_skip(W as u32, W as u32, "film_grain") else {
+        return;
+    };
+    let g = GradeSettings {
+        grain: 0.25,
+        grain_seed: 7,
+        ..GradeSettings::default()
+    };
+    compare_with_reference(&mut b, &g, "grade_grain");
+    // The same seed gives the same frame, another seed another.
+    let p = scene(&mut b);
+    let a = render(&mut b, &p, Some(&with(|s| s.grade = g.clone())));
+    let a2 = render(&mut b, &p, Some(&with(|s| s.grade = g.clone())));
+    let other = GradeSettings { grain_seed: 8, ..g };
+    let c = render(&mut b, &p, Some(&with(|s| s.grade = other)));
+    assert_eq!(a, a2);
+    assert_ne!(a, c);
+}
+
+#[test]
+fn chromatic_aberration_matches_its_reference() {
+    let Some(mut b) = any_or_skip(W as u32, W as u32, "chromatic") else {
+        return;
+    };
+    let g = GradeSettings {
+        chromatic: 0.04,
+        ..GradeSettings::default()
+    };
+    compare_with_reference(&mut b, &g, "grade_chromatic");
+}
+
+#[test]
+fn every_grade_effect_together_matches_its_reference() {
+    let Some(mut b) = any_or_skip(W as u32, W as u32, "all") else {
+        return;
+    };
+    let g = GradeSettings {
+        vignette: 0.5,
+        vignette_radius: 0.4,
+        grain: 0.1,
+        grain_seed: 3,
+        chromatic: 0.02,
+        ..GradeSettings::default()
+    };
+    compare_with_reference(&mut b, &g, "grade_all");
 }
