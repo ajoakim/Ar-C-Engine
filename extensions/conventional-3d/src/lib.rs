@@ -32,6 +32,7 @@ pub mod procedural;
 pub mod scatter;
 pub mod scene_builder;
 pub mod starter;
+pub mod texgen;
 
 pub use error::ImportError;
 pub use fly_camera::FlyCamera;

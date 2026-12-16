@@ -52,6 +52,9 @@ impl MeshBuilder {
 
     /// A quad with explicit normal and UVs.
     pub fn quad_uv(&mut self, p: [Vec3; 4], n: Vec3, uv: [[f32; 2]; 4]) {
+        if n.length_squared() < 0.5 {
+            return; // a collapsed face (zero area) draws nothing
+        }
         let base = self.vertices.len() as u32;
         for k in 0..4 {
             self.vertices.push(VertexPosNormalUv {
@@ -67,6 +70,9 @@ impl MeshBuilder {
     /// A single triangle `a b c` (counter-clockwise from the front).
     pub fn tri(&mut self, p: [Vec3; 3], tile: f32) {
         let n = (p[1] - p[0]).cross(p[2] - p[0]).normalize_or_zero();
+        if n == Vec3::ZERO {
+            return;
+        }
         let u_axis = (p[1] - p[0]).normalize_or_zero();
         let v_axis = n.cross(u_axis);
         let base = self.vertices.len() as u32;

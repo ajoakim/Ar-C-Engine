@@ -583,7 +583,7 @@ pub fn church() -> Parts {
         window: [0.9, 2.6, 2.2],
         door: false,
         framed: false,
-        wall: Surface::Plaster,
+        wall: Surface::PlasterCream,
         seed: 5,
         ..HouseSpec::default()
     };
@@ -595,7 +595,7 @@ pub fn church() -> Parts {
         Vec3::new(0.0, 0.0, 0.0),
     );
     // Tower at the +z end, as the front.
-    let (tw, th) = (5.0, 15.0);
+    let (tw, th) = (5.0, 21.0);
     let tz = 7.5 + tw * 0.5 - 0.3;
     let belfry = Opening {
         x0: 1.9,
@@ -624,7 +624,7 @@ pub fn church() -> Parts {
     let mut tower = Parts::new();
     walls_box(
         &mut tower,
-        Surface::Stone,
+        Surface::Ashlar,
         0.0,
         tw,
         tw,
@@ -634,25 +634,29 @@ pub fn church() -> Parts {
         false,
         9,
     );
-    tower.on(Surface::Stone).cuboid(
+    tower.on(Surface::Ashlar).cuboid(
         v(-tw * 0.5 - 0.1, -1.0, -tw * 0.5 - 0.1),
         v(tw * 0.5 + 0.1, 0.4, tw * 0.5 + 0.1),
         0.9,
     );
-    tower.on(Surface::Stone).cuboid(
+    tower.on(Surface::Ashlar).cuboid(
         v(-tw * 0.5 - 0.2, th, -tw * 0.5 - 0.2),
         v(tw * 0.5 + 0.2, th + 0.3, tw * 0.5 + 0.2),
         0.9,
     );
+    // An octagonal slate spire, flared at the foot.
     let spire = [
-        [0.0, th + 0.3],
-        [tw * 0.5 + 0.3, th + 0.3],
-        [0.0, th + 0.3 + 9.0],
+        [tw * 0.5 + 0.35, th + 0.3],
+        [tw * 0.5 - 0.1, th + 1.0],
+        [tw * 0.32, th + 4.0],
+        [tw * 0.16, th + 9.5],
+        [0.08, th + 15.0],
+        [0.0, th + 16.0],
     ];
     let mut s = MeshBuilder::new();
-    s.revolve(Vec3::ZERO, &spire, 4, 0.6);
+    s.revolve(Vec3::ZERO, &spire, 8, 0.8);
     let mut sp = Parts::new();
-    sp.0.insert(Surface::Tile, s);
+    sp.0.insert(Surface::Slate, s);
     tower.place(&sp, Quat::from_rotation_y(FRAC_PI_2 * 0.5), Vec3::ZERO);
     out.place(&tower, Quat::IDENTITY, v(0.0, 0.0, tz));
     out

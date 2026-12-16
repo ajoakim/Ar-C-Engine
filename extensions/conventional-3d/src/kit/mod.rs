@@ -11,6 +11,8 @@ mod builder;
 mod buildings;
 mod props;
 mod terrain;
+mod town;
+mod trees;
 
 use std::collections::BTreeMap;
 
@@ -25,6 +27,12 @@ pub use props::{
     skittle, stall, table, tankard, tavern_interior, well,
 };
 pub use terrain::{ribbon, tiled_terrain};
+pub use town::{
+    Pattern, RoofShape, TownSpec, cafe_set, castle, clock_gate, flower_pot, fountain,
+    hanging_lantern, hanging_sign, round_tower, stone_bridge, street_lamp, town_wall, townhouse,
+    vine_row,
+};
+pub use trees::{TreeKind, TreeMeshes, tree};
 
 /// What a part of a building is made of; the application picks a material for each.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -55,6 +63,49 @@ pub enum Surface {
     Fire,
     /// Glazed pottery and glass: tankards, bottles.
     Ceramic,
+    /// Plaster in ochre (v1.18 town palette).
+    PlasterOchre,
+    /// Plaster in peach.
+    PlasterPeach,
+    /// Plaster in pale blue.
+    PlasterBlue,
+    /// Plaster in sage green.
+    PlasterGreen,
+    /// Plaster in cream.
+    PlasterCream,
+    /// Plaster in dusky rose.
+    PlasterRose,
+    /// Red-brown oak beams (the market square's timber).
+    TimberRed,
+    /// Slate shingles: spires, turrets, steep roofs.
+    Slate,
+    /// Dressed sandstone blocks: towers, bridge, church.
+    Ashlar,
+    /// Painted shutters.
+    ShutterGreen,
+    /// Bark of trees.
+    Bark,
+    /// Broadleaf foliage.
+    Leaf,
+    /// Conifer needles.
+    Needle,
+    /// Flowers in boxes and pots.
+    Flower,
+    /// Brass: clock faces, sign ornaments.
+    Brass,
+}
+
+impl Surface {
+    /// The plaster surfaces of the town palette.
+    pub const PALETTE: [Self; 7] = [
+        Self::Plaster,
+        Self::PlasterOchre,
+        Self::PlasterPeach,
+        Self::PlasterBlue,
+        Self::PlasterGreen,
+        Self::PlasterCream,
+        Self::PlasterRose,
+    ];
 }
 
 /// One mesh builder per surface.

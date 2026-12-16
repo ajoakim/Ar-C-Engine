@@ -1,0 +1,1967 @@
+//! The town kit (v1.18, ADR-0111): tall plastered and half-timbered town houses with jettied
+//! storeys, steep gabled, hipped and pyramid roofs, dormers, oriels, balconies, shutters, flower
+//! boxes and arched doors; a gate tower with a clock, round towers, a stone bridge, wall
+//! segments, a castle silhouette, street furniture and vine rows.
+//!
+//! Everything is generated geometry: the half-timbering is real beams standing proud of the
+//! plaster, tiles and slates come from the material's relief. Origin of a building is the middle
+//! of its footprint at ground level, the front faces +Z. Deterministic for a given spec.
+
+use std::f32::consts::{FRAC_PI_2, PI};
+
+use engine_sdk::{Quat, Vec3};
+
+use super::builder::MeshBuilder;
+use super::{Parts, Surface, hash01};
+
+fn v(x: f32, y: f32, z: f32) -> Vec3 {
+    Vec3::new(x, y, z)
+}
+
+/// How the plaster between the beams is braced.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Pattern {
+    /// Studs only.
+    Plain,
+    /// Saint Andrew's crosses.
+    Cross,
+    /// Rhombs.
+    Diamond,
+    /// Studs with K braces.
+    KBrace,
+    /// Chevrons.
+    Herringbone,
+}
+
+/// The form of the roof.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RoofShape {
+    /// Two slopes and two gable walls.
+    Gable,
+    /// Four slopes (a pyramid on a square footprint).
+    Hip,
+    /// Two slopes and two short, steep hips.
+    HalfHip,
+}
+
+/// A town house.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TownSpec {
+    /// Footprint along the front, metres.
+    pub width: f32,
+    /// Footprint depth.
+    pub depth: f32,
+    /// Storeys (1 to 5).
+    pub floors: u32,
+    /// Height of the ground storey.
+    pub ground: f32,
+    /// Height of an upper storey.
+    pub storey: f32,
+    /// How far the upper storeys overhang the ground storey on the front and the back.
+    pub jetty: f32,
+    /// Roof rise over run.
+    pub pitch: f32,
+    /// Form of the roof.
+    pub roof: RoofShape,
+    /// Roof covering: `Tile`, `Slate` or `Thatch`.
+    pub roofing: Surface,
+    /// The ridge runs front to back, so the gable faces the street.
+    pub gable_front: bool,
+    /// Plaster surface (one of `Surface::PALETTE`).
+    pub plaster: Surface,
+    /// Timber surface (`Timber` or `TimberRed`).
+    pub timber: Surface,
+    /// Bracing of the timber frame.
+    pub pattern: Pattern,
+    /// Show the timber frame on the upper storeys (the ground storey is plaster or stone).
+    pub framed: bool,
+    /// Ground storey in dressed stone.
+    pub stone_ground: bool,
+    /// Dormers on the front slope.
+    pub dormers: u32,
+    /// Chimney at this offset along the ridge from the middle.
+    pub chimney: Option<f32>,
+    /// A projecting oriel on the first upper storey (x from the middle).
+    pub oriel: Option<f32>,
+    /// A corbelled turret on this front corner: -1 left, 1 right.
+    pub turret: Option<i32>,
+    /// A wooden balcony on the first upper storey.
+    pub balcony: bool,
+    /// Painted shutters.
+    pub shutters: bool,
+    /// Flower boxes under the windows.
+    pub flower_boxes: bool,
+    /// A wrought-iron sign and a lantern by the door.
+    pub sign: bool,
+    /// Door slot along the front (0 to 1), `None` for no door.
+    pub door: Option<f32>,
+    /// A gutter and a drainpipe.
+    pub drainpipe: bool,
+    /// The door is an open doorway without a leaf (the tavern).
+    pub open_door: bool,
+    /// Variation seed.
+    pub seed: u32,
+}
+
+impl TownSpec {
+    /// A varied house from a seed: the palette, the roof, the frame and the details follow from
+    /// hashes of `seed`; `width`, `depth` and `floors` are chosen by the caller (the row they fill).
+    #[must_use]
+    pub fn from_seed(seed: u32, width: f32, depth: f32, floors: u32) -> Self {
+        let h = |k: u32| hash01(seed, k);
+        let pick = |k: u32, n: usize| ((h(k) * n as f32) as usize).min(n - 1);
+        let plaster = Surface::PALETTE[pick(1, 7)];
+        let roofing = [
+            Surface::Tile,
+            Surface::Tile,
+            Surface::Tile,
+            Surface::Slate,
+            Surface::Slate,
+        ][pick(2, 5)];
+        let pattern = [
+            Pattern::Cross,
+            Pattern::Diamond,
+            Pattern::KBrace,
+            Pattern::Herringbone,
+            Pattern::Plain,
+        ][pick(3, 5)];
+        let gable_front = h(4) > 0.4;
+        let roof = if h(5) > 0.82 {
+            RoofShape::HalfHip
+        } else if h(5) < 0.1 && (width - depth).abs() < 1.5 {
+            RoofShape::Hip
+        } else {
+            RoofShape::Gable
+        };
+        Self {
+            width,
+            depth,
+            floors,
+            ground: 3.0,
+            storey: 2.7,
+            jetty: if floors > 1 && h(6) > 0.3 { 0.4 } else { 0.0 },
+            pitch: if roofing == Surface::Slate {
+                1.25
+            } else {
+                1.1 + 0.4 * h(7)
+            },
+            roof,
+            roofing,
+            gable_front,
+            plaster,
+            timber: if h(8) > 0.55 {
+                Surface::TimberRed
+            } else {
+                Surface::Timber
+            },
+            pattern,
+            framed: h(9) > 0.25,
+            stone_ground: h(10) > 0.85,
+            dormers: if gable_front { 0 } else { (h(11) * 3.5) as u32 },
+            chimney: (h(12) > 0.3).then(|| depth * (h(13) - 0.5) * 0.6),
+            oriel: (floors > 1 && width > 6.0 && h(14) > 0.7).then(|| width * (h(15) - 0.5) * 0.5),
+            turret: None,
+            balcony: floors > 2 && h(16) > 0.85,
+            shutters: h(17) > 0.35,
+            flower_boxes: h(18) > 0.45,
+            sign: h(19) > 0.6,
+            door: Some(0.2 + 0.6 * h(20)),
+            drainpipe: h(21) > 0.4,
+            open_door: false,
+            seed,
+        }
+    }
+
+    /// Height of the wall tops above the ground.
+    #[must_use]
+    pub fn wall_top(&self) -> f32 {
+        self.ground + self.storey * (self.floors.max(1) - 1) as f32
+    }
+
+    /// Height of the ridge above the ground.
+    #[must_use]
+    pub fn ridge_height(&self) -> f32 {
+        let span = if self.gable_front {
+            self.width
+        } else {
+            self.depth + 2.0 * self.jetty
+        };
+        self.wall_top() + span * 0.5 * self.pitch
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Primitives.
+
+/// A closed slab under the polygon `top` (3 or 4 points, counter-clockwise seen from outside),
+/// `thick` metres deep.
+fn slab(m: &mut MeshBuilder, top: &[Vec3], thick: f32, tile: f32) {
+    let n = (top[1] - top[0])
+        .cross(top[top.len() - 1] - top[0])
+        .normalize_or_zero();
+    let down = -n * thick;
+    if top.len() == 4 {
+        m.quad([top[0], top[1], top[2], top[3]], tile);
+        m.quad(
+            [top[3] + down, top[2] + down, top[1] + down, top[0] + down],
+            tile,
+        );
+    } else {
+        m.tri([top[0], top[1], top[2]], tile);
+        m.tri([top[2] + down, top[1] + down, top[0] + down], tile);
+    }
+    for i in 0..top.len() {
+        let (a, b) = (top[i], top[(i + 1) % top.len()]);
+        m.quad([a + down, b + down, b, a], 0.6);
+    }
+}
+
+/// A half-disc ring (an arch) in the plane z = 0 with outward +z: centre `(cx, y)`, inner radius
+/// `r0`, outer `r1`, standing `depth` proud.
+fn arch_ring(m: &mut MeshBuilder, cx: f32, y: f32, r0: f32, r1: f32, depth: f32) {
+    let n = 12;
+    for i in 0..n {
+        let (a0, a1) = (PI * i as f32 / n as f32, PI * (i + 1) as f32 / n as f32);
+        let p = |r: f32, a: f32, z: f32| v(cx + r * a.cos(), y + r * a.sin(), z);
+        m.quad(
+            [
+                p(r0, a1, depth),
+                p(r0, a0, depth),
+                p(r1, a0, depth),
+                p(r1, a1, depth),
+            ],
+            0.9,
+        );
+        m.quad(
+            [
+                p(r1, a0, 0.0),
+                p(r1, a1, 0.0),
+                p(r1, a1, depth),
+                p(r1, a0, depth),
+            ],
+            0.9,
+        );
+        m.quad(
+            [
+                p(r0, a1, 0.0),
+                p(r0, a0, 0.0),
+                p(r0, a0, depth),
+                p(r0, a1, depth),
+            ],
+            0.9,
+        );
+    }
+}
+
+/// The filled half-disc of a door in the plane `z`, facing +z.
+fn arch_fill(m: &mut MeshBuilder, cx: f32, y: f32, r: f32, z: f32, tile: f32) {
+    let n = 12;
+    for i in 0..n {
+        let (a0, a1) = (PI * i as f32 / n as f32, PI * (i + 1) as f32 / n as f32);
+        m.tri(
+            [
+                v(cx, y, z),
+                v(cx + r * a0.cos(), y + r * a0.sin(), z),
+                v(cx + r * a1.cos(), y + r * a1.sin(), z),
+            ],
+            tile,
+        );
+    }
+}
+
+/// A wall of `w` by `h` (x, y) with its front face at z = 0 (facing +z) and `t` metres behind it,
+/// with an arched hole of radius `r` centred at `cx` that springs at `spring` and is open from the
+/// floor; the soffit of the arch runs the whole thickness.
+#[allow(clippy::too_many_arguments)]
+fn arched_wall(
+    m: &mut MeshBuilder,
+    w: f32,
+    h: f32,
+    t: f32,
+    cx: f32,
+    r: f32,
+    spring: f32,
+    tile: f32,
+) {
+    let (xl, xr) = (cx - r, cx + r);
+    m.cuboid(v(0.0, 0.0, -t), v(xl, h, 0.0), tile);
+    m.cuboid(v(xr, 0.0, -t), v(w, h, 0.0), tile);
+    let n = 16;
+    let arc = |i: u32| {
+        let a = PI * i as f32 / n as f32;
+        (cx + r * a.cos(), spring + r * a.sin())
+    };
+    for i in 0..n {
+        let ((x0, y0), (x1, y1)) = (arc(i), arc(i + 1));
+        // Spandrel above the arc, front and back.
+        m.quad(
+            [v(x1, y1, 0.0), v(x0, y0, 0.0), v(x0, h, 0.0), v(x1, h, 0.0)],
+            tile,
+        );
+        m.quad(
+            [v(x0, y0, -t), v(x1, y1, -t), v(x1, h, -t), v(x0, h, -t)],
+            tile,
+        );
+        // Soffit, facing into the opening.
+        m.quad(
+            [v(x1, y1, 0.0), v(x1, y1, -t), v(x0, y0, -t), v(x0, y0, 0.0)],
+            tile,
+        );
+    }
+    // The straight part of the jambs below the spring is the faces of the two boxes; the top
+    // of the spandrel closes the wall.
+    m.quad(
+        [v(xl, h, 0.0), v(xr, h, 0.0), v(xr, h, -t), v(xl, h, -t)],
+        tile,
+    );
+}
+
+/// A flat disc standing in the xy plane facing +z at `z`.
+fn face_disc(m: &mut MeshBuilder, c: Vec3, r: f32, depth: f32) {
+    let mut d = MeshBuilder::new();
+    d.revolve(
+        Vec3::ZERO,
+        &[[0.0, 0.0], [r, 0.0], [r, depth], [0.0, depth]],
+        20,
+        0.5,
+    );
+    m.append(&d, Quat::from_rotation_x(FRAC_PI_2), c);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Walls.
+
+struct Look {
+    plaster: Surface,
+    timber: Surface,
+    pattern: Pattern,
+    framed: bool,
+    stone_ground: bool,
+    shutters: bool,
+    flowers: bool,
+    open_door: bool,
+    win: [f32; 3],
+    seed: u32,
+}
+
+/// The braced infill of a rectangle `x0..x1`, `y0..y1` on a wall facing `n`.
+fn infill(t: &mut MeshBuilder, pattern: Pattern, x0: f32, x1: f32, y0: f32, y1: f32, seed: u32) {
+    let (w, h) = (x1 - x0, y1 - y0);
+    if w < 0.3 || h < 0.3 {
+        return;
+    }
+    let bar = |t: &mut MeshBuilder, a: Vec3, b: Vec3, th: f32| {
+        t.beam(a, b, th, 0.1, Vec3::Z, 0.8);
+    };
+    let z = 0.0;
+    let (xm, ym) = ((x0 + x1) * 0.5, (y0 + y1) * 0.5);
+    let flip = hash01(seed, 3) > 0.5;
+    match pattern {
+        Pattern::Plain => {
+            if w > 1.4 {
+                t.cuboid(v(xm - 0.07, y0, z - 0.03), v(xm + 0.07, y1, z + 0.07), 0.8);
+            }
+        }
+        Pattern::Cross => {
+            bar(t, v(x0, y0, z), v(x1, y1, z), 0.11);
+            bar(t, v(x1, y0, z), v(x0, y1, z), 0.11);
+        }
+        Pattern::Diamond => {
+            let (a, b, c, d) = (v(xm, y0, z), v(x1, ym, z), v(xm, y1, z), v(x0, ym, z));
+            bar(t, a, b, 0.1);
+            bar(t, b, c, 0.1);
+            bar(t, c, d, 0.1);
+            bar(t, d, a, 0.1);
+            bar(
+                t,
+                v(x0, y0, z),
+                v(xm * 0.5 + x0 * 0.5, ym * 0.5 + y0 * 0.5, z),
+                0.09,
+            );
+            bar(
+                t,
+                v(x1, y1, z),
+                v(xm * 0.5 + x1 * 0.5, ym * 0.5 + y1 * 0.5, z),
+                0.09,
+            );
+        }
+        Pattern::KBrace => {
+            let sx = if flip { x0 } else { x1 };
+            let ox = if flip { x1 } else { x0 };
+            t.cuboid(v(sx - 0.05, y0, z - 0.03), v(sx + 0.05, y1, z + 0.07), 0.8);
+            bar(t, v(sx, ym, z), v(ox, y1, z), 0.1);
+            bar(t, v(sx, ym, z), v(ox, y0, z), 0.1);
+        }
+        Pattern::Herringbone => {
+            t.cuboid(v(xm - 0.05, y0, z - 0.03), v(xm + 0.05, y1, z + 0.07), 0.8);
+            let n = ((h / 0.55).round() as u32).max(2);
+            for i in 0..n {
+                let (ya, yb) = (
+                    y0 + h * i as f32 / n as f32,
+                    y0 + h * (i + 1) as f32 / n as f32,
+                );
+                let up = i % 2 == 0;
+                let (p, q) = if up { (ya, yb) } else { (yb, ya) };
+                bar(t, v(xm, p, z), v(x0, q, z), 0.08);
+                bar(t, v(xm, p, z), v(x1, q, z), 0.08);
+            }
+        }
+    }
+}
+
+/// One opening in a wall: a window or the door.
+struct Slot {
+    cx: f32,
+    door: bool,
+}
+
+/// One wall of one storey: plaster (or stone), the timber frame, windows, the door.
+#[allow(clippy::too_many_arguments)]
+fn wall_face(
+    out: &mut Parts,
+    look: &Look,
+    len: f32,
+    h: f32,
+    ground: bool,
+    spacing: f32,
+    door: Option<f32>,
+    tag: u32,
+) -> Vec<Slot> {
+    let body = if ground && look.stone_ground {
+        Surface::Ashlar
+    } else {
+        look.plaster
+    };
+    let n = (((len - 0.8) / spacing).floor() as u32).max(1);
+    let door_slot = door.map(|d| ((d * n as f32) as u32).min(n - 1));
+    let mut slots = Vec::new();
+    for i in 0..n {
+        slots.push(Slot {
+            cx: len * (i as f32 + 0.5) / n as f32,
+            door: door_slot == Some(i) && ground,
+        });
+    }
+    let open = slots
+        .iter()
+        .find(|s| s.door && look.open_door)
+        .map(|s| s.cx);
+    if let Some(cx) = open {
+        // A doorway you can walk through: the wall around a gap 1.25 m wide and 2.7 m high.
+        let b = out.on(body);
+        b.cuboid(v(0.0, 0.0, -0.3), v(cx - 0.625, h, 0.0), 1.6);
+        b.cuboid(v(cx + 0.625, 0.0, -0.3), v(len, h, 0.0), 1.6);
+        b.cuboid(v(cx - 0.625, 2.7, -0.3), v(cx + 0.625, h, 0.0), 1.6);
+    } else {
+        out.on(body).cuboid(v(0.0, 0.0, -0.3), v(len, h, 0.0), 1.6);
+    }
+    let [ww, wh, sill0] = look.win;
+    let sill = if ground { sill0 + 0.15 } else { sill0 };
+    let wh = wh.min(h - sill - 0.5);
+    let timbered = look.framed && !ground;
+    let post = 0.17;
+    let rail = 0.17;
+    let ts = look.timber;
+    // Columns: (x0, x1) of the clear part of each slot, for the posts and the infill.
+    let mut cols: Vec<(f32, f32)> = Vec::new();
+    for s in &slots {
+        let half = if s.door { 0.85 } else { ww * 0.5 + 0.12 };
+        cols.push((s.cx - half, s.cx + half));
+    }
+    if timbered {
+        let t = out.on(ts);
+        t.cuboid(v(0.0, 0.0, -0.03), v(post, h, 0.07), 0.8);
+        t.cuboid(v(len - post, 0.0, -0.03), v(len, h, 0.07), 0.8);
+        t.cuboid(v(0.0, h - rail, -0.03), v(len, h, 0.08), 0.8);
+        t.cuboid(v(0.0, 0.0, -0.03), v(len, rail * 0.8, 0.08), 0.8);
+        let mut prev = post;
+        for (i, (x0, x1)) in cols.iter().enumerate() {
+            infill(
+                t,
+                look.pattern,
+                prev,
+                *x0,
+                rail * 0.8,
+                h - rail,
+                look.seed + tag + i as u32 * 7,
+            );
+            t.cuboid(v(*x0 - 0.0, 0.0, -0.03), v(*x0 + 0.1, h, 0.07), 0.8);
+            t.cuboid(v(*x1 - 0.1, 0.0, -0.03), v(*x1, h, 0.07), 0.8);
+            // Breast panel under the window.
+            infill(
+                t,
+                Pattern::Cross,
+                *x0 + 0.1,
+                *x1 - 0.1,
+                rail * 0.8,
+                sill - 0.04,
+                look.seed + 9,
+            );
+            prev = *x1;
+        }
+        infill(
+            t,
+            look.pattern,
+            prev,
+            len - post,
+            rail * 0.8,
+            h - rail,
+            look.seed + tag + 99,
+        );
+    } else {
+        // Plain plaster: a light string course under the top edge and corner quoins.
+        out.on(Surface::PlasterCream)
+            .cuboid(v(0.0, h - 0.2, -0.03), v(len, h - 0.04, 0.07), 1.0);
+        let q = out.on(Surface::Ashlar);
+        q.cuboid(v(0.0, 0.0, -0.03), v(0.35, h, 0.07), 1.0);
+        q.cuboid(v(len - 0.35, 0.0, -0.03), v(len, h, 0.07), 1.0);
+    }
+    for (k, s) in slots.iter().enumerate() {
+        if s.door {
+            let (dw, dh) = (1.25, if look.open_door { 2.7 } else { 2.1 });
+            let (x0, x1) = (s.cx - dw * 0.5, s.cx + dw * 0.5);
+            let r = dw * 0.5;
+            let st = out.on(Surface::Ashlar);
+            st.cuboid(v(x0 - 0.18, 0.0, -0.03), v(x0, dh, 0.1), 0.9);
+            st.cuboid(v(x1, 0.0, -0.03), v(x1 + 0.18, dh, 0.1), 0.9);
+            if look.open_door {
+                st.cuboid(v(x0 - 0.18, dh, -0.03), v(x1 + 0.18, dh + 0.2, 0.12), 0.9);
+                st.cuboid(v(x0 - 0.25, -0.12, 0.0), v(x1 + 0.25, 0.1, 0.55), 0.9);
+                continue;
+            }
+            out.on(Surface::Plank)
+                .cuboid(v(x0, 0.0, -0.04), v(x1, dh, 0.03), 0.5);
+            arch_fill(out.on(Surface::Plank), s.cx, dh, r, 0.03, 0.5);
+            arch_ring(out.on(Surface::Ashlar), s.cx, dh, r, r + 0.18, 0.1);
+            out.on(Surface::Ashlar)
+                .cuboid(v(x0 - 0.25, -0.12, 0.0), v(x1 + 0.25, 0.1, 0.55), 0.9);
+            out.on(Surface::Iron)
+                .cuboid(v(x1 - 0.22, 1.0, 0.03), v(x1 - 0.12, 1.12, 0.1), 0.2);
+            continue;
+        }
+        let (x0, x1) = (s.cx - ww * 0.5, s.cx + ww * 0.5);
+        let (y0, y1) = (sill, sill + wh);
+        let frame = if timbered { ts } else { Surface::PlasterCream };
+        {
+            let f = out.on(frame);
+            f.cuboid(v(x0 - 0.1, y0, -0.03), v(x0, y1, 0.07), 0.8);
+            f.cuboid(v(x1, y0, -0.03), v(x1 + 0.1, y1, 0.07), 0.8);
+            f.cuboid(v(x0 - 0.1, y1, -0.03), v(x1 + 0.1, y1 + 0.12, 0.09), 0.8);
+            f.cuboid(v(x0 - 0.14, y0 - 0.08, -0.03), v(x1 + 0.14, y0, 0.15), 0.8);
+        }
+        let lit = hash01(look.seed + tag, 40 + k as u32) > 0.28;
+        let glass = if lit {
+            Surface::Window
+        } else {
+            Surface::Ceramic
+        };
+        out.on(glass).quad(
+            [
+                v(x0, y0, 0.02),
+                v(x1, y0, 0.02),
+                v(x1, y1, 0.02),
+                v(x0, y1, 0.02),
+            ],
+            1.0,
+        );
+        {
+            let bars = out.on(Surface::Timber);
+            let (cx, cy) = ((x0 + x1) * 0.5, (y0 + y1) * 0.5);
+            bars.cuboid(v(cx - 0.025, y0, 0.0), v(cx + 0.025, y1, 0.06), 0.5);
+            bars.cuboid(v(x0, cy - 0.025, 0.0), v(x1, cy + 0.025, 0.06), 0.5);
+        }
+        if look.shutters && ww < 1.25 && hash01(look.seed + tag, 60 + k as u32) > 0.2 {
+            let sw = ww * 0.48;
+            let sh = out.on(Surface::ShutterGreen);
+            sh.cuboid(v(x0 - 0.1 - sw, y0, 0.0), v(x0 - 0.1, y1, 0.05), 0.5);
+            sh.cuboid(v(x1 + 0.1, y0, 0.0), v(x1 + 0.1 + sw, y1, 0.05), 0.5);
+        }
+        if look.flowers && hash01(look.seed + tag, 80 + k as u32) > 0.4 {
+            out.on(Surface::Timber).cuboid(
+                v(x0 - 0.06, y0 - 0.3, 0.0),
+                v(x1 + 0.06, y0 - 0.04, 0.3),
+                0.5,
+            );
+            out.on(Surface::Leaf).cuboid(
+                v(x0 - 0.02, y0 - 0.06, 0.04),
+                v(x1 + 0.02, y0 + 0.2, 0.28),
+                0.5,
+            );
+            let fl = out.on(Surface::Flower);
+            for j in 0..6u32 {
+                let fx = x0 + (x1 - x0) * (j as f32 + 0.5) / 6.0;
+                let fy = y0 + 0.14 + 0.1 * hash01(look.seed, 200 + j + k as u32);
+                fl.cuboid(v(fx - 0.05, fy, 0.08), v(fx + 0.05, fy + 0.1, 0.24), 0.2);
+            }
+        }
+    }
+    slots
+}
+
+// ---------------------------------------------------------------------------------------------
+// Roofs.
+
+#[allow(clippy::too_many_arguments)]
+struct RoofSpec {
+    shape: RoofShape,
+    /// Length along the ridge (x) of the walls.
+    w: f32,
+    /// Span across the ridge (z) of the walls.
+    d: f32,
+    y: f32,
+    pitch: f32,
+    surface: Surface,
+    plaster: Surface,
+    timber: Surface,
+    chimney: Option<f32>,
+    dormers: u32,
+    seed: u32,
+    gable_window: bool,
+}
+
+/// A roof with the ridge along x and its eaves at z = +-d/2, walls ending at height `y`.
+fn roof(out: &mut Parts, s: &RoofSpec) {
+    let th = if s.surface == Surface::Thatch {
+        0.36
+    } else {
+        0.16
+    };
+    let (oe, og) = (0.5, 0.35);
+    let hd = s.d * 0.5 + oe;
+    let top_wall = s.y + th;
+    let y_eave = top_wall - s.pitch * oe;
+    let ridge = top_wall + s.pitch * s.d * 0.5;
+    let rl_hip = match s.shape {
+        RoofShape::Gable => 0.0,
+        RoofShape::Hip => (s.w * 0.5 - s.d * 0.5).max(0.0),
+        RoofShape::HalfHip => (s.w * 0.5 - s.d * 0.22).max(0.0),
+    };
+    let tile = 1.6;
+    let wall_top_y = |z: f32| top_wall + (s.d * 0.5 - z.abs()) * s.pitch;
+    {
+        let m = out.on(s.surface);
+        if s.shape == RoofShape::Gable {
+            let hl = s.w * 0.5 + og;
+            {
+                let b = &mut *m;
+                slab(
+                    b,
+                    &[
+                        v(-hl, y_eave, hd),
+                        v(hl, y_eave, hd),
+                        v(hl, ridge, 0.0),
+                        v(-hl, ridge, 0.0),
+                    ],
+                    th,
+                    tile,
+                );
+                slab(
+                    b,
+                    &[
+                        v(hl, y_eave, -hd),
+                        v(-hl, y_eave, -hd),
+                        v(-hl, ridge, 0.0),
+                        v(hl, ridge, 0.0),
+                    ],
+                    th,
+                    tile,
+                );
+                // Ridge cap.
+                b.beam(
+                    v(-hl, ridge + 0.04, 0.0),
+                    v(hl, ridge + 0.04, 0.0),
+                    0.32,
+                    0.22,
+                    Vec3::Y,
+                    0.6,
+                );
+            }
+        } else {
+            let xe = s.w * 0.5 + oe;
+            let rl = rl_hip;
+            let b = &mut *m;
+            slab(
+                b,
+                &[
+                    v(-xe, y_eave, hd),
+                    v(xe, y_eave, hd),
+                    v(rl, ridge, 0.0),
+                    v(-rl, ridge, 0.0),
+                ],
+                th,
+                tile,
+            );
+            slab(
+                b,
+                &[
+                    v(xe, y_eave, -hd),
+                    v(-xe, y_eave, -hd),
+                    v(-rl, ridge, 0.0),
+                    v(rl, ridge, 0.0),
+                ],
+                th,
+                tile,
+            );
+            slab(
+                b,
+                &[v(xe, y_eave, hd), v(xe, y_eave, -hd), v(rl, ridge, 0.0)],
+                th,
+                tile,
+            );
+            slab(
+                b,
+                &[v(-xe, y_eave, -hd), v(-xe, y_eave, hd), v(-rl, ridge, 0.0)],
+                th,
+                tile,
+            );
+            if rl > 0.1 {
+                b.beam(
+                    v(-rl, ridge + 0.04, 0.0),
+                    v(rl, ridge + 0.04, 0.0),
+                    0.3,
+                    0.2,
+                    Vec3::Y,
+                    0.6,
+                );
+            }
+        }
+    }
+    // Gable walls with a timber truss and a window.
+    if s.shape == RoofShape::Gable {
+        let apex_h = s.d * 0.5 * s.pitch;
+        for sx in [-1.0f32, 1.0] {
+            let x = sx * s.w * 0.5;
+            let (a, b) = (v(x, s.y, s.d * 0.5), v(x, s.y, -s.d * 0.5));
+            let apex = v(x, s.y + apex_h, 0.0);
+            if sx > 0.0 {
+                out.on(s.plaster).tri([a, b, apex], 1.6);
+            } else {
+                out.on(s.plaster).tri([b, a, apex], 1.6);
+            }
+            let xf = x + sx * 0.03;
+            let t = out.on(s.timber);
+            let beam = |t: &mut MeshBuilder, p: Vec3, q: Vec3, w: f32| {
+                t.beam(p, q, w, 0.1, Vec3::X, 0.8);
+            };
+            beam(
+                t,
+                v(xf, s.y + 0.08, s.d * 0.5),
+                v(xf, s.y + 0.08, -s.d * 0.5),
+                0.17,
+            );
+            beam(t, v(xf, s.y, 0.0), v(xf, s.y + apex_h, 0.0), 0.15);
+            for k in [0.34f32, 0.68] {
+                let hz = s.d * 0.5 * (1.0 - k);
+                beam(
+                    t,
+                    v(xf, s.y + apex_h * k, hz),
+                    v(xf, s.y + apex_h * k, -hz),
+                    0.12,
+                );
+            }
+            for sz in [-1.0f32, 1.0] {
+                // Raking boards along the slopes and struts to the king post.
+                beam(
+                    t,
+                    v(xf, s.y, sz * s.d * 0.5),
+                    v(xf, s.y + apex_h, 0.0),
+                    0.16,
+                );
+                beam(
+                    t,
+                    v(xf, s.y + apex_h * 0.34, sz * s.d * 0.5 * 0.66),
+                    v(xf, s.y + apex_h * 0.68, sz * 0.0),
+                    0.1,
+                );
+            }
+            if s.gable_window {
+                let (wy, ww, wh) = (s.y + apex_h * 0.38, 0.55, 0.85);
+                let _ = ww;
+                let g = if hash01(s.seed, 700 + (sx > 0.0) as u32) > 0.3 {
+                    Surface::Window
+                } else {
+                    Surface::Ceramic
+                };
+                let xg = x + sx * 0.03;
+                out.on(g).quad(
+                    if sx > 0.0 {
+                        [
+                            v(xg, wy, 0.4),
+                            v(xg, wy, -0.4),
+                            v(xg, wy + wh, -0.4),
+                            v(xg, wy + wh, 0.4),
+                        ]
+                    } else {
+                        [
+                            v(xg, wy, -0.4),
+                            v(xg, wy, 0.4),
+                            v(xg, wy + wh, 0.4),
+                            v(xg, wy + wh, -0.4),
+                        ]
+                    },
+                    1.0,
+                );
+                let t = out.on(s.timber);
+                for z in [-0.46f32, 0.4] {
+                    t.cuboid(
+                        v(x, wy - 0.04, z),
+                        v(x + sx * 0.12, wy + wh + 0.08, z + 0.06),
+                        0.4,
+                    );
+                }
+                t.cuboid(v(x, wy - 0.08, -0.46), v(x + sx * 0.18, wy, 0.46), 0.4);
+                t.cuboid(
+                    v(x, wy + wh, -0.46),
+                    v(x + sx * 0.12, wy + wh + 0.1, 0.46),
+                    0.4,
+                );
+            }
+        }
+    }
+    // Dormers on the front slope.
+    for i in 0..s.dormers {
+        let n = s.dormers as f32;
+        let xc = (i as f32 + 0.5) / n * (s.w - 3.0) - (s.w - 3.0) * 0.5;
+        let zf = s.d * 0.5 * 0.5;
+        let ys = wall_top_y(zf);
+        out.on(s.plaster).cuboid(
+            v(xc - 0.62, ys - 0.1, zf - 1.8),
+            v(xc + 0.62, ys + 1.25, zf),
+            1.0,
+        );
+        out.on(Surface::Timber).cuboid(
+            v(xc - 0.7, ys + 1.2, zf - 1.8),
+            v(xc + 0.7, ys + 1.32, zf + 0.12),
+            0.5,
+        );
+        out.on(s.surface).extrude(
+            &[[xc - 0.8, ys + 1.3], [xc + 0.8, ys + 1.3], [xc, ys + 2.1]],
+            zf - 1.8,
+            zf + 0.3,
+            0.9,
+        );
+        let g = if hash01(s.seed, 500 + i) > 0.3 {
+            Surface::Window
+        } else {
+            Surface::Ceramic
+        };
+        out.on(g).quad(
+            [
+                v(xc - 0.4, ys + 0.2, zf + 0.02),
+                v(xc + 0.4, ys + 0.2, zf + 0.02),
+                v(xc + 0.4, ys + 1.1, zf + 0.02),
+                v(xc - 0.4, ys + 1.1, zf + 0.02),
+            ],
+            1.0,
+        );
+        let t = out.on(Surface::Timber);
+        for x in [xc - 0.46, xc + 0.4] {
+            t.cuboid(v(x, ys + 0.12, zf), v(x + 0.06, ys + 1.18, zf + 0.08), 0.4);
+        }
+        t.cuboid(
+            v(xc - 0.46, ys + 1.1, zf),
+            v(xc + 0.46, ys + 1.18, zf + 0.08),
+            0.4,
+        );
+        t.cuboid(
+            v(xc - 0.5, ys + 0.1, zf),
+            v(xc + 0.5, ys + 0.2, zf + 0.12),
+            0.4,
+        );
+    }
+    if let Some(cx) = s.chimney {
+        let hi = ridge + 1.3;
+        let zc = 0.0;
+        let st = out.on(Surface::Stone);
+        let _ = zc;
+        st.cuboid(v(cx - 0.34, s.y - 0.5, -0.34), v(cx + 0.34, hi, 0.34), 0.8);
+        st.cuboid(v(cx - 0.45, hi, -0.45), v(cx + 0.45, hi + 0.14, 0.45), 0.8);
+        st.cuboid(
+            v(cx - 0.2, hi + 0.14, -0.2),
+            v(cx + 0.2, hi + 0.5, 0.2),
+            0.8,
+        );
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// The house.
+
+/// A town house and the points where its lanterns glow (house coordinates).
+#[must_use]
+pub fn townhouse(spec: &TownSpec) -> (Parts, Vec<Vec3>) {
+    let mut out = Parts::new();
+    let mut lamps = Vec::new();
+    let look = Look {
+        plaster: spec.plaster,
+        timber: spec.timber,
+        pattern: spec.pattern,
+        framed: spec.framed,
+        stone_ground: spec.stone_ground,
+        shutters: spec.shutters,
+        flowers: spec.flower_boxes,
+        open_door: spec.open_door,
+        win: [0.9, 1.3, 0.85],
+        seed: spec.seed,
+    };
+    let (w, d) = (spec.width, spec.depth);
+    let mut front_z = d * 0.5;
+    let mut door_cx = None;
+    let mut y0 = 0.0;
+    let mut first_up = None;
+    for k in 0..spec.floors {
+        let h = if k == 0 { spec.ground } else { spec.storey };
+        let over = if k > 0 { spec.jetty } else { 0.0 };
+        let dk = d + 2.0 * over;
+        let zk = dk * 0.5;
+        let mut p = Parts::new();
+        let walls: [(f32, f32, Vec3, f32, bool); 4] = [
+            (w, 0.0, v(-w * 0.5, y0, zk), 1.9, true),
+            (dk, FRAC_PI_2, v(w * 0.5, y0, zk), 3.0, false),
+            (w, PI, v(w * 0.5, y0, -zk), 2.6, false),
+            (dk, -FRAC_PI_2, v(-w * 0.5, y0, -zk), 3.0, false),
+        ];
+        for (i, (len, yaw, at, spacing, front)) in walls.into_iter().enumerate() {
+            p.0.clear();
+            let door = if front && k == 0 { spec.door } else { None };
+            let slots = wall_face(
+                &mut p,
+                &look,
+                len,
+                h,
+                k == 0,
+                spacing,
+                door,
+                k * 8 + i as u32,
+            );
+            if front && k == 0 {
+                door_cx = slots.iter().find(|s| s.door).map(|s| s.cx - w * 0.5);
+            }
+            out.place(&p, Quat::from_rotation_y(yaw), at);
+        }
+        if k > 0 {
+            // Floor slab edge, joist ends and knee braces under the overhang.
+            let t = out.on(spec.timber);
+            let zprev = front_z;
+            for s in [-1.0f32, 1.0] {
+                let (za, zb) = (s * zprev, s * zk);
+                let (zlo, zhi) = (za.min(zb), za.max(zb));
+                t.cuboid(v(-w * 0.5, y0 - 0.3, zlo - 0.0), v(w * 0.5, y0, zhi), 0.8);
+                if over > 0.05 {
+                    let n = (w / 1.6).round().max(1.0) as u32;
+                    for i in 0..=n {
+                        let x = -w * 0.5 + 0.25 + (w - 0.5) * i as f32 / n as f32;
+                        t.beam(
+                            v(x, y0 - 0.9, za),
+                            v(x, y0 - 0.3, zb),
+                            0.14,
+                            0.13,
+                            Vec3::X,
+                            0.8,
+                        );
+                    }
+                }
+            }
+            if first_up.is_none() {
+                first_up = Some((y0, zk));
+            }
+        }
+        front_z = zk;
+        y0 += h;
+    }
+    // Plinth.
+    out.on(Surface::Ashlar).cuboid(
+        v(-w * 0.5 - 0.06, -1.2, -d * 0.5 - 0.06),
+        v(w * 0.5 + 0.06, 0.25, d * 0.5 + 0.06),
+        0.9,
+    );
+    let top = y0;
+    // Roof.
+    let dk = d + 2.0 * if spec.floors > 1 { spec.jetty } else { 0.0 };
+    let (rw, rd) = if spec.gable_front { (dk, w) } else { (w, dk) };
+    let rs = RoofSpec {
+        shape: spec.roof,
+        w: rw,
+        d: rd,
+        y: top,
+        pitch: spec.pitch,
+        surface: spec.roofing,
+        plaster: spec.plaster,
+        timber: spec.timber,
+        chimney: spec.chimney,
+        dormers: spec.dormers,
+        seed: spec.seed,
+        gable_window: spec.gable_front,
+    };
+    let mut r = Parts::new();
+    roof(&mut r, &rs);
+    if spec.gable_front {
+        out.place(&r, Quat::from_rotation_y(FRAC_PI_2), Vec3::ZERO);
+    } else {
+        out.place(&r, Quat::IDENTITY, Vec3::ZERO);
+    }
+    // Gutter and drainpipe along the front eave.
+    if spec.drainpipe {
+        let ez = if spec.gable_front {
+            0.0
+        } else {
+            dk * 0.5 + 0.5
+        };
+        let ey = top - spec.pitch * 0.5 + 0.1;
+        if !spec.gable_front {
+            let g = out.on(Surface::Iron);
+            g.beam(
+                v(-w * 0.5 - 0.3, ey, ez),
+                v(w * 0.5 + 0.3, ey, ez),
+                0.12,
+                0.12,
+                Vec3::Y,
+                0.4,
+            );
+        }
+        let px = w * 0.5 + 0.04;
+        out.on(Surface::Iron).cuboid(
+            v(px, 0.2, dk * 0.5 + 0.02),
+            v(px + 0.1, ey, dk * 0.5 + 0.12),
+            0.3,
+        );
+    }
+    // Oriel.
+    if let (Some(ox), Some((yu, zf))) = (spec.oriel, first_up) {
+        oriel(&mut out, ox, yu + 0.5, zf, spec);
+    }
+    // Turret on a front corner.
+    if let (Some(side), Some((yu, zf))) = (spec.turret, first_up) {
+        turret(
+            &mut out,
+            side as f32 * (w * 0.5 + 0.05),
+            yu + 0.2,
+            zf,
+            top,
+            spec,
+        );
+    }
+    // Balcony.
+    if let (true, Some((yu, zf))) = (spec.balcony, first_up) {
+        let bx = if spec.oriel.is_some_and(|o| o < 0.0) {
+            1.2
+        } else {
+            -1.2
+        };
+        balcony(&mut out, bx, yu, zf);
+    }
+    // Sign and lantern by the door.
+    if let (true, Some(dx)) = (spec.sign, door_cx) {
+        let (sign, _) = hanging_sign(spec.seed);
+        out.place_at(&sign, v(dx + 1.35, 2.7, d * 0.5));
+        let (lamp, flame) = hanging_lantern();
+        out.place_at(&lamp, v(dx - 1.25, 2.55, d * 0.5));
+        lamps.push(v(dx - 1.25, 2.55, d * 0.5) + flame);
+    }
+    (out, lamps)
+}
+
+fn oriel(out: &mut Parts, ox: f32, y: f32, zf: f32, spec: &TownSpec) {
+    let (hw, depth, h) = (0.95, 0.75, 1.7);
+    out.on(spec.plaster)
+        .cuboid(v(ox - hw, y, zf), v(ox + hw, y + h, zf + depth), 1.0);
+    let t = out.on(spec.timber);
+    for x in [ox - hw, ox + hw - 0.1] {
+        t.cuboid(v(x, y, zf), v(x + 0.1, y + h, zf + depth + 0.04), 0.5);
+    }
+    t.cuboid(
+        v(ox - hw - 0.05, y + h - 0.14, zf),
+        v(ox + hw + 0.05, y + h, zf + depth + 0.08),
+        0.5,
+    );
+    t.cuboid(
+        v(ox - hw - 0.05, y, zf),
+        v(ox + hw + 0.05, y + 0.14, zf + depth + 0.08),
+        0.5,
+    );
+    for i in 0..3u32 {
+        let (y0, e, z) = (
+            y - 0.22 * (i + 1) as f32,
+            0.9 - 0.22 * i as f32,
+            0.75 - 0.2 * i as f32,
+        );
+        t.cuboid(v(ox - e, y0, zf), v(ox + e, y0 + 0.22, zf + z), 0.5);
+    }
+    let zq = zf + depth + 0.02;
+    let g = |c: f32| (c, c);
+    let _ = g(0.0);
+    for i in 0..3u32 {
+        let x0 = ox - 0.8 + 0.55 * i as f32;
+        let lit = hash01(spec.seed, 900 + i) > 0.3;
+        out.on(if lit {
+            Surface::Window
+        } else {
+            Surface::Ceramic
+        })
+        .quad(
+            [
+                v(x0, y + 0.3, zq),
+                v(x0 + 0.5, y + 0.3, zq),
+                v(x0 + 0.5, y + h - 0.3, zq),
+                v(x0, y + h - 0.3, zq),
+            ],
+            1.0,
+        );
+    }
+    out.on(Surface::Window).quad(
+        [
+            v(ox + hw + 0.015, y + 0.3, zf + 0.15),
+            v(ox + hw + 0.015, y + 0.3, zf + depth - 0.1),
+            v(ox + hw + 0.015, y + h - 0.3, zf + depth - 0.1),
+            v(ox + hw + 0.015, y + h - 0.3, zf + 0.15),
+        ],
+        1.0,
+    );
+    // Pyramid roof.
+    let yt = y + h;
+    let (a, b, c, d) = (
+        v(ox - hw - 0.2, yt, zf),
+        v(ox + hw + 0.2, yt, zf),
+        v(ox + hw + 0.2, yt, zf + depth + 0.2),
+        v(ox - hw - 0.2, yt, zf + depth + 0.2),
+    );
+    let apex = v(ox, yt + 1.05, zf + depth * 0.5);
+    let r = out.on(Surface::Slate);
+    r.tri([d, c, apex], 1.0);
+    r.tri([c, b, apex], 1.0);
+    r.tri([b, a, apex], 1.0);
+    r.tri([a, d, apex], 1.0);
+}
+
+fn turret(out: &mut Parts, x: f32, y: f32, zf: f32, top: f32, spec: &TownSpec) {
+    let r = 0.95;
+    let at = v(x + x.signum() * 0.15, 0.0, zf - 0.1);
+    let mut m = MeshBuilder::new();
+    // Corbel cone then the shaft up to the eaves.
+    m.revolve(
+        Vec3::ZERO,
+        &[[0.0, y - 1.4], [0.25, y - 1.4], [0.7, y - 0.5], [r, y]],
+        8,
+        0.8,
+    );
+    let mut shaft = MeshBuilder::new();
+    shaft.revolve(Vec3::ZERO, &[[r, y], [r, top + 0.6]], 8, 1.6);
+    out.on(spec.timber).append_at(&m, at);
+    out.on(spec.plaster).append_at(&shaft, at);
+    let mut band = MeshBuilder::new();
+    band.revolve(
+        Vec3::ZERO,
+        &[[r + 0.04, y + 0.9], [r + 0.04, y + 1.05], [0.0, y + 1.05]],
+        8,
+        0.6,
+    );
+    out.on(spec.timber).append_at(&band, at);
+    for i in 0..5u32 {
+        let a = PI * 0.25 * i as f32 - 0.5 * PI + 0.5 * PI * 0.0;
+        let (sa, ca) = (a.sin(), a.cos());
+        let p = at + v(sa * (r + 0.01), 0.0, ca * (r + 0.01));
+        let tang = v(ca, 0.0, -sa) * 0.3;
+        for yy in [y + 1.3, y + 3.0] {
+            if yy + 1.0 > top + 0.4 {
+                continue;
+            }
+            out.on(Surface::Window).quad(
+                [
+                    p - tang + v(0.0, yy, 0.0),
+                    p + tang + v(0.0, yy, 0.0),
+                    p + tang + v(0.0, yy + 0.9, 0.0),
+                    p - tang + v(0.0, yy + 0.9, 0.0),
+                ],
+                1.0,
+            );
+        }
+    }
+    let mut roof = MeshBuilder::new();
+    let yt = top + 0.6;
+    roof.revolve(
+        Vec3::ZERO,
+        &[
+            [r + 0.35, yt],
+            [r + 0.3, yt + 0.3],
+            [r * 0.75, yt + 1.1],
+            [r * 0.4, yt + 2.3],
+            [0.1, yt + 3.8],
+            [0.0, yt + 4.2],
+        ],
+        8,
+        1.0,
+    );
+    out.on(Surface::Slate).append_at(&roof, at);
+    out.on(Surface::Iron).beam(
+        at + v(0.0, yt + 4.1, 0.0),
+        at + v(0.0, yt + 5.0, 0.0),
+        0.03,
+        0.03,
+        Vec3::Z,
+        0.2,
+    );
+}
+
+fn balcony(out: &mut Parts, bx: f32, y: f32, zf: f32) {
+    let t = out.on(Surface::Timber);
+    t.cuboid(v(bx - 1.4, y - 0.14, zf), v(bx + 1.4, y, zf + 0.95), 0.8);
+    t.cuboid(
+        v(bx - 1.4, y + 0.92, zf + 0.9),
+        v(bx + 1.4, y + 1.0, zf + 0.95),
+        0.8,
+    );
+    t.cuboid(
+        v(bx - 1.4, y + 0.92, zf),
+        v(bx - 1.34, y + 1.0, zf + 0.95),
+        0.8,
+    );
+    t.cuboid(
+        v(bx + 1.34, y + 0.92, zf),
+        v(bx + 1.4, y + 1.0, zf + 0.95),
+        0.8,
+    );
+    for i in 0..=10u32 {
+        let x = bx - 1.36 + 2.72 * i as f32 / 10.0;
+        t.cuboid(
+            v(x - 0.025, y, zf + 0.88),
+            v(x + 0.025, y + 0.92, zf + 0.93),
+            0.2,
+        );
+    }
+    for sx in [-1.2f32, 1.2] {
+        t.beam(
+            v(bx + sx, y - 0.9, zf),
+            v(bx + sx, y - 0.14, zf + 0.9),
+            0.12,
+            0.12,
+            Vec3::X,
+            0.6,
+        );
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Ironwork and street furniture.
+
+/// A wrought-iron bracket with a hanging sign board; the arm reaches along +z from the origin.
+/// Returns the parts and the board's hanging point.
+#[must_use]
+pub fn hanging_sign(seed: u32) -> (Parts, Vec3) {
+    let mut p = Parts::new();
+    let i = p.on(Surface::Iron);
+    i.beam(
+        v(0.0, 0.0, 0.0),
+        v(0.0, 0.0, 1.15),
+        0.04,
+        0.04,
+        Vec3::X,
+        0.2,
+    );
+    i.beam(
+        v(0.0, -0.55, 0.0),
+        v(0.0, 0.0, 0.85),
+        0.03,
+        0.03,
+        Vec3::X,
+        0.2,
+    );
+    // A scroll at the wall end.
+    let n = 10;
+    for k in 0..n {
+        let (a0, a1) = (
+            1.2 + 4.2 * k as f32 / n as f32,
+            1.2 + 4.2 * (k + 1) as f32 / n as f32,
+        );
+        let r = |a: f32| 0.32 - 0.22 * (a - 1.2) / 4.2;
+        let pt = |a: f32| v(0.0, -0.28 + r(a) * a.sin(), 0.35 + r(a) * a.cos());
+        i.beam(pt(a0), pt(a1), 0.025, 0.025, Vec3::X, 0.2);
+    }
+    let sw = 0.5;
+    for z in [0.55, 1.0] {
+        i.beam(v(0.0, 0.0, z), v(0.0, -0.18, z), 0.015, 0.015, Vec3::X, 0.2);
+    }
+    let hue = hash01(seed, 31);
+    let board = if hue > 0.5 {
+        Surface::Plank
+    } else {
+        Surface::Cloth
+    };
+    p.on(board).cuboid(
+        v(-0.025, -0.78, 0.55 + 0.5 - sw - 0.0),
+        v(0.025, -0.18, 1.05),
+        0.4,
+    );
+    p.on(Surface::Brass)
+        .cuboid(v(-0.032, -0.62, 0.68), v(0.032, -0.34, 0.92), 0.2);
+    p.on(Surface::Brass)
+        .cuboid(v(-0.03, 0.04, 1.13), v(0.03, 0.2, 1.2), 0.2);
+    (p, v(0.0, -0.18, 0.8))
+}
+
+/// A hanging lantern on a curled bracket; the arm reaches along +z. Returns the parts and the
+/// flame position relative to the origin.
+#[must_use]
+pub fn hanging_lantern() -> (Parts, Vec3) {
+    let mut p = Parts::new();
+    let i = p.on(Surface::Iron);
+    i.beam(v(0.0, 0.0, 0.0), v(0.0, 0.0, 0.8), 0.04, 0.04, Vec3::X, 0.2);
+    i.beam(
+        v(0.0, -0.4, 0.0),
+        v(0.0, 0.0, 0.6),
+        0.03,
+        0.03,
+        Vec3::X,
+        0.2,
+    );
+    i.beam(
+        v(0.0, 0.0, 0.8),
+        v(0.0, -0.12, 0.8),
+        0.02,
+        0.02,
+        Vec3::X,
+        0.2,
+    );
+    let c = v(0.0, -0.3, 0.8);
+    i.cuboid(c + v(-0.12, -0.1, -0.12), c + v(0.12, -0.06, 0.12), 0.2);
+    i.cuboid(c + v(-0.14, 0.14, -0.14), c + v(0.14, 0.18, 0.14), 0.2);
+    for (sx, sz) in [(-1.0f32, -1.0f32), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
+        i.cuboid(
+            c + v(sx * 0.11 - 0.012, -0.08, sz * 0.11 - 0.012),
+            c + v(sx * 0.11 + 0.012, 0.15, sz * 0.11 + 0.012),
+            0.2,
+        );
+    }
+    p.on(Surface::Window)
+        .cuboid(c + v(-0.1, -0.06, -0.1), c + v(0.1, 0.14, 0.1), 0.2);
+    (p, c + v(0.0, 0.04, 0.0))
+}
+
+/// A cast-iron street lamp of height `h`; returns the parts and the flame position.
+#[must_use]
+pub fn street_lamp(h: f32) -> (Parts, Vec3) {
+    let mut p = Parts::new();
+    let mut m = MeshBuilder::new();
+    m.revolve(
+        Vec3::ZERO,
+        &[
+            [0.0, 0.0],
+            [0.2, 0.0],
+            [0.17, 0.25],
+            [0.09, 0.5],
+            [0.05, 0.9],
+            [0.045, h - 0.7],
+            [0.0, h - 0.7],
+        ],
+        10,
+        0.5,
+    );
+    p.on(Surface::Iron).append_at(&m, Vec3::ZERO);
+    let c = v(0.0, h - 0.35, 0.0);
+    let i = p.on(Surface::Iron);
+    i.cuboid(c + v(-0.17, -0.24, -0.17), c + v(0.17, -0.18, 0.17), 0.2);
+    i.cuboid(c + v(-0.2, 0.3, -0.2), c + v(0.2, 0.36, 0.2), 0.2);
+    for (sx, sz) in [(-1.0f32, -1.0f32), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
+        i.cuboid(
+            c + v(sx * 0.16 - 0.015, -0.18, sz * 0.16 - 0.015),
+            c + v(sx * 0.16 + 0.015, 0.3, sz * 0.16 + 0.015),
+            0.2,
+        );
+    }
+    let mut cap = MeshBuilder::new();
+    cap.revolve(
+        Vec3::ZERO,
+        &[[0.3, 0.0], [0.15, 0.14], [0.03, 0.26], [0.0, 0.3]],
+        4,
+        0.3,
+    );
+    i.append_at(&cap, c + v(0.0, 0.36, 0.0));
+    p.on(Surface::Window)
+        .cuboid(c + v(-0.15, -0.18, -0.15), c + v(0.15, 0.3, 0.15), 0.2);
+    (p, c)
+}
+
+/// A flower pot with a bush and blooms.
+#[must_use]
+pub fn flower_pot(seed: u32) -> Parts {
+    let mut p = Parts::new();
+    let mut pot = MeshBuilder::new();
+    pot.revolve(
+        Vec3::ZERO,
+        &[
+            [0.0, 0.0],
+            [0.14, 0.0],
+            [0.2, 0.3],
+            [0.22, 0.36],
+            [0.0, 0.36],
+        ],
+        10,
+        0.4,
+    );
+    p.on(Surface::Tile).append_at(&pot, Vec3::ZERO);
+    let mut bush = MeshBuilder::new();
+    bush.revolve(
+        Vec3::ZERO,
+        &[
+            [0.0, 0.0],
+            [0.25, 0.1],
+            [0.3, 0.25],
+            [0.2, 0.42],
+            [0.0, 0.5],
+        ],
+        8,
+        0.4,
+    );
+    p.on(Surface::Leaf).append_at(&bush, v(0.0, 0.34, 0.0));
+    for k in 0..7u32 {
+        let (a, r) = (
+            hash01(seed, k) * std::f32::consts::TAU,
+            0.12 + 0.14 * hash01(seed, k + 9),
+        );
+        let c = v(a.cos() * r, 0.62 + 0.1 * hash01(seed, k + 3), a.sin() * r);
+        p.on(Surface::Flower)
+            .cuboid(c - Vec3::splat(0.05), c + Vec3::splat(0.05), 0.2);
+    }
+    p
+}
+
+/// A round table with an umbrella-less cafe setting: table and three chairs.
+#[must_use]
+pub fn cafe_set(seed: u32) -> Parts {
+    let mut p = Parts::new();
+    let mut top = MeshBuilder::new();
+    top.revolve(
+        Vec3::ZERO,
+        &[[0.0, 0.74], [0.42, 0.74], [0.42, 0.78], [0.0, 0.78]],
+        14,
+        0.5,
+    );
+    p.on(Surface::Plank).append_at(&top, Vec3::ZERO);
+    p.on(Surface::Iron)
+        .cuboid(v(-0.03, 0.0, -0.03), v(0.03, 0.74, 0.03), 0.2);
+    p.on(Surface::Iron)
+        .cuboid(v(-0.22, 0.0, -0.22), v(0.22, 0.03, 0.22), 0.2);
+    for k in 0..3u32 {
+        let a = hash01(seed, k) * 0.8 + k as f32 * 2.09;
+        let mut c = Parts::new();
+        let t = c.on(Surface::Timber);
+        t.cuboid(v(-0.2, 0.42, -0.2), v(0.2, 0.46, 0.2), 0.4);
+        for (x, z) in [(-0.18, -0.18), (0.14, -0.18), (-0.18, 0.14), (0.14, 0.14)] {
+            t.cuboid(v(x, 0.0, z), v(x + 0.04, 0.42, z + 0.04), 0.2);
+        }
+        t.cuboid(v(-0.2, 0.46, 0.16), v(0.2, 0.9, 0.2), 0.4);
+        p.place(
+            &c,
+            Quat::from_rotation_y(a),
+            v(a.sin() * 0.72, 0.0, a.cos() * 0.72),
+        );
+    }
+    p
+}
+
+/// A market fountain: an octagonal basin, a column and a bowl.
+#[must_use]
+pub fn fountain(r: f32) -> Parts {
+    let mut p = Parts::new();
+    let mut b = MeshBuilder::new();
+    b.revolve(
+        Vec3::ZERO,
+        &[
+            [0.0, -0.3],
+            [r, -0.3],
+            [r, 0.9],
+            [r - 0.35, 0.9],
+            [r - 0.35, 0.5],
+            [0.0, 0.5],
+        ],
+        8,
+        1.0,
+    );
+    p.on(Surface::Ashlar).append_at(&b, Vec3::ZERO);
+    let mut c = MeshBuilder::new();
+    c.revolve(
+        Vec3::ZERO,
+        &[
+            [0.0, 0.5],
+            [0.5, 0.5],
+            [0.22, 0.9],
+            [0.2, 2.2],
+            [0.42, 2.4],
+            [0.7, 2.7],
+            [0.0, 2.75],
+        ],
+        12,
+        0.8,
+    );
+    p.on(Surface::Ashlar).append_at(&c, Vec3::ZERO);
+    let mut w = MeshBuilder::new();
+    w.disc(v(0.0, 0.72, 0.0), r - 0.36, 16, false, 1.0);
+    p.on(Surface::Ceramic).append_at(&w, Vec3::ZERO);
+    p
+}
+
+/// A row of grape vines on posts, `len` long along x.
+#[must_use]
+pub fn vine_row(len: f32, seed: u32) -> Parts {
+    let mut p = Parts::new();
+    let n = (len / 2.0).ceil() as u32;
+    for i in 0..=n {
+        let x = len * i as f32 / n as f32;
+        p.on(Surface::Timber)
+            .cuboid(v(x - 0.04, 0.0, -0.04), v(x + 0.04, 1.5, 0.04), 0.3);
+    }
+    let l = p.on(Surface::Leaf);
+    for i in 0..n * 3 {
+        let x = len * i as f32 / (n * 3) as f32;
+        let hgt = 0.9 + 0.35 * hash01(seed, i);
+        l.cuboid(
+            v(x, 0.25, -0.28),
+            v(x + len / (n * 3) as f32 * 1.05, hgt, 0.28),
+            0.5,
+        );
+    }
+    p
+}
+
+// ---------------------------------------------------------------------------------------------
+// Towers, bridge, walls, castle.
+
+fn pyramid(m: &mut MeshBuilder, half: f32, y: f32, height: f32, over: f32) {
+    let e = half + over;
+    let apex = v(0.0, y + height, 0.0);
+    let c = [
+        v(-e, y - over * 0.6, e),
+        v(e, y - over * 0.6, e),
+        v(e, y - over * 0.6, -e),
+        v(-e, y - over * 0.6, -e),
+    ];
+    slab(m, &[c[0], c[1], apex], 0.15, 1.6);
+    slab(m, &[c[1], c[2], apex], 0.15, 1.6);
+    slab(m, &[c[2], c[3], apex], 0.15, 1.6);
+    slab(m, &[c[3], c[0], apex], 0.15, 1.6);
+}
+
+/// A tower of dressed stone with a plastered upper part, a clock, a red pyramid roof and an arched
+/// passage through it along z (open at both ends); `w` wide, `d` deep, `h` to the eaves. Faces +z.
+#[must_use]
+pub fn clock_gate(w: f32, d: f32, h: f32, pass_w: f32) -> Parts {
+    let mut out = Parts::new();
+    let (r, spring) = (pass_w * 0.5, 3.1);
+    let h1 = spring + r + 0.9;
+    let mut front = Parts::new();
+    arched_wall(
+        front.on(Surface::Ashlar),
+        w,
+        h1,
+        d * 0.5,
+        w * 0.5,
+        r,
+        spring,
+        1.2,
+    );
+    {
+        let s = front.on(Surface::Ashlar);
+        arch_ring(s, w * 0.5, spring, r, r + 0.3, 0.12);
+    }
+    out.place(
+        &front,
+        Quat::from_rotation_y(0.0),
+        v(-w * 0.5, 0.0, d * 0.5),
+    );
+    out.place(&front, Quat::from_rotation_y(PI), v(w * 0.5, 0.0, -d * 0.5));
+    // Upper shaft: plaster with stone quoins, windows, a clock on the front.
+    let up = Surface::PlasterCream;
+    out.on(up)
+        .cuboid(v(-w * 0.5, h1, -d * 0.5), v(w * 0.5, h, d * 0.5), 1.6);
+    for (sx, sz) in [(-1.0f32, -1.0f32), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
+        let (cx, cz) = (sx * (w * 0.5), sz * (d * 0.5));
+        let q = out.on(Surface::Ashlar);
+        q.cuboid(
+            v(cx - 0.55 + sx * 0.04, h1, cz - 0.55 + sz * 0.04),
+            v(cx + 0.55 + sx * 0.04, h, cz + 0.55 + sz * 0.04),
+            1.0,
+        );
+    }
+    // Windows on the four faces.
+    for (yaw, len) in [(0.0f32, w), (FRAC_PI_2, d), (PI, w), (-FRAC_PI_2, d)] {
+        let mut f = Parts::new();
+        for (i, wy) in [h1 + 2.2, h - 2.6].into_iter().enumerate() {
+            if yaw == 0.0 && i == 0 {
+                continue; // the clock
+            }
+            let cx = len * 0.5;
+            f.on(Surface::Window).quad(
+                [
+                    v(cx - 0.3, wy, 0.02),
+                    v(cx + 0.3, wy, 0.02),
+                    v(cx + 0.3, wy + 0.9, 0.02),
+                    v(cx - 0.3, wy + 0.9, 0.02),
+                ],
+                1.0,
+            );
+            let a = f.on(Surface::Ashlar);
+            a.cuboid(
+                v(cx - 0.42, wy - 0.1, 0.0),
+                v(cx - 0.3, wy + 1.0, 0.08),
+                0.5,
+            );
+            a.cuboid(
+                v(cx + 0.3, wy - 0.1, 0.0),
+                v(cx + 0.42, wy + 1.0, 0.08),
+                0.5,
+            );
+            a.cuboid(
+                v(cx - 0.42, wy + 0.9, 0.0),
+                v(cx + 0.42, wy + 1.02, 0.08),
+                0.5,
+            );
+            a.cuboid(v(cx - 0.42, wy - 0.12, 0.0), v(cx + 0.42, wy, 0.12), 0.5);
+        }
+        let (ww, dd) = if yaw.abs() < 0.1 || (yaw - PI).abs() < 0.1 {
+            (w, d)
+        } else {
+            (d, w)
+        };
+        let at = match yaw {
+            0.0 => v(-w * 0.5, 0.0, d * 0.5),
+            y if y == FRAC_PI_2 => v(w * 0.5, 0.0, d * 0.5),
+            y if y == PI => v(w * 0.5, 0.0, -d * 0.5),
+            _ => v(-w * 0.5, 0.0, -d * 0.5),
+        };
+        let _ = (ww, dd);
+        out.place(&f, Quat::from_rotation_y(yaw), at);
+    }
+    // The clock: a brass ring, a white face, twelve marks and two hands.
+    let cc = v(0.0, h1 + 2.7, d * 0.5 + 0.03);
+    face_disc(out.on(Surface::Brass), cc, 1.05, 0.08);
+    face_disc(
+        out.on(Surface::PlasterCream),
+        cc + v(0.0, 0.0, 0.04),
+        0.92,
+        0.06,
+    );
+    let ir = out.on(Surface::Iron);
+    for k in 0..12u32 {
+        let a = TAU_F * k as f32 / 12.0;
+        let p = cc + v(a.sin() * 0.8, a.cos() * 0.8, 0.12);
+        ir.cuboid(p - v(0.03, 0.03, 0.0), p + v(0.03, 0.03, 0.03), 0.1);
+    }
+    ir.beam(
+        cc + v(0.0, 0.0, 0.12),
+        cc + v(0.0, 0.62, 0.12),
+        0.05,
+        0.03,
+        Vec3::Z,
+        0.1,
+    );
+    ir.beam(
+        cc + v(0.0, 0.0, 0.14),
+        cc + v(-0.42, 0.18, 0.14),
+        0.045,
+        0.03,
+        Vec3::Z,
+        0.1,
+    );
+    // Corbelled gallery and the pyramid roof with a lantern.
+    out.on(Surface::Ashlar).cuboid(
+        v(-w * 0.5 - 0.35, h, -d * 0.5 - 0.35),
+        v(w * 0.5 + 0.35, h + 0.45, d * 0.5 + 0.35),
+        1.0,
+    );
+    let mut roof = MeshBuilder::new();
+    let rh = w * 0.5 * 1.7;
+    pyramid(&mut roof, w * 0.5 + 0.1, h + 0.45, rh, 0.6);
+    out.on(Surface::Tile).append_at(&roof, v(0.0, 0.0, 0.0));
+    let mut spire = MeshBuilder::new();
+    let y = h + 0.45 + rh;
+    spire.revolve(
+        Vec3::ZERO,
+        &[
+            [0.0, y - 0.2],
+            [0.32, y - 0.2],
+            [0.3, y + 0.5],
+            [0.5, y + 0.7],
+            [0.3, y + 1.4],
+            [0.12, y + 1.9],
+            [0.0, y + 2.2],
+        ],
+        8,
+        0.6,
+    );
+    out.on(Surface::Slate).append_at(&spire, Vec3::ZERO);
+    out.on(Surface::Iron).beam(
+        v(0.0, y + 2.1, 0.0),
+        v(0.0, y + 3.3, 0.0),
+        0.03,
+        0.03,
+        Vec3::Z,
+        0.2,
+    );
+    out
+}
+
+const TAU_F: f32 = 2.0 * PI;
+
+/// A round tower of `r` radius to height `h` with a pointed (or onion) roof of `roof_h`.
+#[must_use]
+pub fn round_tower(r: f32, h: f32, roof_h: f32, onion: bool, wall: Surface) -> Parts {
+    let mut out = Parts::new();
+    let mut m = MeshBuilder::new();
+    m.revolve(
+        Vec3::ZERO,
+        &[[r + 0.15, -1.0], [r + 0.15, 0.6], [r, 0.7], [r, h]],
+        14,
+        1.6,
+    );
+    out.on(wall).append_at(&m, Vec3::ZERO);
+    let mut band = MeshBuilder::new();
+    band.revolve(
+        Vec3::ZERO,
+        &[[r + 0.1, h - 0.9], [r + 0.1, h - 0.6], [r, h - 0.6]],
+        14,
+        1.0,
+    );
+    out.on(Surface::Ashlar).append_at(&band, Vec3::ZERO);
+    let mut cr = MeshBuilder::new();
+    let prof: Vec<[f32; 2]> = if onion {
+        vec![
+            [r + 0.3, h],
+            [r + 0.45, h + 0.3],
+            [r * 1.12, h + roof_h * 0.2],
+            [r * 0.95, h + roof_h * 0.4],
+            [r * 0.45, h + roof_h * 0.62],
+            [r * 0.18, h + roof_h * 0.82],
+            [0.0, h + roof_h],
+        ]
+    } else {
+        vec![
+            [r + 0.4, h],
+            [r * 0.7, h + roof_h * 0.45],
+            [r * 0.2, h + roof_h * 0.85],
+            [0.0, h + roof_h],
+        ]
+    };
+    cr.revolve(Vec3::ZERO, &prof, 14, 1.0);
+    out.on(Surface::Slate).append_at(&cr, Vec3::ZERO);
+    for k in 0..4u32 {
+        let a = FRAC_PI_2 * k as f32;
+        let p = v(a.cos() * (r + 0.01), h - 2.6, a.sin() * (r + 0.01));
+        let t = v(-a.sin(), 0.0, a.cos()) * 0.25;
+        out.on(Surface::Window).quad(
+            [
+                p - t,
+                p + t,
+                p + t + v(0.0, 0.8, 0.0),
+                p - t + v(0.0, 0.8, 0.0),
+            ],
+            1.0,
+        );
+    }
+    out.on(Surface::Iron).beam(
+        v(0.0, h + roof_h - 0.1, 0.0),
+        v(0.0, h + roof_h + 1.0, 0.0),
+        0.03,
+        0.03,
+        Vec3::Z,
+        0.2,
+    );
+    out
+}
+
+/// A stone bridge along x of `spans` arches `span` wide, `width` across, with its deck at `deck`
+/// above the water (y = 0) and arches springing at the water; parapets and cutwaters.
+#[must_use]
+pub fn stone_bridge(spans: u32, span: f32, width: f32, deck: f32) -> Parts {
+    let mut out = Parts::new();
+    let total = span * spans as f32;
+    let r = span * 0.34;
+    let bed = 2.4;
+    let mut seg = Parts::new();
+    {
+        // One span, wall from the river bed to the deck, thick across the whole width.
+        let m = seg.on(Surface::Ashlar);
+        let mut w = MeshBuilder::new();
+        arched_wall(
+            &mut w,
+            span,
+            deck + bed,
+            width,
+            span * 0.5,
+            r,
+            bed + 0.2,
+            1.6,
+        );
+        m.append_at(&w, Vec3::ZERO);
+    }
+    for i in 0..spans {
+        out.place_at(&seg, v(-total * 0.5 + span * i as f32, -bed, width * 0.5));
+    }
+    let a = out.on(Surface::Ashlar);
+    // Parapets with a coping.
+    for z in [-width * 0.5, width * 0.5 - 0.5] {
+        a.cuboid(
+            v(-total * 0.5, deck, z),
+            v(total * 0.5, deck + 1.0, z + 0.5),
+            1.2,
+        );
+        a.cuboid(
+            v(-total * 0.5 - 0.05, deck + 1.0, z - 0.06),
+            v(total * 0.5 + 0.05, deck + 1.14, z + 0.56),
+            1.2,
+        );
+    }
+    out.on(Surface::Paving).quad(
+        [
+            v(-total * 0.5, deck + 0.02, width * 0.5 - 0.5),
+            v(total * 0.5, deck + 0.02, width * 0.5 - 0.5),
+            v(total * 0.5, deck + 0.02, -width * 0.5 + 0.5),
+            v(-total * 0.5, deck + 0.02, -width * 0.5 + 0.5),
+        ],
+        1.6,
+    );
+    out
+}
+
+/// A stretch of town wall along x: stone with a wall walk and merlons, plus a buttress per 6 m.
+#[must_use]
+pub fn town_wall(len: f32, h: f32) -> Parts {
+    let mut out = Parts::new();
+    let a = out.on(Surface::Ashlar);
+    a.cuboid(v(0.0, -1.0, -0.6), v(len, h, 0.6), 1.6);
+    let n = (len / 1.6).floor() as u32;
+    for i in 0..n {
+        if i % 2 == 0 {
+            a.cuboid(
+                v(i as f32 * 1.6, h, -0.6),
+                v(i as f32 * 1.6 + 1.0, h + 0.9, 0.6),
+                1.0,
+            );
+        }
+    }
+    for i in 0..(len / 6.0) as u32 {
+        a.cuboid(
+            v(3.0 + i as f32 * 6.0 - 0.4, -1.0, 0.6),
+            v(3.0 + i as f32 * 6.0 + 0.4, h * 0.8, 1.2),
+            1.0,
+        );
+    }
+    out.on(Surface::Tile)
+        .cuboid(v(0.0, h - 0.02, -0.7), v(len, h + 0.03, 0.7), 1.0);
+    out
+}
+
+/// A castle silhouette on a hill: a keep with a pyramid roof, a curtain wall and four round
+/// towers with conical roofs; seen from far away.
+#[must_use]
+pub fn castle() -> Parts {
+    let mut out = Parts::new();
+    let a = out.on(Surface::Ashlar);
+    a.cuboid(v(-14.0, -6.0, -10.0), v(14.0, 9.0, 10.0), 3.0);
+    a.cuboid(v(-5.0, 9.0, -5.0), v(5.0, 24.0, 5.0), 3.0);
+    for sx in [-1.0f32, 1.0] {
+        for sz in [-1.0f32, 1.0] {
+            let t = round_tower(3.2, 13.0, 8.0, false, Surface::Ashlar);
+            out.place_at(&t, v(sx * 14.0, -2.0, sz * 10.0));
+        }
+    }
+    let mut roof = MeshBuilder::new();
+    pyramid(&mut roof, 5.0, 24.0, 10.0, 0.8);
+    out.on(Surface::Slate).append_at(&roof, Vec3::ZERO);
+    let n = 14;
+    let a = out.on(Surface::Ashlar);
+    for i in 0..n {
+        let x = -14.0 + 28.0 * i as f32 / n as f32;
+        if i % 2 == 0 {
+            a.cuboid(v(x, 9.0, 9.0), v(x + 1.4, 10.0, 10.0), 1.0);
+            a.cuboid(v(x, 9.0, -10.0), v(x + 1.4, 10.0, -9.0), 1.0);
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn well_formed(p: &Parts) {
+        assert!(p.triangles() > 0);
+        for m in p.0.values() {
+            assert!(m.indices.iter().all(|i| (*i as usize) < m.vertices.len()));
+            for vx in &m.vertices {
+                assert!(Vec3::from(vx.position).is_finite());
+                let n = Vec3::from(vx.normal);
+                assert!((n.length() - 1.0).abs() < 1e-3, "{n:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn many_seeds_make_well_formed_distinct_houses() {
+        let mut shapes = std::collections::BTreeSet::new();
+        for seed in 0..40u32 {
+            let spec = TownSpec::from_seed(seed, 5.0 + (seed % 5) as f32, 8.0, 2 + seed % 3);
+            let (p, _) = townhouse(&spec);
+            well_formed(&p);
+            let (lo, hi) = p.bounds();
+            assert!(hi.y > spec.wall_top() && lo.y >= -1.3, "{lo:?} {hi:?}");
+            shapes.insert((spec.plaster, spec.roofing, spec.pattern, spec.gable_front));
+        }
+        assert!(shapes.len() >= 12, "{} different looks", shapes.len());
+    }
+
+    #[test]
+    fn a_house_is_deterministic_and_has_beams_windows_and_a_roof() {
+        let s = TownSpec::from_seed(3, 7.0, 8.0, 3);
+        assert_eq!(townhouse(&s), townhouse(&s));
+        let (p, _) = townhouse(&s);
+        for surface in [s.plaster, s.roofing, Surface::Window, Surface::Plank] {
+            assert!(
+                p.0.get(&surface).is_some_and(|m| !m.is_empty()),
+                "{surface:?}"
+            );
+        }
+        assert!(
+            p.0.keys()
+                .any(|k| matches!(k, Surface::Timber | Surface::TimberRed))
+        );
+    }
+
+    #[test]
+    fn every_roof_shape_and_pattern_builds() {
+        for (i, shape) in [RoofShape::Gable, RoofShape::Hip, RoofShape::HalfHip]
+            .into_iter()
+            .enumerate()
+        {
+            for pat in [
+                Pattern::Plain,
+                Pattern::Cross,
+                Pattern::Diamond,
+                Pattern::KBrace,
+                Pattern::Herringbone,
+            ] {
+                for gf in [false, true] {
+                    let mut s = TownSpec::from_seed(i as u32 + 11, 7.0, 7.0, 3);
+                    (s.roof, s.pattern, s.gable_front, s.framed) = (shape, pat, gf, true);
+                    s.turret = Some(1);
+                    s.oriel = Some(0.5);
+                    s.balcony = true;
+                    well_formed(&townhouse(&s).0);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn towers_bridge_wall_castle_and_furniture_are_well_formed() {
+        well_formed(&clock_gate(8.0, 7.0, 16.0, 3.6));
+        well_formed(&round_tower(2.4, 12.0, 6.0, true, Surface::PlasterCream));
+        well_formed(&stone_bridge(4, 7.0, 5.5, 3.4));
+        well_formed(&town_wall(24.0, 6.0));
+        well_formed(&castle());
+        well_formed(&hanging_sign(1).0);
+        well_formed(&hanging_lantern().0);
+        well_formed(&street_lamp(3.6).0);
+        well_formed(&flower_pot(1));
+        well_formed(&cafe_set(1));
+        well_formed(&fountain(2.4));
+        well_formed(&vine_row(12.0, 1));
+    }
+}
