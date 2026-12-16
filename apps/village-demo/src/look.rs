@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use conventional_3d::kit::Surface;
+use conventional_3d::kit::{Surface, hash01};
 use conventional_3d::material_pbr::pack_maps;
 use conventional_3d::photo_pack::{PhotoSet, blend_crevices, load_photo_set};
 use conventional_3d::procedural::{noise_texture, straw_textures};
@@ -325,11 +325,11 @@ fn photo(s: Surface) -> Option<Ph> {
     let moss = Some(([52, 66, 30], 0.55));
     match s {
         Surface::Plaster => p("plaster_grey", [1.35, 1.3, 1.2], 0.35, 1.6, None),
-        Surface::PlasterOchre => p("plaster_ochre", [1.35, 1.1, 0.8], 0.35, 1.6, None),
-        Surface::PlasterPeach => p("plaster_rose", [1.55, 1.2, 1.0], 0.35, 1.6, None),
+        Surface::PlasterOchre => p("plaster_ochre", [1.55, 1.2, 0.7], 0.35, 1.6, None),
+        Surface::PlasterPeach => p("plaster_rose", [1.6, 1.25, 1.0], 0.35, 1.6, None),
         Surface::PlasterBlue => p("plaster_grey", [0.85, 1.05, 1.4], 0.35, 1.6, None),
         Surface::PlasterGreen => p("plaster_grey", [1.0, 1.3, 0.95], 0.35, 1.6, None),
-        Surface::PlasterCream => p("plaster_beige", [1.4, 1.3, 1.0], 0.35, 1.6, None),
+        Surface::PlasterCream => p("plaster_beige", [1.55, 1.38, 0.95], 0.35, 1.6, None),
         Surface::PlasterRose => p("plaster_rose", [1.35, 1.0, 0.95], 0.35, 1.6, None),
         Surface::Timber => p("timber_rough", [0.8, 0.62, 0.5], 0.5, 1.0, None),
         Surface::TimberRed => p("timber_rough", [1.1, 0.55, 0.4], 0.5, 1.0, None),
@@ -344,6 +344,64 @@ fn photo(s: Surface) -> Option<Ph> {
         Surface::Iron => p("iron_rust", [0.16, 0.15, 0.14], 1.0, 1.0, None),
         Surface::Bark => p("bark_oak", [0.8, 0.75, 0.7], 1.0, 1.2, None),
         _ => None,
+    }
+}
+
+/// Periodic value noise in [0, 1): `cx` by `cy` lattice cells over the unit square, wrapping, so a
+/// texture aged with it still tiles.
+fn vnoise(u: f32, v: f32, cx: u32, cy: u32, seed: u32) -> f32 {
+    let (x, y) = (u * cx as f32, v * cy as f32);
+    let (i, j) = (x.floor(), y.floor());
+    let (fx, fy) = (x - i, y - j);
+    let (fx, fy) = (fx * fx * (3.0 - 2.0 * fx), fy * fy * (3.0 - 2.0 * fy));
+    let at = |a: f32, b: f32| {
+        let (a, b) = (
+            (a as i64).rem_euclid(i64::from(cx)),
+            (b as i64).rem_euclid(i64::from(cy)),
+        );
+        hash01(
+            seed,
+            (a as u32).wrapping_mul(0x9E37_79B1) ^ (b as u32).wrapping_mul(0x85EB_CA6B),
+        )
+    };
+    let top = at(i, j) + (at(i + 1.0, j) - at(i, j)) * fx;
+    let bottom = at(i, j + 1.0) + (at(i + 1.0, j + 1.0) - at(i, j + 1.0)) * fx;
+    top + (bottom - top) * fy
+}
+
+fn smooth01(a: f32, b: f32, x: f32) -> f32 {
+    let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Age a plaster photograph (v1.20, ADR-0117): the saturation drops, damp blotches and long rain
+/// streaks darken it and push it towards grey-brown and green. Every layer is periodic over the
+/// tile, so the texture still repeats without a seam.
+fn age_plaster(t: &mut ImportedTexture, seed: u32) {
+    let (w, h) = (t.width as usize, t.height as usize);
+    for y in 0..h {
+        let v = y as f32 / h as f32;
+        for x in 0..w {
+            let u = x as f32 / w as f32;
+            let blotch = 0.55 * vnoise(u, v, 3, 3, seed)
+                + 0.3 * vnoise(u, v, 7, 7, seed + 1)
+                + 0.15 * vnoise(u, v, 19, 19, seed + 2);
+            let damp = smooth01(0.5, 0.78, blotch);
+            // Narrow columns, long in v: water that ran down the wall, strongest where it started.
+            let run = smooth01(0.62, 0.92, vnoise(u, v, 40, 2, seed + 3))
+                * (0.35 + 0.65 * vnoise(u, v, 1, 5, seed + 4));
+            let px = &mut t.rgba8[(y * w + x) * 4..(y * w + x) * 4 + 3];
+            let c = [f32::from(px[0]), f32::from(px[1]), f32::from(px[2])];
+            let luma = 0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2];
+            let dirt = [0.55, 0.5, 0.4];
+            let k = (0.18 * damp + 0.4 * run).min(0.5);
+            for i in 0..3 {
+                let grey = luma + (c[i] - luma) * 0.85;
+                let aged =
+                    grey * (1.0 - 0.1 * damp - 0.25 * run) * (1.0 - k) + luma * dirt[i] * k * 1.4;
+                px[i] = aged.clamp(0.0, 255.0) as u8;
+            }
+        }
     }
 }
 
@@ -555,6 +613,12 @@ pub fn build(
             let photo_maps = ph.as_ref().and_then(|ph| {
                 let set = sets[ph.set].as_ref()?;
                 let mut albedo = set.albedo.clone();
+                if ph.set.starts_with("plaster") {
+                    age_plaster(
+                        &mut albedo,
+                        ph.set.len() as u32 * 131 + u32::from(ph.set.as_bytes()[8]),
+                    );
+                }
                 if let Some((grime, k)) = ph.grime {
                     blend_crevices(&mut albedo, &set.orm, set.height.as_ref(), grime, k);
                 }

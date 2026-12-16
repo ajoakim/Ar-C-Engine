@@ -113,5 +113,9 @@ To add an ADR, copy `0000-template.md` to the next free number (4-digit zero-pad
 | [0111](0111-town-kit-and-layout.md) | Town kit and layout (village overhaul) | accepted |
 | [0112](0112-trees-and-pbr-material-maps.md) | Real trees and procedural PBR material maps | accepted |
 | [0113](0113-transparency-accumulator-precision.md) | 32-bit weighted-OIT accumulation (the smoke jitter) | accepted |
+| [0114](0114-photographic-texture-sets.md) | Photographic texture sets | accepted |
+| [0115](0115-grain-and-aberration-in-the-grade-pass.md) | Film grain and chromatic aberration in the grade pass | accepted |
+| [0116](0116-blue-hour-sky-style.md) | A blue-hour sky over physical light | accepted |
+| [0117](0117-aged-plaster.md) | Aged plaster from procedural layers over the photographs | accepted |
 
 The LOD transition technique (WS-05) is the combination of [ADR-0010](0010-terrain-lod-skirts-and-shared-border-sampling.md) (skirts, shared-border sampling) and [ADR-0014](0014-vertex-morph-attribute-geomorphing.md) (geomorphing), extended by [ADR-0031](0031-appearance-morph.md) (appearance morph).

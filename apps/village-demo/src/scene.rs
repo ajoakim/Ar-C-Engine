@@ -16,7 +16,7 @@ use crate::sky;
 pub struct Options {
     /// Weather (material states).
     pub weather: Weather,
-    /// Sun elevation in degrees (a low sun is dusk).
+    /// Sun elevation in degrees (default -1.2, the blue hour; 8 is sunset, 40 is noon).
     pub sun_deg: f32,
     /// Sun azimuth in degrees (0 is +x, 90 is +z; default 157.5, the south-west).
     pub azimuth_deg: f32,
@@ -48,7 +48,7 @@ impl Default for Options {
     fn default() -> Self {
         Self {
             weather: Weather::Dry,
-            sun_deg: 4.0,
+            sun_deg: -1.2,
             azimuth_deg: sky::SUN_AZIMUTH_DEG,
             shot: "square".to_owned(),
             start_s: 0.0,

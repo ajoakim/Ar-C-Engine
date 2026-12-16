@@ -90,6 +90,20 @@ fn palette(e: f32) -> Palette {
     }
 }
 
+/// What the camera's sky gets over the physical one: factors on the Rayleigh coefficients and on
+/// the sky's brightness (the light on the surfaces stays physical). The twilight sky of the
+/// physical model is a dull mauve-grey; a blue hour photograph has a saturated deep blue, so below
+/// the horizon the red and green scattering are cut and the blue raised (ADR-0116). By day the sky
+/// is brightened up to twice so it reads as the pale blue of a photograph.
+#[must_use]
+pub fn sky_style(elevation_deg: f32) -> ([f32; 3], f32) {
+    const BLUE_HOUR: [f32; 3] = [0.06, 0.05, 4.0];
+    let t = ((2.0 - elevation_deg) / 3.0).clamp(0.0, 1.0);
+    let day = ((elevation_deg - 6.0) / 14.0).clamp(0.0, 1.0);
+    let ray = BLUE_HOUR.map(|k| k.powf(t));
+    (ray, 40.0f32.powf(t) * (1.0 + day))
+}
+
 /// How dark it is: 0 by day, 1 at night (scales the lit windows and the lanterns).
 #[must_use]
 pub fn night(elevation_deg: f32) -> f32 {
@@ -118,6 +132,12 @@ pub fn setup(
     }
     let tables = AtmosphereTables::build(&a);
     let sun = tables.sun_light(&a, 2.0);
+    // The light on the surfaces is physical; the sky the camera sees is art-directed.
+    let (ray, boost) = sky_style(elevation_deg);
+    for (r, k) in a.rayleigh_scattering.iter_mut().zip(ray) {
+        *r *= k;
+    }
+    a.sun_irradiance *= boost;
     scene.light = DirectionalLight {
         direction: -sun_dir(elevation_deg, azimuth_deg),
         color: sun.color,
@@ -167,7 +187,7 @@ pub fn setup(
         exposure_ev: pal.exposure_ev,
         stars: pal.stars,
         tonemap: Tonemap::Aces,
-        bloom_strength: 0.12,
+        bloom_strength: 0.22,
         saturation: 1.05,
         atmosphere: Some(a),
         fog: Some(FogSettings {
@@ -260,6 +280,28 @@ pub fn point(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_sky_style_is_plain_at_noon_blue_at_the_blue_hour_and_continuous() {
+        let (r, k) = sky_style(40.0);
+        assert_eq!(r, [1.0; 3]);
+        assert!((k - 2.0).abs() < 1e-6);
+        let (r, k) = sky_style(-1.2);
+        assert!(r[2] > 3.9 && r[0] < 0.1 && k > 39.0, "{r:?} {k}");
+        let mut last = sky_style(-5.0);
+        for i in -250..2000 {
+            let now = sky_style(i as f32 * 0.02);
+            assert!(
+                (now.1 / last.1 - 1.0).abs() < 0.04,
+                "brightness jumps at {i}"
+            );
+            assert!(
+                (now.0[2] / last.0[2] - 1.0).abs() < 0.04,
+                "blue jumps at {i}"
+            );
+            last = now;
+        }
+    }
 
     #[test]
     fn a_flame_flickers_around_one_without_going_dark() {
