@@ -37,7 +37,10 @@ const OPTIONAL: wgpu::Features = wgpu::Features::TIMESTAMP_QUERY
 /// the opt-in rt path).
 pub(crate) fn requested_features(adapter: &wgpu::Adapter, policy: CapPolicy) -> wgpu::Features {
     match policy {
-        CapPolicy::Negotiate => adapter.features() & OPTIONAL,
+        CapPolicy::Negotiate => {
+            (adapter.features() & OPTIONAL)
+                | (adapter.features() & wgpu::Features::FLOAT32_BLENDABLE)
+        }
         CapPolicy::None => wgpu::Features::empty(),
     }
 }

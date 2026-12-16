@@ -10,8 +10,14 @@ use engine_render::{PipelineDesc, PipelineId, RenderError};
 use crate::pipeline::{BindGroupLayouts, create_oit_pipeline};
 
 const SHADER_RESOLVE: &str = include_str!("shaders/oit_resolve.wgsl");
-pub(crate) const ACCUM_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
-pub(crate) const REVEAL_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R16Float;
+/// Accumulation and revealage formats. Blending overlapping fragments in half precision leaves
+/// order-dependent rounding that a run-to-run change of the hardware's blend order turns into
+/// one-level differences between identical renders (village smoke, ADR-0113), so a device that
+/// can blend 32-bit floats accumulates in them; the rest fall back to half precision.
+const ACCUM_HALF: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+const REVEAL_HALF: wgpu::TextureFormat = wgpu::TextureFormat::R16Float;
+const ACCUM_WIDE: wgpu::TextureFormat = wgpu::TextureFormat::Rgba32Float;
+const REVEAL_WIDE: wgpu::TextureFormat = wgpu::TextureFormat::R32Float;
 
 struct Target {
     size: (u32, u32),
@@ -24,6 +30,7 @@ pub(crate) struct OitState {
     pipelines: HashMap<PipelineId, wgpu::RenderPipeline>,
     layout: wgpu::BindGroupLayout,
     resolve: wgpu::RenderPipeline,
+    formats: (wgpu::TextureFormat, wgpu::TextureFormat),
 }
 
 fn texture(
@@ -113,7 +120,16 @@ impl OitState {
             multiview_mask: None,
             cache: None,
         });
+        let formats = if device
+            .features()
+            .contains(wgpu::Features::FLOAT32_BLENDABLE)
+        {
+            (ACCUM_WIDE, REVEAL_WIDE)
+        } else {
+            (ACCUM_HALF, REVEAL_HALF)
+        };
         Self {
+            formats,
             target: None,
             pipelines: HashMap::new(),
             layout,
@@ -126,8 +142,8 @@ impl OitState {
         if self.target.as_ref().map(|t| t.size) != Some(size) {
             self.target = Some(Target {
                 size,
-                accum: texture(device, "oit-accum", size, ACCUM_FORMAT),
-                reveal: texture(device, "oit-reveal", size, REVEAL_FORMAT),
+                accum: texture(device, "oit-accum", size, self.formats.0),
+                reveal: texture(device, "oit-reveal", size, self.formats.1),
             });
         }
     }
@@ -141,7 +157,7 @@ impl OitState {
         layouts: &BindGroupLayouts,
     ) -> Result<(), RenderError> {
         if let std::collections::hash_map::Entry::Vacant(v) = self.pipelines.entry(id) {
-            v.insert(create_oit_pipeline(device, desc, layouts)?);
+            v.insert(create_oit_pipeline(device, desc, layouts, self.formats)?);
         }
         Ok(())
     }

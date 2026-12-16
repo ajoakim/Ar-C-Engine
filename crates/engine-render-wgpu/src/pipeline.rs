@@ -502,6 +502,7 @@ pub(crate) fn create_oit_pipeline(
     device: &wgpu::Device,
     desc: &PipelineDesc,
     layouts: &BindGroupLayouts,
+    formats: (wgpu::TextureFormat, wgpu::TextureFormat),
 ) -> Result<wgpu::RenderPipeline, RenderError> {
     if !oit_supported(desc) {
         return Err(RenderError::Backend(
@@ -554,7 +555,7 @@ pub(crate) fn create_oit_pipeline(
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
                 targets: &[
                     Some(wgpu::ColorTargetState {
-                        format: wgpu::TextureFormat::Rgba16Float,
+                        format: formats.0,
                         blend: Some(wgpu::BlendState {
                             color: additive,
                             alpha: additive,
@@ -562,7 +563,7 @@ pub(crate) fn create_oit_pipeline(
                         write_mask: wgpu::ColorWrites::ALL,
                     }),
                     Some(wgpu::ColorTargetState {
-                        format: wgpu::TextureFormat::R16Float,
+                        format: formats.1,
                         blend: Some(wgpu::BlendState {
                             color: multiply,
                             alpha: multiply,
