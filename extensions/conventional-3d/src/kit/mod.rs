@@ -258,7 +258,7 @@ mod tests {
 
     #[test]
     fn town_house_windows_are_recessed_and_old_houses_sag_a_little() {
-        use town::{TownSpec, townhouse};
+        use super::town::{TownSpec, townhouse};
         let (mut lo, mut hi) = (f32::MAX, f32::MIN);
         for seed in 1..40 {
             let spec = TownSpec::from_seed(seed, 7.0, 9.0, 3);
