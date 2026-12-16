@@ -2,9 +2,10 @@
 //! resolve and upscaler later. Built lazily on the first frame that needs it, so an app that
 //! asks for none of it never creates a pipeline or a target and its frame is untouched.
 
-use engine_render::{ColorLut, GradeSettings};
+use engine_render::{ColorLut, DepthOfField, GradeSettings};
 
 const SHADER_GRADE: &str = include_str!("shaders/grade.wgsl");
+const SHADER_DOF: &str = include_str!("shaders/dof.wgsl");
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -195,6 +196,89 @@ impl GradePass {
     }
 }
 
+/// The depth of field pipeline (v1.21).
+struct DofPass {
+    pipeline: wgpu::RenderPipeline,
+    layout: wgpu::BindGroupLayout,
+    uniform: wgpu::Buffer,
+}
+
+impl DofPass {
+    fn new(device: &wgpu::Device, out_format: wgpu::TextureFormat) -> Self {
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("dof"),
+            source: wgpu::ShaderSource::Wgsl(SHADER_DOF.into()),
+        });
+        let entry = |binding, ty| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty,
+            count: None,
+        };
+        let tex = |sample_type| wgpu::BindingType::Texture {
+            sample_type,
+            view_dimension: wgpu::TextureViewDimension::D2,
+            multisampled: false,
+        };
+        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("dof"),
+            entries: &[
+                entry(
+                    0,
+                    wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                ),
+                entry(1, tex(wgpu::TextureSampleType::Float { filterable: true })),
+                entry(2, tex(wgpu::TextureSampleType::Depth)),
+            ],
+        });
+        let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("dof"),
+            bind_group_layouts: &[Some(&layout)],
+            immediate_size: 0,
+        });
+        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("dof"),
+            layout: Some(&pl),
+            vertex: wgpu::VertexState {
+                module: &module,
+                entry_point: Some("vs_full"),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                buffers: &[],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &module,
+                entry_point: Some("fs_dof"),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: out_format,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+        let uniform = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("dof"),
+            size: 16,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        Self {
+            pipeline,
+            layout,
+            uniform,
+        }
+    }
+}
+
 /// Targets and passes of the finishing chain.
 pub(crate) struct FinishChain {
     format: wgpu::TextureFormat,
@@ -202,7 +286,10 @@ pub(crate) struct FinishChain {
     ldr: Option<((u32, u32), wgpu::TextureView)>,
     /// The TAA output while a grade follows it (display size).
     ldr_b: Option<((u32, u32), wgpu::TextureView)>,
+    /// The depth of field output while a grade follows it (display size).
+    ldr_c: Option<((u32, u32), wgpu::TextureView)>,
     grade: Option<GradePass>,
+    dof: Option<DofPass>,
     pub(crate) taa: Option<crate::taa::TaaState>,
 }
 
@@ -242,7 +329,9 @@ impl FinishChain {
             format,
             ldr: None,
             ldr_b: None,
+            ldr_c: None,
             grade: None,
+            dof: None,
             taa: None,
         }
     }
@@ -264,6 +353,75 @@ impl FinishChain {
         size: (u32, u32),
     ) -> wgpu::TextureView {
         ensure_ldr(&mut self.ldr_b, device, self.format, size)
+    }
+
+    /// The display-sized target the depth of field writes when a grade follows it.
+    pub(crate) fn ldr_c_view(
+        &mut self,
+        device: &wgpu::Device,
+        size: (u32, u32),
+    ) -> wgpu::TextureView {
+        ensure_ldr(&mut self.ldr_c, device, self.format, size)
+    }
+
+    /// Pass `dof`: `src` blurred by each pixel's circle of confusion into `out`.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn record_dof(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        src: &wgpu::TextureView,
+        depth: &wgpu::TextureView,
+        out: &wgpu::TextureView,
+        dof: &DepthOfField,
+        z_near: f32,
+        ts: Option<wgpu::RenderPassTimestampWrites<'_>>,
+    ) {
+        let format = self.format;
+        let pass = self.dof.get_or_insert_with(|| DofPass::new(device, format));
+        queue.write_buffer(
+            &pass.uniform,
+            0,
+            bytemuck::bytes_of(&[dof.focus_m, dof.radius_px, z_near, 0.0_f32]),
+        );
+        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("dof"),
+            layout: &pass.layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: pass.uniform.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(src),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(depth),
+                },
+            ],
+        });
+        let mut rp = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("dof"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: out,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: None,
+            timestamp_writes: ts,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+        rp.set_pipeline(&pass.pipeline);
+        rp.set_bind_group(0, &group, &[]);
+        rp.draw(0..3, 0..1);
     }
 
     /// The TAA state, built on first use.

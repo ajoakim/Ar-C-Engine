@@ -90,6 +90,8 @@ pub struct PostSettings {
     pub frame_index: u64,
     /// Colour look-up table and vignette applied after tone mapping (default: none; Phase 27).
     pub grade: GradeSettings,
+    /// Depth of field after the temporal resolve (`None` = off, the default; v1.21).
+    pub dof: Option<crate::dof::DepthOfField>,
     /// Temporal anti-aliasing and the temporal upscaler (`None` = off, the default; Phase 27).
     pub taa: Option<TaaSettings>,
     /// Camera-relative view-projection of the previous frame (filled by the runtime; apps leave
@@ -396,6 +398,7 @@ impl Default for PostSettings {
             history_reset: false,
             frame_index: 0,
             grade: GradeSettings::default(),
+            dof: None,
             taa: None,
             prev_view_proj: Mat4::IDENTITY,
             fog: None,
@@ -438,6 +441,7 @@ impl PostSettings {
             && self.sun_size.is_finite()
             && (0.1..=16.0).contains(&self.sun_size)
             && self.grade.validate().is_ok()
+            && self.dof.is_none_or(|d| d.validate().is_ok())
             && self.taa.is_none_or(|t| t.validate().is_ok())
             && self.auto_exposure.is_none_or(|a| a.validate())
             && self.ray_tracing.is_none_or(|r| r.validate())

@@ -224,7 +224,11 @@ fn rot_y(v: vec3<f32>, a: f32) -> vec3<f32> {
 }
 
 fn cloud_uv(dir: vec3<f32>) -> vec2<f32> {
-  let d = rot_y(dir, post.c1.x);
+  let d0 = rot_y(dir, post.c1.x);
+  // Tilt the map's pole away from the vertical (rotation about world x): see CloudSettings.
+  let ct = cos(post.c2.x);
+  let st = sin(post.c2.x);
+  let d = vec3<f32>(d0.x, ct * d0.y - st * d0.z, st * d0.y + ct * d0.z);
   let lon = atan2(-d.z, d.x);
   let lat = asin(clamp(d.y, -1.0, 1.0));
   return vec2<f32>(lon / (2.0 * PI) + 0.5, 0.5 - lat / PI);

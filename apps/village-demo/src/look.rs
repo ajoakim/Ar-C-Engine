@@ -515,6 +515,16 @@ fn state_factors(lib: &SurfaceLibrary, surface: &str, state: &SurfaceState) -> (
     )
 }
 
+/// A copy of an occlusion-roughness-metal map with the roughness (green) pulled towards a glossy
+/// film: a third of its value, floored at 0.06.
+fn wet_gloss(orm: &ImportedTexture) -> ImportedTexture {
+    let mut o = orm.clone();
+    for px in o.rgba8.chunks_exact_mut(4) {
+        px[1] = (f32::from(px[1]) * 0.33).max(15.0) as u8;
+    }
+    o
+}
+
 /// Every surface the town draws.
 pub const ALL: [Surface; 28] = [
     Surface::Plaster,
@@ -700,6 +710,12 @@ pub fn build(
                 }
             };
             let normal = normal.map(|n| if bump { n } else { flat_normal(&n) });
+            // Wet paving holds a film of water: its roughness drops to a gloss that mirrors the
+            // sky probe (the specular image-based lighting) instead of a dull sheen.
+            let wet_orm = (weather == Weather::Wet && s == Surface::Paving)
+                .then(|| orm.map(wet_gloss))
+                .flatten();
+            let orm = wet_orm.as_ref().or(orm);
             let glow_k = if s == Surface::Window { glow } else { 1.0 };
             let emissive = d.emissive.map(|e| e * glow_k);
             let id = res.create_pbr_material(&PbrMaterialDesc {
@@ -864,6 +880,22 @@ mod tests {
             state_factors(&lib, "plaster", &SurfaceState::default()).0,
             [1.0; 3]
         );
+    }
+
+    #[test]
+    fn wet_gloss_lowers_roughness_only() {
+        let orm = ImportedTexture {
+            width: 1,
+            height: 1,
+            rgba8: vec![200, 240, 0, 255],
+        };
+        let g = wet_gloss(&orm);
+        assert_eq!(g.rgba8, vec![200, 79, 0, 255]);
+        let smooth = ImportedTexture {
+            rgba8: vec![9, 10, 3, 255],
+            ..orm
+        };
+        assert_eq!(wet_gloss(&smooth).rgba8[1], 15);
     }
 
     #[test]

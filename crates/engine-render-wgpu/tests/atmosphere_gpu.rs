@@ -873,6 +873,52 @@ fn clouds_render_from_orbit_and_from_the_ground_and_report_their_cost() {
     }
 }
 
+/// A ground scene stands at the cover map's pole, where the equirectangular map holds one value
+/// for the whole sky overhead (no cloud). Tilting the map moves the overhead point to a latitude
+/// with weather: the same sky then shows cloud.
+#[test]
+#[ignore = "requires a GPU adapter; run with cargo test -p engine-render-wgpu -- --ignored"]
+fn a_tilted_cloud_map_draws_clouds_where_the_pole_draws_none() {
+    if std::env::var("ARC_SOFTWARE").is_ok_and(|v| v == "1") {
+        println!("skipped: the software adapter crashes compiling the HDR colour-layout pipeline");
+        return;
+    }
+    let mut b = backend();
+    let centre = glam::Vec3::new(0.0, -R_M - 2.0, 0.0);
+    let sun = glam::Vec3::new(0.0, 1.0, 0.3);
+    let pk = packet(vec![], sun);
+    let with = |tilt: f32| {
+        let mut p = post(centre, sun, 0.0);
+        if let Some(a) = &mut p.atmosphere {
+            a.clouds = Some(CloudSettings {
+                coverage: 1.4,
+                map_tilt_rad: tilt,
+                ..CloudSettings::earth_like()
+            });
+        }
+        p
+    };
+    let clear = render(&mut b, &pk, &post(centre, sun, 0.0));
+    let differ = |img: &[u8]| {
+        clear
+            .chunks(4)
+            .zip(img.chunks(4))
+            .filter(|(a, c)| a != c)
+            .count()
+    };
+    let pole = differ(&render(&mut b, &pk, &with(0.0)));
+    let tilted = differ(&render(&mut b, &pk, &with(1.4)));
+    println!(
+        "pixels with cloud: pole {pole}, tilted {tilted} of {}",
+        W * H
+    );
+    assert!(tilted > W * H / 20, "a tilted map shows cloud: {tilted}");
+    assert!(
+        pole * 4 < tilted,
+        "the pole shows little: {pole} vs {tilted}"
+    );
+}
+
 /// Number of pixels of `img` (`w` wide) whose every channel is at least `level`, as the radius in
 /// pixels of a disc of that area.
 fn bright_radius(img: &[u8], level: u8) -> f32 {

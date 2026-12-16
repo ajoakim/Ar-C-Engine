@@ -10,6 +10,7 @@ mod backend;
 mod camera;
 mod cluster;
 mod compute;
+mod dof;
 mod error;
 mod fog;
 mod grade;
@@ -71,6 +72,7 @@ pub use compute::{
     CullBound, CullFrame, CullInput, CullWorkload, GpuCapabilities, HORIZON_SLACK, KernelParityRow,
     ParityReport, Tolerance, compare_field, cull_all_cpu, cull_visible, run_with_fallback,
 };
+pub use dof::{DOF_DISC, DOF_MAX_RADIUS_PX, DOF_TAPS, DepthOfField};
 pub use error::RenderError;
 pub use fog::{
     FogLayer, FogSample, FogSettings, MAX_FOG_LAYERS, fog_integrate_ray, fog_scatter,

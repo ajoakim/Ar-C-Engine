@@ -2,7 +2,7 @@
 //! `--live` it opens a window.
 //!
 //! `village [--shot <name|all>] [--out <dir>] [--size <w>x<h>] [--weather dry|wet|snow]
-//! [--sun <degrees>] [--azimuth <degrees>] [--time <seconds>] [--frames <n>] [--assets <dir>] [--script <file.rhai>] [--tour <file.ron>] [--no-bump] [--tonemap aces|filmic|neutral|reinhard] [--grain <0..0.5>] [--aberration <0..0.05>] [--procedural-textures] [--photo-assets <dir>] [--live]`
+//! [--sun <degrees>] [--azimuth <degrees>] [--time <seconds>] [--frames <n>] [--assets <dir>] [--script <file.rhai>] [--tour <file.ron>] [--no-bump] [--tonemap aces|filmic|neutral|reinhard] [--grain <0..0.5>] [--aberration <0..0.05>] [--dof <0..12>] [--procedural-textures] [--photo-assets <dir>] [--live]`
 #![allow(clippy::result_large_err)]
 
 use std::path::{Path, PathBuf};
@@ -12,7 +12,7 @@ use village_demo::headless::{render, write_png};
 use village_demo::look::Weather;
 use village_demo::scene::{Options, SHOTS, Village};
 
-const USAGE: &str = "usage: village [--shot <name|all>] [--out <dir>] [--size <w>x<h>] [--weather dry|wet|snow] [--sun <degrees>] [--azimuth <degrees>] [--time <seconds>] [--frames <n>] [--assets <dir>] [--no-bump] [--tonemap aces|filmic|neutral|reinhard] [--grain <0..0.5>] [--aberration <0..0.05>] [--procedural-textures] [--photo-assets <dir>] [--live]";
+const USAGE: &str = "usage: village [--shot <name|all>] [--out <dir>] [--size <w>x<h>] [--weather dry|wet|snow] [--sun <degrees>] [--azimuth <degrees>] [--time <seconds>] [--frames <n>] [--assets <dir>] [--no-bump] [--tonemap aces|filmic|neutral|reinhard] [--grain <0..0.5>] [--aberration <0..0.05>] [--dof <0..12>] [--procedural-textures] [--photo-assets <dir>] [--live]";
 
 fn run() -> Result<(), String> {
     let mut opts = Options::default();
@@ -81,6 +81,13 @@ fn run() -> Result<(), String> {
                     .parse()
                     .ok()
                     .filter(|g| (0.0..=0.5).contains(g))
+                    .ok_or(USAGE)?;
+            }
+            "--dof" => {
+                opts.dof = v
+                    .parse()
+                    .ok()
+                    .filter(|g| (0.0..=12.0).contains(g))
                     .ok_or(USAGE)?;
             }
             "--aberration" => {

@@ -48,12 +48,13 @@ pub(crate) const BLOOM: &str = "bloom";
 pub(crate) const COMPOSITE: &str = "composite";
 pub(crate) const VELOCITY: &str = "velocity";
 pub(crate) const TAA: &str = "taa";
+pub(crate) const DOF: &str = "dof";
 pub(crate) const GRADE: &str = "grade";
 pub(crate) const TEXT: &str = "text";
 pub(crate) const OVERLAY: &str = "overlay";
 
 /// Every pass name the frame can run, in declaration (recording) order.
-const ALL: [&str; 38] = [
+const ALL: [&str; 39] = [
     CULL,
     INST_CULL,
     CLUSTER_CULL,
@@ -89,6 +90,7 @@ const ALL: [&str; 38] = [
     BLOOM,
     COMPOSITE,
     TAA,
+    DOF,
     GRADE,
     TEXT,
     OVERLAY,
@@ -101,12 +103,14 @@ pub(crate) struct FinishPlan {
     pub grade: bool,
     /// Motion vectors and the TAA resolve (also the upscaler) run.
     pub taa: bool,
+    /// The depth of field pass runs (v1.21).
+    pub dof: bool,
 }
 
 impl FinishPlan {
     /// `composite` writes the LDR intermediate instead of the display target.
     pub(crate) fn any(self) -> bool {
-        self.grade || self.taa
+        self.grade || self.taa || self.dof
     }
 }
 
@@ -365,17 +369,32 @@ pub(crate) fn declare(flags: FrameFlags) -> RenderGraph {
     } else {
         &[BACKBUFFER]
     };
-    let taa_out: &[&str] = if flags.finish.grade {
+    let taa_out: &[&str] = if flags.finish.grade || flags.finish.dof {
         &["ldr-b"]
     } else {
         &[BACKBUFFER]
     };
-    let grade_in: &[&str] = if flags.finish.taa {
+    let taa_or_ldr: &[&str] = if flags.finish.taa {
         &["ldr-b"]
     } else {
         &["ldr-a"]
     };
-    let passes: [(&str, &[&str], &[&str]); 38] = [
+    let dof_reads: &[&str] = if flags.finish.taa {
+        &["ldr-b", DEPTH]
+    } else {
+        &["ldr-a", DEPTH]
+    };
+    let dof_out: &[&str] = if flags.finish.grade {
+        &["ldr-c"]
+    } else {
+        &[BACKBUFFER]
+    };
+    let grade_in: &[&str] = if flags.finish.dof && flags.finish.grade {
+        &["ldr-c"]
+    } else {
+        taa_or_ldr
+    };
+    let passes: [(&str, &[&str], &[&str]); 39] = [
         (CULL, &[], &["draw-args"]),
         (INST_CULL, &[], &["inst-args"]),
         (CLUSTER_CULL, &[], &["cluster-lists"]),
@@ -448,6 +467,7 @@ pub(crate) fn declare(flags: FrameFlags) -> RenderGraph {
         (BLOOM, &["hdr-b"], &bloom_writes),
         (COMPOSITE, &["hdr-b", "bloom-0", "exposure"], composite_out),
         (TAA, &["ldr-a", "velocity", "taa-history"], taa_out),
+        (DOF, dof_reads, dof_out),
         (GRADE, grade_in, &[BACKBUFFER]),
         (TEXT, &[BACKBUFFER], &[BACKBUFFER]),
         (OVERLAY, &[BACKBUFFER], &[BACKBUFFER]),
@@ -493,6 +513,7 @@ pub(crate) fn declare(flags: FrameFlags) -> RenderGraph {
         (GLARE, on(p.glare)),
         (BLOOM, on(p.bloom)),
         (COMPOSITE, flags.hdr),
+        (DOF, on(flags.finish.dof)),
         (GRADE, on(flags.finish.grade)),
         (TEXT, flags.text),
         (OVERLAY, flags.overlay),
@@ -658,6 +679,7 @@ mod tests {
         f.finish = FinishPlan {
             grade: true,
             taa: false,
+            dof: false,
         };
         let o = order(f);
         let at = |n| o.iter().position(|p| *p == n).expect(n);
@@ -674,6 +696,7 @@ mod tests {
         f.finish = FinishPlan {
             grade: true,
             taa: true,
+            dof: false,
         };
         let o = order(f);
         let at = |n| o.iter().position(|p| *p == n).expect(n);
@@ -681,6 +704,28 @@ mod tests {
         assert!(at(COMPOSITE) < at(TAA) && at(TAA) < at(GRADE));
         f.hdr = false;
         assert!(!order(f).contains(&TAA), "no taa without the hdr chain");
+    }
+
+    #[test]
+    fn the_depth_of_field_runs_between_the_resolve_and_the_grade_with_or_without_either() {
+        let mut f = flags(true, false, false, all_post());
+        for (grade, taa) in [(false, false), (true, false), (false, true), (true, true)] {
+            f.finish = FinishPlan {
+                grade,
+                taa,
+                dof: true,
+            };
+            let o = order(f);
+            let at = |n| o.iter().position(|p| *p == n).expect(n);
+            assert!(at(SCENE) < at(DOF) && at(COMPOSITE) < at(DOF));
+            if taa {
+                assert!(at(TAA) < at(DOF));
+            }
+            assert_eq!(o.contains(&GRADE), grade);
+            if grade {
+                assert!(at(DOF) < at(GRADE));
+            }
+        }
     }
 
     #[test]

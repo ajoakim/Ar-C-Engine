@@ -261,3 +261,93 @@ fn every_grade_effect_together_matches_its_reference() {
     };
     compare_with_reference(&mut b, &g, "grade_all");
 }
+
+/// Depth of field (v1.21): a wide quad at raw depth 0.5 and a nearer small one at 0.8 over a
+/// background at infinity, focused on the small quad. The whole frame through the CPU reference
+/// (`DepthOfField::apply_image` on the decoded plain frame and the known depth image) against the
+/// GPU frame; the in-focus quad must stay sharp.
+/// Without an adapter `any_or_skip` prints `SKIP depth_of_field`.
+#[test]
+fn depth_of_field_matches_its_reference_and_keeps_the_focus_sharp() {
+    let Some(mut b) = any_or_skip(W as u32, W as u32, "depth_of_field") else {
+        return;
+    };
+    let pipe = lit_pipeline(&mut b);
+    let far = quad(&mut b, -0.8, -0.8, 0.8, 0.8, 0.5);
+    let near = quad(&mut b, -0.2, -0.3, 0.3, 0.2, 0.8);
+    let p = packet(
+        vec![
+            draw(
+                pipe,
+                far,
+                engine_render::Mat4::IDENTITY,
+                [0.9, 0.5, 0.2, 1.0],
+            ),
+            draw(
+                pipe,
+                near,
+                engine_render::Mat4::IDENTITY,
+                [0.2, 0.6, 0.9, 1.0],
+            ),
+        ],
+        0,
+    );
+    let z_near = post().z_near;
+    let dof = engine_render::DepthOfField {
+        focus_m: z_near / 0.8,
+        radius_px: 8.0,
+    };
+    let plain = render(&mut b, &p, Some(&post()));
+    let got = render(&mut b, &p, Some(&with(|s| s.dof = Some(dof))));
+    save_png(&format!("{OUT}/dof.png"), W as u32, W as u32, &got);
+    // The depth image: pixel centres inside each quad's rectangle (NDC to pixels).
+    let inside = |x: usize, y: usize, lo: f32, hi: f32, ylo: f32, yhi: f32| {
+        let (cx, cy) = (x as f32 + 0.5, y as f32 + 0.5);
+        cx > lo && cx < hi && cy > ylo && cy < yhi
+    };
+    let scale = W as f32 / 2.0;
+    let depth: Vec<f32> = (0..W * W)
+        .map(|i| {
+            let (x, y) = (i % W, i / W);
+            if inside(x, y, 0.8 * scale, 1.3 * scale, 0.8 * scale, 1.3 * scale) {
+                0.8
+            } else if inside(x, y, 0.2 * scale, 1.8 * scale, 0.2 * scale, 1.8 * scale) {
+                0.5
+            } else {
+                0.0
+            }
+        })
+        .collect();
+    let lin: Vec<[f32; 3]> = (0..W * W)
+        .map(|i| {
+            let c = px(&plain, W, i % W, i / W);
+            [decode(c[0]), decode(c[1]), decode(c[2])]
+        })
+        .collect();
+    let want = dof.apply_image(&lin, &depth, W, W, z_near);
+    let mut worst = (0.0_f32, 0);
+    for (i, w) in want.iter().enumerate() {
+        let c = px(&got, W, i % W, i / W);
+        for ch in 0..3 {
+            let d = (f32::from(c[ch]) - encode(w[ch])).abs();
+            if d > worst.0 {
+                worst = (d, i);
+            }
+        }
+    }
+    let (wi, wp) = (worst.1, worst.1);
+    println!(
+        "worst {} at ({}, {}): gpu {:?} cpu {:?} plain {:?} depth {}",
+        worst.0,
+        wi % W,
+        wp / W,
+        px(&got, W, wi % W, wi / W),
+        want[wi],
+        px(&plain, W, wi % W, wi / W),
+        depth[wi]
+    );
+    assert!(worst.0 <= 3.0, "worst channel difference {}", worst.0);
+    assert!(max_diff(&plain, &got) > 20, "the blur changed the frame");
+    // The centre of the focused quad is untouched.
+    assert_eq!(px(&got, W, W / 2, W / 2), px(&plain, W, W / 2, W / 2));
+}

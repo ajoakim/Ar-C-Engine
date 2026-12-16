@@ -69,6 +69,8 @@ pub(crate) struct PostUniform {
     /// Ray tracing: x denoise on (blue-noise sampling), y half-resolution shadows on, z shadow
     /// distance cap in metres (0 = none), w unused.
     pub r2: [f32; 4],
+    /// Clouds: map tilt in radians, then unused.
+    pub c2: [f32; 4],
 }
 
 impl PostUniform {
@@ -222,6 +224,7 @@ impl PostUniform {
                 c.extinction_per_km,
                 c.gain,
             ];
+            self.c2 = [c.map_tilt_rad, 0.0, 0.0, 0.0];
         }
     }
 }
@@ -1676,7 +1679,7 @@ mod tests {
 
     #[test]
     fn post_uniform_size_is_a_multiple_of_16() {
-        assert_eq!(std::mem::size_of::<PostUniform>(), 496);
+        assert_eq!(std::mem::size_of::<PostUniform>(), 512);
         let u = PostUniform::from_settings(&PostSettings::photographic(), (100, 50), false);
         assert_eq!(u.screen, [100.0, 50.0, 0.01, 0.02]);
         assert_eq!(u.p0[0], 1.0);

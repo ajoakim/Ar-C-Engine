@@ -128,7 +128,13 @@ pub fn setup(
     };
     if elevation_deg > 6.0 {
         // Daylight: a drifting layer of cumulus.
-        a.clouds = Some(CloudSettings::earth_like());
+        a.clouds = Some(CloudSettings {
+            // The camera is at the map's pole by default, where the map holds no weather: tilt
+            // it to a latitude of about 10 degrees where there is weather (ADR-0122).
+            map_tilt_rad: 1.4,
+            coverage: 1.4,
+            ..CloudSettings::earth_like()
+        });
     }
     let tables = AtmosphereTables::build(&a);
     let sun = tables.sun_light(&a, 2.0);

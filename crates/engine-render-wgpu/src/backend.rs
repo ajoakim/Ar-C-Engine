@@ -2013,6 +2013,11 @@ impl WgpuBackend {
             finish: frame_graph::FinishPlan {
                 grade: hdr && self.post.as_ref().is_some_and(|p| p.grade.is_active()),
                 taa: hdr && taa_cfg.is_some(),
+                dof: hdr
+                    && self
+                        .post
+                        .as_ref()
+                        .is_some_and(|p| p.dof.is_some_and(|d| d.is_active())),
             },
             cluster: cluster_cells.is_some(),
             local_shadow: local_tiles > 0 && has_casters,
@@ -2047,7 +2052,7 @@ impl WgpuBackend {
             let (size, device) = (self.size, &self.device);
             let reset = self.post.as_ref().is_some_and(|p| p.history_reset);
             let finish = self.finish.as_mut().expect("finish chain exists");
-            if flags.finish.grade {
+            if flags.finish.grade || flags.finish.dof {
                 taa_target = Some(finish.ldr_b_view(device, size));
             }
             let state = finish.taa_state(device);
@@ -2772,6 +2777,42 @@ impl WgpuBackend {
                 frame_graph::GLARE => post_pass!(glare),
                 frame_graph::BLOOM => post_pass!(bloom),
                 frame_graph::COMPOSITE => post_pass!(composite),
+                frame_graph::DOF => {
+                    if let (Some(finish), Some(src), Some(post), Some(depth)) = (
+                        self.finish.as_mut(),
+                        finish_view.as_ref(),
+                        self.post.as_ref(),
+                        self.depth.as_ref(),
+                    ) && let Some(dof) = post.dof
+                    {
+                        let src = taa_target.as_ref().unwrap_or(src);
+                        let size = self.size;
+                        let out = if flags.finish.grade {
+                            finish.ldr_c_view(&self.device, size)
+                        } else {
+                            color_view.clone()
+                        };
+                        let pass_ts = stamps.pass(frame_graph::DOF);
+                        let ts = pass_ts.as_ref().and_then(|t| t.writes(true, true)).map(
+                            |(set, b, e)| wgpu::RenderPassTimestampWrites {
+                                query_set: set,
+                                beginning_of_pass_write_index: b,
+                                end_of_pass_write_index: e,
+                            },
+                        );
+                        finish.record_dof(
+                            &self.device,
+                            &self.queue,
+                            &mut encoder,
+                            src,
+                            &depth.1,
+                            &out,
+                            &dof,
+                            post.z_near,
+                            ts,
+                        );
+                    }
+                }
                 frame_graph::GRADE => {
                     if let (Some(finish), Some(src), Some(post)) = (
                         self.finish.as_mut(),
@@ -2779,6 +2820,11 @@ impl WgpuBackend {
                         self.post.as_ref(),
                     ) {
                         let src = taa_target.as_ref().unwrap_or(src);
+                        let dof_view = flags
+                            .finish
+                            .dof
+                            .then(|| finish.ldr_c_view(&self.device, self.size));
+                        let src = dof_view.as_ref().unwrap_or(src);
                         let pass_ts = stamps.pass(frame_graph::GRADE);
                         let ts = pass_ts.as_ref().and_then(|t| t.writes(true, true)).map(
                             |(set, b, e)| wgpu::RenderPassTimestampWrites {

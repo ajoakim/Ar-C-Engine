@@ -588,7 +588,7 @@ pub struct KernelParityRow {
 }
 
 /// Parity rows of the kernels the engine core owns (no planet types).
-pub const CORE_KERNEL_PARITY: [KernelParityRow; 5] = [
+pub const CORE_KERNEL_PARITY: [KernelParityRow; 6] = [
     KernelParityRow {
         kernel: "cull",
         shader: "crates/engine-render-wgpu/src/shaders/cull.wgsl",
@@ -628,5 +628,13 @@ pub const CORE_KERNEL_PARITY: [KernelParityRow; 5] = [
         tolerance: "exact: bit identical words (integer nearest-texel map), alpha bytes and other words unchanged",
         adapters: "see 33-VERIFICATION.md (hardware run); skips on software and paravirtual adapters",
         test: "crates/engine-render-wgpu/tests/stage_gpu.rs",
+    },
+    KernelParityRow {
+        kernel: "depth_of_field",
+        shader: "crates/engine-render-wgpu/src/shaders/dof.wgsl",
+        cpu_twin: "DepthOfField::apply_image",
+        tolerance: "3 of 255 per channel on the encoded frame (worst seen 0.74: float rounding of the circle of confusion)",
+        adapters: "Intel Arc B580 (Vulkan) and WARP (DX12 Basic Render Driver)",
+        test: "crates/engine-render-wgpu/tests/finish_gpu.rs",
     },
 ];

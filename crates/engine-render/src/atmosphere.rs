@@ -95,6 +95,12 @@ pub struct CloudSettings {
     pub drift_rad_per_s: f32,
     /// Uploaded cover map; `None` generates one procedurally.
     pub map: Option<Arc<CloudMap>>,
+    /// Tilt of the cover map's polar axis away from the world's +Y, in radians. A ground scene
+    /// puts the planet centre straight below the camera, so the point overhead is the map's pole
+    /// where an equirectangular map degenerates (every longitude collapses into one texel and the
+    /// sky above holds a single value, in practice no cloud at all). A tilt moves the overhead
+    /// point to latitude 90 degrees minus the tilt. 0 keeps the map as it is.
+    pub map_tilt_rad: f32,
 }
 
 impl CloudSettings {
@@ -110,6 +116,7 @@ impl CloudSettings {
             time_s: 0.0,
             drift_rad_per_s: 2.0e-6,
             map: None,
+            map_tilt_rad: 0.0,
         }
     }
 
@@ -127,6 +134,7 @@ impl CloudSettings {
             && (0.0..=16.0).contains(&self.gain)
             && self.time_s.is_finite()
             && self.drift_rad_per_s.is_finite()
+            && self.map_tilt_rad.is_finite()
             && self.map.as_ref().is_none_or(|m| m.validate().is_ok());
         if ok {
             Ok(())
