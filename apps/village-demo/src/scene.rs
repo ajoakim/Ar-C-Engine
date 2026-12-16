@@ -91,16 +91,16 @@ pub fn shot(name: &str, tavern: &build::Tavern) -> Option<(DVec3, DVec3)> {
         )
     };
     Some(match name {
-        "street" => r([-16.0, 1.7, 1.2], [-66.0, 7.5, -0.5]),
-        "square" => r([-10.5, 1.7, 8.2], [13.0, 5.0, -6.0]),
+        "street" => r([-19.0, 1.7, 0.2], [-66.0, 6.0, 0.0]),
+        "square" => r([-11.0, 1.7, 2.0], [12.0, 3.5, -7.0]),
         "tavern" => r([2.0, 1.8, 3.0], [14.0, 3.4, -0.5]),
         "interior" => t([1.5, 1.6, 2.6], [-6.0, 1.1, -0.3]),
-        "mill" => w([-18.0, 2.4, 67.0], [-30.0, 3.0, 58.0]),
-        "church" => r([4.6, 1.8, -12.0], [4.0, 14.0, -40.0]),
-        "aerial" => w([-30.0, 46.0, 118.0], [-14.0, 3.0, 6.0]),
-        "bridge" => r([30.0, 5.0, 100.0], [-2.0, 4.0, 66.0]),
+        "mill" => r([-12.0, 2.0, 98.0], [-30.0, 6.0, 58.0]),
+        "church" => r([-14.0, 2.0, -68.0], [4.0, 11.0, -48.0]),
+        "aerial" => w([30.0, 28.0, 112.0], [-5.0, 3.0, 30.0]),
+        "bridge" => r([-26.0, 2.5, 98.0], [12.0, 8.0, 58.0]),
         "stream" => r([-46.0, 1.8, 102.0], [-4.0, 5.0, 60.0]),
-        "lane" => r([4.2, 1.7, -14.0], [3.6, 7.0, -34.0]),
+        "lane" => r([-18.0, 1.7, 24.0], [-24.0, 4.0, 48.0]),
         "vineyard" => w([-14.0, 16.0, -52.0], [-26.0, 24.0, -112.0]),
         "game" => t([1.2, 1.3, 1.0], [-3.8, 0.15, 3.3]),
         "barn" => r([62.0, 1.8, 50.0], [72.0, 2.4, 38.0]),
@@ -249,8 +249,13 @@ impl App for Village {
             hearth: conventional_3d::kit::tavern_interior(1.0, 1.0, 1.0).1,
             half: [0.0, 0.0],
         };
-        let clear =
-            shot(&self.opts.shot, &dummy).map_or([1.0e9; 2], |(e, _)| [e.x as f32, e.z as f32]);
+        let start = match &self.opts.tour {
+            Some(path) => crate::tour::Tour::load(path)
+                .ok()
+                .map(|t| t.at(f64::from(self.opts.start_s), &dummy).0),
+            None => shot(&self.opts.shot, &dummy).map(|s| s.0),
+        };
+        let clear = start.map_or([1.0e9; 2], |e| [e.x as f32, e.z as f32]);
         let built = build::assemble(res, scene, &looks, snow, night, clear)?;
         self.static_triangles = built.triangles;
         sky::setup(scene, self.opts.sun_deg, self.opts.azimuth_deg, snow)?;
@@ -389,5 +394,76 @@ pub fn lod_view(height_px: u32) -> conventional_3d::mesh_lod::LodView {
         pixels_per_metre: height_px as f32 / (2.0 * (Camera::DEFAULT_FOV_Y * 0.5).tan()),
         threshold_px: 6.0,
         hysteresis: 0.2,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::world::{self, Kind};
+
+    fn tavern() -> build::Tavern {
+        let spec = world::tavern_spec();
+        let at = world::buildings()
+            .iter()
+            .find(|b| matches!(b.kind, Kind::Tavern(_)))
+            .map(|b| (b.at, b.yaw))
+            .expect("tavern");
+        build::Tavern {
+            at: Vec3::new(at.0[0], world::height(at.0[0], at.0[1]), at.0[1]),
+            yaw: at.1,
+            hearth: conventional_3d::kit::tavern_interior(spec.width, spec.depth, spec.storey).1,
+            half: [spec.width * 0.5, spec.depth * 0.5],
+        }
+    }
+
+    /// Close-ups and the tavern interior are meant to be near surfaces.
+    const CLOSE: &[&str] = &["interior", "game", "cobbles", "wall", "roofs"];
+
+    #[test]
+    fn no_shot_has_a_prop_or_wall_in_front_of_the_lens() {
+        let (t, b, props) = (tavern(), world::buildings(), world::props());
+        for name in SHOTS
+            .iter()
+            .chain(&["woods"])
+            .filter(|n| !CLOSE.contains(n))
+        {
+            let (e, g) = shot(name, &t).expect("shot");
+            let (e2, d) = ([e.x as f32, e.z as f32], (g - e).normalize());
+            let fwd = [d.x as f32, d.z as f32];
+            let flen = fwd[0].hypot(fwd[1]).max(1e-6);
+            let fwd = [fwd[0] / flen, fwd[1] / flen];
+            // The eye is not inside a building (grown 0.8 m) and no prop is within 1.5 m of it.
+            assert!(
+                !b.iter().any(|p| p.contains(e2[0], e2[1], 0.8)),
+                "{name}: the camera is in a wall"
+            );
+            for p in &props {
+                let (dx, dz) = (p[0] - e2[0], p[1] - e2[1]);
+                let dist = dx.hypot(dz);
+                assert!(
+                    dist > 1.5,
+                    "{name}: a prop at {p:?} is {dist:.1} m from the lens"
+                );
+                // A prop in the middle of the frame (15 degrees each side) within 8 m blocks the view.
+                let cos = (dx * fwd[0] + dz * fwd[1]) / dist;
+                assert!(
+                    !(dist < 8.0 && cos > 0.966),
+                    "{name}: a prop at {p:?} is {dist:.1} m ahead"
+                );
+            }
+            // Nothing solid within 3 m straight ahead.
+            for k in 1..=6 {
+                let (x, z) = (
+                    e2[0] + fwd[0] * k as f32 * 0.5,
+                    e2[1] + fwd[1] * k as f32 * 0.5,
+                );
+                assert!(
+                    !b.iter().any(|p| p.contains(x, z, 0.0)),
+                    "{name}: a wall is {} m ahead",
+                    k as f32 * 0.5
+                );
+            }
+        }
     }
 }

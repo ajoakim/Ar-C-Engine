@@ -350,6 +350,64 @@ pub fn buildings() -> Vec<Placed> {
     b
 }
 
+/// Street lamps (x, z): the square, then the streets.
+pub const LAMPS: [[f32; 2]; 11] = [
+    [-9.5, -7.5],
+    [9.5, -7.5],
+    [-9.5, 7.5],
+    [9.5, 7.5],
+    [0.0, -9.0],
+    [0.0, 9.0],
+    [-30.0, 0.0],
+    [-45.0, 0.0],
+    [4.0, -26.0],
+    [0.0, 30.0],
+    [0.0, 44.0],
+];
+/// Cafe tables with their chairs (x, z).
+pub const CAFE: [[f32; 2]; 9] = [
+    [-8.5, -8.4],
+    [-5.0, -8.4],
+    [-1.5, -8.2],
+    [7.0, -8.6],
+    [-8.0, 8.5],
+    [-4.5, 8.7],
+    [5.0, 8.6],
+    [8.5, 8.4],
+    [11.4, -2.5],
+];
+/// Barrels (even index) and crates (odd) (x, z).
+pub const CRATES: [[f32; 2]; 8] = [
+    [-12.3, 5.0],
+    [-12.4, 6.0],
+    [12.4, -8.6],
+    [-1.8, 9.7],
+    [3.4, 9.8],
+    [-8.0, -9.7],
+    [-20.0, 2.0],
+    [-35.5, -2.0],
+];
+
+/// Flower pots along the facades of the west street (x, z).
+#[must_use]
+pub fn pots() -> Vec<[f32; 2]> {
+    (0..38u32)
+        .map(|i| {
+            let x = -61.0 + i as f32 + 0.9 * hash01(7, i);
+            [x, if i % 2 == 0 { -2.55 } else { 2.55 }]
+        })
+        .collect()
+}
+
+/// Every prop that stands on the ground and could be in front of a lens (x, z).
+#[must_use]
+pub fn props() -> Vec<[f32; 2]> {
+    let mut p: Vec<[f32; 2]> = LAMPS.iter().chain(&CAFE).chain(&CRATES).copied().collect();
+    p.extend(pots());
+    p.push([0.0, 0.0]); // the fountain
+    p
+}
+
 /// A street as a polyline (x, z) and its width.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Street {

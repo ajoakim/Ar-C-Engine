@@ -630,37 +630,12 @@ pub fn assemble(
         snow,
     );
     let (lamp_post, flame) = kit::street_lamp(3.8);
-    for (x, z) in [
-        (-9.5f32, -7.5f32),
-        (9.5, -7.5),
-        (-9.5, 7.5),
-        (9.5, 7.5),
-        (0.0, -9.0),
-        (0.0, 9.0),
-        (-30.0, 0.0),
-        (-45.0, 0.0),
-        (4.0, -26.0),
-        (0.0, 30.0),
-        (0.0, 44.0),
-    ] {
+    for [x, z] in world::LAMPS {
         let at = g0(x, z);
         add(&mut statics, &lamp_post, 0.0, at, false, snow);
         out.lamps.push((at + flame, [1.0, 0.62, 0.28], 11.0));
     }
-    for (i, (x, z)) in [
-        (-8.5f32, -8.4f32),
-        (-5.0, -8.4),
-        (-1.5, -8.2),
-        (7.0, -8.6),
-        (-8.0, 8.5),
-        (-4.5, 8.7),
-        (5.0, 8.6),
-        (8.5, 8.4),
-        (11.4, -2.5),
-    ]
-    .into_iter()
-    .enumerate()
-    {
+    for (i, [x, z]) in world::CAFE.into_iter().enumerate() {
         add(
             &mut statics,
             &kit::cafe_set(i as u32),
@@ -672,27 +647,13 @@ pub fn assemble(
     }
     let barrel = kit::barrel(0.95, 0.38);
     let crate_ = kit::crate_box(0.7);
-    for (i, (x, z)) in [
-        (-12.3f32, 5.0f32),
-        (-12.4, 6.0),
-        (12.4, -8.6),
-        (-1.8, 9.7),
-        (3.4, 9.8),
-        (-8.0, -9.7),
-        (-20.0, 2.0),
-        (-35.5, -2.0),
-    ]
-    .into_iter()
-    .enumerate()
-    {
+    for (i, [x, z]) in world::CRATES.into_iter().enumerate() {
         let p = if i % 2 == 0 { &barrel } else { &crate_ };
         add(&mut statics, p, i as f32 * 0.7, g0(x, z), false, snow);
     }
     // Flower pots along the facades of the west street and the square.
-    for i in 0..38u32 {
-        let x = -61.0 + 1.0 * i as f32 + 0.9 * kit::hash01(7, i);
-        let side = if i % 2 == 0 { -2.55 } else { 2.55 };
-        let z = side;
+    for (i, [x, z]) in world::pots().into_iter().enumerate() {
+        let i = i as u32;
         add(
             &mut statics,
             &kit::flower_pot(i),
