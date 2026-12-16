@@ -11,7 +11,7 @@ Regenerate or add a set: `python scripts/fetch_polyhaven.py assets/photo <name>=
 | `bark_oak` | [bark_brown_02](https://polyhaven.com/a/bark_brown_02) | Rob Tuytel | 2026-12-15 |
 | `cobble_a` | [cobblestone_floor_08](https://polyhaven.com/a/cobblestone_floor_08) | Rob Tuytel | 2026-12-15 |
 | `ground_dirt` | [forest_ground_04](https://polyhaven.com/a/forest_ground_04) | Rob Tuytel and Rico Cilliers | 2026-12-15 |
-| `ground_moss` | [forrest_ground_01](https://polyhaven.com/a/forrest_ground_01) | Rob Tuytel | 2026-12-15 |
+| `ground_meadow` | [leafy_grass](https://polyhaven.com/a/leafy_grass) | Charlotte Baglioni | 2026-12-15 |
 | `iron_rust` | [rusty_metal_04](https://polyhaven.com/a/rusty_metal_04) | Amal Kumar | 2026-12-15 |
 | `plaster_beige` | [beige_wall_001](https://polyhaven.com/a/beige_wall_001) | Dimitrios Savva and Rico Cilliers | 2026-12-15 |
 | `plaster_grey` | [grey_plaster](https://polyhaven.com/a/grey_plaster) | Rob Tuytel | 2026-12-15 |

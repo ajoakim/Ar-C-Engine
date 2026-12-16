@@ -1,5 +1,15 @@
 # Milestones
 
+## v1.20 Village form and light (Shipped: 2026-12-15)
+
+**Delivered:** The village looks more like the reference photographs. Every camera was re-aimed (no lamp post through the square, a test keeps props and walls out of the lens); the default light is a blue hour (blue sky and shade, warm lanterns and windows) and the valley shots are a bright day (ADR-0116); plaster is desaturated and aged with blotches and rain streaks (ADR-0117); windows are real openings with reveals and recessed glass, dark ones have closed shutters, eaves have rafter tails, wires with lanterns cross the streets and houses lean, bow and sag by a seeded displacement (ADR-0118); the ground is a CC0 meadow with denser grass and forest and less shore foam.
+
+**Phases completed:** 5 phases (107-111), 5 of 5 requirements satisfied with cuts (ADR-0116 to ADR-0119)
+
+**Known gaps (tech debt):** no parallax occlusion or depth of field and no clouds in the noon sky (ADR-0119), generic plaster ageing, flat doors, no abbey or proper castle, straight streets, dark-box vineyard, visible ground tiling at distance, nothing pushed. See `milestones/v1.20-MILESTONE-AUDIT.md`.
+
+---
+
 ## v1.19 Photoreal materials (Shipped: 2026-12-15)
 
 **Delivered:** The village is drawn with scanned CC0 photographic PBR textures (16 Poly Haven sets at 1K under `assets/photo`, each with licence, author, source URL and retrieval date, enforced by a test; fetched by `scripts/fetch_polyhaven.py`) instead of procedural noise: cobbles, three weathered plasters tinted into the palette, beams and planks, terracotta, slate, reed, stone, iron, moss and earth, bark. Textures repeat at real-world size with a per-building phase and dirt or moss baked into the crevices; `--procedural-textures` keeps the v1.18 maps. The grade pass gained film grain and chromatic aberration with a CPU twin, GPU parity tests on the software adapter and an enforcing CI step. Pictures were re-rendered and compared with the reference photographs.

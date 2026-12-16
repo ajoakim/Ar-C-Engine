@@ -1,4 +1,4 @@
-# German village demonstration (v1.17, overhauled in v1.18, photographic materials in v1.19)
+# German village demonstration (v1.17, overhauled in v1.18, photographic materials in v1.19, form and light in v1.20)
 
 A small village at dusk, built to show the engine's pieces working together: a procedural building kit, the v1.16 foundations (scatter, level of detail, image-based lighting, glTF-style PBR materials, water), clustered point lights, the material state system (wet, snow, char), physics driven by a script and a scripted camera tour. It is an app, `apps/village-demo` (nothing may depend on it), and all geometry is generated in Rust: no modelling tool is needed.
 
@@ -45,7 +45,24 @@ The same street at sunrise, noon, golden hour and the blue hour (`--sun`, `--azi
 | ![The market square](images/village/square.png) | ![The tavern front](images/village/tavern.png) |
 | ![The river crossing](images/village/bridge.png) | ![The valley from above](images/village/aerial.png) |
 
-Remaining gaps against the reference photographs: window openings are painted, leaves are geometric cards (no alpha cut-out, conifer needles are still procedural), streets are straight, there is no ruined abbey, the forest is thinner and darker than a photograph, there is no parallax relief or depth of field, and the geometry is plainer than real buildings (no dirt streaks, drainage, cables or signs of use). The v1.19 audit lists the differences in detail.
+
+## Form and light (v1.20)
+
+v1.20 worked on the two things the reference photographs do better: the light and the form of the houses. All of it was judged by rendering the shots and reading them next to the photographs.
+
+- **Cameras** (phase 107): every shot was re-aimed (the square no longer has a lamp post through the middle of the frame) and a test, `no_shot_has_a_prop_or_wall_in_front_of_the_lens`, keeps props and walls out of the lens.
+- **Light** (ADR-0116): the default is the blue hour (`--sun -1.2`): a saturated blue sky, blue shade and warm lanterns and windows; the valley shots are rendered by day (`--sun 38`). The light on the surfaces is physical, the sky the camera sees is art-directed.
+- **Plaster** (ADR-0117): desaturated, with damp blotches and rain streaks that still tile.
+- **Form** (ADR-0118): windows are cut openings with reveals and recessed glass, dark windows have their shutters closed, rafter tails under the eaves, wires with lanterns across the streets, and houses lean, bow and sag by a seeded displacement.
+- **Terrain** (phase 110): a Poly Haven meadow for the ground, denser grass and forest, less shore foam.
+- **Not done** (ADR-0119): parallax occlusion, depth of field, white clouds in the noon sky, the ruined abbey, a proper castle, curved streets, a real vineyard.
+
+| | |
+|---|---|
+| ![The market square at the blue hour](images/village/square.png) | ![The west street at the blue hour](images/village/street.png) |
+| ![The river crossing by day](images/village/bridge.png) | ![The valley from above by day](images/village/aerial.png) |
+
+Remaining gaps against the reference photographs: the sky has no clouds, doors are flat leaves with no recess or steps, the walls have no placed grime or streaks under the windows, there is no parallax relief, depth of field or lens glare beyond bloom, streets are straight, the vineyard rows are dark boxes, the ground texture repeats visibly at distance, leaves are geometric cards and the forest is still less dense and darker than a photograph.
 
 ## Run it
 

@@ -187,7 +187,8 @@ fn the_wheel_the_sign_and_the_smoke_move_with_scene_time() {
         };
         render(opts, 1, 1.0 / 60.0).expect("render").1
     };
-    for shot in ["mill", "church", "tavern"] {
+    // The church shot (v1.20) is a distant view with one small plume; the square has several.
+    for shot in ["mill", "square", "tavern"] {
         let (a, b) = (at(shot, 0.0), at(shot, 2.0));
         let share = diff_share(&a, &b);
         println!("{shot}: {share:.4} of the channels differ after two seconds");

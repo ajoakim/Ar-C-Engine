@@ -683,7 +683,7 @@ pub fn build(
     }
     // The ground: mossy earth, white under snow, darker when wet.
     let photo_set = |name: &str| photos.and_then(|root| cached_set(root, name));
-    let ground_photo = photo_set("ground_moss");
+    let ground_photo = photo_set("ground_meadow");
     let g = match &ground_photo {
         Some(p) => Maps {
             base: p.albedo.clone(),
@@ -698,7 +698,7 @@ pub fn build(
         [2.6, 2.7, 3.0]
     } else {
         let k = if ground_photo.is_some() {
-            [0.75, 1.0, 0.55]
+            [0.62, 1.0, 0.48]
         } else {
             [0.5, 0.72, 0.38]
         };
@@ -807,7 +807,7 @@ mod tests {
                 n += 1;
             }
         }
-        for set in ["ground_moss", "ground_dirt"] {
+        for set in ["ground_meadow", "ground_dirt"] {
             load_photo_set(&photo_dir(), set).unwrap();
         }
         assert!(n >= 15, "{n}");

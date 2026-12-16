@@ -240,7 +240,7 @@ fn foliage_layers(
         TreeKind::Fir,
         1,
         250.0,
-        s(11, 9.0, 5.8, 0.75, [0.8, 1.3]),
+        s(11, 9.0, 4.6, 1.0, [0.8, 1.3]),
         &|x, z| {
             wooded(x, z, clear)
                 && (f64::from(ground_at(x as f32, z as f32)) > 14.0 || grove(x, z, 1.0) > 0.62)
@@ -255,7 +255,7 @@ fn foliage_layers(
         TreeKind::Fir,
         2,
         250.0,
-        s(12, 9.0, 5.8, 0.6, [0.8, 1.3]),
+        s(12, 9.0, 4.6, 0.9, [0.8, 1.3]),
         &|x, z| {
             wooded(x, z, clear)
                 && (f64::from(ground_at(x as f32, z as f32)) > 14.0 || grove(x, z, 2.0) > 0.62)
@@ -270,7 +270,7 @@ fn foliage_layers(
         TreeKind::Spruce,
         3,
         250.0,
-        s(13, 9.0, 5.8, 0.6, [0.8, 1.25]),
+        s(13, 9.0, 4.6, 0.85, [0.8, 1.25]),
         &|x, z| wooded(x, z, clear) && f64::from(ground_at(x as f32, z as f32)) > 20.0,
         RATIOS,
     )?;
@@ -282,7 +282,7 @@ fn foliage_layers(
         TreeKind::Oak,
         4,
         250.0,
-        s(14, 10.0, 7.0, 0.7, [0.8, 1.25]),
+        s(14, 10.0, 6.0, 0.8, [0.8, 1.25]),
         &|x, z| {
             wooded(x, z, clear)
                 && f64::from(ground_at(x as f32, z as f32)) < 30.0
@@ -299,7 +299,7 @@ fn foliage_layers(
         TreeKind::Oak,
         5,
         250.0,
-        s(15, 10.0, 7.0, 0.5, [0.8, 1.25]),
+        s(15, 10.0, 6.0, 0.7, [0.8, 1.25]),
         &|x, z| {
             wooded(x, z, clear)
                 && f64::from(ground_at(x as f32, z as f32)) < 30.0
@@ -316,7 +316,7 @@ fn foliage_layers(
         TreeKind::Round,
         6,
         250.0,
-        s(16, 10.0, 7.0, 0.6, [0.8, 1.25]),
+        s(16, 10.0, 6.0, 0.75, [0.8, 1.25]),
         &|x, z| {
             wooded(x, z, clear)
                 && f64::from(ground_at(x as f32, z as f32)) < 26.0
@@ -371,8 +371,8 @@ fn foliage_layers(
         &ScatterSettings {
             seed: 37,
             cell: 1.2,
-            min_spacing: 0.7,
-            density: 0.5,
+            min_spacing: 0.6,
+            density: 0.8,
             scale: [0.7, 1.4],
             tilt_max: 0.25,
             ..ScatterSettings::default()

@@ -44,7 +44,7 @@ Demonstration foundations (v1.16): what a conventional showcase scene needs. See
 | ![A meadow of scattered trees and grass](docs/images/meadow-scatter.png) | ![A pond with a foam rim](docs/images/water-pond.png) |
 | `gpu_scatter`: 8879 instances in four batches | `gpu_water`: the pond basin filled by `PostSettings::water` |
 
-German village demonstration (v1.17, overhauled in v1.18, drawn with scanned CC0 photographic textures in v1.19): an old town of half-timbered houses around cobbled streets built from a procedural Rust building kit, real trees, photographic PBR maps from Poly Haven (`assets/photo`, procedural maps with `--procedural-textures`), film grain and chromatic aberration in the grade pass, the v1.16 foundations, firelit tavern interior, wet, snow and char material states, a script-driven tankard-and-skittles game room, animated wheel, sign and smoke, and a camera tour (`apps/village-demo`, [wiki](docs/wiki/German-Village.md)).
+German village demonstration (v1.17, overhauled in v1.18, drawn with scanned CC0 photographic textures in v1.19, blue-hour light and real window openings in v1.20): an old town of half-timbered houses around cobbled streets built from a procedural Rust building kit, real trees, photographic PBR maps from Poly Haven (`assets/photo`, procedural maps with `--procedural-textures`), film grain and chromatic aberration in the grade pass, the v1.16 foundations, firelit tavern interior, wet, snow and char material states, a script-driven tankard-and-skittles game room, animated wheel, sign and smoke, and a camera tour (`apps/village-demo`, [wiki](docs/wiki/German-Village.md)).
 
 | | |
 |---|---|
