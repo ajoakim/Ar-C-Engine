@@ -53,6 +53,14 @@ jobs:
         run: cargo build --workspace --locked
       - name: Test
         run: cargo test --workspace --locked
+      # The village repeat tests write both pictures and their difference here (Phase 112).
+      - name: Upload village pictures of a failed repeat
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: village-repeat-build-${{ matrix.os }}
+          path: target/image-diff/village/
+          if-no-files-found: ignore
       - name: Dependency direction (must pass)
         run: cargo run --locked -p xtask -- check-deps
       - name: Negative - core depends on extension (must fail)
@@ -113,6 +121,54 @@ jobs:
         run: cargo deny check bans licenses sources advisories
       - name: Negative - cargo-deny rejects misplaced wgpu (must fail)
         run: "! cargo deny --manifest-path xtask/fixtures/wgpu-winit-misplaced/Cargo.toml --config deny.toml check bans"
+
+  # The village on a real or software adapter (Phase 112, ADR-0120): its own job so a slow software
+  # rasteriser cannot starve image-diff. macOS has no software adapter, so it draws on the runner's
+  # Metal device; --nocapture prints the device, its features and the stage sweep of the repeat test.
+  village:
+    name: village (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            wgpu_backend: vulkan   # lavapipe via mesa-vulkan-drivers
+            require_adapter: "1"
+            software: "1"
+          - os: windows-latest
+            wgpu_backend: dx12     # WARP is built in
+            require_adapter: "1"
+            software: "1"
+          - os: macos-latest
+            wgpu_backend: metal
+            require_adapter: ""
+            software: ""
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    env:
+      WGPU_BACKEND: ${{ matrix.wgpu_backend }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install pinned toolchain from rust-toolchain.toml
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - name: Install lavapipe (Linux software Vulkan)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y mesa-vulkan-drivers vulkan-tools
+      - name: Verify the village pictures and that renders repeat
+        env:
+          ARC_REQUIRE_ADAPTER: ${{ matrix.require_adapter }}
+          ARC_SOFTWARE: ${{ matrix.software }}
+        run: cargo test -p village-demo --locked --test gpu_village -- --nocapture --test-threads=1
+      - name: Upload village pictures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: village-${{ matrix.os }}
+          path: target/image-diff/village/
+          if-no-files-found: ignore
 
   image-diff:
     name: image-diff (${{ matrix.os }})
@@ -219,7 +275,6 @@ jobs:
         run: |
           cargo test -p conventional-3d --locked --test gpu_scatter --test gpu_ibl --test gpu_materials --test gpu_water -- --test-threads=1
           cargo test -p engine-render-wgpu --locked --test ibl_gpu --test water_gpu -- --test-threads=1
-          cargo test -p village-demo --locked --test gpu_village -- --test-threads=1
       # Material lab (Phase 47): CPU-versus-GPU parity (all OSes, hardware too) and goldens. The
       # CPU golden is shared by every OS (macOS included); the GPU golden needs a software adapter.
       - name: Verify material lab GPU pass (FXC on Windows, explicit)

@@ -119,5 +119,6 @@ To add an ADR, copy `0000-template.md` to the next free number (4-digit zero-pad
 | [0117](0117-aged-plaster.md) | Aged plaster from procedural layers over the photographs | accepted |
 | [0118](0118-real-openings-and-old-houses.md) | Real window openings, rafter tails, cables and old houses | accepted |
 | [0119](0119-parallax-depth-of-field-and-clouds-not-done.md) | Parallax, depth of field and the cloud layer: not done | accepted |
+| [0120](0120-repeatability-diagnostics-and-cheap-software-village-tests.md) | Repeatability diagnostics and cheap software village tests | accepted |
 
 The LOD transition technique (WS-05) is the combination of [ADR-0010](0010-terrain-lod-skirts-and-shared-border-sampling.md) (skirts, shared-border sampling) and [ADR-0014](0014-vertex-morph-attribute-geomorphing.md) (geomorphing), extended by [ADR-0031](0031-appearance-morph.md) (appearance morph).

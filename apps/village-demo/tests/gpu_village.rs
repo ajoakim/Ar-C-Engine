@@ -4,36 +4,260 @@
 //! adapter unless `ARC_REQUIRE_ADAPTER=1`; `ARC_SCENE_PNG_DIR` writes the pictures.
 #![allow(clippy::result_large_err)]
 
-use village_demo::headless::{Frame, backend, render, write_png};
+use std::collections::HashMap;
+use std::sync::{Arc, LazyLock, Mutex, OnceLock};
+
+use engine_render_wgpu::WgpuBackend;
+use engine_sdk::SceneState;
+use village_demo::headless::{
+    Diff, Frame, artifact_dir, assert_same, backend, compare, render, render_on, render_with,
+    write_pair, write_png,
+};
 use village_demo::look::Weather;
 use village_demo::scene::Options;
 
-const SIZE: (u32, u32) = (480, 270);
+/// Whether the adapter is a software one (`None`: there is no adapter), found once.
+fn adapter() -> Option<bool> {
+    static KIND: OnceLock<Option<bool>> = OnceLock::new();
+    *KIND.get_or_init(|| backend((16, 16)).ok().map(|(_, software)| software))
+}
 
-fn shot(name: &str, weather: Weather) -> Option<Frame> {
-    if backend((16, 16)).is_err() {
-        assert!(
-            std::env::var("ARC_REQUIRE_ADAPTER").as_deref() != Ok("1"),
-            "{name}: no adapter"
-        );
-        println!("SKIP {name}: no adapter");
-        return None;
+fn software() -> bool {
+    adapter() == Some(true)
+}
+
+/// A software rasteriser needs half a minute for the first frame of a device and seconds for a
+/// big picture, so it gets a small picture, one frame and small photographic maps (the properties
+/// asserted here are ratios and means, not detail); hardware draws more.
+fn size() -> (u32, u32) {
+    if software() { (320, 180) } else { (480, 270) }
+}
+
+fn frames() -> u32 {
+    if software() { 1 } else { 3 }
+}
+
+/// Whether to run: false (a skip) without an adapter unless `ARC_REQUIRE_ADAPTER=1`.
+fn have_adapter(name: &str) -> bool {
+    if adapter().is_some() {
+        return true;
     }
-    let opts = Options {
-        shot: name.to_owned(),
-        weather,
-        size: SIZE,
-        ..Options::default()
-    };
-    let (_, frame) = render(opts, 3, 1.0 / 60.0).expect("render");
+    assert!(
+        std::env::var("ARC_REQUIRE_ADAPTER").as_deref() != Ok("1"),
+        "{name}: no adapter"
+    );
+    println!("SKIP {name}: no adapter");
+    false
+}
+
+/// What a picture is made of.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct Spec {
+    shot: &'static str,
+    weather: Weather,
+    start_ms: u32,
+    bump: bool,
+    sun_tenth_deg: i32,
+}
+
+impl Spec {
+    const fn new(shot: &'static str) -> Self {
+        Self {
+            shot,
+            weather: Weather::Dry,
+            start_ms: 0,
+            bump: true,
+            sun_tenth_deg: -12,
+        }
+    }
+    const fn weather(self, weather: Weather) -> Self {
+        Self { weather, ..self }
+    }
+    const fn start_ms(self, ms: u32) -> Self {
+        Self {
+            start_ms: ms,
+            ..self
+        }
+    }
+    const fn bump(self, bump: bool) -> Self {
+        Self { bump, ..self }
+    }
+    const fn sun(self, deg: i32) -> Self {
+        Self {
+            sun_tenth_deg: deg * 10,
+            ..self
+        }
+    }
+    fn options(self) -> Options {
+        Options {
+            shot: self.shot.to_owned(),
+            weather: self.weather,
+            size: size(),
+            start_s: self.start_ms as f32 / 1000.0,
+            bump: self.bump,
+            sun_deg: self.sun_tenth_deg as f32 / 10.0,
+            photo_max_px: software().then_some(256),
+            ..Options::default()
+        }
+    }
+}
+
+/// A fresh render of a picture.
+fn draw(spec: Spec) -> Frame {
+    draw_with(spec, |_| {})
+}
+
+fn draw_with(spec: Spec, tweak: impl FnMut(&mut SceneState)) -> Frame {
+    let (_, frame) = render_with(spec.options(), frames(), 1.0 / 60.0, tweak).expect("render");
     if let Ok(dir) = std::env::var("ARC_SCENE_PNG_DIR") {
         write_png(
-            &std::path::Path::new(&dir).join(format!("village_{name}_{}.png", weather.name())),
+            &std::path::Path::new(&dir).join(format!(
+                "village_{}_{}_{}.png",
+                spec.shot,
+                spec.weather.name(),
+                spec.start_ms
+            )),
             &frame,
         )
         .expect("png");
     }
-    Some(frame)
+    frame
+}
+
+/// A picture, rendered once per test binary however many tests look at it (a render is half a
+/// minute on a software adapter). The repeat checks call `draw` again on purpose.
+fn pic(spec: Spec) -> Arc<Frame> {
+    type Cache = HashMap<Spec, Arc<OnceLock<Arc<Frame>>>>;
+    static CACHE: LazyLock<Mutex<Cache>> = LazyLock::new(Mutex::default);
+    let cell = CACHE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .entry(spec)
+        .or_default()
+        .clone();
+    cell.get_or_init(|| {
+        let f = draw(spec);
+        println!("{}", f.device);
+        Arc::new(f)
+    })
+    .clone()
+}
+
+/// Every stage, one at a time, switched off (the first entry changes nothing).
+/// A stage switched off: its name and the change.
+type Stage = (&'static str, fn(&mut SceneState));
+
+const STAGES: &[Stage] = &[
+    ("everything on", |_| {}),
+    ("no GPU instance cull", |s| s.instancing.gpu_cull = false),
+    ("no transparency pass", |s| s.oit.enabled = false),
+    ("no shadows", |s| s.shadows.enabled = false),
+    ("no local shadows", |s| s.local_shadows.enabled = false),
+    ("no clustered lights", |s| s.clusters.enabled = false),
+    ("no contact shadows", |s| s.contact_shadows.enabled = false),
+    ("no image based light", |s| s.ibl.enabled = false),
+    ("no ambient occlusion", |s| s.ao.enabled = false),
+    ("no post chain", |s| s.post = None),
+    ("no volumetric fog", |s| {
+        if let Some(p) = s.post.as_mut() {
+            p.fog = None;
+        }
+    }),
+    ("no water", |s| {
+        if let Some(p) = s.post.as_mut() {
+            p.water = None;
+        }
+    }),
+    ("no atmosphere", |s| {
+        if let Some(p) = s.post.as_mut() {
+            p.atmosphere = None;
+        }
+    }),
+    ("no bloom", |s| {
+        if let Some(p) = s.post.as_mut() {
+            p.bloom_strength = 0.0;
+        }
+    }),
+    ("no grain or aberration", |s| {
+        if let Some(p) = s.post.as_mut() {
+            p.grade.grain = 0.0;
+            p.grade.chromatic = 0.0;
+        }
+    }),
+];
+
+fn same_or(d: &Diff) -> String {
+    if d.is_same() {
+        "same".into()
+    } else {
+        d.to_string()
+    }
+}
+
+/// Render `spec` with `tweak` `n` times and say how many different pictures came out and how far
+/// apart the first two of them are (a one-channel signal needs several renders to be seen).
+fn distinct(spec: Spec, tweak: fn(&mut SceneState), n: usize, what: &str) -> String {
+    let shots: Vec<Frame> = (0..n).map(|_| draw_with(spec, tweak)).collect();
+    let mut kinds: Vec<&Frame> = Vec::new();
+    for f in &shots {
+        if kinds.iter().all(|k| k.rgba != f.rgba) {
+            kinds.push(f);
+        }
+    }
+    if kinds.len() > 1 {
+        let key = format!("sweep_{}_{}", spec.shot, what.replace(' ', "_"));
+        let _ = write_pair(&artifact_dir(), &key, kinds[0], kinds[1]);
+    }
+    format!(
+        "{} distinct of {n}; {}",
+        kinds.len(),
+        kinds
+            .get(1)
+            .map_or("same".into(), |k| compare(kinds[0], k).to_string())
+    )
+}
+
+/// Two renders of `spec` differed (ADR-0120): say which stage still differs when it is switched
+/// off (several renders each, as one pair can match by chance), whether the result flips between
+/// two values or wanders, and whether a device without optional features differs too. Costs
+/// minutes, so only a mismatch pays for it.
+fn diagnose(spec: Spec, a: &Frame, b: &Frame) {
+    println!("MISMATCH {}: {}", spec.shot, compare(a, b));
+    let n = if software() { 2 } else { 6 };
+    for (name, tweak) in STAGES {
+        println!("{}, {name}: {}", spec.shot, distinct(spec, *tweak, n, name));
+    }
+    if !software() {
+        let (w, h) = size();
+        let shots: Vec<Frame> = (0..n)
+            .map(|_| {
+                let backend = WgpuBackend::new_offscreen_no_optional(w, h).expect("device");
+                render_on(backend, false, spec.options(), frames(), 1.0 / 60.0, |_| {})
+                    .expect("render")
+                    .1
+            })
+            .collect();
+        let worst = shots
+            .iter()
+            .map(|f| compare(&shots[0], f))
+            .max_by_key(|d| d.channels);
+        println!(
+            "{}, no optional device features: {}",
+            spec.shot,
+            worst.as_ref().map_or("same".into(), same_or)
+        );
+    }
+}
+
+/// Two renders with the same options are the same bits, on any adapter. (A half-precision
+/// transparency accumulator used to leave a few smoke pixels one level apart between runs on
+/// hardware GPUs; the accumulator is 32-bit where the device can blend it, ADR-0113. The Mac
+/// runner then failed this check; the sweep above names the stage, ADR-0120.)
+fn assert_repeats(a: &Frame, b: &Frame, spec: Spec) {
+    if !compare(a, b).is_same() {
+        diagnose(spec, a, b);
+    }
+    assert_same(a, b, spec.shot);
 }
 
 fn luma(p: &[u8]) -> f32 {
@@ -64,18 +288,12 @@ fn diff_share(a: &Frame, b: &Frame) -> f64 {
     bad as f64 / a.rgba.len() as f64
 }
 
-/// Two renders with the same options are the same bits, on any adapter. (A half-precision
-/// transparency accumulator used to leave a few smoke pixels one level apart between runs on
-/// hardware GPUs; the accumulator is 32-bit where the device can blend it, ADR-0113.)
-fn assert_repeats(a: &Frame, b: &Frame, what: &str) {
-    assert_eq!(a.rgba, b.rgba, "{what} repeats");
-}
-
 #[test]
 fn the_village_is_a_dusk_picture_that_changes_with_shot_and_weather_and_repeats() {
-    let Some(dry) = shot("square", Weather::Dry) else {
+    if !have_adapter("village") {
         return;
-    };
+    }
+    let dry = pic(Spec::new("square"));
     let m = mean_luma(&dry);
     let warm = warm_bright(&dry);
     println!("mean luma {m:.1}, warm bright share {warm:.4}");
@@ -85,21 +303,21 @@ fn the_village_is_a_dusk_picture_that_changes_with_shot_and_weather_and_repeats(
     );
     assert!(warm > 0.0005, "lit windows show: {warm}");
     // A different shot is a different picture.
-    let tavern = shot("tavern", Weather::Dry).expect("adapter");
+    let tavern = pic(Spec::new("tavern"));
     assert!(diff_share(&dry, &tavern) > 0.3);
     // Rain darkens the village.
-    let wet = shot("square", Weather::Wet).expect("adapter");
+    let wet = pic(Spec::new("square").weather(Weather::Wet));
     assert!(mean_luma(&wet) < m, "wet {} vs dry {m}", mean_luma(&wet));
     // The same options give the same bits.
-    let again = shot("square", Weather::Dry).expect("adapter");
-    assert_repeats(&dry, &again, "square");
+    assert_repeats(&dry, &draw(Spec::new("square")), Spec::new("square"));
 }
 
 #[test]
 fn the_tavern_is_lit_by_its_own_fire_and_lamps() {
-    let Some(f) = shot("interior", Weather::Dry) else {
+    if !have_adapter("tavern") {
         return;
-    };
+    }
+    let f = pic(Spec::new("interior"));
     let n = (f.rgba.len() / 4) as f32;
     let mean = |c: usize| f.rgba.chunks(4).map(|p| f32::from(p[c])).sum::<f32>() / n;
     let (r, b) = (mean(0), mean(2));
@@ -115,7 +333,7 @@ fn the_tavern_is_lit_by_its_own_fire_and_lamps() {
         warm_bright(&f)
     );
     // The sky's ambient is shut out: indoors is darker than the square outside.
-    let out = shot("square", Weather::Dry).expect("adapter");
+    let out = pic(Spec::new("square"));
     assert!(
         mean_luma(&f) < mean_luma(&out),
         "indoors is darker than the square"
@@ -124,10 +342,11 @@ fn the_tavern_is_lit_by_its_own_fire_and_lamps() {
 
 #[test]
 fn snow_brightens_the_village_and_the_burnt_barn_is_dark() {
-    let Some(dry) = shot("square", Weather::Dry) else {
+    if !have_adapter("snow") {
         return;
-    };
-    let snow = shot("square", Weather::Snow).expect("adapter");
+    }
+    let dry = pic(Spec::new("square"));
+    let snow = pic(Spec::new("square").weather(Weather::Snow));
     println!(
         "mean luma dry {:.1} snow {:.1}",
         mean_luma(&dry),
@@ -135,8 +354,8 @@ fn snow_brightens_the_village_and_the_burnt_barn_is_dark() {
     );
     assert!(mean_luma(&snow) > 1.05 * mean_luma(&dry), "snow is lighter");
     // The barn wall (below the roof, left of the middle) is charred: far darker than plaster.
-    let barn = shot("barn", Weather::Dry).expect("adapter");
-    let (w, h) = (SIZE.0 as usize, SIZE.1 as usize);
+    let barn = pic(Spec::new("barn"));
+    let (w, h) = (size().0 as usize, size().1 as usize);
     let at = |f: &Frame, x: usize, y: usize| luma(&f.rgba[(y * w + x) * 4..][..4]);
     let wall = at(&barn, w * 45 / 100, h * 52 / 100);
     println!("barn wall luma {wall:.1}");
@@ -145,24 +364,11 @@ fn snow_brightens_the_village_and_the_burnt_barn_is_dark() {
 
 #[test]
 fn the_game_room_changes_as_the_script_plays() {
-    if backend((16, 16)).is_err() {
-        assert!(
-            std::env::var("ARC_REQUIRE_ADAPTER").as_deref() != Ok("1"),
-            "no adapter"
-        );
-        println!("SKIP: no adapter");
+    if !have_adapter("game") {
         return;
     }
-    let at = |start_s: f32| {
-        let opts = Options {
-            shot: "game".to_owned(),
-            size: SIZE,
-            start_s,
-            ..Options::default()
-        };
-        render(opts, 1, 1.0 / 60.0).expect("render").1
-    };
-    let (before, after) = (at(24.0), at(28.4));
+    let at = |ms: u32| pic(Spec::new("game").start_ms(ms));
+    let (before, after) = (at(24_000), at(28_400));
     let share = diff_share(&before, &after);
     println!("game picture differs in {share:.4} of the channels");
     assert!(share > 0.002, "pins and shards moved: {share}");
@@ -170,52 +376,42 @@ fn the_game_room_changes_as_the_script_plays() {
 
 #[test]
 fn the_wheel_the_sign_and_the_smoke_move_with_scene_time() {
-    if backend((16, 16)).is_err() {
-        assert!(
-            std::env::var("ARC_REQUIRE_ADAPTER").as_deref() != Ok("1"),
-            "no adapter"
-        );
-        println!("SKIP: no adapter");
+    if !have_adapter("scene time") {
         return;
     }
-    let at = |shot: &str, start_s: f32| {
-        let opts = Options {
-            shot: shot.to_owned(),
-            size: SIZE,
-            start_s,
-            ..Options::default()
-        };
-        render(opts, 1, 1.0 / 60.0).expect("render").1
-    };
     // The church shot (v1.20) is a distant view with one small plume; the square has several.
     for shot in ["mill", "square", "tavern"] {
-        let (a, b) = (at(shot, 0.0), at(shot, 2.0));
+        let at = |ms: u32| Spec::new(shot).start_ms(ms);
+        let (a, b) = (pic(at(0)), pic(at(2000)));
         let share = diff_share(&a, &b);
         println!("{shot}: {share:.4} of the channels differ after two seconds");
         assert!(share > 0.001, "{shot} is still: {share}");
-        // The same time is the same picture, bit for bit.
-        assert_repeats(&b, &at(shot, 2.0), shot);
+    }
+    // The same time is the same picture, bit for bit (a software adapter checks the mill alone:
+    // a render is half a minute there).
+    let shots: &[&'static str] = if software() {
+        &["mill"]
+    } else {
+        &["mill", "square", "tavern"]
+    };
+    for shot in shots {
+        let spec = Spec::new(shot).start_ms(2000);
+        assert_repeats(&pic(spec), &draw(spec), spec);
     }
 }
 
 #[test]
 fn the_tour_moves_the_camera_through_the_tavern_door() {
-    if backend((16, 16)).is_err() {
-        assert!(
-            std::env::var("ARC_REQUIRE_ADAPTER").as_deref() != Ok("1"),
-            "no adapter"
-        );
-        println!("SKIP: no adapter");
+    if !have_adapter("tour") {
         return;
     }
     let at = |start_s: f32| {
         let opts = Options {
-            size: SIZE,
             start_s,
             tour: Some(village_demo::tour::default_tour()),
-            ..Options::default()
+            ..Spec::new("square").options()
         };
-        render(opts, 1, 1.0 / 60.0).expect("render").1
+        render(opts, frames(), 1.0 / 60.0).expect("render").1
     };
     // Outside at 13 s (the facade), inside at 25 s (firelight): the pictures are far apart and
     // the room is darker and warmer than the street.
@@ -234,31 +430,20 @@ fn the_tour_moves_the_camera_through_the_tavern_door() {
 
 #[test]
 fn bump_maps_and_the_sky_change_the_picture() {
-    if backend((16, 16)).is_err() {
-        assert!(
-            std::env::var("ARC_REQUIRE_ADAPTER").as_deref() != Ok("1"),
-            "no adapter"
-        );
-        println!("SKIP: no adapter");
+    if !have_adapter("bump") {
         return;
     }
-    let with = |shot: &str, bump: bool, sun_deg: f32| {
-        let opts = Options {
-            shot: shot.to_owned(),
-            size: SIZE,
-            bump,
-            sun_deg,
-            ..Options::default()
-        };
-        render(opts, 3, 1.0 / 60.0).expect("render").1
-    };
-    // The normal maps relief the stones: the same shot with flat normals is a different picture.
-    let (bumped, flat) = (with("cobbles", true, 12.0), with("cobbles", false, 12.0));
+    // The normal maps relief the stones and walls: the same shot with flat normals is a
+    // different picture.
+    let (bumped, flat) = (
+        pic(Spec::new("square")),
+        pic(Spec::new("square").bump(false)),
+    );
     let share = diff_share(&bumped, &flat);
     println!("bump on/off differ in {share:.4} of the channels");
     assert!(share > 0.05, "bump mapping shows: {share}");
     // The sky lights the scene: noon is brighter than the blue hour, same view.
-    let (noon, dusk) = (with("woods", true, 55.0), with("woods", true, 2.0));
+    let (noon, dusk) = (pic(Spec::new("barn").sun(55)), pic(Spec::new("barn")));
     println!(
         "luma noon {:.1} dusk {:.1}",
         mean_luma(&noon),
@@ -267,5 +452,34 @@ fn bump_maps_and_the_sky_change_the_picture() {
     assert!(
         mean_luma(&noon) > 1.5 * mean_luma(&dusk),
         "noon is brighter"
+    );
+}
+
+#[test]
+fn the_picture_does_not_depend_on_the_order_of_the_instances() {
+    if !have_adapter("instance order") {
+        return;
+    }
+    // The GPU cull appends instances with an atomic counter, so the order of its lists is not
+    // fixed from run to run on a hardware adapter. Opaque, depth-tested draws and the
+    // transparency pass do not depend on the order, so the picture must not: here the CPU cull
+    // draws the batches and their instances in reverse and the bits are those of the GPU cull.
+    let square = Spec::new("square");
+    let reversed = draw_with(square, |s| {
+        s.instancing.gpu_cull = false;
+        s.instances.reverse();
+        for b in &mut s.instances {
+            b.items.reverse();
+        }
+    });
+    let plain = pic(square);
+    let d = compare(&plain, &reversed);
+    println!("reversed instance order: {}", same_or(&d));
+    if !d.is_same() {
+        let _ = write_pair(&artifact_dir(), "order_square", &plain, &reversed);
+    }
+    assert!(
+        d.is_same(),
+        "the picture depends on the instance order: {d}"
     );
 }

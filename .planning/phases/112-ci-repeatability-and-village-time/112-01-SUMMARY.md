@@ -1,0 +1,6 @@
+# Phase 112: CI repeatability diagnostics and village test time
+
+Done, except the Mac cause (ADR-0120).
+
+- Mac: a failed repeat check reports channels, pixels, largest delta, bounding box and first pixels, prints the device, its features and the accumulator formats, saves both pictures and their difference, then sweeps (third render; one stage off at a time; no optional device features). `the_picture_does_not_depend_on_the_order_of_the_instances` runs everywhere. CI: `village` job on Linux, Windows and macOS (`--nocapture`, serial), the `build` job uploads the pictures on failure. Not determined: the cause, which needs a Mac run. Ruled out locally: cull list order (a reversed CPU cull equals the GPU cull; on an Intel Arc with 16-bit accumulators cull off still gives 5 pictures in 6 renders, transparency off gives 1), and every stage on WARP and on the Arc with 32-bit accumulators (1 picture in 6). The variation is inside the 16-bit transparency accumulation (ADR-0113), but Metal blends 32-bit, so the Mac cause is something else.
+- Time: `gpu_village` leaves `image-diff` for its own job; software adapter renders 320x180, one frame, 256 px photo maps; pictures shared in the binary; `engine-render-wgpu` optimised in the dev profile (mip chains 0.6 s to 0.08 s per material).

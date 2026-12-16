@@ -34,6 +34,9 @@ pub struct Options {
     pub tour: Option<PathBuf>,
     /// Directory of the photographic texture sets; `None` draws the procedural maps.
     pub photo: Option<PathBuf>,
+    /// Longest side of a photographic map in pixels (larger maps are averaged down); `None` keeps
+    /// them whole. The tests give a software adapter small maps.
+    pub photo_max_px: Option<u32>,
     /// Tone-mapping curve (`aces`, `filmic`, `neutral`, `reinhard`).
     pub tonemap: Tonemap,
     /// Film grain amplitude (0 off, at most 0.5).
@@ -57,6 +60,7 @@ impl Default for Options {
             script: crate::physics::default_script(),
             tour: None,
             photo: Some(look::photo_dir()),
+            photo_max_px: None,
             tonemap: Tonemap::Aces,
             grain: 0.05,
             aberration: 0.003,
@@ -238,7 +242,10 @@ impl App for Village {
             res,
             scene,
             &self.opts.assets,
-            self.opts.photo.as_deref(),
+            self.opts.photo.as_deref().map(|dir| look::Photos {
+                dir,
+                max_px: self.opts.photo_max_px,
+            }),
             self.opts.weather,
             night,
             self.opts.bump,

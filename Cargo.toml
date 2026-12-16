@@ -132,3 +132,8 @@ opt-level = 3
 
 [profile.dev.package.miniz_oxide]
 opt-level = 3
+
+# Mip chains of the material textures are made on the CPU at upload (a 2048 px map is a second
+# unoptimised); the village uploads about forty of them per render, 25 s of every test (Phase 112).
+[profile.dev.package.engine-render-wgpu]
+opt-level = 2

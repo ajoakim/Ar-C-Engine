@@ -4,7 +4,9 @@
 use std::path::Path;
 
 use engine_render_wgpu::WgpuBackend;
-use engine_sdk::{Engine, EngineConfig, RenderBackend, Runtime, SdkError};
+use engine_sdk::{
+    App, AppControl, Engine, EngineConfig, RenderBackend, Resources, Runtime, SceneState, SdkError,
+};
 
 use crate::scene::{Options, Village};
 
@@ -16,6 +18,8 @@ pub struct Frame {
     pub size: (u32, u32),
     /// Whether a software adapter drew it.
     pub software: bool,
+    /// The device that drew it (adapter, driver, features, accumulator formats).
+    pub device: String,
 }
 
 /// Open the offscreen backend: hardware first, else software (`ARC_SOFTWARE=1` forces software).
@@ -43,9 +47,62 @@ pub fn backend(size: (u32, u32)) -> Result<(WgpuBackend, bool), SdkError> {
 /// # Errors
 /// No adapter, a failed setup or frame.
 pub fn render(opts: Options, frames: u32, step_s: f64) -> Result<(Village, Frame), SdkError> {
+    render_with(opts, frames, step_s, |_| {})
+}
+
+/// The village with a change of the scene after every update (a diagnostic switches one stage
+/// off, or reverses the instances, and compares).
+struct Tweaked<F: FnMut(&mut SceneState)> {
+    village: Village,
+    tweak: F,
+}
+
+impl<F: FnMut(&mut SceneState)> App for Tweaked<F> {
+    fn setup(&mut self, res: &mut Resources<'_>, scene: &mut SceneState) -> Result<(), SdkError> {
+        self.village.setup(res, scene)?;
+        (self.tweak)(scene);
+        Ok(())
+    }
+
+    fn update(&mut self, dt: f64, scene: &mut SceneState) -> AppControl {
+        let control = self.village.update(dt, scene);
+        (self.tweak)(scene);
+        control
+    }
+}
+
+/// Like `render`, with `tweak` run on the scene after the setup and after every update.
+///
+/// # Errors
+/// No adapter, a failed setup or frame.
+pub fn render_with(
+    opts: Options,
+    frames: u32,
+    step_s: f64,
+    tweak: impl FnMut(&mut SceneState),
+) -> Result<(Village, Frame), SdkError> {
     let (backend, software) = backend(opts.size)?;
+    render_on(backend, software, opts, frames, step_s, tweak)
+}
+
+/// Like `render_with`, on a backend the caller opened (for example one without optional device
+/// features).
+///
+/// # Errors
+/// A failed setup or frame.
+pub fn render_on(
+    backend: WgpuBackend,
+    software: bool,
+    opts: Options,
+    frames: u32,
+    step_s: f64,
+    tweak: impl FnMut(&mut SceneState),
+) -> Result<(Village, Frame), SdkError> {
     let size = opts.size;
-    let mut app = Village::new(opts);
+    let mut app = Tweaked {
+        village: Village::new(opts),
+        tweak,
+    };
     let mut rt = Runtime::new(Engine::new(EngineConfig::default()), backend)?;
     rt.setup(&mut app)?;
     for _ in 0..frames {
@@ -55,14 +112,135 @@ pub fn render(opts: Options, frames: u32, step_s: f64) -> Result<(Village, Frame
         .backend()
         .read_offscreen_rgba8()
         .map_err(|e| SdkError::App(e.to_string()))?;
+    let device = rt.backend().describe_device();
     Ok((
-        app,
+        app.village,
         Frame {
             rgba,
             size,
             software,
+            device,
         },
     ))
+}
+
+/// One differing pixel: position, left value, right value.
+pub type Mismatch = ((u32, u32), [u8; 4], [u8; 4]);
+
+/// How two frames of the same size differ (Phase 112).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Diff {
+    /// Channels (of RGBA, all pixels) that differ.
+    pub channels: usize,
+    /// Pixels with at least one differing channel.
+    pub pixels: usize,
+    /// All channels compared.
+    pub total: usize,
+    /// Largest absolute difference of one channel.
+    pub max_delta: u8,
+    /// Bounding box of the differing pixels, `(x0, y0, x1, y1)` inclusive.
+    pub bbox: Option<(u32, u32, u32, u32)>,
+    /// The first differing pixels in reading order: position, left value, right value.
+    pub first: Vec<Mismatch>,
+}
+
+impl Diff {
+    /// Whether the frames are the same bits.
+    #[must_use]
+    pub fn is_same(&self) -> bool {
+        self.channels == 0
+    }
+}
+
+impl std::fmt::Display for Diff {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{} of {} channels in {} pixels differ, max delta {}, box {:?}, first {:?}",
+            self.channels, self.total, self.pixels, self.max_delta, self.bbox, self.first
+        )
+    }
+}
+
+/// Compare two frames of the same size.
+#[must_use]
+pub fn compare(a: &Frame, b: &Frame) -> Diff {
+    let mut d = Diff {
+        channels: 0,
+        pixels: 0,
+        total: a.rgba.len().min(b.rgba.len()),
+        max_delta: 0,
+        bbox: None,
+        first: Vec::new(),
+    };
+    let w = a.size.0.max(1) as usize;
+    for (i, (p, q)) in a
+        .rgba
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(b.rgba.as_chunks::<4>().0)
+        .enumerate()
+    {
+        let n = p.iter().zip(q).filter(|(x, y)| x != y).count();
+        if n == 0 {
+            continue;
+        }
+        let (x, y) = ((i % w) as u32, (i / w) as u32);
+        d.channels += n;
+        d.pixels += 1;
+        d.max_delta = p
+            .iter()
+            .zip(q)
+            .map(|(x, y)| x.abs_diff(*y))
+            .fold(d.max_delta, u8::max);
+        d.bbox = Some(d.bbox.map_or((x, y, x, y), |(x0, y0, x1, y1)| {
+            (x0.min(x), y0.min(y), x1.max(x), y1.max(y))
+        }));
+        if d.first.len() < 8 {
+            d.first
+                .push(((x, y), [p[0], p[1], p[2], p[3]], [q[0], q[1], q[2], q[3]]));
+        }
+    }
+    d
+}
+
+/// Write `name_a.png`, `name_b.png` and `name_diff.png` (the difference times 16, so one level
+/// shows) into `dir`, for a CI artifact.
+///
+/// # Errors
+/// A file cannot be written.
+pub fn write_pair(dir: &Path, name: &str, a: &Frame, b: &Frame) -> Result<(), String> {
+    write_png(&dir.join(format!("{name}_a.png")), a)?;
+    write_png(&dir.join(format!("{name}_b.png")), b)?;
+    let rgba = a
+        .rgba
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(b.rgba.as_chunks::<4>().0)
+        .flat_map(|(p, q)| {
+            let e = |i: usize| p[i].abs_diff(q[i]).saturating_mul(16);
+            [e(0), e(1), e(2), 255]
+        })
+        .collect();
+    let diff = Frame {
+        rgba,
+        size: a.size,
+        software: a.software,
+        device: String::new(),
+    };
+    write_png(&dir.join(format!("{name}_diff.png")), &diff)
+}
+
+/// Where the repeat tests put the pictures of a mismatch: `ARC_SCENE_PNG_DIR`, else
+/// `target/image-diff/village` (the directory CI uploads).
+#[must_use]
+pub fn artifact_dir() -> std::path::PathBuf {
+    std::env::var("ARC_SCENE_PNG_DIR").map_or_else(
+        |_| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/image-diff/village"),
+        std::path::PathBuf::from,
+    )
 }
 
 /// Write a frame as PNG.
@@ -80,4 +258,24 @@ pub fn write_png(path: &Path, frame: &Frame) -> Result<(), String> {
     enc.write_header()
         .and_then(|mut w| w.write_image_data(&frame.rgba))
         .map_err(|e| e.to_string())
+}
+
+/// Panic unless the two frames are the same bits; the message says how they differ, and both
+/// pictures and their difference go to [`artifact_dir`] for the CI artifact.
+///
+/// # Panics
+/// When the frames differ.
+pub fn assert_same(a: &Frame, b: &Frame, what: &str) {
+    let d = compare(a, b);
+    if d.is_same() {
+        return;
+    }
+    let saved = write_pair(&artifact_dir(), &format!("repeat_{what}"), a, b);
+    panic!(
+        "{what} repeats: {d}
+device: {}
+pictures: {saved:?} in {}",
+        a.device,
+        artifact_dir().display()
+    );
 }

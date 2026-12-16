@@ -137,6 +137,10 @@ impl OitState {
         }
     }
 
+    pub(crate) fn describe_formats(&self) -> String {
+        format!("{:?} and {:?}", self.formats.0, self.formats.1)
+    }
+
     /// Targets of `size` (recreated on a change).
     pub(crate) fn ensure(&mut self, device: &wgpu::Device, size: (u32, u32)) {
         if self.target.as_ref().map(|t| t.size) != Some(size) {

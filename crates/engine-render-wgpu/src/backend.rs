@@ -1586,6 +1586,25 @@ impl WgpuBackend {
         format!("{} ({:?})", info.name, info.backend)
     }
 
+    /// Adapter, driver, device features and the transparency accumulator formats, for the log of
+    /// a test that compares renders (Phase 112).
+    pub fn describe_device(&self) -> String {
+        let info = self.adapter.get_info();
+        let oit = self
+            .oit
+            .as_ref()
+            .map_or_else(|| "not built yet".to_owned(), |o| o.describe_formats());
+        format!(
+            "adapter {} ({:?}, {:?}) driver `{}` `{}`\nfeatures {:?}\noit accumulators {oit}",
+            info.name,
+            info.backend,
+            info.device_type,
+            info.driver,
+            info.driver_info,
+            self.device.features()
+        )
+    }
+
     /// Read the offscreen color target back as tightly packed RGBA8 (sRGB-encoded), row 0 = top.
     pub fn read_offscreen_rgba8(&self) -> Result<Vec<u8>, RenderError> {
         let (w, h) = self.size;

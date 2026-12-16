@@ -15,7 +15,7 @@ use engine_sdk::{Material, MaterialId, PbrMap, PbrMaterialDesc, Resources, Scene
 use physics_materials::{SurfaceLibrary, SurfaceState};
 
 /// The weather the village is shown in.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Weather {
     /// Dry dusk.
     Dry,
@@ -284,17 +284,60 @@ pub fn photo_dir() -> PathBuf {
 }
 
 /// Decoded sets of this process: a test or a tour builds many villages and JPEG decoding is the
-/// slow part of a build.
-fn cached_set(root: &Path, name: &str) -> Option<Arc<PhotoSet>> {
-    type Cache = BTreeMap<(PathBuf, String), Option<Arc<PhotoSet>>>;
+/// slow part of a build. With `max_px` the maps are averaged down until neither side is longer
+/// (a software adapter draws a small picture and uploads faster, Phase 112).
+fn cached_set(root: &Path, name: &str, max_px: Option<u32>) -> Option<Arc<PhotoSet>> {
+    type Cache = BTreeMap<(PathBuf, String, Option<u32>), Option<Arc<PhotoSet>>>;
     static CACHE: Mutex<Cache> = Mutex::new(BTreeMap::new());
     let mut cache = CACHE
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     cache
-        .entry((root.to_path_buf(), name.to_owned()))
-        .or_insert_with(|| load_photo_set(root, name).ok().map(Arc::new))
+        .entry((root.to_path_buf(), name.to_owned(), max_px))
+        .or_insert_with(|| {
+            let mut set = load_photo_set(root, name).ok()?;
+            if let Some(max) = max_px {
+                for t in [&mut set.albedo, &mut set.normal, &mut set.orm]
+                    .into_iter()
+                    .chain(set.height.as_mut())
+                {
+                    *t = shrink(t, max);
+                }
+            }
+            Some(Arc::new(set))
+        })
         .clone()
+}
+
+/// `t` averaged in whole blocks until neither side is longer than `max` pixels.
+fn shrink(t: &ImportedTexture, max: u32) -> ImportedTexture {
+    let k = t.width.max(t.height).div_ceil(max.max(1)).max(1);
+    if k == 1 {
+        return t.clone();
+    }
+    let (w, h) = ((t.width / k).max(1), (t.height / k).max(1));
+    let mut rgba8 = Vec::with_capacity((w * h * 4) as usize);
+    for y in 0..h {
+        for x in 0..w {
+            let mut acc = [0u32; 4];
+            for (dy, dx) in (0..k).flat_map(|dy| (0..k).map(move |dx| (dy, dx))) {
+                let (sx, sy) = (
+                    (x * k + dx).min(t.width - 1),
+                    (y * k + dy).min(t.height - 1),
+                );
+                let i = ((sy * t.width + sx) * 4) as usize;
+                for (a, v) in acc.iter_mut().zip(&t.rgba8[i..i + 4]) {
+                    *a += u32::from(*v);
+                }
+            }
+            rgba8.extend(acc.map(|a| ((a + k * k / 2) / (k * k)) as u8));
+        }
+    }
+    ImportedTexture {
+        width: w,
+        height: h,
+        rgba8,
+    }
 }
 
 /// How a kit surface is drawn from a photographic set (v1.19, ADR-0114).
@@ -518,6 +561,16 @@ fn flat_normal(t: &ImportedTexture) -> ImportedTexture {
     }
 }
 
+/// The photographic sets to use: their directory and the longest side of a map in pixels (`None`
+/// keeps them whole).
+#[derive(Debug, Clone, Copy)]
+pub struct Photos<'a> {
+    /// Directory of the sets.
+    pub dir: &'a Path,
+    /// Longest side of a map; larger maps are averaged down.
+    pub max_px: Option<u32>,
+}
+
 /// Build the materials. `weather` sets the wetness of every surface and the colour of the ground;
 /// `glow` (0 by day, 1 at night) scales the lit windows; with `bump` false the normal maps are
 /// flat. With `photos` (a directory of photographic sets) the surfaces that have one use it and
@@ -529,11 +582,13 @@ pub fn build(
     res: &mut Resources<'_>,
     scene: &mut SceneState,
     dir: &Path,
-    photos: Option<&Path>,
+    photos: Option<Photos<'_>>,
     weather: Weather,
     glow: f32,
     bump: bool,
 ) -> Result<Looks, SdkError> {
+    let photo_max_px = photos.and_then(|p| p.max_px);
+    let photos = photos.map(|p| p.dir);
     let lib = village_library();
     let wet = SurfaceState {
         wetness: if weather == Weather::Wet { 1.0 } else { 0.0 },
@@ -562,7 +617,7 @@ pub fn build(
             let ph = photo(s)?;
             let set = sets
                 .entry(ph.set)
-                .or_insert_with(|| cached_set(root, ph.set));
+                .or_insert_with(|| cached_set(root, ph.set, photo_max_px));
             set.as_ref()?;
             Some(ph)
         });
@@ -682,7 +737,7 @@ pub fn build(
         }
     }
     // The ground: mossy earth, white under snow, darker when wet.
-    let photo_set = |name: &str| photos.and_then(|root| cached_set(root, name));
+    let photo_set = |name: &str| photos.and_then(|root| cached_set(root, name, photo_max_px));
     let ground_photo = photo_set("ground_meadow");
     let g = match &ground_photo {
         Some(p) => Maps {
@@ -766,6 +821,20 @@ pub fn build(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shrinking_averages_whole_blocks_and_keeps_small_maps() {
+        let t = ImportedTexture {
+            width: 4,
+            height: 2,
+            rgba8: (0..8u8).flat_map(|i| [i * 10, 0, 0, 255]).collect(),
+        };
+        assert_eq!(shrink(&t, 8).rgba8, t.rgba8, "already small enough");
+        let s = shrink(&t, 2);
+        assert_eq!((s.width, s.height), (2, 1));
+        // The left block is pixels 0, 1, 4, 5 (red 0, 10, 40, 50), the right 2, 3, 6, 7.
+        assert_eq!(s.rgba8, vec![25, 0, 0, 255, 45, 0, 0, 255]);
+    }
 
     #[test]
     fn the_library_has_every_surface_the_look_needs() {
