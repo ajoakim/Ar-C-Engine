@@ -417,6 +417,7 @@ fn pbr(
     }
     let tex = res.create_pbr_material(&PbrMaterialDesc {
         alpha_cutoff: 0.0,
+        parallax: 0.0,
         label,
         base: map(&maps.base),
         normal: maps.normal.as_ref().map(map),

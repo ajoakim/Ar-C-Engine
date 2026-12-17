@@ -272,6 +272,51 @@ pub struct PbrMaterialDesc<'a> {
     /// Alpha-test threshold (glTF `MASK`): a fragment whose base-colour alpha (map times factor) is
     /// below it is discarded; 0 draws every fragment.
     pub alpha_cutoff: f32,
+    /// Parallax occlusion depth (v1.23, ADR-0131) in uv units: how far the uv slides across the
+    /// surface at a grazing view when the ray goes from the top of the relief to its bottom. 0 is
+    /// off. The height map is the alpha channel of `orm` (1 = high, 0 = low); it needs `orm`.
+    pub parallax: f32,
+}
+
+/// Layers of the parallax march (the shader's `POM_STEPS` is the same).
+pub const POM_STEPS: u32 = 16;
+/// Smallest `v.n` the parallax march divides by, so a grazing ray cannot shoot across the map.
+pub const POM_MIN_COS: f32 = 0.12;
+
+/// CPU twin of the shader's parallax occlusion mapping: the uv a view ray hits the relief at.
+///
+/// `view_ts` is the unit direction to the eye in tangent space (x along +u, y along +v, z along the
+/// geometric normal), `height(uv)` the map (1 = high) and `depth` the uv units of
+/// [`PbrMaterialDesc::parallax`]. The ray steps down [`POM_STEPS`] layers until it is under the
+/// surface, then the hit is interpolated between the last two layers (parallax occlusion mapping).
+#[must_use]
+pub fn parallax_uv(
+    height: impl Fn(glam::Vec2) -> f32,
+    uv: glam::Vec2,
+    view_ts: Vec3,
+    depth: f32,
+) -> glam::Vec2 {
+    let layer = 1.0 / POM_STEPS as f32;
+    let delta = -glam::Vec2::new(view_ts.x, view_ts.y) / view_ts.z.max(POM_MIN_COS) * depth * layer;
+    let mut cur = uv;
+    let mut cur_d = 1.0 - height(cur);
+    let mut ray = 0.0_f32;
+    if cur_d <= 0.0 {
+        return uv;
+    }
+    for _ in 0..POM_STEPS {
+        if ray >= cur_d {
+            break;
+        }
+        cur += delta;
+        cur_d = 1.0 - height(cur);
+        ray += layer;
+    }
+    let prev = cur - delta;
+    let after = cur_d - ray;
+    let before = (1.0 - height(prev)) - (ray - layer);
+    let w = after / (after - before).min(-1.0e-6);
+    cur + (prev - cur) * w.clamp(0.0, 1.0)
 }
 
 /// CPU twin of the shader's alpha test: whether a fragment of `alpha` survives `cutoff` (0 = no
@@ -322,6 +367,7 @@ impl PbrMaterialDesc<'_> {
             self.emissive[1],
             self.emissive[2],
             self.alpha_cutoff,
+            self.parallax,
         ];
         if !f.iter().all(|x| x.is_finite() && *x >= 0.0) {
             return Err(crate::RenderError::InvalidLight(
@@ -335,6 +381,27 @@ impl PbrMaterialDesc<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parallax_leaves_flat_and_head_on_views_and_slides_pits_away_from_the_eye() {
+        use glam::Vec2;
+        let uv = Vec2::new(0.4, 0.6);
+        let grazing = Vec3::new(0.6, 0.0, 0.8);
+        // A map at the top (a flat top), no depth, or a view along the normal: no shift.
+        assert_eq!(parallax_uv(|_| 1.0, uv, grazing, 0.1), uv);
+        assert_eq!(parallax_uv(|_| 0.0, uv, grazing, 0.0), uv);
+        assert!((parallax_uv(|_| 0.0, uv, Vec3::Z, 0.1) - uv).length() < 1.0e-6);
+        // A flat pit at the bottom (height 0) seen at tan = 0.75: the ray slides `depth * tan`
+        // away from the eye along the tangent.
+        let hit = parallax_uv(|_| 0.0, uv, grazing, 0.1);
+        assert!((hit - Vec2::new(0.4 - 0.075, 0.6)).length() < 2.0e-3, "{hit}");
+        // The half-depth floor gives half the slide.
+        let half = parallax_uv(|_| 0.5, uv, grazing, 0.1);
+        assert!((half - Vec2::new(0.4 - 0.0375, 0.6)).length() < 2.0e-3, "{half}");
+        // A grazing ray is capped by POM_MIN_COS and stays finite.
+        let g = parallax_uv(|_| 0.0, uv, Vec3::new(1.0, 0.0, 0.0), 0.1);
+        assert!(g.is_finite() && (g.x - uv.x).abs() <= 0.1 / POM_MIN_COS + 1.0e-3);
+    }
 
     #[test]
     fn alpha_test_and_two_sided_normal() {

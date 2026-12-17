@@ -352,6 +352,9 @@ struct Ph {
     normal: f32,
     /// Dirt or moss in the crevices: colour (sRGB bytes) and amount.
     grime: Option<([u8; 3], f32)>,
+    /// Depth of the relief in photo uv units for parallax occlusion mapping (0: none). A cobble
+    /// set repeats every 2 m, so 0.025 is a 5 cm deep joint.
+    relief: f32,
 }
 
 fn photo(s: Surface) -> Option<Ph> {
@@ -362,8 +365,10 @@ fn photo(s: Surface) -> Option<Ph> {
             uv,
             normal,
             grime,
+            relief: 0.0,
         })
     };
+    let deep = |ph: Option<Ph>, relief| ph.map(|ph| Ph { relief, ..ph });
     let dirt = Some(([38, 32, 24], 0.7));
     let moss = Some(([52, 66, 30], 0.55));
     match s {
@@ -381,9 +386,9 @@ fn photo(s: Surface) -> Option<Ph> {
         Surface::Thatch => p("roof_thatch", [1.0; 3], 0.5, 1.0, None),
         Surface::Tile => p("roof_clay", [1.0; 3], 0.5, 1.2, None),
         Surface::Slate => p("roof_slate", [1.0; 3], 0.5, 1.2, None),
-        Surface::Stone => p("stone_old", [0.8; 3], 1.0, 1.0, moss),
-        Surface::Ashlar => p("stone_ashlar", [0.85, 0.8, 0.74], 1.5, 1.0, None),
-        Surface::Paving => p("cobble_a", [1.0; 3], 0.8, 1.2, dirt),
+        Surface::Stone => deep(p("stone_old", [0.8; 3], 1.0, 1.0, moss), 0.02),
+        Surface::Ashlar => deep(p("stone_ashlar", [0.85, 0.8, 0.74], 1.5, 1.0, None), 0.015),
+        Surface::Paving => deep(p("cobble_a", [1.0; 3], 0.8, 1.2, dirt), 0.03),
         Surface::Iron => p("iron_rust", [0.16, 0.15, 0.14], 1.0, 1.0, None),
         Surface::Bark => p("bark_oak", [0.8, 0.75, 0.7], 1.0, 1.2, None),
         _ => None,
@@ -571,6 +576,19 @@ fn flat_normal(t: &ImportedTexture) -> ImportedTexture {
     }
 }
 
+/// `orm` with `height` (the red channel of a height map of the same size) in its alpha, where the
+/// parallax march reads it; `None` for maps of different sizes.
+fn with_height(orm: &ImportedTexture, height: &ImportedTexture) -> Option<ImportedTexture> {
+    if (orm.width, orm.height) != (height.width, height.height) {
+        return None;
+    }
+    let mut out = orm.clone();
+    for (o, h) in out.rgba8.chunks_exact_mut(4).zip(height.rgba8.chunks_exact(4)) {
+        o[3] = h[0];
+    }
+    Some(out)
+}
+
 /// The photographic sets to use: their directory and the longest side of a map in pixels (`None`
 /// keeps them whole).
 #[derive(Debug, Clone, Copy)]
@@ -583,7 +601,7 @@ pub struct Photos<'a> {
 
 /// Build the materials. `weather` sets the wetness of every surface and the colour of the ground;
 /// `glow` (0 by day, 1 at night) scales the lit windows; with `bump` false the normal maps are
-/// flat. With `photos` (a directory of photographic sets) the surfaces that have one use it and
+/// flat; `pom` scales the parallax relief of paving and stone (0 off, 1 as authored). With `photos` (a directory of photographic sets) the surfaces that have one use it and
 /// the others, and every surface whose set is missing, keep the procedural maps.
 ///
 /// # Errors
@@ -596,6 +614,7 @@ pub fn build(
     weather: Weather,
     glow: f32,
     bump: bool,
+    pom: f32,
 ) -> Result<Looks, SdkError> {
     let photo_max_px = photos.and_then(|p| p.max_px);
     let photos = photos.map(|p| p.dir);
@@ -716,10 +735,20 @@ pub fn build(
                 .then(|| orm.map(wet_gloss))
                 .flatten();
             let orm = wet_orm.as_ref().or(orm);
+            // Parallax occlusion mapping reads the height from the orm alpha.
+            let relief = ph.as_ref().map_or(0.0, |ph| ph.relief) * pom;
+            let heightened = (relief > 0.0)
+                .then(|| {
+                    let h = ph.as_ref().and_then(|ph| sets[ph.set].as_ref())?.height.as_ref()?;
+                    with_height(orm?, h)
+                })
+                .flatten();
+            let orm = heightened.as_ref().or(orm);
             let glow_k = if s == Surface::Window { glow } else { 1.0 };
             let emissive = d.emissive.map(|e| e * glow_k);
             let id = res.create_pbr_material(&PbrMaterialDesc {
                 alpha_cutoff: 0.0,
+                parallax: if heightened.is_some() { relief } else { 0.0 },
                 label: "village",
                 base: map(base),
                 normal: normal.as_ref().map(map),
@@ -778,6 +807,7 @@ pub fn build(
     };
     let gid = res.create_pbr_material(&PbrMaterialDesc {
         alpha_cutoff: 0.0,
+        parallax: 0.0,
         label: "ground",
         base: map(&g.base),
         normal: g.normal.as_ref().map(map),
@@ -805,6 +835,7 @@ pub fn build(
     let mud_tex = noise_texture(64, [70, 52, 36], 20);
     let mid = res.create_pbr_material(&PbrMaterialDesc {
         alpha_cutoff: 0.0,
+        parallax: 0.0,
         label: "mud",
         base: map(mud_photo.as_ref().map_or(&mud_tex, |p| &p.albedo)),
         normal: mud_photo.as_ref().map(|p| map(&p.normal)),

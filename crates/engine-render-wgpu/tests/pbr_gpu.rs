@@ -223,6 +223,7 @@ fn run(case: &Case, with_point: bool) -> Option<f32> {
 fn desc() -> PbrMaterialDesc<'static> {
     PbrMaterialDesc {
         alpha_cutoff: 0.0,
+        parallax: 0.0,
         label: "pbr-test",
         base: PbrMap {
             width: 1,
@@ -385,4 +386,128 @@ fn a_destroyed_pbr_material_is_gone_and_a_bad_desc_is_rejected() {
     assert!(b.destroy_texture(id).is_err());
     d.base.width = 3;
     assert!(b.create_pbr_material(&d).is_err());
+}
+
+/// Parallax occlusion mapping (v1.23, ADR-0131) against `engine_render::parallax_uv`: a quad seen
+/// from the origin whose base red and height (the orm alpha) both ramp along u. The view ray slides
+/// the uv outwards from the centre, so the red of a pixel only matches the twin when the march, the
+/// tangent frame and the sign of v agree.
+#[test]
+fn parallax_occlusion_mapping_matches_the_twin() {
+    use engine_render::parallax_uv;
+    use glam::Vec2;
+    const T: u32 = 64;
+    let Some(mut b) = support::any_or_skip(N, N, "pbr_gpu_pom") else {
+        return;
+    };
+    let mesh = quad(&mut b);
+    let pipeline = b
+        .create_pipeline(&PipelineDesc {
+            double_sided: false,
+            label: "lit",
+            shader: ShaderId::LitTextured,
+            vertex_layout: VertexLayout::PosNormalUv,
+        })
+        .unwrap();
+    let ramp = |x: u32| (x * 4) as u8;
+    let (mut base, mut orm) = (Vec::new(), Vec::new());
+    for _y in 0..T {
+        for x in 0..T {
+            base.extend([ramp(x), 100, 60, 255]);
+            orm.extend([255, 255, 0, ramp(x)]);
+        }
+    }
+    fn map(d: &[u8]) -> PbrMap<'_> {
+        PbrMap {
+            width: T,
+            height: T,
+            rgba8: d,
+        }
+    }
+    let depth = 0.3;
+    let mut d = desc();
+    d.base = map(&base);
+    d.orm = Some(map(&orm));
+    d.parallax = depth;
+    let tex = b.create_pbr_material(&d).unwrap();
+    let model = Mat4::from_translation(Vec3::new(0.0, 0.0, -1.0));
+    let packet = FramePacket {
+        frame_index: 0,
+        light: SUN,
+        fog: DistanceFog::default(),
+        passes: vec![PassPacket {
+            name: "main".into(),
+            color_target: TextureId::BACKBUFFER,
+            depth_target: Some(TextureId::DEPTH),
+            clear_color: [0.0, 0.0, 0.0, 1.0],
+            clear_depth: 0.0,
+            draws: vec![DrawCommand {
+                blend: false,
+                pipeline,
+                mesh,
+                mvp: Mat4::IDENTITY,
+                model,
+                normal: Mat3::IDENTITY,
+                base_color: [1.0; 4],
+                texture: Some(tex),
+                morph: 0.0,
+            }],
+        }],
+        ..Default::default()
+    };
+    b.set_lights(&[]);
+    b.submit(&packet).unwrap();
+    let rgba = b.read_offscreen_rgba8().unwrap();
+
+    // Bilinear, repeating, texel centres at (i + 0.5) / T: the filter of the pbr sampler.
+    let bilinear = |uv: Vec2, f: &dyn Fn(u32) -> f32| {
+        let x = uv.x * T as f32 - 0.5;
+        let i = x.floor();
+        let at = |k: f32| f(k.rem_euclid(T as f32) as u32);
+        at(i) + (at(i + 1.0) - at(i)) * (x - i)
+    };
+    let height = |uv: Vec2| bilinear(uv, &|x| f32::from(ramp(x)) / 255.0);
+    let red = |uv: Vec2| bilinear(uv, &|x| decode_srgb(ramp(x)));
+    let sun = Vec3::from(SUN.color) * SUN.intensity;
+    let (mut shifted, mut checked) = (0, 0);
+    for py in (6..N).step_by(9) {
+        for px in (4..N).step_by(5) {
+            let p = Vec3::new(
+                (px as f32 + 0.5) / N as f32 * 2.0 - 1.0,
+                1.0 - (py as f32 + 0.5) / N as f32 * 2.0,
+                -0.5,
+            );
+            let uv = Vec2::new((p.x + 1.0) * 0.5, (1.0 - p.y) * 0.5);
+            let e = -p.normalize();
+            let uv2 = parallax_uv(height, uv, Vec3::new(e.x, -e.y, e.z), depth);
+            // Away from the texture seam, where the repeat wraps.
+            if !(0.05..0.95).contains(&uv2.x) {
+                continue;
+            }
+            let surface = PbrSurface {
+                albedo: Vec3::new(red(uv2), decode_srgb(100), decode_srgb(60)),
+                roughness: d.roughness,
+                metallic: 0.0,
+                clearcoat: 0.0,
+                clearcoat_roughness: 0.1,
+                reflectance: d.reflectance,
+                occlusion: 1.0,
+            };
+            let lin = pbr_shade(&surface, Vec3::Z, e, &[(Vec3::Z, sun)], Vec3::from(SUN.ambient));
+            checked += 1;
+            if (uv2.x - uv.x).abs() > 0.03 {
+                shifted += 1;
+            }
+            for c in 0..3 {
+                let want = encode_srgb(lin[c]) * 255.0;
+                let got = f32::from(rgba[((py * N + px) * 4) as usize + c]);
+                assert!(
+                    (want - got).abs() <= 3.0,
+                    "pixel ({px},{py}) channel {c}: gpu {got} cpu {want} (uv {uv} -> {uv2})"
+                );
+            }
+        }
+    }
+    assert!(checked >= 12, "{checked} pixels compared");
+    assert!(shifted >= 4, "only {shifted} pixels moved by the parallax");
 }

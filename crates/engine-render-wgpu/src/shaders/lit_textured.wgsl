@@ -561,9 +561,11 @@ fn pbr_accumulate(radiance: vec3<f32>, n: vec3<f32>, v: vec3<f32>, l: vec3<f32>)
 fn pbr_environment(ambient: vec3<f32>, dir: vec3<f32>) -> vec3<f32> {
   return ambient * (0.5 + 1.0 * (0.5 + 0.5 * dir.y));
 }
-// Tangent frame from screen-space derivatives (no tangent attribute), +Y of the map pointing
-// towards decreasing v.
-fn pbr_perturb(ng: vec3<f32>, rel: vec3<f32>, uv: vec2<f32>, ts: vec3<f32>) -> vec3<f32> {
+// Tangent frame from screen-space derivatives (no tangent attribute): the unit directions of
+// increasing u and increasing v in the tangent plane of `ng`, so +Y of a normal map points towards
+// decreasing v.
+struct Tbn { t: vec3<f32>, b: vec3<f32> };
+fn pbr_frame(ng: vec3<f32>, rel: vec3<f32>, uv: vec2<f32>) -> Tbn {
   let dp1 = dpdx(rel);
   let dp2 = dpdy(rel);
   let duv1 = dpdx(uv);
@@ -578,22 +580,65 @@ fn pbr_perturb(ng: vec3<f32>, rel: vec3<f32>, uv: vec2<f32>, ts: vec3<f32>) -> v
   b = b - ng * dot(ng, b);
   let tl = max(dot(t, t), 1.0e-20);
   let bl = max(dot(b, b), 1.0e-20);
-  return normalize(t * (inverseSqrt(tl) * ts.x) - b * (inverseSqrt(bl) * ts.y) + ng * ts.z);
+  return Tbn(t * inverseSqrt(tl), b * inverseSqrt(bl));
+}
+fn pbr_perturb(f: Tbn, ng: vec3<f32>, ts: vec3<f32>) -> vec3<f32> {
+  return normalize(f.t * ts.x - f.b * ts.y + ng * ts.z);
+}
+// Parallax occlusion mapping (v1.23, ADR-0131): the uv the view ray hits the relief at. The height
+// map is the alpha of the orm map (1 = high). The CPU twin is `engine_render::parallax_uv`; the
+// derivatives of the unshifted uv pick the mip level so the march stays in uniform control flow of
+// the filter.
+const POM_STEPS: i32 = 16;
+const POM_MIN_COS: f32 = 0.12;
+fn pom_depth(uv: vec2<f32>, gx: vec2<f32>, gy: vec2<f32>) -> f32 {
+  return 1.0 - textureSampleGrad(orm_tex, pbr_smp, uv, gx, gy).w;
+}
+fn pom_uv(uv: vec2<f32>, view_ts: vec3<f32>, depth: f32) -> vec2<f32> {
+  let gx = dpdx(uv);
+  let gy = dpdy(uv);
+  let layer = 1.0 / f32(POM_STEPS);
+  let delta = -view_ts.xy / max(view_ts.z, POM_MIN_COS) * depth * layer;
+  var cur = uv;
+  var cur_d = pom_depth(cur, gx, gy);
+  if (cur_d <= 0.0) {
+    return uv;
+  }
+  var ray = 0.0;
+  for (var k = 0; k < POM_STEPS; k = k + 1) {
+    if (ray >= cur_d) {
+      break;
+    }
+    cur = cur + delta;
+    cur_d = pom_depth(cur, gx, gy);
+    ray = ray + layer;
+  }
+  let prev = cur - delta;
+  let after = cur_d - ray;
+  let before = pom_depth(prev, gx, gy) - (ray - layer);
+  let w = after / min(after - before, -1.0e-6);
+  return cur + (prev - cur) * clamp(w, 0.0, 1.0);
 }
 fn main_pbr(i: VsOut) -> vec4<f32> {
   g_on = true;
   let ng = normalize(i.nrm) * g_side;
   var n = ng;
-  if (pbr.c.x > 0.5) {
-    let t = textureSample(normal_tex, pbr_smp, i.uv).xyz * 2.0 - 1.0;
-    n = pbr_perturb(ng, i.rel, i.uv, vec3<f32>(t.xy * pbr.b.y, t.z));
+  var uv = i.uv;
+  let fr_ts = pbr_frame(ng, i.rel, i.uv);
+  if (pbr.c.w > 0.0 && pbr.c.y > 0.5) {
+    let e = -normalize(i.rel);
+    uv = pom_uv(i.uv, vec3<f32>(dot(e, fr_ts.t), dot(e, fr_ts.b), dot(e, ng)), pbr.c.w);
   }
-  let tex = textureSample(base_tex, pbr_smp, i.uv) * draw.base_color;
+  if (pbr.c.x > 0.5) {
+    let t = textureSample(normal_tex, pbr_smp, uv).xyz * 2.0 - 1.0;
+    n = pbr_perturb(fr_ts, ng, vec3<f32>(t.xy * pbr.b.y, t.z));
+  }
+  let tex = textureSample(base_tex, pbr_smp, uv) * draw.base_color;
   var rough = pbr.a.x;
   var metal = pbr.a.y;
   var occl = 1.0;
   if (pbr.c.y > 0.5) {
-    let o = textureSample(orm_tex, pbr_smp, i.uv).xyz;
+    let o = textureSample(orm_tex, pbr_smp, uv).xyz;
     occl = mix(1.0, o.x, pbr.b.z);
     rough = rough * o.y;
     metal = metal * o.z;

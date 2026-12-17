@@ -187,6 +187,7 @@ fn run(case: &Case) -> Option<f32> {
     }
     let desc = PbrMaterialDesc {
         alpha_cutoff: 0.0,
+        parallax: 0.0,
         label: "ibl-test",
         base: map(&base),
         normal: normal.as_deref().map(map),

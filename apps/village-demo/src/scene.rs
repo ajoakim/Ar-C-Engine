@@ -45,6 +45,9 @@ pub struct Options {
     pub aberration: f32,
     /// Draw with the normal maps (off: every surface is flat shaded, for comparison).
     pub bump: bool,
+    /// Parallax occlusion mapping of the cobbles and stone: relief depth, 1 as authored (0 off,
+    /// at most 4; v1.23).
+    pub pom: f32,
     /// Depth of field: blur radius in pixels of what is infinitely far, at 720 lines (scaled
     /// with the picture height); 0 off, at most 12. The focus is the shot's target, so it only
     /// applies to a shot (not to a tour or a live camera).
@@ -75,6 +78,7 @@ impl Default for Options {
             grain: 0.05,
             aberration: 0.003,
             bump: true,
+            pom: 1.0,
             dof: 2.0,
             ssr: 1.0,
             shafts: 0.0,
@@ -265,6 +269,7 @@ impl App for Village {
             self.opts.weather,
             night,
             self.opts.bump,
+            self.opts.pom,
         )?;
         let dummy = build::Tavern {
             at: Vec3::ZERO,
