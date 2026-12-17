@@ -34,6 +34,7 @@ mod residency;
 mod resources;
 mod scene;
 mod shadow;
+mod shafts;
 mod ssr;
 mod taa;
 mod text;
@@ -149,6 +150,7 @@ pub use shadow::{
     CameraFrustum, Cascade, ContactShadowSettings, MAX_CASCADES, ShadowFrame, ShadowSettings,
     build_shadow_frame, cascade_splits, fit_cascade, light_basis,
 };
+pub use shafts::{LightShafts, SHAFT_SAMPLES, ShaftFrame};
 pub use ssr::{
     SSR_MAX_STEPS, SSR_REFINE, SSR_STRIDE_PX, ScreenSpaceReflections, SsrFrame, pack_surface,
     unpack_surface,

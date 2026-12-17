@@ -52,6 +52,9 @@ pub struct Options {
     /// Screen-space reflections: strength of the ray-marched reflection over the sky probe
     /// (0 off, at most 1, default 1).
     pub ssr: f32,
+    /// Light shafts from the sun: strength (0 off, at most 2). They fade in over the first three
+    /// degrees of sun elevation and are off for a sun below the horizon.
+    pub shafts: f32,
 }
 
 impl Default for Options {
@@ -74,6 +77,7 @@ impl Default for Options {
             bump: true,
             dof: 2.0,
             ssr: 1.0,
+            shafts: 0.0,
         }
     }
 }
@@ -278,10 +282,19 @@ impl App for Village {
         let built = build::assemble(res, scene, &looks, snow, night, clear)?;
         self.static_triangles = built.triangles;
         sky::setup(scene, self.opts.sun_deg, self.opts.azimuth_deg, snow)?;
+        let sun_colour = scene.light.color;
         if let Some(post) = scene.post.as_mut() {
             post.tonemap = self.opts.tonemap;
             post.grade.grain = self.opts.grain;
             post.grade.chromatic = self.opts.aberration;
+            if self.opts.shafts > 0.0 && self.opts.sun_deg > 0.0 {
+                post.shafts = Some(engine_sdk::LightShafts {
+                    intensity: self.opts.shafts * (self.opts.sun_deg / 3.0).min(1.0),
+                    sun_dir: sky::sun_dir(self.opts.sun_deg, self.opts.azimuth_deg).to_array(),
+                    color: sun_colour,
+                    ..engine_sdk::LightShafts::default()
+                });
+            }
             if self.opts.ssr > 0.0 {
                 post.ssr = Some(engine_sdk::ScreenSpaceReflections {
                     intensity: self.opts.ssr,

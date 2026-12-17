@@ -235,26 +235,17 @@ impl SsrState {
 
 /// Parity of the pass with its CPU twin on a synthetic frame (a glossy floor in front of a striped
 /// wall, the floor's roughness rising across the picture): the same colour, depth and G-buffer
-/// arrays feed both. The depth reaches the GPU through a `frag_depth` pass (`Depth32Float` cannot
-/// be a copy destination).
+/// arrays feed both.
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_util::{
+        H, W, colour_target, depth_view, device, read_colours, texture, upload, worst,
+    };
     use engine_render::{Environment, pack_surface};
     use glam::Vec3;
-
-    const W: usize = 64;
-    const H: usize = 64;
-
-    const DEPTH_WGSL: &str = r"
-@group(0) @binding(0) var d: texture_2d<f32>;
-@vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
-  let p = vec2<f32>(f32((i << 1u) & 2u), f32(i & 2u));
-  return vec4<f32>(p * 2.0 - 1.0, 0.0, 1.0);
-}
-@fragment fn fs(@builtin(position) pos: vec4<f32>) -> @builtin(frag_depth) f32 {
-  return textureLoad(d, vec2<i32>(pos.xy), 0).x;
-}";
+    use wgpu::TextureFormat as F;
+    use wgpu::TextureUsages as U;
 
     struct Inputs {
         frame: SsrFrame,
@@ -304,61 +295,6 @@ mod tests {
         }
     }
 
-    fn device(software: bool) -> Option<(wgpu::Device, wgpu::Queue, String)> {
-        let instance = wgpu::Instance::new(crate::backend::instance_descriptor(software));
-        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-            force_fallback_adapter: software,
-            ..Default::default()
-        }))
-        .ok()?;
-        let info = adapter.get_info();
-        if info.name.to_lowercase().contains("paravirtual") {
-            return None;
-        }
-        let (device, queue) =
-            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).ok()?;
-        Some((device, queue, format!("{} ({:?})", info.name, info.backend)))
-    }
-
-    fn texture(
-        device: &wgpu::Device,
-        label: &str,
-        format: wgpu::TextureFormat,
-        usage: wgpu::TextureUsages,
-    ) -> wgpu::Texture {
-        device.create_texture(&wgpu::TextureDescriptor {
-            label: Some(label),
-            size: wgpu::Extent3d {
-                width: W as u32,
-                height: H as u32,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format,
-            usage,
-            view_formats: &[],
-        })
-    }
-
-    fn upload(queue: &wgpu::Queue, t: &wgpu::Texture, bytes: &[u8], bpp: usize) {
-        queue.write_texture(
-            t.as_image_copy(),
-            bytes,
-            wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some((W * bpp) as u32),
-                rows_per_image: Some(H as u32),
-            },
-            wgpu::Extent3d {
-                width: W as u32,
-                height: H as u32,
-                depth_or_array_layers: 1,
-            },
-        );
-    }
-
     /// Run the pass on `i` and read back the colour target.
     fn run_gpu(
         device: &wgpu::Device,
@@ -367,17 +303,7 @@ mod tests {
         env: &Environment,
         s: &ScreenSpaceReflections,
     ) -> Vec<[f32; 3]> {
-        use wgpu::TextureFormat as F;
-        use wgpu::TextureUsages as U;
-        let f32s = |v: &[f32]| bytemuck::cast_slice::<f32, u8>(v).to_vec();
-        let rgba: Vec<f32> = i.src.iter().flat_map(|c| [c[0], c[1], c[2], 1.0]).collect();
-        let target = texture(
-            device,
-            "ssr-target",
-            F::Rgba32Float,
-            U::RENDER_ATTACHMENT | U::TEXTURE_BINDING | U::COPY_SRC | U::COPY_DST,
-        );
-        upload(queue, &target, &f32s(&rgba), 16);
+        let target = colour_target(device, queue, &i.src);
         let target_view = target.create_view(&Default::default());
         let gbuf = texture(
             device,
@@ -385,69 +311,9 @@ mod tests {
             F::Rgba32Float,
             U::TEXTURE_BINDING | U::COPY_DST,
         );
-        upload(
-            queue,
-            &gbuf,
-            &f32s(&i.gbuf.iter().flatten().copied().collect::<Vec<_>>()),
-            16,
-        );
+        let g: Vec<f32> = i.gbuf.iter().flatten().copied().collect();
+        upload(queue, &gbuf, bytemuck::cast_slice(&g), 16);
         let gbuf_view = gbuf.create_view(&Default::default());
-        // Depth through a frag_depth pass from an R32Float copy.
-        let dsrc = texture(
-            device,
-            "ssr-depth-src",
-            F::R32Float,
-            U::TEXTURE_BINDING | U::COPY_DST,
-        );
-        upload(queue, &dsrc, &f32s(&i.depth), 4);
-        let depth = texture(
-            device,
-            "ssr-depth",
-            F::Depth32Float,
-            U::RENDER_ATTACHMENT | U::TEXTURE_BINDING,
-        );
-        let depth_view = depth.create_view(&Default::default());
-        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("ssr-depth-fill"),
-            source: wgpu::ShaderSource::Wgsl(DEPTH_WGSL.into()),
-        });
-        let dpipe = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("ssr-depth-fill"),
-            layout: None,
-            vertex: wgpu::VertexState {
-                module: &module,
-                entry_point: Some("vs"),
-                compilation_options: Default::default(),
-                buffers: &[],
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &module,
-                entry_point: Some("fs"),
-                compilation_options: Default::default(),
-                targets: &[],
-            }),
-            primitive: wgpu::PrimitiveState::default(),
-            depth_stencil: Some(wgpu::DepthStencilState {
-                format: F::Depth32Float,
-                depth_write_enabled: Some(true),
-                depth_compare: Some(wgpu::CompareFunction::Always),
-                stencil: wgpu::StencilState::default(),
-                bias: wgpu::DepthBiasState::default(),
-            }),
-            multisample: wgpu::MultisampleState::default(),
-            multiview_mask: None,
-            cache: None,
-        });
-        let dgroup = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: None,
-            layout: &dpipe.get_bind_group_layout(0),
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: wgpu::BindingResource::TextureView(
-                    &dsrc.create_view(&Default::default()),
-                ),
-            }],
-        });
         let ibl = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("ssr-ibl"),
             size: engine_render::IBL_BYTES,
@@ -455,29 +321,9 @@ mod tests {
             mapped_at_creation: false,
         });
         queue.write_buffer(&ibl, 0, bytemuck::cast_slice(&env.gpu_words()));
-        let mut state = SsrState::new(device, F::Rgba32Float);
         let mut enc = device.create_command_encoder(&Default::default());
-        {
-            let mut rp = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("ssr-depth-fill"),
-                color_attachments: &[],
-                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: &depth_view,
-                    depth_ops: Some(wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(0.0),
-                        store: wgpu::StoreOp::Store,
-                    }),
-                    stencil_ops: None,
-                }),
-                timestamp_writes: None,
-                occlusion_query_set: None,
-                multiview_mask: None,
-            });
-            rp.set_pipeline(&dpipe);
-            rp.set_bind_group(0, &dgroup, &[]);
-            rp.draw(0..3, 0..1);
-        }
-        state.record(
+        let depth = depth_view(device, queue, &mut enc, &i.depth);
+        SsrState::new(device, F::Rgba32Float).record(
             device,
             queue,
             &mut enc,
@@ -485,7 +331,7 @@ mod tests {
             &SsrInputs {
                 frame: i.frame,
                 ibl_intensity: 1.0,
-                depth: &depth_view,
+                depth: &depth,
                 gbuf: &gbuf_view,
                 ibl: &ibl,
                 size: (W as u32, H as u32),
@@ -494,37 +340,7 @@ mod tests {
             &target_view,
             None,
         );
-        let buf = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("ssr-readback"),
-            size: (W * H * 16) as u64,
-            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-            mapped_at_creation: false,
-        });
-        enc.copy_texture_to_buffer(
-            target.as_image_copy(),
-            wgpu::TexelCopyBufferInfo {
-                buffer: &buf,
-                layout: wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some((W * 16) as u32),
-                    rows_per_image: Some(H as u32),
-                },
-            },
-            wgpu::Extent3d {
-                width: W as u32,
-                height: H as u32,
-                depth_or_array_layers: 1,
-            },
-        );
-        queue.submit([enc.finish()]);
-        buf.slice(..)
-            .map_async(wgpu::MapMode::Read, |r| r.expect("map"));
-        device
-            .poll(wgpu::PollType::wait_indefinitely())
-            .expect("poll");
-        let data = buf.slice(..).get_mapped_range().expect("range");
-        let px: &[f32] = bytemuck::cast_slice(&data);
-        px.chunks(4).map(|c| [c[0], c[1], c[2]]).collect()
+        read_colours(device, queue, enc, &target)
     }
 
     #[test]
@@ -550,13 +366,7 @@ mod tests {
                 continue;
             };
             let got = run_gpu(&device, &queue, &i, &env, &s);
-            let (mut worst, mut at) = (0.0_f32, 0);
-            for (k, (g, w)) in got.iter().zip(&want).enumerate() {
-                let d = (0..3).map(|c| (g[c] - w[c]).abs()).fold(0.0, f32::max);
-                if d > worst {
-                    (worst, at) = (d, k);
-                }
-            }
+            let (worst, at) = worst(&got, &want);
             println!(
                 "{name}: worst difference {worst} at ({}, {}): gpu {:?} cpu {:?}; {changed} reflected pixels",
                 at % W,

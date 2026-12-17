@@ -493,6 +493,43 @@ fn wet_cobbles_reflect_the_buildings_with_screen_space_reflections() {
 }
 
 #[test]
+fn light_shafts_brighten_the_sky_towards_a_low_sun() {
+    if !have_adapter("shafts") {
+        return;
+    }
+    // The valley at a 3 degree sun, azimuth 242 (behind the castle), with and without the pass:
+    // the upper half (sky and hill) gains light, the lower half (town and river, mostly
+    // geometry) hardly changes.
+    let spec = Spec::new("aerial").sun(3);
+    let draw = |shafts: f32| {
+        let mut o = spec.options();
+        o.azimuth_deg = 242.0;
+        o.shafts = shafts;
+        render_with(o, frames(), 1.0 / 60.0, |_| {})
+            .expect("render")
+            .1
+    };
+    let (on, off) = (draw(1.0), draw(0.0));
+    let (w, h) = on.size;
+    let half = (w * h / 2 * 4) as usize;
+    let gain = |lo: usize, hi: usize| {
+        let n = ((hi - lo) / 4) as f32;
+        (lo..hi)
+            .step_by(4)
+            .map(|i| f32::from(on.rgba[i]) - f32::from(off.rgba[i]))
+            .sum::<f32>()
+            / n
+    };
+    let (sky, ground) = (gain(0, half), gain(half, on.rgba.len()));
+    println!("shafts add {sky:.2} red levels above and {ground:.2} below");
+    assert!(sky > 3.0, "the sky gains the shafts: {sky}");
+    assert!(
+        sky > 2.0 * ground.max(0.0),
+        "the shafts are in the sky: {sky} vs {ground}"
+    );
+}
+
+#[test]
 fn the_picture_does_not_depend_on_the_order_of_the_instances() {
     if !have_adapter("instance order") {
         return;

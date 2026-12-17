@@ -28,10 +28,13 @@ mod program;
 pub mod rt;
 mod shader_reload;
 mod shadow;
+mod shafts;
 mod ssr;
 mod stage;
 mod taa;
 mod target;
+#[cfg(test)]
+mod test_util;
 mod text_pass;
 mod tile_array;
 mod tile_decode;

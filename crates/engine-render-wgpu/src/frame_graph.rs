@@ -38,6 +38,7 @@ pub(crate) const RT_TRACE: &str = "rt-trace";
 pub(crate) const DENOISE: &str = "denoise";
 pub(crate) const SKY: &str = "sky";
 pub(crate) const SSR: &str = "ssr";
+pub(crate) const SHAFTS: &str = "light-shafts";
 pub(crate) const WATER: &str = "water";
 pub(crate) const FOG_APPLY: &str = "fog-apply";
 pub(crate) const OIT_ACCUM: &str = "oit-accum";
@@ -55,7 +56,7 @@ pub(crate) const TEXT: &str = "text";
 pub(crate) const OVERLAY: &str = "overlay";
 
 /// Every pass name the frame can run, in declaration (recording) order.
-const ALL: [&str; 40] = [
+const ALL: [&str; 41] = [
     CULL,
     INST_CULL,
     CLUSTER_CULL,
@@ -85,6 +86,7 @@ const ALL: [&str; 40] = [
     FOG_APPLY,
     OIT_ACCUM,
     OIT_RESOLVE,
+    SHAFTS,
     VELOCITY,
     EXPOSURE_HIST,
     EXPOSURE,
@@ -167,6 +169,8 @@ pub(crate) struct FrameFlags {
     pub water: bool,
     /// The screen-space reflection pass runs between the sky and the water (v1.22).
     pub ssr: bool,
+    /// The light shaft pass runs after the fog and the transparent resolve (v1.22).
+    pub shafts: bool,
 }
 
 /// Declare the frame for `flags`.
@@ -398,7 +402,7 @@ pub(crate) fn declare(flags: FrameFlags) -> RenderGraph {
     } else {
         taa_or_ldr
     };
-    let passes: [(&str, &[&str], &[&str]); 40] = [
+    let passes: [(&str, &[&str], &[&str]); 41] = [
         (CULL, &[], &["draw-args"]),
         (INST_CULL, &[], &["inst-args"]),
         (CLUSTER_CULL, &[], &["cluster-lists"]),
@@ -461,6 +465,7 @@ pub(crate) fn declare(flags: FrameFlags) -> RenderGraph {
             &["oit-accum", "oit-reveal", "hdr-b"],
             &["hdr-b"],
         ),
+        (SHAFTS, &[DEPTH, "hdr-b"], &["hdr-b"]),
         (VELOCITY, &[DEPTH], &["velocity"]),
         (EXPOSURE_HIST, &["hdr-b"], &["exposure-hist"]),
         (
@@ -508,6 +513,7 @@ pub(crate) fn declare(flags: FrameFlags) -> RenderGraph {
         (FOG_LIGHT, flags.fog),
         (FOG_INTEGRATE, flags.fog),
         (SSR, flags.ssr),
+        (SHAFTS, flags.shafts),
         (WATER, flags.water),
         (FOG_APPLY, flags.fog),
         (VELOCITY, on(flags.finish.taa)),
@@ -574,6 +580,7 @@ pub(crate) fn glare_bloom_sharing(size: (u32, u32)) -> Vec<Option<usize>> {
         fog: false,
         water: false,
         ssr: false,
+        shafts: false,
     };
     let Ok(compiled) = declare(flags).compile() else {
         return vec![None; glare_levels(size.0, size.1)];
@@ -649,6 +656,7 @@ mod tests {
             fog: false,
             water: false,
             ssr: false,
+            shafts: false,
         }
     }
 
@@ -783,6 +791,24 @@ mod tests {
         assert!(
             !order(f).contains(&SSR),
             "no reflections without the hdr chain"
+        );
+    }
+
+    #[test]
+    fn the_shaft_pass_runs_after_the_fog_and_the_transparent_resolve_before_the_exposure() {
+        let mut f = flags(true, false, false, all_post());
+        assert!(!order(f).contains(&SHAFTS));
+        f.shafts = true;
+        f.fog = true;
+        f.oit = true;
+        let o = order(f);
+        let at = |n| o.iter().position(|p| *p == n).expect(n);
+        assert!(at(FOG_APPLY) < at(SHAFTS) && at(OIT_RESOLVE) < at(SHAFTS));
+        assert!(at(SHAFTS) < at(EXPOSURE) && at(SHAFTS) < at(COMPOSITE));
+        f.hdr = false;
+        assert!(
+            !order(f).contains(&SHAFTS),
+            "no shafts without the hdr chain"
         );
     }
 

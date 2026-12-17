@@ -96,6 +96,9 @@ pub struct PostSettings {
     /// default; v1.22). Needs an image-based lighting environment (the sky probe is the fallback
     /// it replaces where a ray hits).
     pub ssr: Option<crate::ssr::ScreenSpaceReflections>,
+    /// Screen-space light shafts from the sun, after the fog and the transparent resolve (`None` =
+    /// off, the default; v1.22).
+    pub shafts: Option<crate::shafts::LightShafts>,
     /// Camera-relative view-projection of this frame (filled by the runtime; apps leave it
     /// default). The reflection march projects with it.
     pub view_proj: Mat4,
@@ -407,6 +410,7 @@ impl Default for PostSettings {
             grade: GradeSettings::default(),
             dof: None,
             ssr: None,
+            shafts: None,
             view_proj: Mat4::IDENTITY,
             taa: None,
             prev_view_proj: Mat4::IDENTITY,
@@ -452,6 +456,7 @@ impl PostSettings {
             && self.grade.validate().is_ok()
             && self.dof.is_none_or(|d| d.validate().is_ok())
             && self.ssr.is_none_or(|s| s.validate().is_ok())
+            && self.shafts.is_none_or(|s| s.validate().is_ok())
             && self.taa.is_none_or(|t| t.validate().is_ok())
             && self.auto_exposure.is_none_or(|a| a.validate())
             && self.ray_tracing.is_none_or(|r| r.validate())

@@ -350,6 +350,8 @@ pub struct WgpuBackend {
     water: Option<crate::water::WaterState>,
     /// Screen-space reflection pass (v1.22), built on the first frame that asks for it.
     ssr: Option<crate::ssr::SsrState>,
+    /// Light shaft pass (v1.22), built on the first frame that asks for it.
+    shafts: Option<crate::shafts::ShaftsState>,
     /// Intensity of the image-based lighting environment of the current frame (0 = none).
     ibl_intensity: f32,
     /// Draws that moved by themselves since the last frame (one-shot, Phase 27).
@@ -860,6 +862,7 @@ impl WgpuBackend {
             fog: None,
             water: None,
             ssr: None,
+            shafts: None,
             ibl_intensity: 0.0,
             motion_in: Vec::new(),
             transparent_in: None,
@@ -2071,7 +2074,26 @@ impl WgpuBackend {
         if ssr_cfg.is_some() && self.ssr.is_none() {
             self.ssr = Some(crate::ssr::SsrState::new(&self.device, HDR_FORMAT));
         }
+        // Light shafts (v1.22): need the HDR chain and the sun in front of the camera.
+        let shafts_cfg: Option<(engine_render::LightShafts, [f32; 2])> = self
+            .post
+            .as_ref()
+            .and_then(|p| p.shafts.map(|s| (s, p.view_proj)))
+            .filter(|(s, _)| s.is_active() && hdr)
+            .and_then(|(s, vp)| {
+                let (w, h) = self.render_size();
+                s.sun_pixel(
+                    &engine_render::ShaftFrame { view_proj: vp },
+                    w as usize,
+                    h as usize,
+                )
+                .map(|px| (s, px))
+            });
+        if shafts_cfg.is_some() && self.shafts.is_none() {
+            self.shafts = Some(crate::shafts::ShaftsState::new(&self.device, HDR_FORMAT));
+        }
         let flags = FrameFlags {
+            shafts: shafts_cfg.is_some(),
             fog: fog_cfg.is_some(),
             water: water_cfg.is_some(),
             ssr: ssr_cfg.is_some(),
@@ -2745,6 +2767,35 @@ impl WgpuBackend {
                         state.record_resolve(
                             &self.device,
                             &mut encoder,
+                            chain.composite_view(),
+                            ts,
+                        );
+                    }
+                }
+                frame_graph::SHAFTS => {
+                    if let (Some(shafts), Some((cfg, sun)), Some(chain), Some(depth)) = (
+                        self.shafts.as_mut(),
+                        shafts_cfg.as_ref(),
+                        self.post_chain.as_ref(),
+                        self.depth.as_ref(),
+                    ) {
+                        let pass_ts = stamps.pass(frame_graph::SHAFTS);
+                        let ts = pass_ts.as_ref().and_then(|t| t.writes(true, true)).map(
+                            |(set, b, e)| wgpu::RenderPassTimestampWrites {
+                                query_set: set,
+                                beginning_of_pass_write_index: b,
+                                end_of_pass_write_index: e,
+                            },
+                        );
+                        shafts.record(
+                            &self.device,
+                            &self.queue,
+                            &mut encoder,
+                            cfg,
+                            *sun,
+                            &depth.1,
+                            chain.size(),
+                            chain.composite_texture(),
                             chain.composite_view(),
                             ts,
                         );
