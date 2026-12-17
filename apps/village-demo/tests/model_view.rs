@@ -78,8 +78,11 @@ fn glb() -> Vec<u8> {
     out
 }
 
+/// One file per call: the tests run in parallel, and a shared path is rewritten under a reader.
 fn file() -> std::path::PathBuf {
-    let p = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("quad.glb");
+    static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let p = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("quad-{n}.glb"));
     std::fs::write(&p, glb()).expect("write glb");
     p
 }
