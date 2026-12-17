@@ -49,7 +49,9 @@ impl CasterKind {
 
     fn layout(self) -> VertexLayout {
         match self {
-            Self::Plain | Self::Instanced | Self::Masked | Self::MaskedInstanced => VertexLayout::PosNormalUv,
+            Self::Plain | Self::Instanced | Self::Masked | Self::MaskedInstanced => {
+                VertexLayout::PosNormalUv
+            }
             Self::Morph => VertexLayout::PosNormalUvMorph,
             Self::MorphColor => VertexLayout::PosNormalUvMorphColor,
         }

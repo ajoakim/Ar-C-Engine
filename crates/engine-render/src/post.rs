@@ -92,6 +92,13 @@ pub struct PostSettings {
     pub grade: GradeSettings,
     /// Depth of field after the temporal resolve (`None` = off, the default; v1.21).
     pub dof: Option<crate::dof::DepthOfField>,
+    /// Screen-space reflections of the lit image, between the sky and the water (`None` = off, the
+    /// default; v1.22). Needs an image-based lighting environment (the sky probe is the fallback
+    /// it replaces where a ray hits).
+    pub ssr: Option<crate::ssr::ScreenSpaceReflections>,
+    /// Camera-relative view-projection of this frame (filled by the runtime; apps leave it
+    /// default). The reflection march projects with it.
+    pub view_proj: Mat4,
     /// Temporal anti-aliasing and the temporal upscaler (`None` = off, the default; Phase 27).
     pub taa: Option<TaaSettings>,
     /// Camera-relative view-projection of the previous frame (filled by the runtime; apps leave
@@ -399,6 +406,8 @@ impl Default for PostSettings {
             frame_index: 0,
             grade: GradeSettings::default(),
             dof: None,
+            ssr: None,
+            view_proj: Mat4::IDENTITY,
             taa: None,
             prev_view_proj: Mat4::IDENTITY,
             fog: None,
@@ -442,6 +451,7 @@ impl PostSettings {
             && (0.1..=16.0).contains(&self.sun_size)
             && self.grade.validate().is_ok()
             && self.dof.is_none_or(|d| d.validate().is_ok())
+            && self.ssr.is_none_or(|s| s.validate().is_ok())
             && self.taa.is_none_or(|t| t.validate().is_ok())
             && self.auto_exposure.is_none_or(|a| a.validate())
             && self.ray_tracing.is_none_or(|r| r.validate())

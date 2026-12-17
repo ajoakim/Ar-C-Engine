@@ -159,6 +159,12 @@ impl App for ModelView {
             post.grade.grain = self.opts.grain;
             post.grade.chromatic = self.opts.aberration;
             post.fog = None; // the village's haze is tuned in tens of metres
+            if self.opts.ssr > 0.0 {
+                post.ssr = Some(engine_sdk::ScreenSpaceReflections {
+                    intensity: self.opts.ssr,
+                    ..engine_sdk::ScreenSpaceReflections::default()
+                });
+            }
             if self.opts.dof > 0.0 {
                 post.dof = Some(DepthOfField {
                     focus_m: dist as f32,

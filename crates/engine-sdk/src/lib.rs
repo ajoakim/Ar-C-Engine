@@ -56,7 +56,7 @@ pub use engine_render::{
 };
 pub use engine_render::{
     AoSettings, ColorLut, DepthOfField, DrawMotion, GradeSettings, Occluder, OitSettings,
-    ProbeSettings, ProbeVolume, TaaSettings, bake_probe_volume,
+    ProbeSettings, ProbeVolume, ScreenSpaceReflections, TaaSettings, bake_probe_volume,
 };
 pub use engine_render::{
     AtmosphereSettings, AtmosphereTables, AutoExposure, Camera, CloudMap, CloudQuality,

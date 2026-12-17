@@ -37,6 +37,7 @@ pub(crate) const CLOUDS: &str = "clouds";
 pub(crate) const RT_TRACE: &str = "rt-trace";
 pub(crate) const DENOISE: &str = "denoise";
 pub(crate) const SKY: &str = "sky";
+pub(crate) const SSR: &str = "ssr";
 pub(crate) const WATER: &str = "water";
 pub(crate) const FOG_APPLY: &str = "fog-apply";
 pub(crate) const OIT_ACCUM: &str = "oit-accum";
@@ -54,7 +55,7 @@ pub(crate) const TEXT: &str = "text";
 pub(crate) const OVERLAY: &str = "overlay";
 
 /// Every pass name the frame can run, in declaration (recording) order.
-const ALL: [&str; 39] = [
+const ALL: [&str; 40] = [
     CULL,
     INST_CULL,
     CLUSTER_CULL,
@@ -79,6 +80,7 @@ const ALL: [&str; 39] = [
     RT_TRACE,
     DENOISE,
     SKY,
+    SSR,
     WATER,
     FOG_APPLY,
     OIT_ACCUM,
@@ -163,6 +165,8 @@ pub(crate) struct FrameFlags {
     pub fog: bool,
     /// The water plane pass runs (Phase 87).
     pub water: bool,
+    /// The screen-space reflection pass runs between the sky and the water (v1.22).
+    pub ssr: bool,
 }
 
 /// Declare the frame for `flags`.
@@ -394,7 +398,7 @@ pub(crate) fn declare(flags: FrameFlags) -> RenderGraph {
     } else {
         taa_or_ldr
     };
-    let passes: [(&str, &[&str], &[&str]); 39] = [
+    let passes: [(&str, &[&str], &[&str]); 40] = [
         (CULL, &[], &["draw-args"]),
         (INST_CULL, &[], &["inst-args"]),
         (CLUSTER_CULL, &[], &["cluster-lists"]),
@@ -444,6 +448,7 @@ pub(crate) fn declare(flags: FrameFlags) -> RenderGraph {
             &["scene-hdr", "bloom-0", DEPTH, "atmo-luts", "rt-vis"],
             &["hdr-b"],
         ),
+        (SSR, &[DEPTH, "gbuf", "hdr-b"], &["hdr-b"]),
         (WATER, &[DEPTH, "hdr-b"], &["hdr-b"]),
         (FOG_APPLY, &["fog-volume", DEPTH, "hdr-b"], &["hdr-b"]),
         (
@@ -502,6 +507,7 @@ pub(crate) fn declare(flags: FrameFlags) -> RenderGraph {
         (FOG_INJECT, flags.fog),
         (FOG_LIGHT, flags.fog),
         (FOG_INTEGRATE, flags.fog),
+        (SSR, flags.ssr),
         (WATER, flags.water),
         (FOG_APPLY, flags.fog),
         (VELOCITY, on(flags.finish.taa)),
@@ -567,6 +573,7 @@ pub(crate) fn glare_bloom_sharing(size: (u32, u32)) -> Vec<Option<usize>> {
         oit: false,
         fog: false,
         water: false,
+        ssr: false,
     };
     let Ok(compiled) = declare(flags).compile() else {
         return vec![None; glare_levels(size.0, size.1)];
@@ -641,6 +648,7 @@ mod tests {
             oit: false,
             fog: false,
             water: false,
+            ssr: false,
         }
     }
 
@@ -758,6 +766,24 @@ mod tests {
         assert!(at(SKY) < at(WATER) && at(WATER) < at(FOG_APPLY) && at(FOG_APPLY) < at(COMPOSITE));
         f.hdr = false;
         assert!(!order(f).contains(&WATER), "no water without the hdr chain");
+    }
+
+    #[test]
+    fn the_ssr_pass_runs_after_the_sky_before_the_water_and_only_with_the_hdr_chain() {
+        let mut f = flags(true, false, false, all_post());
+        assert!(!order(f).contains(&SSR));
+        f.ssr = true;
+        f.water = true;
+        f.fog = true;
+        let o = order(f);
+        let at = |n| o.iter().position(|p| *p == n).expect(n);
+        assert!(at(SKY) < at(SSR) && at(SSR) < at(WATER) && at(SSR) < at(FOG_APPLY));
+        assert!(at(SSR) < at(COMPOSITE));
+        f.hdr = false;
+        assert!(
+            !order(f).contains(&SSR),
+            "no reflections without the hdr chain"
+        );
     }
 
     #[test]

@@ -49,6 +49,9 @@ pub struct Options {
     /// with the picture height); 0 off, at most 12. The focus is the shot's target, so it only
     /// applies to a shot (not to a tour or a live camera).
     pub dof: f32,
+    /// Screen-space reflections: strength of the ray-marched reflection over the sky probe
+    /// (0 off, at most 1, default 1).
+    pub ssr: f32,
 }
 
 impl Default for Options {
@@ -70,6 +73,7 @@ impl Default for Options {
             aberration: 0.003,
             bump: true,
             dof: 2.0,
+            ssr: 1.0,
         }
     }
 }
@@ -278,6 +282,12 @@ impl App for Village {
             post.tonemap = self.opts.tonemap;
             post.grade.grain = self.opts.grain;
             post.grade.chromatic = self.opts.aberration;
+            if self.opts.ssr > 0.0 {
+                post.ssr = Some(engine_sdk::ScreenSpaceReflections {
+                    intensity: self.opts.ssr,
+                    ..engine_sdk::ScreenSpaceReflections::default()
+                });
+            }
         }
         self.sky_ibl = scene.ibl.intensity;
         self.sky_ambient = scene.light.ambient;

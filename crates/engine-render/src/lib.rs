@@ -34,6 +34,7 @@ mod residency;
 mod resources;
 mod scene;
 mod shadow;
+mod ssr;
 mod taa;
 mod text;
 mod tile_array;
@@ -147,6 +148,10 @@ pub use scene::{DrawItem, RenderItem, RenderScene, extract};
 pub use shadow::{
     CameraFrustum, Cascade, ContactShadowSettings, MAX_CASCADES, ShadowFrame, ShadowSettings,
     build_shadow_frame, cascade_splits, fit_cascade, light_basis,
+};
+pub use ssr::{
+    SSR_MAX_STEPS, SSR_REFINE, SSR_STRIDE_PX, ScreenSpaceReflections, SsrFrame, pack_surface,
+    unpack_surface,
 };
 pub use taa::{
     DrawMotion, HistoryKey, HistoryTracker, MAX_JITTER_PHASES, MIN_RENDER_SCALE, TaaSettings,

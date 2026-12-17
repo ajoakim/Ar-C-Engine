@@ -456,6 +456,43 @@ fn bump_maps_and_the_sky_change_the_picture() {
 }
 
 #[test]
+fn wet_cobbles_reflect_the_buildings_with_screen_space_reflections() {
+    if !have_adapter("ssr") {
+        return;
+    }
+    // The wet street shot with and without the pass (`Options::ssr` defaults to on): the paving in
+    // the lower half of the picture changes (it shows the lit house fronts instead of only the
+    // sky probe), far more than the facades above (the wet walls reflect a little).
+    let spec = Spec::new("cobbles").weather(Weather::Wet);
+    let on = pic(spec);
+    let off = draw_with(spec, |s| {
+        if let Some(p) = s.post.as_mut() {
+            p.ssr = None;
+        }
+    });
+    let (w, h) = on.size;
+    let half = (w * h / 2 * 4) as usize;
+    let changed = |lo: usize, hi: usize| {
+        let n = (hi - lo) / 4;
+        let bad = (lo..hi)
+            .step_by(4)
+            .filter(|&i| (0..3).any(|c| on.rgba[i + c].abs_diff(off.rgba[i + c]) > 6))
+            .count();
+        bad as f32 / n as f32
+    };
+    let (ground, above) = (changed(half, on.rgba.len()), changed(0, half));
+    println!("ssr changes {ground:.3} of the paving pixels and {above:.3} above");
+    assert!(
+        ground > 0.05,
+        "the wet paving reflects its surroundings: {ground}"
+    );
+    assert!(
+        ground > 2.0 * above,
+        "the change is on the paving, not the facades: {ground} vs {above}"
+    );
+}
+
+#[test]
 fn the_picture_does_not_depend_on_the_order_of_the_instances() {
     if !have_adapter("instance order") {
         return;

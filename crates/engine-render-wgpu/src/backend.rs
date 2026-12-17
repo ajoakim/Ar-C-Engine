@@ -102,10 +102,10 @@ static SOFTWARE_GATE: (
     std::sync::Condvar,
 ) = (Mutex::new((None, 0)), std::sync::Condvar::new());
 
-struct SoftwareGate;
+pub(crate) struct SoftwareGate;
 
 impl SoftwareGate {
-    fn enter() -> Self {
+    pub(crate) fn enter() -> Self {
         let me = std::thread::current().id();
         let mut st = SOFTWARE_GATE
             .0
@@ -348,6 +348,10 @@ pub struct WgpuBackend {
     fog: Option<crate::fog::FogState>,
     /// Water plane state, built on the first frame that asks for it (Phase 87).
     water: Option<crate::water::WaterState>,
+    /// Screen-space reflection pass (v1.22), built on the first frame that asks for it.
+    ssr: Option<crate::ssr::SsrState>,
+    /// Intensity of the image-based lighting environment of the current frame (0 = none).
+    ibl_intensity: f32,
     /// Draws that moved by themselves since the last frame (one-shot, Phase 27).
     motion_in: Vec<engine_render::DrawMotion>,
     /// Transparent draws for the next submit (one-shot).
@@ -855,6 +859,8 @@ impl WgpuBackend {
             oit: None,
             fog: None,
             water: None,
+            ssr: None,
+            ibl_intensity: 0.0,
             motion_in: Vec::new(),
             transparent_in: None,
             hist_off: false,
@@ -1077,7 +1083,9 @@ impl WgpuBackend {
             ext.probe_dims = [v.dims[0], v.dims[1], v.dims[2], 0];
             ext.probe_params = [p.strength, 0.0, 0.0, 0.0];
         }
+        self.ibl_intensity = 0.0;
         if let Some(ibl) = lighting.ibl.as_ref() {
+            self.ibl_intensity = ibl.intensity;
             if self.ibl_uploaded != ibl.env.id() {
                 self.queue.write_buffer(
                     &self.lighting_buffers.ibl,
@@ -2054,9 +2062,19 @@ impl WgpuBackend {
         if water_cfg.is_some() && self.water.is_none() {
             self.water = Some(crate::water::WaterState::new(&self.device, HDR_FORMAT));
         }
+        // Screen-space reflections (v1.22): need the HDR chain and the sky probe they replace.
+        let ssr_cfg: Option<engine_render::ScreenSpaceReflections> = self
+            .post
+            .as_ref()
+            .and_then(|p| p.ssr)
+            .filter(|s| s.is_active() && hdr && self.ibl_intensity > 0.0);
+        if ssr_cfg.is_some() && self.ssr.is_none() {
+            self.ssr = Some(crate::ssr::SsrState::new(&self.device, HDR_FORMAT));
+        }
         let flags = FrameFlags {
             fog: fog_cfg.is_some(),
             water: water_cfg.is_some(),
+            ssr: ssr_cfg.is_some(),
             size: self.render_size(),
             hdr,
             cull: self.culler.is_some() && self.cull_frame.is_some(),
@@ -2727,6 +2745,45 @@ impl WgpuBackend {
                         state.record_resolve(
                             &self.device,
                             &mut encoder,
+                            chain.composite_view(),
+                            ts,
+                        );
+                    }
+                }
+                frame_graph::SSR => {
+                    if let (Some(ssr), Some(cfg), Some(post), Some(chain), Some(depth)) = (
+                        self.ssr.as_mut(),
+                        ssr_cfg.as_ref(),
+                        self.post.as_ref(),
+                        self.post_chain.as_ref(),
+                        self.depth.as_ref(),
+                    ) {
+                        let pass_ts = stamps.pass(frame_graph::SSR);
+                        let ts = pass_ts.as_ref().and_then(|t| t.writes(true, true)).map(
+                            |(set, b, e)| wgpu::RenderPassTimestampWrites {
+                                query_set: set,
+                                beginning_of_pass_write_index: b,
+                                end_of_pass_write_index: e,
+                            },
+                        );
+                        ssr.record(
+                            &self.device,
+                            &self.queue,
+                            &mut encoder,
+                            cfg,
+                            &crate::ssr::SsrInputs {
+                                frame: engine_render::SsrFrame {
+                                    view_proj: post.view_proj,
+                                    inv_view_proj: post.inv_view_proj,
+                                    z_near: post.z_near,
+                                },
+                                ibl_intensity: self.ibl_intensity,
+                                depth: &depth.1,
+                                gbuf: chain.gbuf_view(),
+                                ibl: &self.lighting_buffers.ibl,
+                                size: chain.size(),
+                            },
+                            chain.composite_texture(),
                             chain.composite_view(),
                             ts,
                         );

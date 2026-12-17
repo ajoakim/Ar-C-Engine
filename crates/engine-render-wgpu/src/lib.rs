@@ -28,6 +28,7 @@ mod program;
 pub mod rt;
 mod shader_reload;
 mod shadow;
+mod ssr;
 mod stage;
 mod taa;
 mod target;

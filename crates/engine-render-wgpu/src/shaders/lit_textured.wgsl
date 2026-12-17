@@ -72,6 +72,11 @@ var<private> g_coat_k: f32;
 var<private> g_coat_rough: f32;
 var<private> g_spec: vec3<f32>;
 var<private> g_coat: vec3<f32>;
+// What the screen-space reflection pass (v1.22) reads of a PBR surface: the shading normal and a
+// negative code of (roughness, Fresnel weight) in the G-buffer's fourth channel
+// (`engine_render::pack_surface`; negative so every `w > 0.5` consumer ignores it).
+var<private> g_ssr_n: vec3<f32>;
+var<private> g_ssr_w: f32;
 // Instance buckets (Phase 24): `inst_visible` lists the instances to draw (the CPU twin or the
 // cull kernel fills it), `draw.params.y` is the bucket's first slot when the draw cannot carry a
 // first instance, `draw.mvp` is the camera-relative view-projection.
@@ -629,6 +634,9 @@ fn main_pbr(i: VsOut) -> vec4<f32> {
   let top = max(vec3<f32>(1.0 - rough), g_f0);
   let fr = g_f0 + (top - g_f0) * pbr_pow5(1.0 - clamp(ndv, 0.0, 1.0));
   let base = tex.rgb * (1.0 - metal) * (direct + extra + amb * occl) + g_spec + env * fr * occl;
+  g_ssr_n = n;
+  let ssr_weight = clamp(dot(fr, vec3<f32>(0.2126, 0.7152, 0.0722)) * occl, 0.0, 1.0);
+  g_ssr_w = -(1.0 + (round(clamp(rough, 0.0, 1.0) * 31.0) * 32.0 + round(sqrt(ssr_weight) * 31.0)) / 1024.0);
   let fcv = 0.04 + 0.96 * pbr_pow5(1.0 - clamp(ndv, 0.0, 1.0));
   var color = vec4<f32>(base * (1.0 - g_coat_k * fcv) + g_coat + env_coat * (g_coat_k * fcv * occl), tex.a);
   if (shadow.params.x > 0.5 && shadow.bias.z > 0.5) {
@@ -700,7 +708,7 @@ struct HdrOut { @location(0) color: vec4<f32>, @location(1) gbuf: vec4<f32> };
   g_side = select(-1.0, 1.0, front);
   var o: HdrOut;
   o.color = main_lit(i);
-  o.gbuf = vec4<f32>(0.0);
+  o.gbuf = select(vec4<f32>(0.0), vec4<f32>(g_ssr_n, g_ssr_w), g_on);
   return o;
 }
 

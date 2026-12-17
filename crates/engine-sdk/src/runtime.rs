@@ -272,6 +272,7 @@ impl<B: RenderBackend> Runtime<B> {
                 p.validate()?;
                 let mut p = p.clone();
                 p.inv_view_proj = scene.view_proj.inverse();
+                p.view_proj = scene.view_proj;
                 p.z_near = self.scene.camera.z_near;
                 // The denoiser needs a new sampling pattern every frame; without it the frame
                 // counter stays the app's (0 keeps stills reproducible).

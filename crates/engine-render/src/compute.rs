@@ -588,7 +588,7 @@ pub struct KernelParityRow {
 }
 
 /// Parity rows of the kernels the engine core owns (no planet types).
-pub const CORE_KERNEL_PARITY: [KernelParityRow; 6] = [
+pub const CORE_KERNEL_PARITY: [KernelParityRow; 7] = [
     KernelParityRow {
         kernel: "cull",
         shader: "crates/engine-render-wgpu/src/shaders/cull.wgsl",
@@ -636,5 +636,13 @@ pub const CORE_KERNEL_PARITY: [KernelParityRow; 6] = [
         tolerance: "3 of 255 per channel on the encoded frame (worst seen 0.74: float rounding of the circle of confusion)",
         adapters: "Intel Arc B580 (Vulkan) and WARP (DX12 Basic Render Driver)",
         test: "crates/engine-render-wgpu/tests/finish_gpu.rs",
+    },
+    KernelParityRow {
+        kernel: "screen_space_reflections",
+        shader: "crates/engine-render-wgpu/src/shaders/ssr.wgsl",
+        cpu_twin: "ScreenSpaceReflections::apply_image",
+        tolerance: "1e-4 absolute on the HDR colour (worst seen 1.6e-7: the march is the same fixed-step arithmetic on both sides)",
+        adapters: "Intel Arc B580 (Vulkan) and WARP (DX12 Basic Render Driver)",
+        test: "crates/engine-render-wgpu/src/ssr.rs",
     },
 ];

@@ -1,0 +1,3 @@
+# Phase 120: Screen-space reflections
+
+`PostSettings::ssr` and the pass `ssr` (ADR-0129): a depth ray march of the lit HDR image between the sky and the water. PBR pixels write their shading normal and a negative code of (roughness, Fresnel weight) to the G-buffer (`pack_surface`), the pass swaps the sky probe's share for what the mirror ray hits (a miss keeps the probe), CPU twin `ScreenSpaceReflections::apply_image`, parity test in `engine-render-wgpu/src/ssr.rs` (1.6e-7 worst on hardware and WARP), row in `CORE_KERNEL_PARITY` and entry in the milestone list of `parity_table.rs`. The village has `--ssr <0..1>` (default 1); wet cobbles now show the lit windows and house fronts across the street (looked at in the renders: street, cobbles, dry square, aerial).
