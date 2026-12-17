@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use engine_sdk::prelude::*;
 use engine_sdk::{
-    AtmosphereSettings, AtmosphereTables, CloudSettings, ClusterSettings, ContactShadowSettings,
+    AtmosphereSettings, AtmosphereTables, CloudQuality, CloudSettings, ClusterSettings, ContactShadowSettings,
     Environment, FogSettings, GradeSettings, IblSettings, Light, LocalShadowSettings, PostSettings,
     ShadowSettings, SkyGradient, Tonemap, WaterSettings,
 };
@@ -132,7 +132,14 @@ pub fn setup(
             // The camera is at the map's pole by default, where the map holds no weather: tilt
             // it to a latitude of about 10 degrees where there is weather (ADR-0122).
             map_tilt_rad: 1.4,
-            coverage: 1.4,
+            coverage: 1.8,
+            // Towering cumulus with crisp edges (v1.23, ADR-0132): a layer 2 km deep, marched at
+            // 24 steps so a 150 m billow is resolved, thick enough to shade white to grey.
+            cumulus: true,
+            base_m: 1_300.0,
+            top_m: 3_700.0,
+            extinction_per_km: 12.0,
+            quality: CloudQuality::High,
             ..CloudSettings::earth_like()
         });
     }

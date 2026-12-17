@@ -8,6 +8,8 @@ mod ao;
 mod atmo_compute;
 mod backend;
 mod caps;
+#[cfg(test)]
+mod cloud_shape;
 mod compute;
 mod denoise;
 mod exposure_hist;

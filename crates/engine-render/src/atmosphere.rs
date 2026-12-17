@@ -101,6 +101,9 @@ pub struct CloudSettings {
     /// sky above holds a single value, in practice no cloud at all). A tilt moves the overhead
     /// point to latitude 90 degrees minus the tilt. 0 keeps the map as it is.
     pub map_tilt_rad: f32,
+    /// Shape the layer as discrete cumulus (v1.23, ADR-0132): crisp edged towers whose height
+    /// grows with the cover, instead of the planet map's soft sheets.
+    pub cumulus: bool,
 }
 
 impl CloudSettings {
@@ -117,6 +120,7 @@ impl CloudSettings {
             drift_rad_per_s: 2.0e-6,
             map: None,
             map_tilt_rad: 0.0,
+            cumulus: false,
         }
     }
 
@@ -142,6 +146,19 @@ impl CloudSettings {
             Err(RenderError::InvalidLight("cloud setting out of range"))
         }
     }
+}
+
+/// CPU twin of `cumulus_density` in `cloud_shape.wgsl`: the density in `[0, 1]` of a cumulus cloud
+/// from the map's `cover`, the height fraction `hf` in the layer, an erosion noise `ef` and a
+/// billow noise `bn` (both in `[0, 1]`).
+#[must_use]
+pub fn cumulus_density(cover: f32, hf: f32, ef: f32, bn: f32) -> f32 {
+    let s = cover * (0.55 + 0.9 * bn);
+    let rise = 0.12 + 0.62 * hf;
+    let bite = (0.5 - ef) * 0.36 * (0.25 + hf);
+    let x = ((s - rise + bite) / 0.14).clamp(0.0, 1.0);
+    let base = (hf / 0.05).clamp(0.0, 1.0);
+    x * x * (3.0 - 2.0 * x) * (base * base * (3.0 - 2.0 * base))
 }
 
 /// A planet atmosphere and where the sun and the planet are for one frame.

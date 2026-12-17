@@ -588,7 +588,7 @@ pub struct KernelParityRow {
 }
 
 /// Parity rows of the kernels the engine core owns (no planet types).
-pub const CORE_KERNEL_PARITY: [KernelParityRow; 8] = [
+pub const CORE_KERNEL_PARITY: [KernelParityRow; 9] = [
     KernelParityRow {
         kernel: "cull",
         shader: "crates/engine-render-wgpu/src/shaders/cull.wgsl",
@@ -652,5 +652,13 @@ pub const CORE_KERNEL_PARITY: [KernelParityRow; 8] = [
         tolerance: "1e-4 absolute on the HDR colour (worst seen 2.4e-7 on hardware, 0 on WARP: the same fixed-sample arithmetic on both sides)",
         adapters: "Intel Arc B580 (Vulkan) and WARP (DX12 Basic Render Driver)",
         test: "crates/engine-render-wgpu/src/shafts.rs",
+    },
+    KernelParityRow {
+        kernel: "cumulus_density",
+        shader: "crates/engine-render-wgpu/src/shaders/cloud_shape.wgsl",
+        cpu_twin: "cumulus_density",
+        tolerance: "1e-4 absolute on the density (worst seen 1.1e-6 on hardware, 0 on WARP: + - * / and clamp only, a 3575 point grid)",
+        adapters: "Intel Arc B580 (Vulkan) and WARP (DX12 Basic Render Driver)",
+        test: "crates/engine-render-wgpu/src/cloud_shape.rs",
     },
 ];

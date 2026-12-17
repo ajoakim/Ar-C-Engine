@@ -257,6 +257,19 @@ fn cloud_density(p: vec3<f32>, foot: f32, detail: bool) -> f32 {
     let qm = rot_y(p, post.c1.x);
     cover = clamp(cover * (1.0 + 0.9 * wm * (vn3(qm * 0.045, 31u) - 0.5)), 0.0, 1.0);
   }
+  if (post.c2.y > 0.5) {
+    // Cumulus (v1.23, ADR-0132): billows of 0.6 to 2 km and, with detail, the erosion octaves
+    // decide where the cloud stands and how high; the shape is `cumulus_density`.
+    let qc = rot_y(p, post.c1.x);
+    let wb = smoothstep(0.6 * foot, 2.5 * foot, 2.0);
+    let bn = mix(0.5, 0.65 * vn3(qc * 0.55, 41u) + 0.35 * vn3(qc * 1.6 + vec3<f32>(7.0), 43u), wb);
+    var ec = 0.5;
+    if (detail) {
+      let we = smoothstep(0.6 * foot, 2.5 * foot, 0.5);
+      ec = 0.5 + we * (0.6 * (vn3(qc * 3.1 + vec3<f32>(2.0), 47u) - 0.5) + 0.4 * (vn3(qc * 7.3 + vec3<f32>(5.0), 49u) - 0.5));
+    }
+    return cumulus_density(cover, hf, ec, bn);
+  }
   // Convective cloud is tall with a rounded top, stratiform is a thin sheet near the base.
   let tall = mix(0.3, 0.8, m.g);
   let prof = smoothstep(0.0, 0.1, hf) * (1.0 - smoothstep(tall * 0.5, tall, hf));

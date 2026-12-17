@@ -48,7 +48,7 @@ pub use ao::{
 };
 pub use atmosphere::{
     AtmosphereSettings, CloudMap, CloudQuality, CloudSettings, MULTISCATTER_SIZE, MoonSettings,
-    TRANSMITTANCE_SIZE, distance_to_top, medium, transmittance_params, transmittance_to_top,
+    TRANSMITTANCE_SIZE, cumulus_density, distance_to_top, medium, transmittance_params, transmittance_to_top,
     transmittance_uv,
 };
 pub use atmosphere_ref::{

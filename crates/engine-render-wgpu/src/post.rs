@@ -18,6 +18,7 @@ const SHADER_POST: &str = include_str!("shaders/post.wgsl");
 const SHADER_RT_LIGHT: &str = include_str!("shaders/rt_light.wgsl");
 const SHADER_LUT: &str = include_str!("shaders/atmo_lut.wgsl");
 const SHADER_CLOUDS: &str = include_str!("shaders/clouds.wgsl");
+pub(crate) const SHADER_CLOUD_SHAPE: &str = include_str!("shaders/cloud_shape.wgsl");
 /// Size of the procedurally generated cloud cover map.
 /// Seed of the blue-noise tile (fixed: the pattern is part of the look).
 const BLUE_SEED: u64 = 0x5EED_B10E;
@@ -224,7 +225,7 @@ impl PostUniform {
                 c.extinction_per_km,
                 c.gain,
             ];
-            self.c2 = [c.map_tilt_rad, 0.0, 0.0, 0.0];
+            self.c2 = [c.map_tilt_rad, f32::from(u8::from(c.cumulus)), 0.0, 0.0];
         }
     }
 }
@@ -556,7 +557,7 @@ impl PostChain {
         let post_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("post"),
             source: wgpu::ShaderSource::Wgsl(
-                format!("{SHADER_ATMOSPHERE}{SHADER_CLOUDS}{SHADER_RT_LIGHT}{SHADER_POST}").into(),
+                format!("{SHADER_ATMOSPHERE}{SHADER_CLOUD_SHAPE}{SHADER_CLOUDS}{SHADER_RT_LIGHT}{SHADER_POST}").into(),
             ),
         });
         let lut_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -1767,7 +1768,7 @@ mod tests {
 
     #[test]
     fn shader_has_entry_points() {
-        let src = format!("{SHADER_ATMOSPHERE}{SHADER_CLOUDS}{SHADER_POST}{SHADER_LUT}");
+        let src = format!("{SHADER_ATMOSPHERE}{SHADER_CLOUD_SHAPE}{SHADER_CLOUDS}{SHADER_POST}{SHADER_LUT}");
         for e in [
             "fn vs_full",
             "fn fs_trans",
