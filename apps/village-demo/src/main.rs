@@ -2,7 +2,7 @@
 //! `--live` it opens a window.
 //!
 //! `village [--shot <name|all>] [--out <dir>] [--size <w>x<h>] [--weather dry|wet|snow]
-//! [--sun <degrees>] [--azimuth <degrees>] [--time <seconds>] [--frames <n>] [--assets <dir>] [--script <file.rhai>] [--tour <file.ron>] [--no-bump] [--tonemap aces|filmic|neutral|reinhard] [--grain <0..0.5>] [--aberration <0..0.05>] [--dof <0..12>] [--procedural-textures] [--photo-assets <dir>] [--model <file.glb> [--model-yaw <degrees>] [--model-dist <metres>] [--model-max-tex <pixels>] [--model-hide <name,name>]] [--live]`
+//! [--sun <degrees>] [--azimuth <degrees>] [--time <seconds>] [--frames <n>] [--assets <dir>] [--script <file.rhai>] [--tour <file.ron>] [--no-bump] [--tonemap aces|filmic|neutral|reinhard] [--grain <0..0.5>] [--aberration <0..0.05>] [--dof <0..12>] [--procedural-textures] [--photo-assets <dir>] [--model <file.glb> [--model-yaw <degrees>] [--model-dist <metres>] [--model-max-tex <pixels>] [--model-hide <name,name>] [--model-metallic <0..1>] [--model-exposure <stops>]] [--live]`
 #![allow(clippy::result_large_err)]
 
 use std::path::{Path, PathBuf};
@@ -12,7 +12,7 @@ use village_demo::headless::{render, write_png};
 use village_demo::look::Weather;
 use village_demo::scene::{Options, SHOTS, Village};
 
-const USAGE: &str = "usage: village [--shot <name|all>] [--out <dir>] [--size <w>x<h>] [--weather dry|wet|snow] [--sun <degrees>] [--azimuth <degrees>] [--time <seconds>] [--frames <n>] [--assets <dir>] [--no-bump] [--tonemap aces|filmic|neutral|reinhard] [--grain <0..0.5>] [--aberration <0..0.05>] [--dof <0..12>] [--procedural-textures] [--photo-assets <dir>] [--model <file.glb> [--model-yaw <degrees>] [--model-dist <metres>] [--model-max-tex <pixels>] [--model-hide <name,name>]] [--live]";
+const USAGE: &str = "usage: village [--shot <name|all>] [--out <dir>] [--size <w>x<h>] [--weather dry|wet|snow] [--sun <degrees>] [--azimuth <degrees>] [--time <seconds>] [--frames <n>] [--assets <dir>] [--no-bump] [--tonemap aces|filmic|neutral|reinhard] [--grain <0..0.5>] [--aberration <0..0.05>] [--dof <0..12>] [--procedural-textures] [--photo-assets <dir>] [--model <file.glb> [--model-yaw <degrees>] [--model-dist <metres>] [--model-max-tex <pixels>] [--model-hide <name,name>] [--model-metallic <0..1>] [--model-exposure <stops>]] [--live]";
 
 fn default_model() -> village_demo::modelview::ModelOptions {
     village_demo::modelview::ModelOptions {
@@ -21,6 +21,8 @@ fn default_model() -> village_demo::modelview::ModelOptions {
         dist: None,
         max_tex: 2048,
         hide: Vec::new(),
+        metallic: None,
+        exposure_ev: 0.0,
     }
 }
 
@@ -82,6 +84,21 @@ fn run() -> Result<(), String> {
                     .filter(|t| !t.is_empty())
                     .map(str::to_owned)
                     .collect();
+            }
+            "--model-metallic" => {
+                model.get_or_insert_with(default_model).metallic = Some(
+                    v.parse()
+                        .ok()
+                        .filter(|m: &f32| (0.0..=1.0).contains(m))
+                        .ok_or(USAGE)?,
+                );
+            }
+            "--model-exposure" => {
+                model.get_or_insert_with(default_model).exposure_ev = v
+                    .parse()
+                    .ok()
+                    .filter(|e: &f32| (-8.0..=8.0).contains(e))
+                    .ok_or(USAGE)?;
             }
             "--model-max-tex" => {
                 model.get_or_insert_with(default_model).max_tex = v

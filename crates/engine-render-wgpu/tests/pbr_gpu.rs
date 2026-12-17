@@ -104,6 +104,7 @@ fn run(case: &Case, with_point: bool) -> Option<f32> {
     let mesh = quad(&mut b);
     let pipeline = b
         .create_pipeline(&PipelineDesc {
+            double_sided: false,
             label: "lit",
             shader: ShaderId::LitTextured,
             vertex_layout: VertexLayout::PosNormalUv,
@@ -136,6 +137,7 @@ fn run(case: &Case, with_point: bool) -> Option<f32> {
             clear_color: [0.0, 0.0, 0.0, 1.0],
             clear_depth: 0.0,
             draws: vec![DrawCommand {
+                blend: false,
                 pipeline,
                 mesh,
                 mvp: Mat4::IDENTITY,
@@ -220,6 +222,7 @@ fn run(case: &Case, with_point: bool) -> Option<f32> {
 
 fn desc() -> PbrMaterialDesc<'static> {
     PbrMaterialDesc {
+        alpha_cutoff: 0.0,
         label: "pbr-test",
         base: PbrMap {
             width: 1,
@@ -311,6 +314,7 @@ fn a_plain_texture_keeps_the_original_shading() {
     let mesh = quad(&mut b);
     let pipeline = b
         .create_pipeline(&PipelineDesc {
+            double_sided: false,
             label: "lit",
             shader: ShaderId::LitTextured,
             vertex_layout: VertexLayout::PosNormalUv,
@@ -337,6 +341,7 @@ fn a_plain_texture_keeps_the_original_shading() {
             clear_color: [0.0, 0.0, 0.0, 1.0],
             clear_depth: 0.0,
             draws: vec![DrawCommand {
+                blend: false,
                 pipeline,
                 mesh,
                 mvp: Mat4::IDENTITY,

@@ -47,6 +47,12 @@ pub struct Material {
     pub metallic_ao_texture: Option<TextureId>,
     /// Optional height map (linear, 1 = high), used for relief.
     pub height_texture: Option<TextureId>,
+    /// Draw with weighted blended transparency even when the factor alpha is 1 (glTF `BLEND`: the
+    /// alpha sits in the base-colour texture). A factor alpha below 1 always blends.
+    pub alpha_blend: bool,
+    /// Draw both faces (glTF `doubleSided`): no back-face culling, and the normal of a back face
+    /// is flipped to face the viewer.
+    pub double_sided: bool,
 }
 
 impl Default for Material {
@@ -61,6 +67,8 @@ impl Default for Material {
             roughness_texture: None,
             metallic_ao_texture: None,
             height_texture: None,
+            alpha_blend: false,
+            double_sided: false,
         }
     }
 }
@@ -69,6 +77,7 @@ impl Default for Material {
 #[derive(Debug, Clone)]
 pub struct MaterialTable {
     materials: Vec<Material>,
+    double_sided: bool,
 }
 
 impl MaterialTable {
@@ -76,7 +85,13 @@ impl MaterialTable {
     pub fn new() -> Self {
         Self {
             materials: vec![Material::default()],
+            double_sided: false,
         }
+    }
+
+    /// Whether any material draws both faces (the runtime builds the cull-free pipelines only then).
+    pub fn has_double_sided(&self) -> bool {
+        self.double_sided
     }
 
     /// Add a material.
@@ -111,6 +126,7 @@ impl MaterialTable {
             return Err(RenderError::HandleExhausted);
         }
         let id = MaterialId(self.materials.len() as u32);
+        self.double_sided |= m.double_sided;
         self.materials.push(m);
         Ok(id)
     }

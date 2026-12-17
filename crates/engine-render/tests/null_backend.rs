@@ -21,6 +21,7 @@ fn setup() -> (NullBackend, BufferId, PipelineId) {
 
 fn pipeline(b: &mut NullBackend) -> PipelineId {
     b.create_pipeline(&PipelineDesc {
+        double_sided: false,
         label: "p",
         shader: ShaderId::UnlitVertexColor,
         vertex_layout: VertexLayout::PosColor,
@@ -30,6 +31,7 @@ fn pipeline(b: &mut NullBackend) -> PipelineId {
 
 fn draw(pipeline: PipelineId, buf: BufferId, count: u32) -> DrawCommand {
     DrawCommand {
+        blend: false,
         pipeline,
         mesh: MeshHandle::new(VertexLayout::PosColor, buf, count),
         mvp: Mat4::IDENTITY,
@@ -230,6 +232,7 @@ fn index_buffer(b: &mut NullBackend, indices: &[u32]) -> BufferId {
 
 fn lit_pipeline(b: &mut NullBackend) -> PipelineId {
     b.create_pipeline(&PipelineDesc {
+        double_sided: false,
         label: "lit",
         shader: ShaderId::LitTextured,
         vertex_layout: VertexLayout::PosNormalUv,
@@ -311,6 +314,7 @@ fn null_submit_rejects_layout_mismatch() {
     let vb = lit_buffer(&mut b, 3);
     let pipe = pipeline(&mut b);
     let d = DrawCommand {
+        blend: false,
         pipeline: pipe,
         mesh: MeshHandle::new(VertexLayout::PosNormalUv, vb, 3),
         mvp: Mat4::IDENTITY,
@@ -332,6 +336,7 @@ fn null_submit_rejects_bad_index_buffers() {
     let vb = lit_buffer(&mut b, 4);
     let pipe = lit_pipeline(&mut b);
     let mk = |ib: BufferId, count: u32| DrawCommand {
+        blend: false,
         pipeline: pipe,
         mesh: MeshHandle::new(VertexLayout::PosNormalUv, vb, 4).with_indices(ib, count),
         mvp: Mat4::IDENTITY,
@@ -373,6 +378,7 @@ fn null_submit_accepts_indexed_lit_mesh() {
     let ib = index_buffer(&mut b, &[0, 1, 2, 2, 1, 3]);
     let pipe = lit_pipeline(&mut b);
     let d = DrawCommand {
+        blend: false,
         pipeline: pipe,
         mesh: MeshHandle::new(VertexLayout::PosNormalUv, vb, 4).with_indices(ib, 6),
         mvp: Mat4::IDENTITY,
@@ -395,6 +401,7 @@ fn shared_handle(ib: BufferId, count: u32, max_index: u32) -> IndexBufferHandle 
 
 fn range_draw(pipe: PipelineId, mesh: MeshHandle) -> DrawCommand {
     DrawCommand {
+        blend: false,
         pipeline: pipe,
         mesh,
         mvp: Mat4::IDENTITY,
@@ -468,6 +475,7 @@ fn max_index_beyond_vertex_count_rejected() {
 
 fn morph_pipeline(b: &mut NullBackend) -> PipelineId {
     b.create_pipeline(&PipelineDesc {
+        double_sided: false,
         label: "morph",
         shader: ShaderId::LitTextured,
         vertex_layout: VertexLayout::PosNormalUvMorph,

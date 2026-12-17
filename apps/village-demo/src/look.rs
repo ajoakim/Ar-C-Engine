@@ -719,6 +719,7 @@ pub fn build(
             let glow_k = if s == Surface::Window { glow } else { 1.0 };
             let emissive = d.emissive.map(|e| e * glow_k);
             let id = res.create_pbr_material(&PbrMaterialDesc {
+                alpha_cutoff: 0.0,
                 label: "village",
                 base: map(base),
                 normal: normal.as_ref().map(map),
@@ -776,6 +777,7 @@ pub fn build(
         [k[0] * gt[0], k[1] * gt[1], k[2] * gt[2]]
     };
     let gid = res.create_pbr_material(&PbrMaterialDesc {
+        alpha_cutoff: 0.0,
         label: "ground",
         base: map(&g.base),
         normal: g.normal.as_ref().map(map),
@@ -802,6 +804,7 @@ pub fn build(
     let mud_photo = photo_set("ground_dirt");
     let mud_tex = noise_texture(64, [70, 52, 36], 20);
     let mid = res.create_pbr_material(&PbrMaterialDesc {
+        alpha_cutoff: 0.0,
         label: "mud",
         base: map(mud_photo.as_ref().map_or(&mud_tex, |p| &p.albedo)),
         normal: mud_photo.as_ref().map(|p| map(&p.normal)),

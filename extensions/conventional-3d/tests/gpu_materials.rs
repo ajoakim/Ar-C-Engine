@@ -63,6 +63,7 @@ impl App for Cube {
                     .flat_map(|(o, m)| [o[0], m[1], m[2], 255])
                     .collect();
                 let id = res.create_pbr_material(&PbrMaterialDesc {
+                    alpha_cutoff: 0.0,
                     label: "hand",
                     base: pbr_map(&base),
                     normal: Some(pbr_map(&normal)),

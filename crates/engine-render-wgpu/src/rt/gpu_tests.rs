@@ -321,6 +321,7 @@ fn capped_blas_builds_settle_to_the_uncapped_scene() {
     let mut buffers = HashMap::new();
     let pipeline = table
         .alloc_pipeline(&PipelineDesc {
+            double_sided: false,
             label: "t",
             shader: ShaderId::UnlitVertexColor,
             vertex_layout: VertexLayout::PosNormalUv,
@@ -358,6 +359,7 @@ fn capped_blas_builds_settle_to_the_uncapped_scene() {
             -0.02 * i as f32,
         ));
         draws.push(DrawCommand {
+            blend: false,
             pipeline,
             mesh: MeshHandle::new(VertexLayout::PosNormalUv, vb, verts.len() as u32 / 8)
                 .with_indices(ibid, idx.len() as u32),
@@ -669,6 +671,7 @@ fn morph_blas_traces_the_blended_surface_and_rebuilds_past_the_threshold() {
     let mut table = ResourceTable::new();
     let pipeline = table
         .alloc_pipeline(&PipelineDesc {
+            double_sided: false,
             label: "t",
             shader: ShaderId::UnlitVertexColor,
             vertex_layout: VertexLayout::PosNormalUvMorph,
@@ -699,6 +702,7 @@ fn morph_blas_traces_the_blended_surface_and_rebuilds_past_the_threshold() {
     );
     buffers.insert(vb, vbuf);
     let draw = |morph: f32| DrawCommand {
+        blend: false,
         pipeline,
         mesh: MeshHandle::new(VertexLayout::PosNormalUvMorph, vb, verts.len() as u32 / 15)
             .with_indices(ib, idx.len() as u32),

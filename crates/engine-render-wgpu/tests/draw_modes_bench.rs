@@ -35,6 +35,7 @@ fn main_pass() -> PassPacket {
 fn run(b: &mut WgpuBackend, mesh: MeshHandle, k: usize, multi: bool) -> (f64, f64) {
     let pipeline = b
         .create_pipeline(&PipelineDesc {
+            double_sided: false,
             label: "bench",
             shader: ShaderId::LitInstanced,
             vertex_layout: VertexLayout::PosNormalUv,

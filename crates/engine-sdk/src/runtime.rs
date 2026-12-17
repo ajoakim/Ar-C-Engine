@@ -63,24 +63,28 @@ impl<B: RenderBackend> Runtime<B> {
         }
         let mut pipelines = PipelineSet::new();
         let unlit = backend.create_pipeline(&PipelineDesc {
+            double_sided: false,
             label: "unlit_vertex_color",
             shader: ShaderId::UnlitVertexColor,
             vertex_layout: VertexLayout::PosColor,
         })?;
         pipelines.insert(VertexLayout::PosColor, unlit);
         let lit = backend.create_pipeline(&PipelineDesc {
+            double_sided: false,
             label: "lit_textured",
             shader: ShaderId::LitTextured,
             vertex_layout: VertexLayout::PosNormalUv,
         })?;
         pipelines.insert(VertexLayout::PosNormalUv, lit);
         let lit_morph = backend.create_pipeline(&PipelineDesc {
+            double_sided: false,
             label: "lit_textured_morph",
             shader: ShaderId::LitTextured,
             vertex_layout: VertexLayout::PosNormalUvMorph,
         })?;
         pipelines.insert(VertexLayout::PosNormalUvMorph, lit_morph);
         let lit_morph_color = backend.create_pipeline(&PipelineDesc {
+            double_sided: false,
             label: "lit_color_morph",
             shader: ShaderId::LitTextured,
             vertex_layout: VertexLayout::PosNormalUvMorphColor,
@@ -202,6 +206,29 @@ impl<B: RenderBackend> Runtime<B> {
         if w == 0 || h == 0 {
             return Ok(AppControl::Continue);
         }
+        if self.scene.materials.has_double_sided() && !self.pipelines.has_two_sided() {
+            // Cull-free twins of the lit pipelines, built once when the first double-sided material
+            // appears (a startup cost no other scene pays).
+            for (label, layout) in [
+                ("lit_textured_two_sided", VertexLayout::PosNormalUv),
+                (
+                    "lit_textured_morph_two_sided",
+                    VertexLayout::PosNormalUvMorph,
+                ),
+                (
+                    "lit_color_morph_two_sided",
+                    VertexLayout::PosNormalUvMorphColor,
+                ),
+            ] {
+                let id = self.backend.create_pipeline(&PipelineDesc {
+                    label,
+                    shader: ShaderId::LitTextured,
+                    vertex_layout: layout,
+                    double_sided: true,
+                })?;
+                self.pipelines.insert_two_sided(layout, id);
+            }
+        }
         self.scene.stage = UpdateStage::Extract;
         let span = engine_diagnostics::tracing::info_span!("render_frame");
         let _guard = span.enter();
@@ -235,7 +262,7 @@ impl<B: RenderBackend> Runtime<B> {
             for pass in &mut packet.passes {
                 let (t, o): (Vec<_>, Vec<_>) = std::mem::take(&mut pass.draws)
                     .into_iter()
-                    .partition(|d| d.base_color[3] < 1.0);
+                    .partition(|d| d.base_color[3] < 1.0 || d.blend);
                 pass.draws = o;
                 transparent.extend(t);
             }
@@ -354,7 +381,7 @@ impl<B: RenderBackend> Runtime<B> {
         if self.instanced.is_none() && !self.scene.instances.is_empty() {
             self.instanced = self
                 .backend
-                .create_pipeline(&PipelineDesc {
+                .create_pipeline(&PipelineDesc { double_sided: false,
                     label: "lit_instanced",
                     shader: ShaderId::LitInstanced,
                     vertex_layout: VertexLayout::PosNormalUv,

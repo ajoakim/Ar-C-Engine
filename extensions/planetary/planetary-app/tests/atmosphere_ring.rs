@@ -205,6 +205,7 @@ fn mesh(b: &mut WgpuBackend, verts: &[VertexPosColor]) -> MeshHandle {
 
 fn draw(pipeline: engine_render::PipelineId, mesh: MeshHandle, mvp: Mat4) -> DrawCommand {
     DrawCommand {
+        blend: false,
         pipeline,
         mesh,
         mvp,
@@ -221,6 +222,7 @@ fn draw(pipeline: engine_render::PipelineId, mesh: MeshHandle, mvp: Mat4) -> Dra
 fn scene_atmosphere_ring(b: &mut WgpuBackend) -> Vec<u8> {
     let unlit = b
         .create_pipeline(&PipelineDesc {
+            double_sided: false,
             label: "unlit",
             shader: ShaderId::UnlitVertexColor,
             vertex_layout: VertexLayout::PosColor,

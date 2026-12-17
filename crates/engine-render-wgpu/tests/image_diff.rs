@@ -288,6 +288,7 @@ fn light() -> DirectionalLight {
 
 fn lit_pipeline(b: &mut WgpuBackend) -> PipelineId {
     b.create_pipeline(&PipelineDesc {
+        double_sided: false,
         label: "lit",
         shader: ShaderId::LitTextured,
         vertex_layout: VertexLayout::PosNormalUv,
@@ -297,6 +298,7 @@ fn lit_pipeline(b: &mut WgpuBackend) -> PipelineId {
 
 fn morph_pipeline(b: &mut WgpuBackend) -> PipelineId {
     b.create_pipeline(&PipelineDesc {
+        double_sided: false,
         label: "lit-morph",
         shader: ShaderId::LitTextured,
         vertex_layout: VertexLayout::PosNormalUvMorph,
@@ -387,6 +389,7 @@ fn four_texel_texture(b: &mut WgpuBackend) -> TextureId {
 
 fn draw(pipeline: PipelineId, mesh: MeshHandle, texture: Option<TextureId>) -> DrawCommand {
     DrawCommand {
+        blend: false,
         pipeline,
         mesh,
         mvp: Mat4::IDENTITY,
@@ -427,6 +430,7 @@ fn render(b: &mut WgpuBackend, p: &FramePacket) -> Vec<u8> {
 fn scene_unlit_triangle(b: &mut WgpuBackend, dx: f32) -> Vec<u8> {
     let unlit = b
         .create_pipeline(&PipelineDesc {
+            double_sided: false,
             label: "unlit",
             shader: ShaderId::UnlitVertexColor,
             vertex_layout: VertexLayout::PosColor,

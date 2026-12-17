@@ -256,6 +256,7 @@ fn render(
 ) -> Vec<u8> {
     let lit = b
         .create_pipeline(&PipelineDesc {
+            double_sided: false,
             label: "lit",
             shader: ShaderId::LitTextured,
             vertex_layout: VertexLayout::PosNormalUv,
@@ -299,6 +300,7 @@ fn render(
             .with_indices(ib, m.indices.len() as u32);
         let model = Mat4::from_translation(f32v(m.origin - eye));
         draws.push(DrawCommand {
+            blend: false,
             pipeline: lit,
             mesh,
             mvp: proj * view * model,

@@ -64,6 +64,7 @@ fn point_and_spot_lights_match_the_cpu_twin() {
     let mesh = MeshHandle::new(VertexLayout::PosNormalUv, vb, 4).with_indices(ib, 6);
     let pipeline = b
         .create_pipeline(&PipelineDesc {
+            double_sided: false,
             label: "lit",
             shader: ShaderId::LitTextured,
             vertex_layout: VertexLayout::PosNormalUv,
@@ -108,6 +109,7 @@ fn point_and_spot_lights_match_the_cpu_twin() {
             clear_color: [0.0, 0.0, 0.0, 1.0],
             clear_depth: 0.0,
             draws: vec![DrawCommand {
+                blend: false,
                 pipeline,
                 mesh,
                 mvp: Mat4::IDENTITY,

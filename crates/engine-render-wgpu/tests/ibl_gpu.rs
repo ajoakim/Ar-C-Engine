@@ -99,6 +99,7 @@ fn packet(pipeline: engine_render::PipelineId, mesh: MeshHandle, tex: TextureId)
             clear_color: [0.0, 0.0, 0.0, 1.0],
             clear_depth: 0.0,
             draws: vec![DrawCommand {
+                blend: false,
                 pipeline,
                 mesh,
                 mvp: Mat4::IDENTITY,
@@ -169,6 +170,7 @@ fn run(case: &Case) -> Option<f32> {
     let mesh = quad(&mut b);
     let pipeline = b
         .create_pipeline(&PipelineDesc {
+            double_sided: false,
             label: "lit",
             shader: ShaderId::LitTextured,
             vertex_layout: VertexLayout::PosNormalUv,
@@ -184,6 +186,7 @@ fn run(case: &Case) -> Option<f32> {
         }
     }
     let desc = PbrMaterialDesc {
+        alpha_cutoff: 0.0,
         label: "ibl-test",
         base: map(&base),
         normal: normal.as_deref().map(map),
@@ -327,6 +330,7 @@ fn a_plain_texture_takes_the_diffuse_irradiance() {
     let mesh = quad(&mut b);
     let pipeline = b
         .create_pipeline(&PipelineDesc {
+            double_sided: false,
             label: "lit",
             shader: ShaderId::LitTextured,
             vertex_layout: VertexLayout::PosNormalUv,

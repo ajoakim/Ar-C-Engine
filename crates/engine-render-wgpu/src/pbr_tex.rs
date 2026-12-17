@@ -6,7 +6,8 @@ use engine_render::{PbrMap, PbrMaterialDesc};
 use wgpu::util::DeviceExt;
 
 /// Bytes of the factor uniform (four `vec4<f32>`): roughness, metallic, clear coat, coat
-/// roughness / reflectance, normal strength, occlusion strength, enabled / has normal, has orm.
+/// roughness / reflectance, normal strength, occlusion strength, enabled / has normal, has orm /
+/// alpha cutoff (0 = none).
 pub(crate) const PBR_UNIFORM_BYTES: u64 = 64;
 
 /// Defaults bound with every texture that is not a PBR material, plus the anisotropic sampler.
@@ -264,7 +265,7 @@ pub(crate) fn uniform_bytes(d: &PbrMaterialDesc<'_>) -> [u8; PBR_UNIFORM_BYTES a
         1.0,
         if d.normal.is_some() { 1.0 } else { 0.0 },
         if d.orm.is_some() { 1.0 } else { 0.0 },
-        0.0,
+        d.alpha_cutoff,
         0.0,
         d.emissive[0],
         d.emissive[1],
@@ -316,6 +317,7 @@ mod tests {
     #[test]
     fn the_uniform_has_the_documented_layout() {
         let d = PbrMaterialDesc {
+            alpha_cutoff: 0.0,
             label: "t",
             base: PbrMap {
                 width: 1,

@@ -155,6 +155,7 @@ fn precision_full_frame_on_null_backend() -> TestResult {
     let mut be = NullBackend::new();
     let mesh = dummy_mesh(&mut be)?;
     let pipe = be.create_pipeline(&PipelineDesc {
+        double_sided: false,
         label: "p",
         shader: ShaderId::UnlitVertexColor,
         vertex_layout: VertexLayout::PosColor,

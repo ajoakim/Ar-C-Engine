@@ -73,11 +73,11 @@ pub fn png_rgba(w: u32, h: u32, rgba: &[u8]) -> Vec<u8> {
     out
 }
 
-fn f32_bytes(values: impl IntoIterator<Item = f32>) -> Vec<u8> {
+pub fn f32_bytes(values: impl IntoIterator<Item = f32>) -> Vec<u8> {
     values.into_iter().flat_map(f32::to_le_bytes).collect()
 }
 
-fn pad4(v: &mut Vec<u8>) {
+pub fn pad4(v: &mut Vec<u8>) {
     while !v.len().is_multiple_of(4) {
         v.push(0);
     }

@@ -357,9 +357,9 @@ pub(crate) fn create_bind_group_layouts(device: &wgpu::Device) -> BindGroupLayou
     }
 }
 
-pub(crate) fn cull_mode_for(shader: ShaderId) -> Option<wgpu::Face> {
+pub(crate) fn cull_mode_for(shader: ShaderId, double_sided: bool) -> Option<wgpu::Face> {
     match shader {
-        ShaderId::LitTextured | ShaderId::LitInstanced => Some(wgpu::Face::Back),
+        ShaderId::LitTextured | ShaderId::LitInstanced if !double_sided => Some(wgpu::Face::Back),
         _ => None,
     }
 }
@@ -575,7 +575,7 @@ pub(crate) fn create_oit_pipeline(
             primitive: wgpu::PrimitiveState {
                 topology: wgpu::PrimitiveTopology::TriangleList,
                 front_face: wgpu::FrontFace::Ccw,
-                cull_mode: cull_mode_for(desc.shader),
+                cull_mode: cull_mode_for(desc.shader, desc.double_sided),
                 ..Default::default()
             },
             depth_stencil: Some(wgpu::DepthStencilState {
@@ -698,7 +698,7 @@ pub(crate) fn create_render_pipeline(
             primitive: wgpu::PrimitiveState {
                 topology: wgpu::PrimitiveTopology::TriangleList,
                 front_face: wgpu::FrontFace::Ccw,
-                cull_mode: cull_mode_for(desc.shader),
+                cull_mode: cull_mode_for(desc.shader, desc.double_sided),
                 ..Default::default()
             },
             depth_stencil: Some(depth_stencil_state()),
@@ -825,6 +825,7 @@ mod tests {
         let mut be = NullBackend::new();
         let pipeline = be
             .create_pipeline(&PipelineDesc {
+                double_sided: false,
                 label: "p",
                 shader: ShaderId::UnlitVertexColor,
                 vertex_layout: VertexLayout::PosColor,
@@ -843,6 +844,7 @@ mod tests {
         let b = glam::Vec3::new(4.0, 5.0, 6.0);
         let c = glam::Vec3::new(7.0, 8.0, 9.0);
         let d = DrawCommand {
+            blend: false,
             pipeline,
             mesh: MeshHandle::new(VertexLayout::PosColor, vb, 3),
             mvp: Mat4::IDENTITY,
@@ -907,7 +909,9 @@ mod tests {
 
     #[test]
     fn cull_mode_per_shader() {
-        assert_eq!(cull_mode_for(ShaderId::LitTextured), Some(wgpu::Face::Back));
-        assert_eq!(cull_mode_for(ShaderId::UnlitVertexColor), None);
+        let cull = |s, two| cull_mode_for(s, two);
+        assert_eq!(cull(ShaderId::LitTextured, false), Some(wgpu::Face::Back));
+        assert_eq!(cull(ShaderId::LitTextured, true), None);
+        assert_eq!(cull(ShaderId::UnlitVertexColor, false), None);
     }
 }

@@ -2,19 +2,65 @@
 //! and the repacking of glTF's two linear maps (occlusion in R of one texture, roughness in G and
 //! metallic in B of another) into the engine's single occlusion-roughness-metallic map.
 
-use crate::import::{ImportedMaterial, ImportedTexture};
+use crate::import::{AlphaMode, ImportedMaterial, ImportedTexture};
 
 /// Whether `m` is shaded by the PBR path: any map, a roughness or metallic factor that differs
-/// from glTF's defaults (1, 1), or emission. A material with only a base colour (and texture)
-/// stays on the plain textured path, as before Phase 86.
+/// from glTF's defaults (1, 1), emission, or an alpha mask (the alpha test lives in the PBR
+/// uniform). A material with only a base colour (and texture) stays on the plain textured path, as
+/// before Phase 86.
 #[must_use]
 pub fn needs_pbr(m: &ImportedMaterial) -> bool {
-    m.normal_texture.is_some()
+    matches!(m.alpha_mode, AlphaMode::Mask(_))
+        || m.normal_texture.is_some()
         || m.metallic_roughness_texture.is_some()
         || m.occlusion_texture.is_some()
         || m.roughness != 1.0
         || m.metallic != 1.0
         || m.emissive != [0.0; 3]
+}
+
+/// How the renderer is told to use the alpha of a material.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct AlphaSetup {
+    /// Alpha of the base colour factor the draw carries.
+    pub factor_alpha: f32,
+    /// Alpha-test threshold on the base-colour map's alpha (0 = none).
+    pub cutoff: f32,
+    /// Route the draw to the transparent pass although `factor_alpha` is 1.
+    pub blend: bool,
+}
+
+/// glTF alpha semantics in the renderer's terms. `OPAQUE` ignores the factor's alpha (the draw is
+/// forced opaque). `MASK` tests `map alpha * factor alpha >= cutoff`; the factor folds into the
+/// cutoff (`map alpha >= cutoff / factor`) so the draw stays opaque and is not routed to the
+/// transparent pass by a factor below 1. A cutoff of 0 becomes the smallest positive value, which
+/// only drops texels of alpha exactly 0 (0 means "no test" to the shader). `BLEND` keeps the factor
+/// and sets the blend flag.
+#[must_use]
+pub fn alpha_setup(m: &ImportedMaterial) -> AlphaSetup {
+    let factor = m.base_color[3].clamp(0.0, 1.0);
+    match m.alpha_mode {
+        AlphaMode::Opaque => AlphaSetup {
+            factor_alpha: 1.0,
+            cutoff: 0.0,
+            blend: false,
+        },
+        AlphaMode::Mask(c) => AlphaSetup {
+            factor_alpha: 1.0,
+            // alpha never exceeds 1, so 2 drops everything (a factor of 0)
+            cutoff: if factor <= 0.0 {
+                2.0
+            } else {
+                (c.max(f32::MIN_POSITIVE) / factor).min(2.0)
+            },
+            blend: false,
+        },
+        AlphaMode::Blend => AlphaSetup {
+            factor_alpha: factor,
+            cutoff: 0.0,
+            blend: true,
+        },
+    }
 }
 
 /// One channel of `t` at normalised `(u, v)`, bilinear with clamped edges.
@@ -121,6 +167,31 @@ pub fn pack_maps(m: &crate::material_file::MaterialData) -> Option<PackMaps> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn with(alpha_mode: AlphaMode, factor: f32) -> ImportedMaterial {
+        ImportedMaterial {
+            alpha_mode,
+            base_color: [1.0, 1.0, 1.0, factor],
+            ..ImportedMaterial::default()
+        }
+    }
+
+    #[test]
+    fn alpha_modes_map_to_cutoff_and_blend() {
+        let s = alpha_setup(&with(AlphaMode::Opaque, 0.3));
+        assert_eq!((s.factor_alpha, s.cutoff, s.blend), (1.0, 0.0, false));
+        let s = alpha_setup(&with(AlphaMode::Blend, 0.3));
+        assert_eq!((s.factor_alpha, s.cutoff, s.blend), (0.3, 0.0, true));
+        // The factor folds into the cutoff: map * 0.5 >= 0.4 is map >= 0.8; the draw stays opaque.
+        let s = alpha_setup(&with(AlphaMode::Mask(0.4), 0.5));
+        assert_eq!((s.factor_alpha, s.blend), (1.0, false));
+        assert!((s.cutoff - 0.8).abs() < 1e-6);
+        // Cutoff 0 stays a test (the shader reads 0 as "off"); a factor of 0 drops everything.
+        assert!(alpha_setup(&with(AlphaMode::Mask(0.0), 1.0)).cutoff > 0.0);
+        assert!(alpha_setup(&with(AlphaMode::Mask(0.5), 0.0)).cutoff > 1.0);
+        assert!(needs_pbr(&with(AlphaMode::Mask(0.5), 1.0)));
+        assert!(!needs_pbr(&with(AlphaMode::Blend, 0.5)));
+    }
 
     fn flat(w: u32, h: u32, px: [u8; 4]) -> ImportedTexture {
         ImportedTexture {

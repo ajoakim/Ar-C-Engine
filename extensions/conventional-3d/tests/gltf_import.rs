@@ -4,8 +4,8 @@ mod support;
 
 use conventional_3d::procedural::cube_mesh;
 use conventional_3d::{
-    ImportError, ImportLimits, import_gltf_path, import_gltf_path_with, import_gltf_slice,
-    import_gltf_slice_with,
+    AlphaMode, ImportError, ImportLimits, import_gltf_path, import_gltf_path_with,
+    import_gltf_slice, import_gltf_slice_with,
 };
 use std::path::PathBuf;
 
@@ -23,6 +23,39 @@ fn tri_json(uri: &str) -> String {
          \"bufferViews\":[{{\"buffer\":0,\"byteOffset\":0,\"byteLength\":36}}],\
          \"buffers\":[{{\"byteLength\":36,\"uri\":\"{uri}\"}}]}}"
     )
+}
+
+/// A one-triangle model with the given materials (JSON objects) in a data-URI buffer.
+fn tri_with_materials(materials: &str) -> Vec<u8> {
+    let json = tri_json(
+        "data:application/octet-stream;base64,AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAA",
+    )
+    .replace(
+        "\"accessors\"",
+        &format!("\"materials\":[{materials}],\"accessors\""),
+    );
+    support::glb(&json, &[])
+}
+
+#[test]
+fn alpha_mode_and_double_sided_are_imported() {
+    let bytes = tri_with_materials(
+        "{},{\"alphaMode\":\"MASK\"},{\"alphaMode\":\"MASK\",\"alphaCutoff\":0.25,\"doubleSided\":true},         {\"alphaMode\":\"BLEND\",\"pbrMetallicRoughness\":{\"baseColorFactor\":[1,1,1,0.5]}}",
+    );
+    let m = import_gltf_slice(&bytes).expect("import");
+    let modes: Vec<_> = m.materials.iter().map(|m| m.alpha_mode).collect();
+    assert_eq!(
+        modes,
+        [
+            AlphaMode::Opaque,
+            AlphaMode::Mask(0.5),
+            AlphaMode::Mask(0.25),
+            AlphaMode::Blend
+        ]
+    );
+    let sides: Vec<_> = m.materials.iter().map(|m| m.double_sided).collect();
+    assert_eq!(sides, [false, false, true, false]);
+    assert_eq!(m.materials[3].base_color[3], 0.5);
 }
 
 #[test]

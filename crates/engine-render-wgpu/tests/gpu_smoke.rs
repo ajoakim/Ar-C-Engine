@@ -14,6 +14,7 @@ fn gpu_offscreen_triangle_submits() {
     println!("adapter: {}", backend.adapter_summary());
     let pipeline = backend
         .create_pipeline(&PipelineDesc {
+            double_sided: false,
             label: "unlit",
             shader: ShaderId::UnlitVertexColor,
             vertex_layout: VertexLayout::PosColor,
@@ -53,6 +54,7 @@ fn gpu_offscreen_triangle_submits() {
             clear_color: [0.0, 0.0, 0.0, 1.0],
             clear_depth: 0.0,
             draws: vec![DrawCommand {
+                blend: false,
                 pipeline,
                 mesh: MeshHandle::new(VertexLayout::PosColor, buffer, 3),
                 mvp: Mat4::IDENTITY,

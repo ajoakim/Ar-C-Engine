@@ -49,6 +49,7 @@ fn lit_draw(
 ) -> DrawCommand {
     let pipe = b
         .create_pipeline(&PipelineDesc {
+            double_sided: false,
             label: "lit",
             shader: ShaderId::LitTextured,
             vertex_layout: VertexLayout::PosNormalUvMorphColor,
@@ -73,6 +74,7 @@ fn lit_draw(
         )
         .expect("ib");
     DrawCommand {
+        blend: false,
         pipeline: pipe,
         mesh: MeshHandle::new(VertexLayout::PosNormalUvMorphColor, vb, verts.len() as u32)
             .with_indices(ib, idx.len() as u32),

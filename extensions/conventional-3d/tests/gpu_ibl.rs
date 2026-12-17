@@ -35,6 +35,7 @@ impl App for Sheet {
             let base = pixel_map(colour);
             for (col, r) in ROUGHNESS.iter().enumerate() {
                 let tex = res.create_pbr_material(&PbrMaterialDesc {
+                    alpha_cutoff: 0.0,
                     label: "sheet",
                     base: PbrMap {
                         width: 4,

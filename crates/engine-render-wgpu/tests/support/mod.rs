@@ -51,6 +51,7 @@ pub fn inv_view_proj() -> Mat4 {
 
 pub fn lit_pipeline(b: &mut WgpuBackend) -> PipelineId {
     b.create_pipeline(&PipelineDesc {
+        double_sided: false,
         label: "lit",
         shader: ShaderId::LitTextured,
         vertex_layout: VertexLayout::PosNormalUv,
@@ -89,6 +90,7 @@ pub fn quad(b: &mut WgpuBackend, x0: f32, y0: f32, x1: f32, y1: f32, z: f32) -> 
 
 pub fn draw(pipeline: PipelineId, mesh: MeshHandle, mvp: Mat4, color: [f32; 4]) -> DrawCommand {
     DrawCommand {
+        blend: false,
         pipeline,
         mesh,
         mvp,

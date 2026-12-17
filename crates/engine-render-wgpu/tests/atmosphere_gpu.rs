@@ -61,6 +61,7 @@ fn planet(b: &mut WgpuBackend, centre: glam::Vec3) -> DrawCommand {
     }
     let pipe = b
         .create_pipeline(&PipelineDesc {
+            double_sided: false,
             label: "lit",
             shader: ShaderId::LitTextured,
             vertex_layout: VertexLayout::PosNormalUv,
@@ -86,6 +87,7 @@ fn planet(b: &mut WgpuBackend, centre: glam::Vec3) -> DrawCommand {
         .expect("ib");
     let model = Mat4::from_translation(centre);
     DrawCommand {
+        blend: false,
         pipeline: pipe,
         mesh: MeshHandle::new(VertexLayout::PosNormalUv, vb, verts.len() as u32)
             .with_indices(ib, idx.len() as u32),
@@ -549,6 +551,7 @@ fn colour_planet(
     }
     let pipe = b
         .create_pipeline(&PipelineDesc {
+            double_sided: false,
             label: "colour",
             shader: ShaderId::LitTextured,
             vertex_layout: VertexLayout::PosNormalUvMorphColor,
@@ -574,6 +577,7 @@ fn colour_planet(
         .expect("ib");
     let model = Mat4::from_translation(centre);
     DrawCommand {
+        blend: false,
         pipeline: pipe,
         mesh: MeshHandle::new(VertexLayout::PosNormalUvMorphColor, vb, verts.len() as u32)
             .with_indices(ib, idx.len() as u32),

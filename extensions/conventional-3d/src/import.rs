@@ -64,7 +64,20 @@ pub struct ImportedMesh {
     pub tangents: Option<Vec<[f32; 4]>>,
 }
 
-/// glTF metallic-roughness material (TEXCOORD_0 maps only; alpha and extensions are ignored).
+/// glTF `alphaMode`.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub enum AlphaMode {
+    /// Alpha is ignored (the default).
+    #[default]
+    Opaque,
+    /// Fragments whose alpha (base colour factor times map) is below the cutoff are not drawn.
+    Mask(f32),
+    /// The surface is blended over what lies behind it.
+    Blend,
+}
+
+/// glTF metallic-roughness material (TEXCOORD_0 maps only; `alphaMode` and `doubleSided` are read,
+/// other extensions are ignored).
 #[derive(Debug, Clone, PartialEq)]
 pub struct ImportedMaterial {
     /// Linear RGBA base color factor.
@@ -85,6 +98,10 @@ pub struct ImportedMaterial {
     pub metallic_roughness_texture: Option<usize>,
     /// Occlusion map (red; linear).
     pub occlusion_texture: Option<usize>,
+    /// How alpha is used (`alphaMode`, with `alphaCutoff` for a mask).
+    pub alpha_mode: AlphaMode,
+    /// Both faces are drawn (`doubleSided`).
+    pub double_sided: bool,
 }
 
 impl Default for ImportedMaterial {
@@ -99,6 +116,8 @@ impl Default for ImportedMaterial {
             normal_scale: 1.0,
             metallic_roughness_texture: None,
             occlusion_texture: None,
+            alpha_mode: AlphaMode::Opaque,
+            double_sided: false,
         }
     }
 }
@@ -293,7 +312,7 @@ fn check_external_size(
 /// Import from bytes. `base` is the directory relative URIs resolve against.
 ///
 /// Supported: static triangle meshes, base-color factor and texture (TEXCOORD_0 only),
-/// node TRS transforms. Everything else is ignored.
+/// `alphaMode`, `doubleSided`, node TRS transforms. Everything else is ignored.
 ///
 /// # Errors
 /// See [`ImportError`]; never panics on malformed input.
@@ -406,7 +425,7 @@ fn import_parsed(
         let (roughness, metallic) = (pbr.roughness_factor(), pbr.metallic_factor());
         if !emissive
             .iter()
-            .chain(&[roughness, metallic])
+            .chain(&[roughness, metallic, material.alpha_cutoff().unwrap_or(0.5)])
             .all(|c| c.is_finite())
         {
             return Err(ImportError::NonFinite("material factor"));
@@ -428,6 +447,14 @@ fn import_parsed(
             occlusion_texture: material
                 .occlusion_texture()
                 .and_then(|i| map(i.tex_coord(), i.texture().source().index())),
+            alpha_mode: match material.alpha_mode() {
+                gltf::material::AlphaMode::Opaque => AlphaMode::Opaque,
+                gltf::material::AlphaMode::Mask => {
+                    AlphaMode::Mask(material.alpha_cutoff().unwrap_or(0.5))
+                }
+                gltf::material::AlphaMode::Blend => AlphaMode::Blend,
+            },
+            double_sided: material.double_sided(),
         });
     }
 

@@ -37,6 +37,7 @@ fn backend() -> Option<WgpuBackend> {
 fn scene(b: &mut WgpuBackend) -> FramePacket {
     let pipe = b
         .create_pipeline(&PipelineDesc {
+            double_sided: false,
             label: "lit",
             shader: ShaderId::LitTextured,
             vertex_layout: VertexLayout::PosNormalUv,
@@ -83,6 +84,7 @@ fn scene(b: &mut WgpuBackend) -> FramePacket {
             clear_color: [0.3, 0.1, 0.4, 1.0],
             clear_depth: 0.0,
             draws: vec![DrawCommand {
+                blend: false,
                 pipeline: pipe,
                 mesh: MeshHandle::new(VertexLayout::PosNormalUv, vb, 4).with_indices(ib, 6),
                 mvp: Mat4::IDENTITY,

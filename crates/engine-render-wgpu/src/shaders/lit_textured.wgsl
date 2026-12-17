@@ -63,6 +63,9 @@ struct PbrParams { a: vec4<f32>, b: vec4<f32>, c: vec4<f32>, d: vec4<f32> };
 // The PBR branch of the lights: set by `main_pbr`, read by the light loops below (private to the
 // invocation, false for the original path).
 var<private> g_on: bool;
+// +1 for a front face, -1 for a back face (glTF `doubleSided`: the normal of a back face is flipped
+// so it faces the viewer). Single-sided pipelines cull back faces, so they always see +1.
+var<private> g_side: f32 = 1.0;
 var<private> g_f0: vec3<f32>;
 var<private> g_rough: f32;
 var<private> g_coat_k: f32;
@@ -574,7 +577,7 @@ fn pbr_perturb(ng: vec3<f32>, rel: vec3<f32>, uv: vec2<f32>, ts: vec3<f32>) -> v
 }
 fn main_pbr(i: VsOut) -> vec4<f32> {
   g_on = true;
-  let ng = normalize(i.nrm);
+  let ng = normalize(i.nrm) * g_side;
   var n = ng;
   if (pbr.c.x > 0.5) {
     let t = textureSample(normal_tex, pbr_smp, i.uv).xyz * 2.0 - 1.0;
@@ -631,6 +634,11 @@ fn main_pbr(i: VsOut) -> vec4<f32> {
   if (shadow.params.x > 0.5 && shadow.bias.z > 0.5) {
     color = vec4<f32>(color.rgb * shadow_tint(dot(i.rel, shadow.cam_fwd.xyz)), color.a);
   }
+  // Alpha test (glTF `MASK`): `pbr.c.z` is the cutoff, 0 for none. After every derivative use, so the
+  // discarded fragment still took part in them; the CPU twin is `engine_render::alpha_test_passes`.
+  if (pbr.c.z > 0.0 && tex.a < pbr.c.z) {
+    discard;
+  }
   // Phase 86 (ADR-0102): the emissive factor of the material, added before the fog.
   color = vec4<f32>(color.rgb + pbr.d.xyz, color.a);
   if (frame.fog.w > 0.0) {
@@ -646,7 +654,7 @@ fn main_lit(i: VsOut) -> vec4<f32> {
   if (pbr.b.w > 0.5) {
     return main_pbr(i);
   }
-  let n = normalize(i.nrm);
+  let n = normalize(i.nrm) * g_side;
   let ndl = max(dot(n, -frame.light_dir.xyz), 0.0);
   let albedo = textureSample(base_tex, base_smp, i.uv) * draw.base_color;
   var direct = frame.light_color.xyz * ndl;
@@ -678,7 +686,8 @@ fn main_lit(i: VsOut) -> vec4<f32> {
   }
   return color;
 }
-@fragment fn fs_main(i: VsOut) -> @location(0) vec4<f32> {
+@fragment fn fs_main(i: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+  g_side = select(-1.0, 1.0, front);
   return main_lit(i);
 }
 
@@ -687,7 +696,8 @@ fn main_lit(i: VsOut) -> vec4<f32> {
 // both unlit albedo in the first target that the atmosphere composite lights. `frame.light_dir.w`
 // is 1 when the composite lights surfaces (the physical atmosphere is on).
 struct HdrOut { @location(0) color: vec4<f32>, @location(1) gbuf: vec4<f32> };
-@fragment fn fs_main_hdr(i: VsOut) -> HdrOut {
+@fragment fn fs_main_hdr(i: VsOut, @builtin(front_facing) front: bool) -> HdrOut {
+  g_side = select(-1.0, 1.0, front);
   var o: HdrOut;
   o.color = main_lit(i);
   o.gbuf = vec4<f32>(0.0);
@@ -699,7 +709,8 @@ struct HdrOut { @location(0) color: vec4<f32>, @location(1) gbuf: vec4<f32> };
 // into 1 by the blend). `engine_render::oit_weight` is the CPU twin of `w`; the view depth is the
 // reciprocal of the fragment position's w.
 struct OitOut { @location(0) accum: vec4<f32>, @location(1) reveal: f32 };
-@fragment fn fs_oit(i: VsOut) -> OitOut {
+@fragment fn fs_oit(i: VsOut, @builtin(front_facing) front: bool) -> OitOut {
+  g_side = select(-1.0, 1.0, front);
   let c = main_lit(i);
   let zn = (1.0 / i.clip.w) * 0.005;
   let z2 = zn * zn;

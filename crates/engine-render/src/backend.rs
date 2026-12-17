@@ -103,6 +103,9 @@ pub struct PipelineDesc {
     pub shader: ShaderId,
     /// Vertex layout.
     pub vertex_layout: VertexLayout,
+    /// Draw both faces (no back-face culling) with the normal of a back face flipped; only the
+    /// lit shaders cull at all.
+    pub double_sided: bool,
 }
 
 /// Vertex with position and color.
@@ -320,6 +323,8 @@ pub struct DrawCommand {
     pub texture: Option<TextureId>,
     /// Blend factor in [0, 1] toward the second position and uv of a morph layout (0 = none).
     pub morph: f32,
+    /// Route to the transparent (OIT) pass although `base_color[3]` is 1 (alpha in the texture).
+    pub blend: bool,
 }
 
 /// One render pass.

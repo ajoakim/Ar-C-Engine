@@ -109,6 +109,8 @@ fn a_model_is_framed_and_lit_in_the_middle_of_the_picture() {
         dist: None,
         max_tex: 2048,
         hide: Vec::new(),
+        metallic: None,
+        exposure_ev: 0.0,
     };
     let opts = Options {
         size: (160, 90),

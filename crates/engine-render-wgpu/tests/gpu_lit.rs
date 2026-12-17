@@ -20,6 +20,7 @@ fn backend() -> WgpuBackend {
 
 fn lit_pipeline(b: &mut WgpuBackend) -> PipelineId {
     b.create_pipeline(&PipelineDesc {
+        double_sided: false,
         label: "lit",
         shader: ShaderId::LitTextured,
         vertex_layout: VertexLayout::PosNormalUv,
@@ -91,6 +92,7 @@ fn draw(
     base_color: [f32; 4],
 ) -> DrawCommand {
     DrawCommand {
+        blend: false,
         pipeline,
         mesh,
         mvp: Mat4::IDENTITY,
@@ -204,6 +206,7 @@ fn gpu_indexed_and_unindexed_mix() {
     let lit = lit_pipeline(&mut b);
     let unlit = b
         .create_pipeline(&PipelineDesc {
+            double_sided: false,
             label: "unlit",
             shader: ShaderId::UnlitVertexColor,
             vertex_layout: VertexLayout::PosColor,
@@ -253,6 +256,7 @@ fn gpu_indexed_and_unindexed_mix() {
 
 fn morph_pipeline(b: &mut WgpuBackend) -> PipelineId {
     b.create_pipeline(&PipelineDesc {
+        double_sided: false,
         label: "lit-morph",
         shader: ShaderId::LitTextured,
         vertex_layout: VertexLayout::PosNormalUvMorph,
@@ -574,6 +578,7 @@ fn gpu_color_layout_selects_by_the_interpolated_mask_without_blending() {
     let mut b = backend();
     let pipe = b
         .create_pipeline(&PipelineDesc {
+            double_sided: false,
             label: "color",
             shader: ShaderId::LitTextured,
             vertex_layout: VertexLayout::PosNormalUvMorphColor,
@@ -649,6 +654,7 @@ fn gpu_surface_detail_is_mean_preserving_bounded_and_anchored() {
     let mut b = backend();
     let pipe = b
         .create_pipeline(&PipelineDesc {
+            double_sided: false,
             label: "colour",
             shader: ShaderId::LitTextured,
             vertex_layout: VertexLayout::PosNormalUvMorphColor,
@@ -827,6 +833,7 @@ fn morph_surface_present_flag() {
     let mut b = backend();
     let pipe = b
         .create_pipeline(&PipelineDesc {
+            double_sided: false,
             label: "colour",
             shader: ShaderId::LitTextured,
             vertex_layout: VertexLayout::PosNormalUvMorphColor,

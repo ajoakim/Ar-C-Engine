@@ -233,7 +233,7 @@ fn shader_edits_reach_the_live_lab_and_bad_ones_are_listed() {
     // The quad's own lit pipeline: a flat blue fragment.
     let blue = edit(
         &quad_text,
-        "@fragment fn fs_main(i: VsOut) -> @location(0) vec4<f32> {\n  return main_lit(i);",
+        "@fragment fn fs_main(i: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {\n  g_side = select(-1.0, 1.0, front);\n  return main_lit(i);",
         "@fragment fn fs_main(i: VsOut) -> @location(0) vec4<f32> {\n  return vec4<f32>(0.0, 0.0, 1.0, 1.0);",
     );
     write(&quad_file, &blue);

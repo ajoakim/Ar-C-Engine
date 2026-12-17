@@ -28,6 +28,12 @@ pub struct ModelOptions {
     /// Nodes whose name contains one of these (and everything below them) are not drawn: a model
     /// that carries its levels of detail and collision proxies side by side.
     pub hide: Vec<String>,
+    /// Metallic factor given to every material (`None` keeps the file's). A metallic-roughness map
+    /// still multiplies it.
+    pub metallic: Option<f32>,
+    /// Exposure offset in stops added to the sky's exposure, so a bare model and its ground can be
+    /// judged without a re-tuned palette.
+    pub exposure_ev: f32,
 }
 
 /// Empty the meshes of every node whose name contains a term, or whose parent is hidden; returns
@@ -98,12 +104,13 @@ impl App for ModelView {
         let order: Vec<usize> = model.nodes.iter().flat_map(|n| n.meshes.clone()).collect();
         let (lo, hi) = bounds(&model, &scene.items, &order)
             .ok_or_else(|| SdkError::App("the model has no triangles".into()))?;
-        // A ground under the model, so there are shadows to see and no black below the horizon.
+        // A ground under the model, so there are shadows to see and no black below the horizon; its
+        // albedo is the 18 percent grey of a photographer's card, so it does not blow out by day.
         let ground =
             conventional_3d::procedural::plane_mesh(((hi - lo).length() * 100.0).max(1e-2) as f32);
         let gm = res.create_lit_mesh("ground", &ground.vertices, &ground.indices)?;
         let gmat = scene.add_material(Material {
-            base_color: [0.32, 0.31, 0.29, 1.0],
+            base_color: [0.18, 0.18, 0.18, 1.0],
             roughness: 0.95,
             metallic: 0.0,
             ..Material::default()
@@ -148,6 +155,7 @@ impl App for ModelView {
         scene.camera.z_near = (radius as f32 * 0.01).clamp(0.001, 0.1);
         if let Some(post) = scene.post.as_mut() {
             post.tonemap = self.opts.tonemap;
+            post.exposure_ev += self.view.exposure_ev;
             post.grade.grain = self.opts.grain;
             post.grade.chromatic = self.opts.aberration;
             post.fog = None; // the village's haze is tuned in tens of metres
@@ -197,6 +205,11 @@ pub fn render_model(
         model.textures.len()
     );
     let mut model = model;
+    if let Some(metallic) = view.metallic {
+        for material in &mut model.materials {
+            material.metallic = metallic;
+        }
+    }
     if !view.hide.is_empty() {
         eprintln!("hidden: {} nodes", hide(&mut model, &view.hide));
     }

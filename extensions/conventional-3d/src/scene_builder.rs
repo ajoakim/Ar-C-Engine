@@ -7,7 +7,7 @@ use engine_sdk::{
 
 use crate::import::{ImportedMaterial, ImportedMesh, ImportedModel, ImportedNode, ImportedTexture};
 use crate::loader::{ModelAssets, RegisteredModel};
-use crate::material_pbr::{needs_pbr, repack_orm};
+use crate::material_pbr::{alpha_setup, needs_pbr, repack_orm};
 
 /// GPU-side result of [`upload_model`]: one `(mesh, material)` pair per imported mesh.
 #[derive(Debug, Clone, PartialEq)]
@@ -46,10 +46,19 @@ fn upload_parts(
     }
     let mut material_ids: Vec<MaterialId> = Vec::with_capacity(materials.len());
     for m in materials {
+        let alpha = alpha_setup(m);
+        let base_color = [
+            m.base_color[0],
+            m.base_color[1],
+            m.base_color[2],
+            alpha.factor_alpha,
+        ];
         if !needs_pbr(m) {
             material_ids.push(scene.add_material(Material {
-                base_color: m.base_color,
+                base_color,
                 base_color_texture: m.texture.and_then(|i| texture_ids[i]),
+                alpha_blend: alpha.blend,
+                double_sided: m.double_sided,
                 ..Material::default()
             })?);
             continue;
@@ -85,13 +94,16 @@ fn upload_parts(
             normal_strength: m.normal_scale.max(0.0),
             occlusion_strength: 1.0,
             emissive: m.emissive,
+            alpha_cutoff: alpha.cutoff,
         })?;
         material_ids.push(scene.add_material(Material {
-            base_color: m.base_color,
+            base_color,
             base_color_texture: Some(id),
             roughness: m.roughness,
             metallic: m.metallic,
             emissive: m.emissive,
+            alpha_blend: alpha.blend,
+            double_sided: m.double_sided,
             ..Material::default()
         })?);
     }

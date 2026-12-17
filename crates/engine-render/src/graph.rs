@@ -461,6 +461,7 @@ impl RenderGraph {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PipelineSet {
     entries: Vec<(VertexLayout, PipelineId)>,
+    two_sided: Vec<(VertexLayout, PipelineId)>,
 }
 
 impl PipelineSet {
@@ -476,6 +477,20 @@ impl PipelineSet {
         } else {
             self.entries.push((layout, pipeline));
         }
+    }
+
+    /// Register the cull-free pipeline for a layout, used by double-sided materials.
+    pub fn insert_two_sided(&mut self, layout: VertexLayout, pipeline: PipelineId) {
+        if let Some(e) = self.two_sided.iter_mut().find(|e| e.0 == layout) {
+            e.1 = pipeline;
+        } else {
+            self.two_sided.push((layout, pipeline));
+        }
+    }
+
+    /// Whether any cull-free pipeline is registered.
+    pub fn has_two_sided(&self) -> bool {
+        !self.two_sided.is_empty()
     }
 
     /// Pipeline for a layout.
@@ -585,7 +600,16 @@ fn convert_draws(
         .iter()
         .map(|d| {
             Ok(DrawCommand {
-                pipeline: pipelines.get(d.mesh.layout)?,
+                // A layout without a cull-free variant (the unlit one) draws one-sided either way.
+                pipeline: if d.material.double_sided {
+                    pipelines
+                        .two_sided
+                        .iter()
+                        .find(|e| e.0 == d.mesh.layout)
+                        .map_or_else(|| pipelines.get(d.mesh.layout), |e| Ok(e.1))?
+                } else {
+                    pipelines.get(d.mesh.layout)?
+                },
                 mesh: d.mesh,
                 mvp: view_proj * d.model,
                 model: d.model,
@@ -593,6 +617,7 @@ fn convert_draws(
                 base_color: d.material.base_color,
                 texture: d.material.base_color_texture,
                 morph: d.morph,
+                blend: d.material.alpha_blend,
             })
         })
         .collect()
@@ -958,6 +983,7 @@ mod tests {
             .unwrap();
         let pipe = be
             .create_pipeline(&PipelineDesc {
+                double_sided: false,
                 label: "p",
                 shader: ShaderId::UnlitVertexColor,
                 vertex_layout: VertexLayout::PosColor,

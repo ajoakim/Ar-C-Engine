@@ -54,6 +54,7 @@ fn rig() -> Rig {
     let mut be = NullBackend::new();
     let lit = be
         .create_pipeline(&PipelineDesc {
+            double_sided: false,
             label: "lit",
             shader: ShaderId::LitTextured,
             vertex_layout: VertexLayout::PosNormalUv,
@@ -61,6 +62,7 @@ fn rig() -> Rig {
         .unwrap();
     let unlit = be
         .create_pipeline(&PipelineDesc {
+            double_sided: false,
             label: "unlit",
             shader: ShaderId::UnlitVertexColor,
             vertex_layout: VertexLayout::PosColor,

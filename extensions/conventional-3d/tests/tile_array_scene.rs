@@ -85,6 +85,7 @@ fn quad(b: &mut WgpuBackend) -> MeshHandle {
 fn draw(b: &mut WgpuBackend, tex: TextureId) -> Vec<u8> {
     let pipeline = b
         .create_pipeline(&PipelineDesc {
+            double_sided: false,
             label: "lit",
             shader: ShaderId::LitTextured,
             vertex_layout: VertexLayout::PosNormalUv,
@@ -107,6 +108,7 @@ fn draw(b: &mut WgpuBackend, tex: TextureId) -> Vec<u8> {
             clear_color: [0.0; 4],
             clear_depth: 0.0,
             draws: vec![DrawCommand {
+                blend: false,
                 pipeline,
                 mesh,
                 mvp: Mat4::IDENTITY,

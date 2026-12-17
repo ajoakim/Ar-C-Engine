@@ -123,7 +123,8 @@ pub use oit::{
 };
 pub use pbr::{
     ENV_GROUND, ENV_SKY, MIN_ROUGHNESS, PbrLight, PbrMap, PbrMaterialDesc, PbrSurface,
-    coat_transmission, environment, pbr_light, pbr_shade, pbr_shade_ibl,
+    alpha_test_passes, coat_transmission, environment, pbr_light, pbr_shade, pbr_shade_ibl,
+    two_sided_normal,
 };
 pub use post::{
     AutoExposure, GlarePsf, PostSettings, RayTracingSettings, Tonemap, aces_channel, grade_rgb,

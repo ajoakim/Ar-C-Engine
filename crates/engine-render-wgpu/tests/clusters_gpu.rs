@@ -180,6 +180,7 @@ fn software_adapter_clustered_frame_equals_the_loop() {
     let mesh = MeshHandle::new(VertexLayout::PosNormalUv, vb, 4).with_indices(ib, 6);
     let pipeline = b
         .create_pipeline(&PipelineDesc {
+            double_sided: false,
             label: "lit",
             shader: ShaderId::LitTextured,
             vertex_layout: VertexLayout::PosNormalUv,
@@ -202,6 +203,7 @@ fn software_adapter_clustered_frame_equals_the_loop() {
             clear_color: [0.0, 0.0, 0.0, 1.0],
             clear_depth: 0.0,
             draws: vec![DrawCommand {
+                blend: false,
                 pipeline,
                 mesh,
                 mvp: Mat4::IDENTITY,
@@ -331,12 +333,14 @@ fn local_shadow_check(mut b: WgpuBackend) {
     let (floor, blocker) = (quad(0.4, 1.0), quad(0.6, 0.3));
     let pipeline = b
         .create_pipeline(&PipelineDesc {
+            double_sided: false,
             label: "lit",
             shader: ShaderId::LitTextured,
             vertex_layout: VertexLayout::PosNormalUv,
         })
         .unwrap();
     let draw = |mesh| DrawCommand {
+        blend: false,
         pipeline,
         mesh,
         mvp: Mat4::IDENTITY,

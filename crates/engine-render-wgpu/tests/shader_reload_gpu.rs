@@ -174,6 +174,7 @@ fn dominant(c: [u8; 4]) -> usize {
 fn unlit_frame(b: &mut WgpuBackend) -> FramePacket {
     let pipeline = b
         .create_pipeline(&PipelineDesc {
+            double_sided: false,
             label: "unlit",
             shader: ShaderId::UnlitVertexColor,
             vertex_layout: VertexLayout::PosColor,
@@ -193,6 +194,7 @@ fn unlit_frame(b: &mut WgpuBackend) -> FramePacket {
         )
         .unwrap();
     frame(DrawCommand {
+        blend: false,
         pipeline,
         mesh: MeshHandle::new(VertexLayout::PosColor, buffer, 3),
         mvp: Mat4::IDENTITY,
@@ -229,7 +231,7 @@ fn lit_render_pipeline_reloads_and_keeps_the_old_one_on_error() {
     let p = frame(support::draw(pipe, q, Mat4::IDENTITY, [1.0, 0.0, 0.0, 1.0]));
     let mut w = Watched::new("lit_textured.wgsl", "lit");
     assert_eq!(dominant(centre(&mut b, &p)), 0, "red lit quad to start");
-    let head = "@fragment fn fs_main(i: VsOut) -> @location(0) vec4<f32> {\n  return main_lit(i);";
+    let head = "@fragment fn fs_main(i: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {\n  g_side = select(-1.0, 1.0, front);\n  return main_lit(i);";
     run_sequence(
         &mut b,
         &mut w,

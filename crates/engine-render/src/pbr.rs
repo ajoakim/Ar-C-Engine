@@ -269,6 +269,23 @@ pub struct PbrMaterialDesc<'a> {
     /// Linear emissive radiance added to the lit colour (`>= 0`; glTF emissive factor times
     /// `KHR_materials_emissive_strength`). The CPU twin adds it to `pbr_shade`'s result.
     pub emissive: [f32; 3],
+    /// Alpha-test threshold (glTF `MASK`): a fragment whose base-colour alpha (map times factor) is
+    /// below it is discarded; 0 draws every fragment.
+    pub alpha_cutoff: f32,
+}
+
+/// CPU twin of the shader's alpha test: whether a fragment of `alpha` survives `cutoff` (0 = no
+/// test).
+#[must_use]
+pub fn alpha_test_passes(alpha: f32, cutoff: f32) -> bool {
+    cutoff <= 0.0 || alpha >= cutoff
+}
+
+/// CPU twin of the shader's back-face handling: the normal a surface is lit with, flipped to face
+/// the viewer for a back face of a double-sided material.
+#[must_use]
+pub fn two_sided_normal(n: Vec3, front_facing: bool) -> Vec3 {
+    if front_facing { n } else { -n }
 }
 
 impl PbrMaterialDesc<'_> {
@@ -304,6 +321,7 @@ impl PbrMaterialDesc<'_> {
             self.emissive[0],
             self.emissive[1],
             self.emissive[2],
+            self.alpha_cutoff,
         ];
         if !f.iter().all(|x| x.is_finite() && *x >= 0.0) {
             return Err(crate::RenderError::InvalidLight(
@@ -317,6 +335,14 @@ impl PbrMaterialDesc<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn alpha_test_and_two_sided_normal() {
+        assert!(alpha_test_passes(0.0, 0.0), "no cutoff draws everything");
+        assert!(alpha_test_passes(0.5, 0.5) && !alpha_test_passes(0.49, 0.5));
+        assert_eq!(two_sided_normal(Vec3::Y, true), Vec3::Y);
+        assert_eq!(two_sided_normal(Vec3::Y, false), -Vec3::Y);
+    }
 
     fn frame() -> (Vec3, Vec3) {
         (Vec3::Y, Vec3::new(0.3, 0.8, 0.2).normalize())
