@@ -59,3 +59,21 @@ fn a_pbr_gltf_uploads_headless_and_a_plain_one_is_unchanged() {
         &plain.model.materials[0]
     ));
 }
+
+#[test]
+fn a_specular_factor_becomes_the_dielectric_reflectance() {
+    // F0 = 0.04 * factor = 0.16 r^2: a factor of 1 is the default reflectance 0.5, 0.25 gives 0.25.
+    let json = |ext: &str| {
+        format!(
+            "{{\"asset\":{{\"version\":\"2.0\"}},\"extensionsUsed\":[\"KHR_materials_specular\"],\
+             \"materials\":[{{\"pbrMetallicRoughness\":{{\"roughnessFactor\":0.5,\"metallicFactor\":0.0}}{ext}}}]}}"
+        )
+    };
+    let spec = json(",\"extensions\":{\"KHR_materials_specular\":{\"specularFactor\":0.25}}");
+    let model = import_gltf_slice(spec.as_bytes()).expect("import");
+    let m = &model.materials[0];
+    assert!((m.reflectance - 0.25).abs() < 1e-6, "{}", m.reflectance);
+    assert!(conventional_3d::material_pbr::needs_pbr(m));
+    let plain = import_gltf_slice(json("").as_bytes()).expect("import");
+    assert!((plain.materials[0].reflectance - 0.5).abs() < 1e-6);
+}

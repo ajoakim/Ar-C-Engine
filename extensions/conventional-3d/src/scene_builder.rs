@@ -90,7 +90,7 @@ fn upload_parts(
             metallic: m.metallic,
             clearcoat: 0.0,
             clearcoat_roughness: 0.1,
-            reflectance: 0.5,
+            reflectance: m.reflectance,
             normal_strength: m.normal_scale.max(0.0),
             occlusion_strength: 1.0,
             emissive: m.emissive,

@@ -17,6 +17,7 @@ pub fn needs_pbr(m: &ImportedMaterial) -> bool {
         || m.roughness != 1.0
         || m.metallic != 1.0
         || m.emissive != [0.0; 3]
+        || m.reflectance != 0.5
 }
 
 /// How the renderer is told to use the alpha of a material.
@@ -213,6 +214,10 @@ mod tests {
             !needs_pbr(&plain),
             "spec-default factors and no maps stay plain"
         );
+        assert!(needs_pbr(&ImportedMaterial {
+            reflectance: 0.2,
+            ..ImportedMaterial::default()
+        }));
         assert!(needs_pbr(&ImportedMaterial {
             roughness: 0.4,
             ..plain.clone()

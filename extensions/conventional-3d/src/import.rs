@@ -102,6 +102,10 @@ pub struct ImportedMaterial {
     pub alpha_mode: AlphaMode,
     /// Both faces are drawn (`doubleSided`).
     pub double_sided: bool,
+    /// Dielectric reflectance of the engine's PBR model (0.5 = 4 percent), from the scalar
+    /// `KHR_materials_specular` `specularFactor` (F0 = 0.04 * factor). The extension's colour and
+    /// texture variants are not read.
+    pub reflectance: f32,
 }
 
 impl Default for ImportedMaterial {
@@ -118,6 +122,7 @@ impl Default for ImportedMaterial {
             occlusion_texture: None,
             alpha_mode: AlphaMode::Opaque,
             double_sided: false,
+            reflectance: 0.5,
         }
     }
 }
@@ -455,6 +460,13 @@ fn import_parsed(
                 gltf::material::AlphaMode::Blend => AlphaMode::Blend,
             },
             double_sided: material.double_sided(),
+            // F0 = 0.04 * factor = 0.16 r^2, so r = 0.5 sqrt(factor).
+            reflectance: 0.5
+                * material
+                    .specular()
+                    .map_or(1.0, |s| s.specular_factor())
+                    .clamp(0.0, 1.0)
+                    .sqrt(),
         });
     }
 

@@ -86,7 +86,7 @@ pollster = "1.0.3"
 bytemuck = { version = "1.25.2", features = ["derive"] }
 slotmap = "1.1.1"
 uuid = { version = "1.29.3", default-features = false, features = ["v5"] }
-gltf = { version = "1.4.1", default-features = false, features = ["import", "utils", "names", "KHR_materials_emissive_strength"] }
+gltf = { version = "1.4.1", default-features = false, features = ["import", "utils", "names", "KHR_materials_emissive_strength", "KHR_materials_specular"] }
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg"] }
 # Phase 8: dev/bench/overlay only; egui-wgpu only in engine-render-wgpu (deny.toml), hecs only in spikes/ecs-bench
 png = "0.18.1"
