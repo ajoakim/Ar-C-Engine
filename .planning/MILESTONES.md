@@ -1,5 +1,25 @@
 # Milestones
 
+## v1.22 Commercial-engine capability gaps (Shipped: 2026-12-17)
+
+**Delivered:** Alpha-masked materials cast the shadow of their cut-out (ADR-0128). Screen-space reflections in the HDR chain, with sky-probe fallback and roughness fade, so wet paving shows the lit buildings (ADR-0129). Radial light shafts from the sun (ADR-0130). The scalar `KHR_materials_specular` factor imports as reflectance. Each GPU pass has a CPU twin and a parity row; the village has `--ssr` and `--shafts`.
+
+**Phases completed:** 4 phases (119-122), 4 of 4 requirements satisfied (ADR-0127 to ADR-0130)
+
+**Known gaps (tech debt):** SSR reflects only what is on screen, one sharp ray, scalar Fresnel weight, no water or transparent surfaces; shafts need the sun in front of the camera, only the sky lets light through, and ignore shadows in the fog; morph casters cast solid shadows; no `specularColor`/specular textures or `TEXCOORD_1`; nothing pushed.
+
+---
+
+## v1.22 Commercial-engine capability gaps (Shipped: 2026-12-17)
+
+**Delivered:** Alpha-masked materials cast the shadow of their cut-out (ADR-0128). Screen-space reflections in the HDR chain, with sky-probe fallback and roughness fade, so wet paving shows the lit buildings (ADR-0129). Radial light shafts from the sun (ADR-0130). The scalar `KHR_materials_specular` factor imports as reflectance. Each GPU pass has a CPU twin and a parity row; the village has `--ssr` and `--shafts`.
+
+**Phases completed:** 4 phases (119-122), 4 of 4 requirements satisfied (ADR-0127 to ADR-0130)
+
+**Known gaps (tech debt):** SSR reflects only what is on screen, one sharp ray, scalar Fresnel weight, no water or transparent surfaces; shafts need the sun in front of the camera, only the sky lets light through, and ignore shadows in the fog; morph casters cast solid shadows; no `specularColor`/specular textures or `TEXCOORD_1`; nothing pushed.
+
+---
+
 ## v1.21 Village sky, depth and form (Shipped: 2026-12-16)
 
 **Delivered:** The noon sky draws clouds: the root cause was the pole of the cloud cover map standing overhead in a ground scene, fixed in the engine by `CloudSettings::map_tilt_rad` (ADR-0122). Wet paving glosses and reflects the sky probe (ADR-0123). A depth of field pass (24-tap gather, CPU twin, GPU parity test, parity-table row) focuses every shot (ADR-0124). The village has a castle with curtain wall, towers, gatehouse and keep on a hill, a ruined abbey on a terrace, a bending west street and steeper, more varied houses with deeper jetties, dormers, oriels and chimneys (ADR-0125); new shots `sky`, `castle`, `abbey`.

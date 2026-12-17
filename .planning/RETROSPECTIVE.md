@@ -540,6 +540,7 @@
 | v1.17 | n/a | 7 | Every shot rendered and read; time explicit everywhere; one flag-and-doc test per app |
 | v1.19 | n/a | 4 | Assets fetched, looked at and the unused ones dropped; tint, scale and tone map chosen from rendered pictures against the references (Hable filmic was tried and rejected); decode cache added after a 16-minute test run |
 | v1.20 | n/a | 5 | Cameras audited by a test before light was tuned; a physical sky that would not go blue was art-directed in one documented function instead of fought with settings; a motion test that failed because a camera moved was fixed by choosing a shot that shows motion, not by a lower threshold |
+| v1.22 | n/a | 4 | Masked shadows, SSR and shafts each got a CPU twin and a parity row; a dusk shot was rendered before choosing a radial pass over the froxel fog; an SSR self-hit and a step-over were root-caused (start offset, crossing bisection) rather than hidden by a tolerance; GPU test helpers were factored into one `test_util` module |
 | v1.21 | n/a | 5 | A missing feature (clouds) was traced to its cause (the cover map's pole overhead) by a throwaway shader rotation before any fix; the first depth-of-field strength was judged on rendered pictures and halved; geometry tests that failed after the new layout were fixed by changing the geometry, not the tests |
 | v1.18 | n/a | 6 | Rejected output redone against reference photographs; a tolerance was root-caused by bisecting the renderer path (OIT off, 1 puff, 3 puffs, f32) instead of kept |
 

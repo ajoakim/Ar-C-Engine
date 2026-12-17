@@ -14,6 +14,7 @@ const PINNED: &[(&str, usize)] = &[
     ("program.rs", 4),
     ("shader_reload.rs", 1), // the test readback only; reload itself never waits on the GPU
     ("tile_array.rs", 2),
+    ("test_util.rs", 1), // test readback helper
     ("tile_decode.rs", 1),
     ("rt/gpu_tests.rs", 4),
 ];
