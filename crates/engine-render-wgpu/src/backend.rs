@@ -224,11 +224,19 @@ fn reload_render_pipelines(
     Ok(n)
 }
 
+fn is_masked(textures: &HashMap<TextureId, GpuTexture>, texture: Option<TextureId>) -> bool {
+    texture
+        .and_then(|t| textures.get(&t))
+        .is_some_and(|g| g.alpha_cutoff > 0.0)
+}
+
 struct GpuTexture {
     texture: wgpu::Texture,
     bind_group: wgpu::BindGroup,
     /// The normal and occlusion maps of a PBR material (kept alive with it).
     extras: Vec<wgpu::Texture>,
+    /// glTF `MASK` cutoff of a PBR material (0 = none): the shadow pass discards below it.
+    alpha_cutoff: f32,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -274,6 +282,7 @@ fn upload_texture(
         texture,
         bind_group,
         extras: Vec::new(),
+        alpha_cutoff: 0.0,
     }
 }
 
@@ -1188,13 +1197,29 @@ impl WgpuBackend {
                 .get(&d.pipeline)
                 .and_then(|e| caster(e, d.mesh.layout))
             {
+                let kind = if is_masked(&self.textures, d.texture) {
+                    kind.masked()
+                } else {
+                    kind
+                };
                 state.ensure_pipeline(&self.device, kind)?;
             }
         }
-        if inst.is_some_and(|i| !i.draws.is_empty()) {
-            state.ensure_pipeline(&self.device, CasterKind::Instanced)?;
+        for b in inst.iter().flat_map(|i| i.draws.iter()) {
+            let kind = if is_masked(&self.textures, b.texture) {
+                CasterKind::MaskedInstanced
+            } else {
+                CasterKind::Instanced
+            };
+            state.ensure_pipeline(&self.device, kind)?;
         }
         Ok(())
+    }
+
+    /// Whether `texture` is a PBR material with an alpha cutoff (its casters discard in the shadow
+    /// pass).
+    fn is_masked(&self, texture: Option<TextureId>) -> bool {
+        is_masked(&self.textures, texture)
     }
 
     /// Draw every caster (every lit draw of the packet and every instance of every bucket, not
@@ -1225,6 +1250,11 @@ impl WgpuBackend {
             let Some(kind) = caster(entry, d.mesh.layout) else {
                 continue;
             };
+            let kind = if self.is_masked(d.texture) {
+                kind.masked()
+            } else {
+                kind
+            };
             let (Some(pipeline), Some(vb)) = (
                 state.pipeline(kind),
                 self.buffers.get(&d.mesh.vertex_buffer),
@@ -1240,6 +1270,11 @@ impl WgpuBackend {
                 &self.draw_bind_group,
                 &[draw_uniform_offset(this) as u32],
             );
+            if kind == CasterKind::Masked
+                && let Some(t) = d.texture.and_then(|t| self.textures.get(&t))
+            {
+                rp.set_bind_group(2, &t.bind_group, &[]);
+            }
             rp.set_vertex_buffer(0, vb.slice(..));
             match d.mesh.index {
                 Some(ix) => {
@@ -1255,10 +1290,36 @@ impl WgpuBackend {
                 None => rp.draw(0..d.mesh.vertex_count, 0..1),
             }
         }
-        if let (Some(inst), Some(pipeline)) = (inst, state.pipeline(CasterKind::Instanced)) {
-            rp.set_pipeline(pipeline);
-            rp.set_bind_group(2, &self.inst.draw_group, &[]);
-            for b in &inst.draws {
+        if let Some(inst) = inst {
+            let mut last: Option<CasterKind> = None;
+            for (k, b) in inst.draws.iter().enumerate() {
+                let masked = self.is_masked(b.texture);
+                let kind = if masked {
+                    CasterKind::MaskedInstanced
+                } else {
+                    CasterKind::Instanced
+                };
+                let Some(pipeline) = state.pipeline(kind) else {
+                    continue;
+                };
+                if last != Some(kind) {
+                    rp.set_pipeline(pipeline);
+                    last = Some(kind);
+                }
+                if masked {
+                    let Some(t) = b.texture.and_then(|t| self.textures.get(&t)) else {
+                        continue;
+                    };
+                    rp.set_bind_group(
+                        1,
+                        &self.inst.batch_group,
+                        &[(k as u64 * DRAW_UNIFORM_STRIDE) as u32],
+                    );
+                    rp.set_bind_group(2, &t.bind_group, &[]);
+                    rp.set_bind_group(3, &self.inst.draw_group, &[]);
+                } else {
+                    rp.set_bind_group(2, &self.inst.draw_group, &[]);
+                }
                 let Some(ix) = b.mesh.index else { continue };
                 let (Some(vb), Some(ib)) = (
                     self.buffers.get(&b.mesh.vertex_buffer),
@@ -3087,6 +3148,7 @@ impl RenderBackend for WgpuBackend {
                 texture: base,
                 bind_group,
                 extras: vec![normal, orm],
+                alpha_cutoff: desc.alpha_cutoff,
             },
         );
         Ok(id)
@@ -4000,6 +4062,7 @@ impl WgpuBackend {
                 texture: tex,
                 bind_group,
                 extras: Vec::new(),
+                alpha_cutoff: 0.0,
             },
         );
         Ok(id)

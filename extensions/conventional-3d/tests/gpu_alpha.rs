@@ -241,3 +241,145 @@ fn a_blended_quad_shows_the_background_through_its_texture_alpha() {
         "the blended quad is dimmer than the opaque one but not gone: {pb:?} {po:?} {bg:?}"
     );
 }
+
+/// A masked quad one metre above a ground plane, a slanted sun and the cascaded shadows on: the
+/// quad's left half is opaque, its right half cut out.
+struct ShadowQuad {
+    glb: Vec<u8>,
+    /// Draw the quad as a one-instance bucket instead of a scene item.
+    instanced: bool,
+}
+
+impl ShadowQuad {
+    const SUN: Vec3 = Vec3::new(0.7, -0.7, 0.0);
+    const CAM_Y: f64 = 8.0;
+}
+
+impl App for ShadowQuad {
+    fn setup(&mut self, res: &mut Resources<'_>, scene: &mut SceneState) -> Result<(), SdkError> {
+        let root = scene.frames.root();
+        let model = import_gltf_slice(&self.glb).map_err(|e| SdkError::App(e.to_string()))?;
+        let (mesh, mat) = upload_model(res, scene, &model)?.meshes[0];
+        // The quad faces +Z; turned about X it lies flat facing up, left half at -X.
+        let at = WorldPos::new(root, DVec3::new(0.0, 1.0, 0.0))?;
+        let turn = Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2);
+        if self.instanced {
+            scene.instances.push(engine_sdk::InstanceBatch {
+                mesh,
+                material: mat,
+                bound_center: Vec3::ZERO,
+                bound_radius: 1.5,
+                items: vec![engine_sdk::InstanceTransform {
+                    position: at,
+                    rotation: turn,
+                    scale: Vec3::ONE,
+                }],
+            });
+        } else {
+            let mut item = RenderItem::new(mesh, at).with_material(mat);
+            item.rotation = turn;
+            scene.items.push(item);
+        }
+        let plane = conventional_3d::procedural::plane_mesh(40.0);
+        let ground = res.create_lit_mesh("ground", &plane.vertices, &plane.indices)?;
+        let ground_mat = scene.add_material(Material {
+            base_color: [0.6, 0.6, 0.6, 1.0],
+            base_color_texture: None,
+            ..Material::default()
+        })?;
+        scene.items.push(
+            RenderItem::new(ground, WorldPos::new(root, DVec3::ZERO)?).with_material(ground_mat),
+        );
+        scene.light = DirectionalLight {
+            direction: Self::SUN.normalize(),
+            color: [1.0; 3],
+            intensity: 1.0,
+            ambient: [0.1; 3],
+            specular: 0.0,
+        };
+        scene.shadows = engine_sdk::ShadowSettings {
+            enabled: true,
+            ..engine_sdk::ShadowSettings::default()
+        };
+        scene.clear_color = CLEAR;
+        scene.camera = Camera::new(WorldPos::new(root, DVec3::new(0.0, Self::CAM_Y, 0.0))?);
+        scene.camera.orientation = Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2);
+        Ok(())
+    }
+
+    fn update(&mut self, _dt: f64, _s: &mut SceneState) -> AppControl {
+        AppControl::Continue
+    }
+}
+
+/// Mean luminance of the 3 x 3 patch where the ground point `(x, 0, 0)` shows.
+fn ground_luma(s: &Shot, x: f32) -> f32 {
+    let root = engine_sdk::FrameRegistry::new().root();
+    let mut cam =
+        Camera::new(WorldPos::new(root, DVec3::new(0.0, ShadowQuad::CAM_Y, 0.0)).unwrap());
+    cam.orientation = Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2);
+    let vp = cam.projection(s.size.0 as f32 / s.size.1 as f32).unwrap() * cam.view();
+    let c = vp * Vec3::new(x, -(ShadowQuad::CAM_Y as f32), 0.0).extend(1.0);
+    let px = ((c.x / c.w * 0.5 + 0.5) * s.size.0 as f32) as u32;
+    let py = ((0.5 - c.y / c.w * 0.5) * s.size.1 as f32) as u32;
+    let mut sum = 0.0;
+    for dy in 0..3 {
+        for dx in 0..3 {
+            let p = s.pixel(px - 1 + dx, py - 1 + dy);
+            sum += 0.2126 * f32::from(p[0]) + 0.7152 * f32::from(p[1]) + 0.0722 * f32::from(p[2]);
+        }
+    }
+    sum / 9.0
+}
+
+fn shadow_shot(name: &str, mat: &str, instanced: bool) -> Option<Shot> {
+    render("gpu_alpha", name, (640, 480), (320, 240), 3, |_| {
+        ShadowQuad {
+            glb: quad_glb(mat, half),
+            instanced,
+        }
+    })
+    .map(|(_, s)| s)
+}
+
+#[test]
+fn a_masked_quad_casts_the_shadow_of_its_cut_out_not_of_its_whole_quad() {
+    for instanced in [false, true] {
+        masked_shadow_check(instanced);
+    }
+}
+
+fn masked_shadow_check(instanced: bool) {
+    // The sun slants one metre along +X per metre of height: the opaque half (x -0.75..0) shades
+    // the ground at x 0.25..1.0, the cut-out half (x 0..0.75) would shade x 1.0..1.75 if solid.
+    let masked = material(",\"alphaMode\":\"MASK\",\"alphaCutoff\":0.5");
+    let tag = if instanced { "_inst" } else { "" };
+    let Some(m) = shadow_shot(&format!("alpha_mask_shadow{tag}"), &masked, instanced) else {
+        return;
+    };
+    let solid = shadow_shot(
+        &format!("alpha_opaque_shadow{tag}"),
+        &material(""),
+        instanced,
+    )
+    .expect("adapter");
+    let (lit, under_opaque, under_cut) = (2.0, 0.6, 1.4);
+    let (l, a, b) = (
+        ground_luma(&m, lit),
+        ground_luma(&m, under_opaque),
+        ground_luma(&m, under_cut),
+    );
+    let (ls, bs) = (ground_luma(&solid, lit), ground_luma(&solid, under_cut));
+    println!(
+        "masked: lit {l} behind opaque half {a} behind cut-out {b}; solid: lit {ls} behind cut-out {bs}"
+    );
+    assert!(a < l * 0.5, "the opaque half shades the ground: {a} vs {l}");
+    assert!(
+        b > l * 0.85,
+        "the cut-out half lets the sun through: {b} vs {l}"
+    );
+    assert!(
+        bs < ls * 0.5,
+        "without the mask the whole quad shades: {bs} vs {ls}"
+    );
+}

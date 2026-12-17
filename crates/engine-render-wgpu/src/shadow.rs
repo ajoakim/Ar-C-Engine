@@ -8,6 +8,7 @@ use engine_render::{MAX_CASCADES, RenderError, VertexLayout};
 use crate::pipeline::{BindGroupLayouts, DEPTH_FORMAT, vertex_attributes};
 
 pub(crate) const SHADER_SHADOW: &str = include_str!("shaders/shadow.wgsl");
+const SHADER_SHADOW_MASK: &str = include_str!("shaders/shadow_mask.wgsl");
 /// Byte stride between cascade matrices (dynamic uniform offset alignment).
 pub(crate) const CASCADE_STRIDE: u64 = 256;
 
@@ -18,6 +19,10 @@ pub(crate) enum CasterKind {
     Morph,
     MorphColor,
     Instanced,
+    /// Plain caster of an alpha-masked material: the fragment stage discards below the cutoff.
+    Masked,
+    /// Instanced caster of an alpha-masked material.
+    MaskedInstanced,
 }
 
 impl CasterKind {
@@ -33,9 +38,18 @@ impl CasterKind {
         }
     }
 
+    /// The variant that samples the base-colour alpha (glTF `MASK`); morph casters have none.
+    pub(crate) fn masked(self) -> Self {
+        match self {
+            Self::Plain => Self::Masked,
+            Self::Instanced => Self::MaskedInstanced,
+            other => other,
+        }
+    }
+
     fn layout(self) -> VertexLayout {
         match self {
-            Self::Plain | Self::Instanced => VertexLayout::PosNormalUv,
+            Self::Plain | Self::Instanced | Self::Masked | Self::MaskedInstanced => VertexLayout::PosNormalUv,
             Self::Morph => VertexLayout::PosNormalUvMorph,
             Self::MorphColor => VertexLayout::PosNormalUvMorphColor,
         }
@@ -46,6 +60,8 @@ impl CasterKind {
             Self::Plain => "vs_shadow",
             Self::Morph | Self::MorphColor => "vs_shadow_morph",
             Self::Instanced => "vs_shadow_instanced",
+            Self::Masked => "vs_shadow_masked",
+            Self::MaskedInstanced => "vs_shadow_masked_instanced",
         }
     }
 }
@@ -67,6 +83,9 @@ pub(crate) struct ShadowState {
     module: wgpu::ShaderModule,
     plain_layout: wgpu::PipelineLayout,
     instanced_layout: wgpu::PipelineLayout,
+    mask_module: wgpu::ShaderModule,
+    masked_layout: wgpu::PipelineLayout,
+    masked_instanced_layout: wgpu::PipelineLayout,
     pipelines: HashMap<CasterKind, wgpu::RenderPipeline>,
     pub(crate) map: Option<ShadowMap>,
     /// The local light atlas: one layer per tile (Phase 26).
@@ -102,11 +121,38 @@ impl ShadowState {
             bind_group_layouts: &[Some(&cascade_layout), None, Some(&layouts.instances)],
             immediate_size: 0,
         });
+        let mask_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("shadow-mask"),
+            source: wgpu::ShaderSource::Wgsl(SHADER_SHADOW_MASK.into()),
+        });
+        let masked_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("shadow-masked"),
+            bind_group_layouts: &[
+                Some(&cascade_layout),
+                Some(&layouts.draw),
+                Some(&layouts.texture),
+            ],
+            immediate_size: 0,
+        });
+        let masked_instanced_layout =
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("shadow-masked-instanced"),
+                bind_group_layouts: &[
+                    Some(&cascade_layout),
+                    Some(&layouts.draw),
+                    Some(&layouts.texture),
+                    Some(&layouts.instances),
+                ],
+                immediate_size: 0,
+            });
         Self {
             cascade_layout,
             module,
             plain_layout,
             instanced_layout,
+            mask_module,
+            masked_layout,
+            masked_instanced_layout,
             pipelines: HashMap::new(),
             map: None,
             local: None,
@@ -225,16 +271,18 @@ impl ShadowState {
             return Ok(());
         }
         let (stride, attributes) = vertex_attributes(kind.layout())?;
-        let layout = if kind == CasterKind::Instanced {
-            &self.instanced_layout
-        } else {
-            &self.plain_layout
+        let masked = matches!(kind, CasterKind::Masked | CasterKind::MaskedInstanced);
+        let (module, layout) = match kind {
+            CasterKind::Instanced => (&self.module, &self.instanced_layout),
+            CasterKind::Masked => (&self.mask_module, &self.masked_layout),
+            CasterKind::MaskedInstanced => (&self.mask_module, &self.masked_instanced_layout),
+            _ => (&self.module, &self.plain_layout),
         };
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("shadow-caster"),
             layout: Some(layout),
             vertex: wgpu::VertexState {
-                module: &self.module,
+                module,
                 entry_point: Some(kind.entry()),
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
                 buffers: &[Some(wgpu::VertexBufferLayout {
@@ -243,7 +291,12 @@ impl ShadowState {
                     attributes: &attributes,
                 })],
             },
-            fragment: None,
+            fragment: masked.then_some(wgpu::FragmentState {
+                module,
+                entry_point: Some("fs_shadow_masked"),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                targets: &[],
+            }),
             primitive: wgpu::PrimitiveState {
                 topology: wgpu::PrimitiveTopology::TriangleList,
                 front_face: wgpu::FrontFace::Ccw,

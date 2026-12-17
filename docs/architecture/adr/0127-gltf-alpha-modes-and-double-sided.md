@@ -16,7 +16,7 @@ The glTF importer ignored `alphaMode`, `alphaCutoff` and `doubleSided`. An exter
 
 ## Consequences
 
-- Cut-out materials do not cut the shadow: the shadow pass samples no texture, so a masked card casts a solid shadow. A shadow alpha test needs the base-colour map bound in the shadow pipeline.
+- Cut-out materials did not cut the shadow when this was written; ADR-0128 closes that.
 - Weighted blended OIT mixes overlapping layers by a depth weight, so a model whose every material is `BLEND` with an opaque map (some exporters write `BLEND` whenever the alpha socket is linked) shows its layers averaged and washes out. The file should say `OPAQUE` or `MASK`; the importer does not second-guess it.
 - Without the HDR post chain or with `scene.oit.enabled` off, blended draws are drawn opaque, as a factor alpha below 1 always was.
 - Double-sided draws on the morph colour layout are cull-free but not normal-flipped (that layout has its own fragment entry point).

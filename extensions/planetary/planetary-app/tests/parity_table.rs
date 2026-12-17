@@ -98,6 +98,7 @@ fn every_milestone_kernel_has_a_row() {
         "rt.wgsl",
         "rt_light.wgsl",
         "shadow.wgsl",
+        "shadow_mask.wgsl", // CPU twin: engine-render alpha_test_passes, conventional-3d tests/gpu_alpha.rs
         "unlit_vertex_color.wgsl",
         "atmo_lut.wgsl",
         "water.wgsl", // CPU twin: engine-render water_shade, tests/water_gpu.rs
