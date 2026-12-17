@@ -30,6 +30,9 @@ pub struct ImportLimits {
     pub max_vertices_per_mesh: u32,
     /// Maximum indices per primitive.
     pub max_indices_per_mesh: u32,
+    /// When set, a decoded image whose longer side exceeds this is averaged down to it (aspect
+    /// kept) instead of being kept whole; `max_texture_dimension` still rejects larger inputs.
+    pub downscale_to: Option<u32>,
 }
 
 impl Default for ImportLimits {
@@ -42,6 +45,7 @@ impl Default for ImportLimits {
             max_depth: 64,
             max_vertices_per_mesh: 8_388_608,
             max_indices_per_mesh: 67_108_864,
+            downscale_to: None,
         }
     }
 }
@@ -213,7 +217,15 @@ pub fn decode_image(bytes: &[u8], limits: &ImportLimits) -> Result<ImportedTextu
             return Err(ImportError::UnsupportedImageFormat(format!("{other:?}")));
         }
     }
-    let rgba = img.to_rgba8();
+    let mut rgba = img.to_rgba8();
+    if let Some(cap) = limits.downscale_to.filter(|c| *c >= 1)
+        && rgba.width().max(rgba.height()) > cap
+    {
+        let k = f64::from(cap) / f64::from(rgba.width().max(rgba.height()));
+        let nw = ((f64::from(rgba.width()) * k).round() as u32).max(1);
+        let nh = ((f64::from(rgba.height()) * k).round() as u32).max(1);
+        rgba = image::imageops::resize(&rgba, nw, nh, image::imageops::FilterType::Triangle);
+    }
     Ok(ImportedTexture {
         width: rgba.width(),
         height: rgba.height(),
@@ -244,8 +256,9 @@ pub fn import_gltf_path_with(
             max: limits.max_file_bytes,
         });
     }
-    let bytes = std::fs::read(path)?;
-    import_gltf_slice_with(&bytes, path.parent(), limits)
+    // Read the container once (a slice import would hold the file and a copy of its binary chunk).
+    let file = std::io::BufReader::new(std::fs::File::open(path)?);
+    import_parsed(gltf::Gltf::from_reader(file)?, path.parent(), limits)
 }
 
 /// Import from bytes with default limits; external URIs are rejected.
@@ -296,7 +309,15 @@ pub fn import_gltf_slice_with(
             max: limits.max_file_bytes,
         });
     }
-    let gltf::Gltf { document, blob } = gltf::Gltf::from_slice(bytes)?;
+    import_parsed(gltf::Gltf::from_slice(bytes)?, base, limits)
+}
+
+fn import_parsed(
+    gltf: gltf::Gltf,
+    base: Option<&Path>,
+    limits: &ImportLimits,
+) -> Result<ImportedModel, ImportError> {
+    let gltf::Gltf { document, blob } = gltf;
 
     // URI pre-flight, before gltf touches any URI.
     for buffer in document.buffers() {

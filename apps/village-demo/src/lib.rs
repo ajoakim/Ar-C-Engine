@@ -8,6 +8,7 @@ pub mod anim;
 pub mod build;
 pub mod headless;
 pub mod look;
+pub mod modelview;
 pub mod physics;
 pub mod scene;
 pub mod sky;

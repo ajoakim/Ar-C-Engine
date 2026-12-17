@@ -2,7 +2,7 @@
 //! `--live` it opens a window.
 //!
 //! `village [--shot <name|all>] [--out <dir>] [--size <w>x<h>] [--weather dry|wet|snow]
-//! [--sun <degrees>] [--azimuth <degrees>] [--time <seconds>] [--frames <n>] [--assets <dir>] [--script <file.rhai>] [--tour <file.ron>] [--no-bump] [--tonemap aces|filmic|neutral|reinhard] [--grain <0..0.5>] [--aberration <0..0.05>] [--dof <0..12>] [--procedural-textures] [--photo-assets <dir>] [--live]`
+//! [--sun <degrees>] [--azimuth <degrees>] [--time <seconds>] [--frames <n>] [--assets <dir>] [--script <file.rhai>] [--tour <file.ron>] [--no-bump] [--tonemap aces|filmic|neutral|reinhard] [--grain <0..0.5>] [--aberration <0..0.05>] [--dof <0..12>] [--procedural-textures] [--photo-assets <dir>] [--model <file.glb> [--model-yaw <degrees>] [--model-dist <metres>] [--model-max-tex <pixels>] [--model-hide <name,name>]] [--live]`
 #![allow(clippy::result_large_err)]
 
 use std::path::{Path, PathBuf};
@@ -12,12 +12,28 @@ use village_demo::headless::{render, write_png};
 use village_demo::look::Weather;
 use village_demo::scene::{Options, SHOTS, Village};
 
-const USAGE: &str = "usage: village [--shot <name|all>] [--out <dir>] [--size <w>x<h>] [--weather dry|wet|snow] [--sun <degrees>] [--azimuth <degrees>] [--time <seconds>] [--frames <n>] [--assets <dir>] [--no-bump] [--tonemap aces|filmic|neutral|reinhard] [--grain <0..0.5>] [--aberration <0..0.05>] [--dof <0..12>] [--procedural-textures] [--photo-assets <dir>] [--live]";
+const USAGE: &str = "usage: village [--shot <name|all>] [--out <dir>] [--size <w>x<h>] [--weather dry|wet|snow] [--sun <degrees>] [--azimuth <degrees>] [--time <seconds>] [--frames <n>] [--assets <dir>] [--no-bump] [--tonemap aces|filmic|neutral|reinhard] [--grain <0..0.5>] [--aberration <0..0.05>] [--dof <0..12>] [--procedural-textures] [--photo-assets <dir>] [--model <file.glb> [--model-yaw <degrees>] [--model-dist <metres>] [--model-max-tex <pixels>] [--model-hide <name,name>]] [--live]";
+
+fn default_model() -> village_demo::modelview::ModelOptions {
+    village_demo::modelview::ModelOptions {
+        path: PathBuf::new(),
+        yaw_deg: 0.0,
+        dist: None,
+        max_tex: 2048,
+        hide: Vec::new(),
+    }
+}
+
+fn args_have_sun() -> bool {
+    std::env::args().any(|a| a == "--sun")
+}
 
 fn run() -> Result<(), String> {
     let mut opts = Options::default();
     let (mut out, mut all, mut frames, mut live) =
         (PathBuf::from("docs/images/village"), false, 3_u32, false);
+    let mut model: Option<village_demo::modelview::ModelOptions> = None;
+    let mut shot_given = false;
     let mut args = std::env::args().skip(1);
     while let Some(flag) = args.next() {
         if flag == "--live" {
@@ -35,7 +51,45 @@ fn run() -> Result<(), String> {
         let v = args.next().ok_or(USAGE)?;
         match flag.as_str() {
             "--shot" if v == "all" => all = true,
-            "--shot" => opts.shot = v,
+            "--shot" => {
+                opts.shot = v;
+                shot_given = true;
+            }
+            "--model" => {
+                model = Some(village_demo::modelview::ModelOptions {
+                    path: PathBuf::from(v),
+                    ..model.take().unwrap_or_else(default_model)
+                });
+            }
+            "--model-yaw" => {
+                model.get_or_insert_with(default_model).yaw_deg = v
+                    .parse()
+                    .ok()
+                    .filter(|d: &f32| d.is_finite())
+                    .ok_or(USAGE)?;
+            }
+            "--model-dist" => {
+                model.get_or_insert_with(default_model).dist = Some(
+                    v.parse()
+                        .ok()
+                        .filter(|d: &f32| d.is_finite() && *d > 0.0)
+                        .ok_or(USAGE)?,
+                );
+            }
+            "--model-hide" => {
+                model.get_or_insert_with(default_model).hide = v
+                    .split(',')
+                    .filter(|t| !t.is_empty())
+                    .map(str::to_owned)
+                    .collect();
+            }
+            "--model-max-tex" => {
+                model.get_or_insert_with(default_model).max_tex = v
+                    .parse()
+                    .ok()
+                    .filter(|n| (16..=16_384).contains(n))
+                    .ok_or(USAGE)?;
+            }
             "--out" => out = PathBuf::from(v),
             "--size" => {
                 let (w, h) = v.split_once('x').ok_or(USAGE)?;
@@ -103,6 +157,32 @@ fn run() -> Result<(), String> {
             "--tour" => opts.tour = Some(PathBuf::from(v)),
             _ => return Err(USAGE.into()),
         }
+    }
+    if let Some(m) = model {
+        if m.path.as_os_str().is_empty() {
+            return Err(USAGE.into());
+        }
+        // A model is judged by day unless the sun is given; the village's default is the blue hour.
+        if !args_have_sun() {
+            opts.sun_deg = 38.0;
+        }
+        let name = if shot_given {
+            opts.shot.clone()
+        } else {
+            m.path
+                .file_stem()
+                .map_or("model".into(), |s| s.to_string_lossy().into_owned())
+        };
+        let (frame, tris) = village_demo::modelview::render_model(m, opts, frames)?;
+        let path = out.join(format!("{name}.png"));
+        write_png(Path::new(&path), &frame)?;
+        println!(
+            "{} ({}x{}, {tris} triangles)",
+            path.display(),
+            frame.size.0,
+            frame.size.1
+        );
+        return Ok(());
     }
     if live {
         let config = AppConfig {
