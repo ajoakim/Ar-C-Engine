@@ -394,10 +394,16 @@ mod tests {
         // A flat pit at the bottom (height 0) seen at tan = 0.75: the ray slides `depth * tan`
         // away from the eye along the tangent.
         let hit = parallax_uv(|_| 0.0, uv, grazing, 0.1);
-        assert!((hit - Vec2::new(0.4 - 0.075, 0.6)).length() < 2.0e-3, "{hit}");
+        assert!(
+            (hit - Vec2::new(0.4 - 0.075, 0.6)).length() < 2.0e-3,
+            "{hit}"
+        );
         // The half-depth floor gives half the slide.
         let half = parallax_uv(|_| 0.5, uv, grazing, 0.1);
-        assert!((half - Vec2::new(0.4 - 0.0375, 0.6)).length() < 2.0e-3, "{half}");
+        assert!(
+            (half - Vec2::new(0.4 - 0.0375, 0.6)).length() < 2.0e-3,
+            "{half}"
+        );
         // A grazing ray is capped by POM_MIN_COS and stays finite.
         let g = parallax_uv(|_| 0.0, uv, Vec3::new(1.0, 0.0, 0.0), 0.1);
         assert!(g.is_finite() && (g.x - uv.x).abs() <= 0.1 / POM_MIN_COS + 1.0e-3);

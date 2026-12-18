@@ -1768,7 +1768,9 @@ mod tests {
 
     #[test]
     fn shader_has_entry_points() {
-        let src = format!("{SHADER_ATMOSPHERE}{SHADER_CLOUD_SHAPE}{SHADER_CLOUDS}{SHADER_POST}{SHADER_LUT}");
+        let src = format!(
+            "{SHADER_ATMOSPHERE}{SHADER_CLOUD_SHAPE}{SHADER_CLOUDS}{SHADER_POST}{SHADER_LUT}"
+        );
         for e in [
             "fn vs_full",
             "fn fs_trans",

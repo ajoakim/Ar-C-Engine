@@ -114,15 +114,28 @@ fn the_cumulus_shape_matches_its_twin() {
             let want = cumulus_density(v[0], v[1], v[2], v[3]);
             worst = worst.max((want - g).abs());
         }
-        println!("cloud shape on {name}: worst {worst:e} over {} points", input.len());
+        println!(
+            "cloud shape on {name}: worst {worst:e} over {} points",
+            input.len()
+        );
         assert!(worst < 1.0e-4, "{name}: {worst}");
         ran += 1;
     }
     let _ = ran;
     // The twin itself: flat base, a cloud only where the cover beats the rising threshold.
-    assert_eq!(cumulus_density(0.5, 0.0, 0.5, 0.5), 0.0, "no density at the very base");
-    assert!(cumulus_density(1.0, 0.1, 0.5, 0.5) > 0.9, "a strong cover fills the lower layer");
-    assert!(cumulus_density(0.3, 0.9, 0.5, 0.5) < 1.0e-3, "weak cover has no top");
+    assert_eq!(
+        cumulus_density(0.5, 0.0, 0.5, 0.5),
+        0.0,
+        "no density at the very base"
+    );
+    assert!(
+        cumulus_density(1.0, 0.1, 0.5, 0.5) > 0.9,
+        "a strong cover fills the lower layer"
+    );
+    assert!(
+        cumulus_density(0.3, 0.9, 0.5, 0.5) < 1.0e-3,
+        "weak cover has no top"
+    );
     assert!(
         cumulus_density(1.4, 0.8, 0.5, 0.5) > cumulus_density(0.7, 0.8, 0.5, 0.5),
         "stronger cover grows taller"

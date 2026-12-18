@@ -493,7 +493,13 @@ fn parallax_occlusion_mapping_matches_the_twin() {
                 reflectance: d.reflectance,
                 occlusion: 1.0,
             };
-            let lin = pbr_shade(&surface, Vec3::Z, e, &[(Vec3::Z, sun)], Vec3::from(SUN.ambient));
+            let lin = pbr_shade(
+                &surface,
+                Vec3::Z,
+                e,
+                &[(Vec3::Z, sun)],
+                Vec3::from(SUN.ambient),
+            );
             checked += 1;
             if (uv2.x - uv.x).abs() > 0.03 {
                 shifted += 1;
