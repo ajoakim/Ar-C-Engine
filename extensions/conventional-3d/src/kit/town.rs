@@ -12,7 +12,6 @@ use std::f32::consts::{FRAC_PI_2, PI};
 use engine_sdk::{Quat, Vec3};
 
 use super::builder::MeshBuilder;
-use super::clutter::ragged_patch;
 use super::{Parts, Surface, hash01};
 
 fn v(x: f32, y: f32, z: f32) -> Vec3 {
@@ -520,99 +519,6 @@ fn infill(t: &mut MeshBuilder, pattern: Pattern, x0: f32, x1: f32, y0: f32, y1: 
     }
 }
 
-/// Weathering of one wall (v1.24, ADR-0135): thin ragged patches lying on the plaster, placed by
-/// height and the house's own wear. Moss and algae gather at the foot of a ground
-/// storey, soot and rain stain run down from the eaves, and on a plain plaster wall a patch of
-/// the plaster has fallen and shows the brick. Nothing covers a window or a door (`cols` are the
-/// clear spans of the openings). A freshly painted house carries little of it.
-fn weather(
-    out: &mut Parts,
-    look: &Look,
-    len: f32,
-    h: f32,
-    ground: bool,
-    cols: &[(f32, f32)],
-    tag: u32,
-) {
-    let seed = look.seed.wrapping_add(tag.wrapping_mul(131));
-    let f = |k: u32| hash01(seed, 300 + k);
-    let wear = 0.4 + 1.1 * hash01(look.seed, 299);
-    let free = |x: f32, r: f32| {
-        x - r > 0.35 && x + r < len - 0.35 && cols.iter().all(|(a, b)| x + r < *a || x - r > *b)
-    };
-    let (ux, uy) = (Vec3::X, Vec3::Y);
-    // Moss and algae at the foot, in the damp, more on the shaded sides.
-    if ground {
-        let n = (f(1) * 3.0 * wear) as u32 + u32::from(f(2) < wear * 0.6);
-        for i in 0..n {
-            let (x, r) = (len * f(3 + i), 0.35 + 0.5 * f(10 + i));
-            if free(x, r) {
-                ragged_patch(
-                    out.on(Surface::PlasterMoss),
-                    v(x, 0.35 * f(20 + i), 0.04),
-                    ux,
-                    uy,
-                    r,
-                    0.3 + 0.3 * f(30 + i),
-                    16,
-                    seed + i,
-                    1.0,
-                );
-            }
-        }
-    }
-    // Stain and soot run down from the eaves in long streaks.
-    let n = 2 + (f(40) * 4.0 * wear) as u32;
-    for i in 0..n {
-        let (x, r) = (len * f(41 + i), 0.1 + 0.2 * f(50 + i));
-        let drop = (0.6 + 1.6 * f(60 + i)).min(h - 0.4);
-        if free(x, r) {
-            ragged_patch(
-                out.on(Surface::Stain),
-                v(x, h - drop * 0.5 - 0.05, 0.017),
-                ux,
-                uy,
-                r,
-                drop * 0.5,
-                14,
-                seed + 40 + i,
-                1.0,
-            );
-        }
-    }
-    // A patch where the plaster has come off and the brick shows (plain plaster only).
-    let plain = !(look.framed && !ground) && !(ground && look.stone_ground);
-    if plain && f(70) < 0.55 * wear + 0.15 {
-        let (x, r) = (len * f(71), 0.3 + 0.35 * f(72));
-        let (y, ry) = (1.1 + (h - 2.4).max(0.0) * f(73), 0.25 + 0.3 * f(74));
-        if free(x, r) {
-            // A darker rim of damp round the hole, then the brick.
-            ragged_patch(
-                out.on(Surface::PlasterDamp),
-                v(x, y, 0.018),
-                ux,
-                uy,
-                r * 1.3,
-                ry * 1.3,
-                16,
-                seed + 80,
-                1.0,
-            );
-            ragged_patch(
-                out.on(Surface::Brick),
-                v(x, y, 0.024),
-                ux,
-                uy,
-                r,
-                ry,
-                16,
-                seed + 90,
-                0.9,
-            );
-        }
-    }
-}
-
 /// One opening in a wall: a window or the door.
 struct Slot {
     cx: f32,
@@ -694,24 +600,15 @@ fn wall_face(
         m.cuboid(v(xa, ya, 0.04), v(xb, ya + 0.05, 0.062), 0.5);
         m.cuboid(v(xa, yb - 0.05, 0.04), v(xb, yb, 0.062), 0.5);
     };
-    // The damp foot of a plastered ground floor: a ragged band that rises and falls.
-    if ground && !look.stone_ground {
-        // One house in three stands on a dressed stone footing instead (v1.24).
-        let stone = hash01(look.seed, 150) > 0.66;
-        let d = out.on(if stone {
-            Surface::Ashlar
-        } else {
-            Surface::PlasterDamp
-        });
+    // One house in three stands on a dressed stone footing; the damp foot of the others is drawn
+    // in the wall texture (`texgen::weathered_wall`, v1.25), not as geometry.
+    if ground && !look.stone_ground && hash01(look.seed, 150) > 0.66 {
+        let d = out.on(Surface::Ashlar);
         let n = ((len / 0.6) as u32).max(1);
         for i in 0..n {
             let (xa, xb) = (len * i as f32 / n as f32, len * (i + 1) as f32 / n as f32);
             let top = 0.3 + 0.45 * hash01(look.seed + tag, 140 + i);
-            d.cuboid(
-                v(xa, 0.0, 0.0),
-                v(xb, top, if stone { 0.035 } else { 0.012 }),
-                if stone { 0.9 } else { 0.5 },
-            );
+            d.cuboid(v(xa, 0.0, 0.0), v(xb, top, 0.035), 0.9);
         }
     }
     // Columns: (x0, x1) of the clear part of each slot, for the posts and the infill.
@@ -720,7 +617,6 @@ fn wall_face(
         let half = if s.door { 0.85 } else { ww * 0.5 + 0.12 };
         cols.push((s.cx - half, s.cx + half));
     }
-    weather(out, look, len, h, ground, &cols, tag);
     if timbered {
         let t = out.on(ts);
         t.cuboid(v(0.0, 0.0, -0.03), v(post, h, 0.07), 0.8);
@@ -2803,10 +2699,9 @@ mod tests {
     }
 
     #[test]
-    fn houses_differ_in_silhouette_and_carry_weathering() {
+    fn houses_differ_in_silhouette() {
         let (mut wings, mut sheds, mut skews, mut grounds) =
             (0, 0, 0, std::collections::BTreeSet::new());
-        let (mut worn, mut moss, mut brick, mut stain) = (0, 0, 0, 0);
         for seed in 0..120u32 {
             let spec = TownSpec::from_seed(seed, 8.0, 9.0, 3);
             let (p, _) = townhouse(&spec);
@@ -2815,13 +2710,6 @@ mod tests {
             sheds += usize::from(spec.shed);
             skews += usize::from(spec.skew != 0.0);
             grounds.insert((spec.ground * 20.0) as i32);
-            let has = |s| p.0.get(&s).is_some_and(|m| !m.is_empty());
-            moss += usize::from(has(Surface::PlasterMoss));
-            brick += usize::from(has(Surface::Brick));
-            stain += usize::from(has(Surface::Stain));
-            worn += usize::from(
-                has(Surface::PlasterMoss) || has(Surface::Stain) || has(Surface::Brick),
-            );
             // A cross-wing stays inside the footprint at the front and the shed behind it.
             let (lo, hi) = p.bounds();
             assert!(
@@ -2838,10 +2726,6 @@ mod tests {
             "{wings} {sheds} {skews}"
         );
         assert!(grounds.len() >= 8, "ground storeys differ: {grounds:?}");
-        assert!(
-            worn >= 110 && moss >= 30 && brick >= 30 && stain >= 90,
-            "{worn} {moss} {brick} {stain}"
-        );
     }
 
     #[test]

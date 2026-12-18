@@ -31,6 +31,50 @@ fn smooth(a: f32, b: f32, x: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
+/// Smooth value noise over the ground: bilinear between hashed lattice points `scale` metres apart.
+fn ground_noise(x: f32, z: f32, scale: f32, seed: u32) -> f32 {
+    let (x, z) = (x / scale, z / scale);
+    let (xi, zi) = (x.floor(), z.floor());
+    let (fx, fz) = (smooth(0.0, 1.0, x - xi), smooth(0.0, 1.0, z - zi));
+    let at = |i: f32, j: f32| {
+        hash01(
+            seed.wrapping_mul(0x2545_F491) ^ (xi as i32 + i as i32) as u32,
+            (zi as i32 + j as i32) as u32,
+        )
+    };
+    let a = at(0.0, 0.0) + (at(1.0, 0.0) - at(0.0, 0.0)) * fx;
+    let b = at(0.0, 1.0) + (at(1.0, 1.0) - at(0.0, 1.0)) * fx;
+    a + (b - a) * fz
+}
+
+/// How lush or dry the meadow is at (x, z), 0 (lush, dark) to 1 (dry, yellow): smooth noise at
+/// 70, 23, 7.5 and 2.6 m, so patches of every size break up the tiling photograph (v1.25).
+#[must_use]
+pub fn meadow_tone(x: f32, z: f32) -> f32 {
+    let v = 0.3 * ground_noise(x, z, 70.0, 1)
+        + 0.32 * ground_noise(x, z, 23.0, 2)
+        + 0.26 * ground_noise(x, z, 7.5, 3)
+        + 0.12 * ground_noise(x, z, 2.6, 4);
+    ((v - 0.5) * 3.0 + 0.5).clamp(0.0, 1.0)
+}
+
+/// Where wildflowers of colour `kind` grow: clumps of about 6 m, where this is above about 0.66 (each
+/// colour has its own clumps).
+#[must_use]
+pub fn flower_patch(x: f32, z: f32, kind: u32) -> f32 {
+    0.65 * ground_noise(x, z, 9.0, 11 + 10 * kind) + 0.35 * ground_noise(x, z, 3.0, 12 + 10 * kind)
+}
+
+/// The tint variant of a grove of trees at (x, z), in `0..n`: groves of one tone, with a little
+/// per-tree scatter from the cell the tree stands in.
+#[must_use]
+pub fn grove_tint(x: f32, z: f32, n: usize) -> usize {
+    let v = 0.75 * ground_noise(x, z, 38.0, 21) + 0.25 * ground_noise(x, z, 3.1, 22);
+    // The noise sits near the middle; spread it over the tints.
+    let v = ((v - 0.5) * 2.2 + 0.5).clamp(0.0, 0.999);
+    ((v * n as f32) as usize).min(n - 1)
+}
+
 /// Where the river's middle line is at `x`.
 #[must_use]
 pub fn river_z(x: f32) -> f32 {
@@ -1152,5 +1196,25 @@ mod tests {
         assert!(!ls.is_empty() && !bs.is_empty());
         assert!(ls.iter().any(|l| l.pennants) && ls.iter().any(|l| !l.pennants));
         assert!(puddles().len() >= 30);
+    }
+
+    #[test]
+    fn the_meadow_field_is_smooth_deterministic_and_spans_the_range() {
+        let (mut lo, mut hi, mut max_step) = (1.0f32, 0.0f32, 0.0f32);
+        for i in 0..400 {
+            let x = -200.0 + i as f32;
+            let (a, b) = (meadow_tone(x, 31.0), meadow_tone(x + 1.0, 31.0));
+            lo = lo.min(a);
+            hi = hi.max(a);
+            max_step = max_step.max((a - b).abs());
+        }
+        assert!(lo < 0.25 && hi > 0.75, "{lo}..{hi}");
+        assert!(max_step < 0.3, "a metre changes the tone by {max_step}");
+        assert_eq!(meadow_tone(12.5, -40.0), meadow_tone(12.5, -40.0));
+        let flowers = (0..2000)
+            .filter(|i| flower_patch((i % 50) as f32 * 3.7, (i / 50) as f32 * 3.3, 0) > 0.66)
+            .count();
+        assert!((60..800).contains(&flowers), "{flowers} of 2000 samples");
+        assert!((0..50).all(|i| grove_tint(i as f32 * 9.0, 5.0, 4) < 4));
     }
 }

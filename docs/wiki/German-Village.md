@@ -23,6 +23,13 @@ v1.18 rebuilt the town to show the engine's materials, bump mapping and sky ligh
 | ![The mill](images/village/mill.png) | ![Snow](images/village/square-snow.png) |
 | The wheel dips into the stream | `--weather snow` |
 
+## Weathered walls, meadow and forest (v1.25)
+
+Wall weathering is a texture, not geometry (ADR-0136): each plaster photograph is baked into a lookup of a whole wall with damp and moss at the foot (more on a north wall), rain streaks, and plaster fallen to show brick, and a wall is mapped into it by its distance along the wall and its height over the ground, with an offset and a tone of its own for every building. The meadow has patches of lush and dry grass, tufts in three colours and clumps of wildflowers, and the tree crowns are darker inside and lighter at the rim, in groves of slightly different green (ADR-0137).
+
+![A weathered wall](images/village/wall.png)
+![The meadow](images/village/stream.png)
+
 ## Photographic materials (v1.19)
 
 v1.19 replaced the procedural maps with scanned CC0 texture sets from [Poly Haven](https://polyhaven.com) (16 sets at 1K in `assets/photo`, each with its licence, author, source and retrieval date; ADR-0114): cobbles, three weathered plasters tinted into the town palette, oak beams and planks, terracotta tiles, slate, reed, rough and dressed stone, rusty iron, moss and earth, oak bark. Textures repeat at their real size, every building gets its own phase of the pattern, dirt and moss are baked into the crevices of the cobbles and stone from the occlusion maps, and the picture gets ACES tone mapping with a little film grain and chromatic aberration (ADR-0115; `--grain`, `--aberration`, `--tonemap`). `--procedural-textures` draws the v1.18 maps again.

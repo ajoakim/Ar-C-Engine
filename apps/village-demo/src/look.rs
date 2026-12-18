@@ -86,6 +86,8 @@ enum MapKind {
     Bark,
     Leaf,
     Needle,
+    CrownLeaf,
+    CrownNeedle,
     Iron,
 }
 
@@ -103,6 +105,10 @@ fn generate(k: MapKind, puddles: bool) -> MaterialMaps {
         MapKind::Bark => texgen::bark(MAP_SIZE, 6),
         MapKind::Leaf => texgen::leaves(MAP_SIZE, [0.2, 0.42, 0.1], 8),
         MapKind::Needle => texgen::needles(MAP_SIZE, 9),
+        MapKind::CrownLeaf => {
+            texgen::graded_v(texgen::leaves(MAP_SIZE, [0.2, 0.42, 0.1], 8), 0.4, 1.25)
+        }
+        MapKind::CrownNeedle => texgen::graded_v(texgen::needles(MAP_SIZE, 9), 0.7, 2.1),
         MapKind::Iron => texgen::iron(MAP_SIZE, 10),
     }
 }
@@ -260,9 +266,23 @@ fn def(s: Surface) -> Def {
             0.0,
             [0.0; 3],
         ),
+        Surface::TreeLeaf => d(
+            "cloth",
+            Src::Maps(MapKind::CrownLeaf),
+            [1.0; 3],
+            1.0,
+            0.0,
+            [0.0; 3],
+        ),
+        Surface::TreeNeedle => d(
+            "cloth",
+            Src::Maps(MapKind::CrownNeedle),
+            [1.0; 3],
+            1.0,
+            0.0,
+            [0.0; 3],
+        ),
         Surface::Flower => d("cloth", Src::Flat, [0.85, 0.12, 0.2], 0.6, 0.0, [0.0; 3]),
-        Surface::PlasterMoss => plaster([0.45, 0.6, 0.32]),
-        Surface::Stain => plaster([0.45, 0.43, 0.4]),
         Surface::Brick => d(
             "stone",
             Src::Pack("bricks059"),
@@ -408,8 +428,6 @@ fn photo(s: Surface) -> Option<Ph> {
         Surface::ShutterGreen => p("timber_planks", [0.5, 1.0, 0.7], 0.5, 1.0, None),
         Surface::ShutterBlue => p("timber_planks", [0.45, 0.65, 1.4], 0.5, 1.0, None),
         Surface::PlasterDamp => p("plaster_grey", [0.62, 0.58, 0.5], 0.35, 1.6, None),
-        Surface::PlasterMoss => p("plaster_grey", [0.4, 0.66, 0.22], 0.35, 1.6, moss),
-        Surface::Stain => p("plaster_grey", [0.46, 0.43, 0.4], 0.35, 1.6, dirt),
         Surface::Thatch => p("roof_thatch", [1.7, 1.4, 1.0], 0.5, 1.0, None),
         Surface::Tile => p("roof_clay", [1.0; 3], 0.5, 1.2, None),
         Surface::Slate => p("roof_slate", [1.0; 3], 0.5, 1.2, None),
@@ -480,6 +498,102 @@ fn age_plaster(t: &mut ImportedTexture, seed: u32) {
     }
 }
 
+/// The plaster surfaces whose walls are drawn from a weathered wall bake (v1.25, ADR-0136).
+#[must_use]
+pub fn is_wall_plaster(s: Surface) -> bool {
+    matches!(
+        s,
+        Surface::Plaster
+            | Surface::PlasterOchre
+            | Surface::PlasterPeach
+            | Surface::PlasterBlue
+            | Surface::PlasterGreen
+            | Surface::PlasterCream
+            | Surface::PlasterRose
+    )
+}
+
+/// How many tint variants of the tree leaf and needle materials there are; a tree takes one by
+/// where it stands (groves of one tone), so a hillside is not one green.
+pub const TREE_TINTS: usize = 4;
+
+/// Colour factor of tree tint `j`: the plain green, a darker blue-green, a yellower green and a
+/// cooler one.
+#[must_use]
+pub fn tree_tint(j: usize) -> [f32; 3] {
+    [
+        [1.0, 1.0, 1.0],
+        [0.78, 0.95, 0.72],
+        [1.3, 1.15, 0.6],
+        [0.9, 1.05, 0.95],
+    ][j % TREE_TINTS]
+}
+
+/// How many tone variants of the meadow ground there are, from lush to dry.
+pub const GROUND_TONES: usize = 8;
+
+/// Colour factor of meadow tone `j` (0 lush and dark green, `GROUND_TONES - 1` dry and yellow).
+fn ground_tone(j: usize) -> [f32; 3] {
+    let t = j as f32 / (GROUND_TONES - 1) as f32;
+    [0.7 + 0.75 * t, 1.0 - 0.14 * t, 0.9 - 0.35 * t]
+}
+
+/// How many hue and value variants of each wall material there are; a building takes one.
+pub const WALL_TONES: u8 = 6;
+
+/// Colour factor of wall tone `j`: a value between 0.85 and 1.1 and a hue drift of up to 9 per
+/// cent between red and blue, fixed by the index.
+fn wall_tone(j: u8) -> [f32; 3] {
+    let h = |k: u32| hash01(0x57A1, u32::from(j) * 7 + k);
+    let (value, hue) = (0.85 + 0.25 * h(1), (h(2) - 0.5) * 0.18);
+    [value * (1.0 + hue), value, value * (1.0 - hue)]
+}
+
+/// The weathered wall maps of a plaster photograph, shaded (a north wall) or not: the photograph
+/// at most 512 px, slightly desaturated, baked by `texgen::weathered_wall`. Cached, as the bake
+/// is the slow part and a test builds many villages. `None` when the set's maps differ in size.
+fn wall_bake(root: &Path, name: &str, set: &PhotoSet, shade: bool) -> Option<Arc<MaterialMaps>> {
+    type Cache = BTreeMap<(PathBuf, String, bool, u32), Arc<MaterialMaps>>;
+    static CACHE: Mutex<Cache> = Mutex::new(BTreeMap::new());
+    let mut cache = CACHE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let src = [&set.albedo, &set.normal, &set.orm].map(|t| shrink(t, 512));
+    if src
+        .iter()
+        .any(|t| (t.width, t.height) != (src[0].width, src[0].height))
+        || src[0].width != src[0].height
+    {
+        return None;
+    }
+    Some(
+        cache
+            .entry((root.to_path_buf(), name.to_owned(), shade, src[0].width))
+            .or_insert_with(|| {
+                let [mut albedo, normal, orm] = src;
+                for px in albedo.rgba8.as_chunks_mut::<4>().0.iter_mut() {
+                    let c = [f32::from(px[0]), f32::from(px[1]), f32::from(px[2])];
+                    let luma = 0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2];
+                    for i in 0..3 {
+                        px[i] = ((luma + (c[i] - luma) * 0.85) * 0.95).clamp(0.0, 255.0) as u8;
+                    }
+                }
+                let seed = name.len() as u32 * 131 + u32::from(name.as_bytes()[name.len() - 1]);
+                Arc::new(texgen::weathered_wall(
+                    &MaterialMaps {
+                        albedo,
+                        normal,
+                        orm,
+                    },
+                    texgen::WALL_PERIOD_M,
+                    f32::from(u8::from(shade)),
+                    seed,
+                ))
+            })
+            .clone(),
+    )
+}
+
 /// The materials of one village, by kit surface, plus the ground and a charred set.
 pub struct Looks {
     /// Texture repeats per kit UV unit of each surface drawn from a photographic set (the others
@@ -491,6 +605,13 @@ pub struct Looks {
     pub surface: BTreeMap<Surface, MaterialId>,
     /// The same with `burnt = 1` (the barn).
     pub burnt: BTreeMap<Surface, MaterialId>,
+    /// Wall variants of the plaster surfaces by (surface, tone, shaded): the wall bake with a
+    /// tone factor (empty without photographic sets).
+    pub walls: BTreeMap<(Surface, u8, bool), MaterialId>,
+    /// Tint variants of the leaf and needle materials of the scattered trees.
+    pub tints: BTreeMap<Surface, Vec<MaterialId>>,
+    /// The ground by meadow tone (the ground texture with a tint per tone).
+    pub ground_tones: Vec<MaterialId>,
     /// The terrain.
     pub ground: MaterialId,
     /// Trodden earth and road edges.
@@ -588,9 +709,9 @@ pub const ALL: [Surface; 37] = [
     Surface::Bark,
     Surface::Leaf,
     Surface::Needle,
+    Surface::TreeLeaf,
+    Surface::TreeNeedle,
     Surface::Flower,
-    Surface::PlasterMoss,
-    Surface::Stain,
     Surface::Brick,
     Surface::CanvasBlue,
     Surface::CanvasWhite,
@@ -678,6 +799,9 @@ pub fn build(
     let (straw_base, straw_normal) = straw_textures(128, [200, 165, 95]);
     let mut surface = BTreeMap::new();
     let mut burnt_map = BTreeMap::new();
+    let mut walls = BTreeMap::new();
+    let mut tints: BTreeMap<Surface, Vec<MaterialId>> = BTreeMap::new();
+    let mut wall_tex = BTreeMap::new();
     let flat_base = ImportedTexture {
         width: 1,
         height: 1,
@@ -813,7 +937,7 @@ pub fn build(
                 occlusion_strength: 1.0,
                 emissive,
             })?;
-            let m = scene.add_material(Material {
+            let mat = Material {
                 base_color: [
                     d.tint[0] * tint[0],
                     d.tint[1] * tint[1],
@@ -825,8 +949,85 @@ pub fn build(
                 metallic: d.metal,
                 emissive,
                 ..Material::default()
-            })?;
+            };
+            let m = scene.add_material(mat)?;
             out.insert(s, m);
+            // Trees: tinted copies over the same texture.
+            if std::ptr::eq(state, &wet) && matches!(s, Surface::TreeLeaf | Surface::TreeNeedle) {
+                for j in 0..TREE_TINTS {
+                    let k = tree_tint(j);
+                    let v = scene.add_material(Material {
+                        base_color: [
+                            mat.base_color[0] * k[0],
+                            mat.base_color[1] * k[1],
+                            mat.base_color[2] * k[2],
+                            1.0,
+                        ],
+                        ..mat
+                    })?;
+                    tints.entry(s).or_default().push(v);
+                }
+            }
+            // Walls: the weathered bakes, one upload per photograph and shade, a material per
+            // building tone over it.
+            let wall_set = ph
+                .as_ref()
+                .filter(|_| std::ptr::eq(state, &wet) && is_wall_plaster(s));
+            if let (Some(ph), Some(root)) = (wall_set, photos) {
+                for shade in [false, true] {
+                    let Some(set) = sets[ph.set].as_ref() else {
+                        break;
+                    };
+                    let Some(baked) = wall_bake(root, ph.set, set, shade) else {
+                        break;
+                    };
+                    let rough = (d.rough * rough_k).clamp(0.02, 1.0);
+                    let key = (ph.set, shade, rough.to_bits(), d.normal_strength.to_bits());
+                    let tex = match wall_tex.get(&key) {
+                        Some(t) => *t,
+                        None => {
+                            let t = res.create_pbr_material(&PbrMaterialDesc {
+                                alpha_cutoff: 0.0,
+                                parallax: 0.0,
+                                label: "village wall",
+                                base: map(&baked.albedo),
+                                normal: Some(map(&if bump {
+                                    baked.normal.clone()
+                                } else {
+                                    flat_normal(&baked.normal)
+                                })),
+                                orm: Some(map(&baked.orm)),
+                                roughness: rough,
+                                metallic: 0.0,
+                                clearcoat: 0.0,
+                                clearcoat_roughness: 0.1,
+                                reflectance: 0.5,
+                                normal_strength: d.normal_strength,
+                                occlusion_strength: 1.0,
+                                emissive: [0.0; 3],
+                            })?;
+                            wall_tex.insert(key, t);
+                            t
+                        }
+                    };
+                    for j in 0..WALL_TONES {
+                        let k = wall_tone(j);
+                        let m = scene.add_material(Material {
+                            base_color: [
+                                d.tint[0] * tint[0] * k[0],
+                                d.tint[1] * tint[1] * k[1],
+                                d.tint[2] * tint[2] * k[2],
+                                1.0,
+                            ],
+                            base_color_texture: Some(tex),
+                            roughness: d.rough,
+                            metallic: 0.0,
+                            ..Material::default()
+                        })?;
+                        walls.insert((s, j, shade), m);
+                    }
+                }
+            }
         }
     }
     // The ground: mossy earth, white under snow, darker when wet.
@@ -846,7 +1047,7 @@ pub fn build(
         [2.6, 2.7, 3.0]
     } else {
         let k = if ground_photo.is_some() {
-            [0.62, 1.0, 0.48]
+            [0.52, 0.97, 0.5]
         } else {
             [0.5, 0.72, 0.38]
         };
@@ -878,6 +1079,23 @@ pub fn build(
         base_color_texture: Some(gid),
         ..Material::default()
     })?;
+    let ground_tones = (0..GROUND_TONES)
+        .map(|j| {
+            // Under snow the tones nearly vanish.
+            let spread = if snow { 0.08 } else { 1.0 };
+            let f = ground_tone(j).map(|c| 1.0 + (c - 1.0) * spread);
+            scene.add_material(Material {
+                base_color: [
+                    (ground_tint[0] * f[0]).min(1.0),
+                    (ground_tint[1] * f[1]).min(1.0),
+                    (ground_tint[2] * f[2]).min(1.0),
+                    1.0,
+                ],
+                base_color_texture: Some(gid),
+                ..Material::default()
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
     let mud_photo = photo_set("ground_dirt");
     let mud_tex = noise_texture(64, [70, 52, 36], 20);
     let mid = res.create_pbr_material(&PbrMaterialDesc {
@@ -910,6 +1128,9 @@ pub fn build(
         ground_uv: if ground_photo.is_some() { 3.0 } else { 1.0 },
         surface,
         burnt: burnt_map,
+        walls,
+        tints,
+        ground_tones,
         ground,
         mud,
     })
@@ -961,6 +1182,26 @@ mod tests {
             state_factors(&lib, "plaster", &SurfaceState::default()).0,
             [1.0; 3]
         );
+    }
+
+    #[test]
+    fn wall_tones_differ_in_value_and_hue_and_every_wall_plaster_has_a_plaster_photograph() {
+        let tones: Vec<[f32; 3]> = (0..WALL_TONES).map(wall_tone).collect();
+        for t in &tones {
+            assert!(t.iter().all(|c| (0.75..=1.2).contains(c)), "{t:?}");
+        }
+        let (lo, hi) = tones
+            .iter()
+            .fold((9.0f32, 0.0f32), |(lo, hi), t| (lo.min(t[1]), hi.max(t[1])));
+        assert!(hi - lo > 0.12, "values {lo}..{hi}");
+        assert!(tones.iter().any(|t| t[0] > t[2]) && tones.iter().any(|t| t[0] < t[2]));
+        for s in ALL {
+            assert_eq!(
+                is_wall_plaster(s),
+                photo(s).is_some_and(|p| p.set.starts_with("plaster")) && s != Surface::PlasterDamp,
+                "{s:?}"
+            );
+        }
     }
 
     #[test]

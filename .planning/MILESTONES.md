@@ -1,5 +1,15 @@
 # Milestones
 
+## v1.25 Village weathering and vegetation (Shipped: 2026-12-18)
+
+**Delivered:** Wall weathering as a texture mask (replacing v1.24's geometry decals): each plaster photograph is baked into a wall-sized lookup with rising damp, moss (more on a north wall), rain streaks and plaster fallen to show brick, mapped at placement by distance along the wall and height over the ground with a per-building offset and one of six hue/value tones (ADR-0136). A meadow with lush and dry tone patches, grass tufts in three palettes at four times the density and clumps of wildflowers; tree crowns darker inside and lighter at the rim in groves of slightly different green (ADR-0137). No shader changed.
+
+**Phases completed:** 4 phases (133-136), 2 of 4 requirements met, 1 met in part, 1 not attempted (ADR-0136, ADR-0137)
+
+**Known gaps (tech debt):** streaks under sills and soot near chimneys are not in the wall texture (sill streaks stay geometry), orientation is north or not, a long wall repeats its 9 m bake and a tall gable stretches it, about 96 MB more GPU memory for the bakes; meadow tones step on 1.5 m triangles, flowers and tufts exist only round the town, the distant fir forest is still a dark hazy mass; towering cumulus not attempted; nothing pushed.
+
+---
+
 ## v1.24 Village lived-in detail (Shipped: 2026-12-17)
 
 **Delivered:** Street clutter from the procedural kit: hand carts, crate and barrel stacks, sacks, firewood, hay, benches, sign posts, market stalls with striped awnings, a well, washing lines, bunting and banners, seeded along streets and the square (village `--props <0..1>`, shots `clutter` and `market`), kept out of the first view of a camera. House silhouette variety: per-house storey heights and eaves, off-centre ridges, cross-wings, lean-to sheds, shed dormers, brick and paired chimneys, thatch. Wall weathering (moss, stain, fallen plaster showing brick, stone footings, per-house wear). Puddles on wet cobbles that reflect the buildings (shot `puddles`). ADR-0135.

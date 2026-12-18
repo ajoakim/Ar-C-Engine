@@ -1,0 +1,5 @@
+# Phase 133 verification
+
+- Tests: `a_wall_bake_is_damp_and_green_near_the_ground_more_so_on_the_shaded_side`, `fallen_plaster_shows_brick_with_a_recessed_edge` (texgen); `walls_take_wall_space_uvs_and_north_walls_the_shaded_bake` (build); `wall_tones_differ_in_value_and_hue_and_every_wall_plaster_has_a_plaster_photograph` (look). The kit test that counted geometry patches over 120 seeds is gone with the geometry.
+- Rendered `wall`, `north`, `street`, `lane`, `square`, `south` and looked: first bakes put brick everywhere and too red (a rash); raised the fall threshold, dulled and darkened the brick, narrowed the rim; the streaks first came out as wide full-height bands (corrugation) and were made narrow and short. Result: per-house tone differences are clear, moss and damp show low on shaded and ground walls, patches of brick are few. Honest: streaks and damp are subtle at street distance; the 9 m bake repeats on long walls; sill streaks (v1.23 geometry) and chimney soot are not in the texture.
+- Shader unchanged: no parity row. conventional-3d tests, including the lab goldens, pass.

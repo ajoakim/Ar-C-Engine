@@ -135,6 +135,37 @@ impl Builder {
         }
     }
 
+    /// A flat six-sided head of radius `r` at (x, y, z) facing up, with a ring of petals
+    /// (`petal`) round a centre (`centre`) of a third of the radius; both faces.
+    fn head(&mut self, at: [f32; 3], r: f32, yaw: f32, petal: f32, centre: f32) {
+        for (rad, u, lift) in [(r, petal, 0.0), (r * 0.33, centre, 0.004)] {
+            let base = self.v.len() as u32;
+            self.vert([at[0], at[1] + lift, at[2]], [0.0, 1.0, 0.0], u);
+            for k in 0..6 {
+                let a = yaw + TAU * k as f32 / 6.0;
+                self.vert(
+                    [at[0] + rad * a.cos(), at[1] + lift, at[2] + rad * a.sin()],
+                    [0.0, 1.0, 0.0],
+                    u,
+                );
+            }
+            // Up-facing from above (counter-clockwise seen from +y is clockwise in x-z).
+            for k in 0..6u32 {
+                self.tri(base, base + 1 + (k + 1) % 6, base + 1 + k);
+            }
+            let back = self.v.len() as u32;
+            let n = self.v.len();
+            for i in base as usize..n {
+                let mut p = self.v[i];
+                p.normal = [0.0, -1.0, 0.0];
+                self.v.push(p);
+            }
+            for k in 0..6u32 {
+                self.tri(back, back + 1 + k, back + 1 + (k + 1) % 6);
+            }
+        }
+    }
+
     fn finish(self) -> ImportedMesh {
         ImportedMesh {
             vertices: self.v,
@@ -271,6 +302,45 @@ pub fn grass_tuft(count: u32, radius: f32, height: f32) -> FoliageMesh {
     }
 }
 
+/// A tuft of `count` wildflowers in a disc: thin stems with a flat six-petal head on each.
+/// Palette: stem root, stem, petals, centre.
+#[must_use]
+pub fn wildflowers(
+    count: u32,
+    radius: f32,
+    height: f32,
+    petals: [u8; 3],
+    centre: [u8; 3],
+) -> FoliageMesh {
+    let mut b = Builder::default();
+    for k in 0..count.clamp(1, 12) {
+        let a = TAU * unit(k, 1);
+        let r = radius * unit(k, 2).sqrt();
+        let h = height * (0.6 + 0.4 * unit(k, 3));
+        let (x, z, yaw) = (r * a.cos(), r * a.sin(), TAU * unit(k, 4));
+        let bend = height * 0.15 * (0.5 + unit(k, 5));
+        b.blade(x, z, yaw, h, height * 0.025, bend, (0.0, 1.0));
+        // The tip of the stem after its bend (the blade leans along its own +z).
+        let (s, c) = yaw.sin_cos();
+        b.head(
+            [x + bend * s, h, z + bend * c],
+            height * (0.1 + 0.05 * unit(k, 6)),
+            TAU * unit(k, 7),
+            2.0,
+            3.0,
+        );
+    }
+    FoliageMesh {
+        mesh: b.finish(),
+        palette: [
+            [38, 62, 28, 255],
+            [74, 116, 44, 255],
+            [petals[0], petals[1], petals[2], 255],
+            [centre[0], centre[1], centre[2], 255],
+        ],
+    }
+}
+
 /// A rice clump: long thin blades that arch over. Palette: stem green, green, ripe tip.
 #[must_use]
 pub fn rice_clump(count: u32, radius: f32, height: f32) -> FoliageMesh {
@@ -363,5 +433,39 @@ mod tests {
             })
             .collect();
         assert!(facing.iter().any(|z| *z > 0.0) && facing.iter().any(|z| *z < 0.0));
+    }
+
+    #[test]
+    fn wildflowers_are_cheap_well_formed_and_coloured_by_their_own_palette() {
+        let f = wildflowers(6, 0.25, 0.35, [240, 240, 235], [230, 190, 40]);
+        check(&f, 0.35);
+        assert!(
+            f.mesh.indices.len() / 3 <= 6 * 32,
+            "{}",
+            f.mesh.indices.len() / 3
+        );
+        assert_eq!(f.palette[2], [240, 240, 235, 255]);
+        // Heads face up and down (both sides are drawn) and sit on the top of the tuft.
+        let up = f
+            .mesh
+            .vertices
+            .iter()
+            .filter(|v| v.normal[1] == 1.0)
+            .count();
+        let down = f
+            .mesh
+            .vertices
+            .iter()
+            .filter(|v| v.normal[1] == -1.0)
+            .count();
+        assert!(up > 0 && up == down, "{up} {down}");
+        assert_eq!(
+            f,
+            wildflowers(6, 0.25, 0.35, [240, 240, 235], [230, 190, 40])
+        );
+        assert_ne!(
+            f.mesh,
+            wildflowers(7, 0.25, 0.35, [240, 240, 235], [230, 190, 40]).mesh
+        );
     }
 }

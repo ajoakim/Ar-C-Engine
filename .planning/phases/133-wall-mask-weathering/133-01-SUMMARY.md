@@ -1,0 +1,3 @@
+# Phase 133: wall mask weathering
+
+`texgen::weathered_wall` bakes each plaster photograph into a 9.144 m wall lookup (tone, rising damp, moss, rain streaks, fallen plaster showing brick courses with a rim and a recessed normal edge); `build.rs::split_walls` maps vertical plaster faces into it at placement (distance along the wall plus a per-building offset, height over the ground), north faces take the shaded bake, six hue/value tone materials share each upload. v1.24's geometry weathering removed (`weather`, damp-band cuboids, `PlasterMoss`, `Stain`). No shader changed. Looked at wall, north, street, square, lane, south, tavern. ADR-0136.

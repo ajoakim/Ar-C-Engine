@@ -11,6 +11,10 @@ use std::f32::consts::TAU;
 use engine_sdk::{Vec3, VertexPosNormalUv};
 
 use super::hash01;
+
+/// The brightness band of a card is chosen in `0..GRADE_SPAN` of the graded leaf texture, so the
+/// 0.24 window of a card stays inside the texture (`texgen::graded_v` over the whole height).
+const GRADE_SPAN: f32 = 0.76;
 use crate::import::ImportedMesh;
 
 /// The species.
@@ -126,7 +130,7 @@ impl Gen {
             let across = along
                 .cross(self.rvec().normalize_or_zero())
                 .normalize_or_zero();
-            let s = self.leaf_size * (0.75 + 0.5 * self.rnd());
+            let s = self.leaf_size * (0.6 + 0.9 * self.rnd());
             let n_plane = along.cross(across).normalize_or_zero();
             let n_plane = if n_plane.dot(out) < 0.0 {
                 -n_plane
@@ -134,7 +138,13 @@ impl Gen {
                 n_plane
             };
             let nrm = (n_plane * 0.45 + out * 0.9 + Vec3::Y * 0.15).normalize();
-            let (u0, v0) = (self.rnd(), self.rnd());
+            // Depth in the crown picks the brightness band of the graded leaf texture: dark in
+            // the middle and underneath, light at the rim and on top (self-shadowing in the card).
+            let depth = (p - self.centre).length() / self.crown_r.max(0.5);
+            let top = (p.y - self.centre.y) / self.crown_r.max(0.5);
+            let (u0, jitter) = (self.rnd(), self.rnd());
+            let v0 = GRADE_SPAN
+                * (0.1 + 0.7 * depth + 0.2 * top + 0.25 * (jitter - 0.5)).clamp(0.0, 1.0);
             let corners = [
                 (p - along * s, [0.0, 0.5]),
                 (p + across * s * 0.55, [0.5, 0.0]),
@@ -316,7 +326,14 @@ impl Gen {
         let n_plane = if n_plane.y < 0.0 { -n_plane } else { n_plane };
         let out = Vec3::new((a.x + c.x) * 0.5, 0.0, (a.z + c.z) * 0.5).normalize_or_zero();
         let nrm = (n_plane * 0.6 + out * 0.6 + Vec3::Y * 0.3).normalize();
-        let (u0, v0) = (self.rnd(), self.rnd());
+        // Brightness band of the graded needle texture: the tips of the boughs and the upper
+        // tiers are light, the inside and the lower tiers dark.
+        let mid = (a + b + c + d) * 0.25;
+        let reach = (mid.x.hypot(mid.z) / 3.0).min(1.0);
+        let up = (mid.y / self.max_y.max(1.0)).clamp(0.0, 1.0);
+        let (u0, jitter) = (self.rnd(), self.rnd());
+        let v0 =
+            GRADE_SPAN * (0.1 + 0.55 * reach + 0.3 * up + 0.25 * (jitter - 0.5)).clamp(0.0, 1.0);
         let uv = [[0.0, 0.0], [0.24, 0.0], [0.24, 0.24], [0.0, 0.24]];
         for flip in [false, true] {
             let base = self.leaves.v.len() as u32;

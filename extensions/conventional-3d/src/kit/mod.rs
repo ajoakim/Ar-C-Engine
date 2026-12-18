@@ -98,14 +98,14 @@ pub enum Surface {
     Leaf,
     /// Conifer needles.
     Needle,
+    /// Leaves of the scattered trees: the leaf texture graded dark to light so a crown has depth (v1.25).
+    TreeLeaf,
+    /// Needles of the scattered conifers, graded the same way (v1.25).
+    TreeNeedle,
     /// Flowers in boxes and pots.
     Flower,
     /// Brass: clock faces, sign ornaments.
     Brass,
-    /// Plaster gone green at the foot of a wall: moss and algae (v1.24).
-    PlasterMoss,
-    /// Dark soot and rain stain on a wall (v1.24).
-    Stain,
     /// Fired brick showing where the plaster has fallen (v1.24).
     Brick,
     /// Blue canvas: awnings, banners, washing (v1.24).

@@ -9,10 +9,11 @@ use conventional_3d::import::ImportedMesh;
 use conventional_3d::kit::{self, MeshBuilder, Parts, Surface, TreeKind};
 use conventional_3d::mesh_lod::{LodBatch, LodMeshLevel, build_chain};
 use conventional_3d::scatter::{ScatterRegion, ScatterSettings, scatter_batch};
+use conventional_3d::texgen;
 use engine_sdk::prelude::*;
-use engine_sdk::{InstanceBatch, MeshHandle, bounding_sphere};
+use engine_sdk::{InstanceBatch, InstanceTransform, MeshHandle, bounding_sphere};
 
-use crate::look::Looks;
+use crate::look::{self, Looks};
 use crate::world::{self, Kind, Thing, WATER_LEVEL};
 
 /// A mesh set that moves: item indices in `scene.items`, the pivot and the rest orientation.
@@ -94,7 +95,72 @@ pub struct Assembled {
     pub triangles: usize,
 }
 
-type Statics = BTreeMap<(Surface, bool), MeshBuilder>;
+/// Which material variant a static mesh is drawn with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Variant {
+    /// The surface's own material.
+    Plain,
+    /// The burnt variant (the barn).
+    Burnt,
+    /// A wall of a plastered building: its tone and whether it is on the shaded (north) side.
+    Wall(u8, bool),
+}
+
+/// The merged static meshes by surface and material variant.
+struct Statics {
+    /// Whether plaster walls take the weathered wall materials (they need photographic sets).
+    walls: bool,
+    map: BTreeMap<(Surface, Variant), MeshBuilder>,
+}
+
+impl Statics {
+    fn new(walls: bool) -> Self {
+        Self {
+            walls,
+            map: BTreeMap::new(),
+        }
+    }
+}
+
+/// Split a plaster mesh at a placed building into weathered walls and the rest (v1.25, ADR-0136).
+/// Vertical faces get wall-space UVs: `u` is the distance along the wall plus a per-building
+/// offset, `v` the height above the building's ground, both over the wall bake's period, so the
+/// weathering of `texgen::weathered_wall` lies where it belongs (damp at the foot, streaks
+/// higher up) and differs from building to building. Faces looking north (-z) take the shaded
+/// bake. The returned meshes are in the building's own frame, like the input: the walls by
+/// shade, then everything else with its UVs untouched.
+fn split_walls(m: &MeshBuilder, yaw: f32, at: Vec3) -> ([MeshBuilder; 2], MeshBuilder) {
+    let rot = Quat::from_rotation_y(yaw);
+    let b = |k: u32| kit::hash01((at.x * 7.3 + at.z * 13.1) as i32 as u32, 40 + k);
+    let off = b(1) * texgen::WALL_PERIOD_M;
+    let mut walls = [MeshBuilder::new(), MeshBuilder::new()];
+    let mut rest = MeshBuilder::new();
+    for t in m.indices.as_chunks::<3>().0 {
+        let n = rot * Vec3::from_array(m.vertices[t[0] as usize].normal);
+        let (dst, wall) = if n.y.abs() > 0.5 {
+            (&mut rest, false)
+        } else {
+            (&mut walls[usize::from(n.z < -0.35)], true)
+        };
+        let base = dst.vertices.len() as u32;
+        for &i in t {
+            let mut v = m.vertices[i as usize];
+            if wall {
+                let p = rot * Vec3::from_array(v.position) + at;
+                // Right along the wall as seen from outside (up x normal).
+                let u = p.x * n.z - p.z * n.x + off;
+                // Above the period the wall mirrors back (a tall gable stays plain plaster).
+                let period = texgen::WALL_PERIOD_M;
+                let h = v.position[1].max(0.0);
+                let h = if h > period { 2.0 * period - h } else { h };
+                v.uv = [u / period, -h / period];
+            }
+            dst.vertices.push(v);
+        }
+        dst.indices.extend_from_slice(&[base, base + 1, base + 2]);
+    }
+    (walls, rest)
+}
 
 /// Phase of the texture for the instance at `at`: houses with the same material do not repeat
 /// each other's pattern (in UV units, so any repeat length works).
@@ -112,12 +178,40 @@ fn add(statics: &mut Statics, parts: &Parts, yaw: f32, at: Vec3, burnt: bool, sn
         if *s == Surface::Snow && !snow {
             continue;
         }
-        let dst = statics.entry((*s, burnt)).or_default();
-        let from = dst.vertices.len();
-        dst.append(m, Quat::from_rotation_y(yaw), at);
-        let o = tex_offset(at);
-        for v in &mut dst.vertices[from..] {
-            v.uv = [v.uv[0] + o[0], v.uv[1] + o[1]];
+        let rot = Quat::from_rotation_y(yaw);
+        let mut put = |variant: Variant, m: &MeshBuilder, shift: bool| {
+            let dst = statics.map.entry((*s, variant)).or_default();
+            let from = dst.vertices.len();
+            dst.append(m, rot, at);
+            if shift {
+                let o = tex_offset(at);
+                for v in &mut dst.vertices[from..] {
+                    v.uv = [v.uv[0] + o[0], v.uv[1] + o[1]];
+                }
+            }
+        };
+        if statics.walls && !burnt && look::is_wall_plaster(*s) {
+            let tone = (kit::hash01((at.x * 7.3 + at.z * 13.1) as i32 as u32, 39)
+                * f32::from(look::WALL_TONES)) as u8;
+            let (walls, rest) = split_walls(m, yaw, at);
+            put(Variant::Plain, &rest, true);
+            for (shade, w) in walls.iter().enumerate() {
+                put(
+                    Variant::Wall(tone.min(look::WALL_TONES - 1), shade == 1),
+                    w,
+                    false,
+                );
+            }
+        } else {
+            put(
+                if burnt {
+                    Variant::Burnt
+                } else {
+                    Variant::Plain
+                },
+                m,
+                true,
+            );
         }
     }
 }
@@ -160,9 +254,9 @@ fn tree_layer(
     let root = scene.frames.root();
     let t = kit::tree(kind, seed);
     let leaf_surface = if matches!(kind, TreeKind::Fir | TreeKind::Spruce) {
-        Surface::Needle
+        Surface::TreeNeedle
     } else {
-        Surface::Leaf
+        Surface::TreeLeaf
     };
     let g = move |x: f64, z: f64| {
         mask(x, z)
@@ -190,8 +284,25 @@ fn tree_layer(
         if batch.items.is_empty() {
             continue;
         }
-        out.lod
-            .push(lod_batch(res, mesh, handle, material, batch.items, ratios)?);
+        // Leaves and needles: one tint per grove, the trees of a tint a batch of their own.
+        let tinted = looks.tints.get(&surface).filter(|v| !v.is_empty());
+        let groups: Vec<(MaterialId, Vec<InstanceTransform>)> = match tinted {
+            Some(variants) => {
+                let mut by_tint = vec![Vec::new(); variants.len()];
+                for it in batch.items {
+                    let at = it.position.local();
+                    by_tint[world::grove_tint(at.x as f32, at.z as f32, variants.len())].push(it);
+                }
+                variants.iter().copied().zip(by_tint).collect()
+            }
+            None => vec![(material, batch.items)],
+        };
+        for (material, items) in groups {
+            if !items.is_empty() {
+                out.lod
+                    .push(lod_batch(res, mesh, handle, material, items, ratios)?);
+            }
+        }
     }
     Ok(())
 }
@@ -355,47 +466,113 @@ fn foliage_layers(
         },
         RATIOS,
     )?;
-    // Grass tufts in the open near the town.
-    let tuft = foliage::grass_tuft(12, 0.2, 0.32);
-    let tex = foliage::palette_texture(&tuft.palette);
-    let texture = res.create_texture("palette", tex.width, tex.height, &tex.rgba8)?;
-    let material = scene.add_material(Material {
-        base_color: [1.0; 4],
-        base_color_texture: Some(texture),
-        roughness: 1.0,
-        ..Material::default()
-    })?;
-    let mesh = res.create_lit_mesh("grass", &tuft.mesh.vertices, &tuft.mesh.indices)?;
-    let ground = move |x: f64, z: f64| {
+    // Grass tufts in the open near the town, in three palettes that follow the tone of the meadow
+    // (dark and lush, plain, dry and yellow), and wildflowers in clumps of four colours.
+    let open_ground = move |x: f64, z: f64| {
         (wooded(x, z, clear)
             || (!world::occupied(x as f32, z as f32, 0.6)
                 && !world::in_water(x as f32, z as f32, 0.3)))
         .then(|| f64::from(ground_at(x as f32, z as f32)))
         .filter(|h| *h > f64::from(WATER_LEVEL) + 0.3)
     };
-    let batch = scatter_batch(
-        mesh,
-        material,
-        &tuft.mesh,
-        root,
-        DVec3::ZERO,
-        &ScatterRegion {
-            min: [-90.0, -70.0],
-            max: [90.0, 130.0],
-        },
-        &ScatterSettings {
-            seed: 37,
-            cell: 1.2,
-            min_spacing: 0.6,
-            density: 0.8,
-            scale: [0.7, 1.4],
-            tilt_max: 0.25,
-            ..ScatterSettings::default()
-        },
-        &ground,
-    )
-    .map_err(|e| SdkError::App(e.to_string()))?;
-    out.plain.push(batch);
+    let region = ScatterRegion {
+        min: [-90.0, -70.0],
+        max: [90.0, 130.0],
+    };
+    let mut upload = |res: &mut Resources<'_>,
+                      scene: &mut SceneState,
+                      tuft: &foliage::FoliageMesh,
+                      settings: ScatterSettings,
+                      mask: &dyn Fn(f32, f32) -> bool|
+     -> Result<(), SdkError> {
+        let tex = foliage::palette_texture(&tuft.palette);
+        let texture = res.create_texture("palette", tex.width, tex.height, &tex.rgba8)?;
+        let material = scene.add_material(Material {
+            base_color: [1.0; 4],
+            base_color_texture: Some(texture),
+            roughness: 1.0,
+            ..Material::default()
+        })?;
+        let mesh = res.create_lit_mesh("grass", &tuft.mesh.vertices, &tuft.mesh.indices)?;
+        let ground = |x: f64, z: f64| {
+            mask(x as f32, z as f32)
+                .then(|| open_ground(x, z))
+                .flatten()
+        };
+        let batch = scatter_batch(
+            mesh,
+            material,
+            &tuft.mesh,
+            root,
+            DVec3::ZERO,
+            &region,
+            &settings,
+            &ground,
+        )
+        .map_err(|e| SdkError::App(e.to_string()))?;
+        out.plain.push(batch);
+        Ok(())
+    };
+    let grass = |seed: u64| ScatterSettings {
+        seed,
+        cell: 0.8,
+        min_spacing: 0.4,
+        density: 0.8,
+        scale: [0.7, 1.4],
+        tilt_max: 0.25,
+        ..ScatterSettings::default()
+    };
+    let mut tuft = foliage::grass_tuft(12, 0.2, 0.32);
+    // Lush and dark where the meadow tone is low.
+    tuft.palette = [
+        [26, 50, 26, 255],
+        [48, 92, 40, 255],
+        [96, 140, 62, 255],
+        [96, 140, 62, 255],
+    ];
+    upload(res, scene, &tuft, grass(37), &|x, z| {
+        world::meadow_tone(x, z) < 0.38
+    })?;
+    tuft = foliage::grass_tuft(12, 0.2, 0.32);
+    upload(res, scene, &tuft, grass(38), &|x, z| {
+        (0.38..0.66).contains(&world::meadow_tone(x, z))
+    })?;
+    tuft.palette = [
+        [64, 62, 30, 255],
+        [124, 128, 56, 255],
+        [184, 172, 92, 255],
+        [184, 172, 92, 255],
+    ];
+    upload(res, scene, &tuft, grass(39), &|x, z| {
+        world::meadow_tone(x, z) >= 0.66
+    })?;
+    // Wildflowers: white, yellow, violet and red, each in its own clumps.
+    for (k, (petals, centre)) in [
+        ([240, 240, 232], [235, 190, 40]),
+        ([245, 215, 60], [200, 120, 20]),
+        ([140, 100, 200], [240, 220, 120]),
+        ([225, 70, 90], [250, 230, 140]),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let flowers = foliage::wildflowers(7, 0.25, 0.42, petals, centre);
+        upload(
+            res,
+            scene,
+            &flowers,
+            ScatterSettings {
+                seed: 50 + k as u64,
+                cell: 1.2,
+                min_spacing: 0.9,
+                density: 0.28,
+                scale: [0.8, 1.4],
+                tilt_max: 0.15,
+                ..ScatterSettings::default()
+            },
+            &|x, z| world::flower_patch(x, z, k as u32) > 0.66,
+        )?;
+    }
     Ok(())
 }
 
@@ -465,10 +642,38 @@ pub fn assemble(
         6.0 / looks.ground_uv,
         &world::height,
     );
-    let mesh = res.create_lit_mesh("terrain", &terrain.vertices, &terrain.indices)?;
-    scene
-        .items
-        .push(RenderItem::new(mesh, WorldPos::new(root, DVec3::ZERO)?).with_material(looks.ground));
+    // The meadow: triangles by tone of the ground under them, each tone its own tint of the ground
+    // texture, so patches of lush and dry grass break up the tiling photograph.
+    let tones = looks.ground_tones.len();
+    let mut buckets: Vec<Vec<u32>> = vec![Vec::new(); tones];
+    for t in terrain.indices.as_chunks::<3>().0 {
+        let p = |i: u32| terrain.vertices[i as usize].position;
+        let (a, b, c) = (p(t[0]), p(t[1]), p(t[2]));
+        let tone = world::meadow_tone((a[0] + b[0] + c[0]) / 3.0, (a[2] + b[2] + c[2]) / 3.0);
+        buckets[(tone * (tones - 1) as f32).round() as usize].extend_from_slice(t);
+    }
+    for (material, indices) in looks.ground_tones.iter().zip(&buckets) {
+        if indices.is_empty() {
+            continue;
+        }
+        let mut remap = vec![u32::MAX; terrain.vertices.len()];
+        let mut vertices = Vec::new();
+        let indices: Vec<u32> = indices
+            .iter()
+            .map(|&i| {
+                let slot = &mut remap[i as usize];
+                if *slot == u32::MAX {
+                    *slot = vertices.len() as u32;
+                    vertices.push(terrain.vertices[i as usize]);
+                }
+                *slot
+            })
+            .collect();
+        let mesh = res.create_lit_mesh("terrain", &vertices, &indices)?;
+        scene.items.push(
+            RenderItem::new(mesh, WorldPos::new(root, DVec3::ZERO)?).with_material(*material),
+        );
+    }
     // Cobbles: the square and the streets.
     let mut paving = MeshBuilder::new();
     let sq = world::SQUARE;
@@ -482,9 +687,10 @@ pub fn assemble(
     for s in world::streets() {
         pave(&mut paving, &s.points, s.width);
     }
-    let mut statics = Statics::new();
+    let mut statics = Statics::new(!looks.walls.is_empty());
     statics
-        .entry((Surface::Paving, false))
+        .map
+        .entry((Surface::Paving, Variant::Plain))
         .or_default()
         .append_at(&paving, Vec3::ZERO);
     let mut out = Assembled {
@@ -853,20 +1059,23 @@ pub fn assemble(
         add(&mut statics, &fence, yaw, g0(x, z), false, snow);
     }
     // Upload the statics.
-    for ((s, burnt), m) in statics {
+    for ((s, variant), m) in statics.map {
         if m.is_empty() {
             continue;
         }
         out.triangles += m.triangles();
-        let k = looks.uv_scale.get(&s).copied().unwrap_or(1.0);
         let mut m = m;
-        for v in &mut m.vertices {
-            v.uv = [v.uv[0] * k, v.uv[1] * k];
+        // A wall's UVs are already in repeats of its bake.
+        if !matches!(variant, Variant::Wall(..)) {
+            let k = looks.uv_scale.get(&s).copied().unwrap_or(1.0);
+            for v in &mut m.vertices {
+                v.uv = [v.uv[0] * k, v.uv[1] * k];
+            }
         }
-        let mat = if burnt {
-            looks.burnt.get(&s).copied().unwrap_or(looks.surface[&s])
-        } else {
-            looks.surface[&s]
+        let mat = match variant {
+            Variant::Plain => looks.surface[&s],
+            Variant::Burnt => looks.burnt.get(&s).copied().unwrap_or(looks.surface[&s]),
+            Variant::Wall(tone, shade) => looks.walls[&(s, tone, shade)],
         };
         let mesh = res.create_lit_mesh("village", &m.vertices, &m.indices)?;
         scene
@@ -919,5 +1128,58 @@ mod tests {
         assert_eq!(t.indoors(t.to_world(Vec3::new(1.0, -2.0, 0.0))), 0.0);
         let wall = t.indoors(t.to_world(Vec3::new(5.9, 1.6, 0.0)));
         assert!(wall > 0.0 && wall < 1.0, "{wall}");
+    }
+
+    #[test]
+    fn walls_take_wall_space_uvs_and_north_walls_the_shaded_bake() {
+        let mut m = MeshBuilder::new();
+        // A south wall (normal +z), a north wall (-z) and a roof-like face, all at height 3 to 5.
+        m.quad(
+            [
+                Vec3::new(0.0, 3.0, 1.0),
+                Vec3::new(2.0, 3.0, 1.0),
+                Vec3::new(2.0, 5.0, 1.0),
+                Vec3::new(0.0, 5.0, 1.0),
+            ],
+            1.0,
+        );
+        m.quad(
+            [
+                Vec3::new(2.0, 3.0, -1.0),
+                Vec3::new(0.0, 3.0, -1.0),
+                Vec3::new(0.0, 5.0, -1.0),
+                Vec3::new(2.0, 5.0, -1.0),
+            ],
+            1.0,
+        );
+        m.quad(
+            [
+                Vec3::new(0.0, 5.0, 1.0),
+                Vec3::new(2.0, 5.0, 1.0),
+                Vec3::new(2.0, 5.0, -1.0),
+                Vec3::new(0.0, 5.0, -1.0),
+            ],
+            1.0,
+        );
+        let (walls, rest) = split_walls(&m, 0.0, Vec3::new(10.0, 0.0, 4.0));
+        assert_eq!((walls[0].triangles(), walls[1].triangles()), (2, 2));
+        assert_eq!(rest.triangles(), 2);
+        let p = texgen::WALL_PERIOD_M;
+        // The height over the period runs down the picture, like the kit's own UVs.
+        for w in &walls {
+            let mut vs: Vec<f32> = w.vertices.iter().map(|v| v.uv[1]).collect();
+            vs.sort_by(f32::total_cmp);
+            assert!((vs[0] + 5.0 / p).abs() < 1e-5 && (vs[3] + 3.0 / p).abs() < 1e-5);
+            // Two metres along the wall is two metres over the period.
+            let us: Vec<f32> = w.vertices.iter().map(|v| v.uv[0]).collect();
+            let span = us.iter().cloned().fold(f32::MIN, f32::max)
+                - us.iter().cloned().fold(f32::MAX, f32::min);
+            assert!((span - 2.0 / p).abs() < 1e-5, "{span}");
+        }
+        // The roof-like face keeps its own UVs.
+        assert_eq!(rest.vertices[0].uv, m.vertices[8].uv);
+        // Another building gets another offset into the bake.
+        let (other, _) = split_walls(&m, 0.0, Vec3::new(-23.0, 0.0, 7.0));
+        assert_ne!(other[0].vertices[0].uv[0], walls[0].vertices[0].uv[0]);
     }
 }
