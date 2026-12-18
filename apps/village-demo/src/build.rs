@@ -632,7 +632,8 @@ pub fn assemble(
     );
     let (lamp_post, flame) = kit::street_lamp(3.8);
     for [x, z] in world::LAMPS {
-        let at = g0(x, z + world::bend(x));
+        let [px, pz] = world::street_point(x, z);
+        let at = g0(px, pz);
         add(&mut statics, &lamp_post, 0.0, at, false, snow);
         out.lamps.push((at + flame, [1.0, 0.62, 0.28], 11.0));
     }
@@ -654,7 +655,10 @@ pub fn assemble(
             &mut statics,
             p,
             i as f32 * 0.7,
-            g0(x, z + world::bend(x)),
+            {
+                let [px, pz] = world::street_point(x, z);
+                g0(px, pz)
+            },
             false,
             snow,
         );

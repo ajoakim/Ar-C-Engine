@@ -542,6 +542,7 @@
 | v1.20 | n/a | 5 | Cameras audited by a test before light was tuned; a physical sky that would not go blue was art-directed in one documented function instead of fought with settings; a motion test that failed because a camera moved was fixed by choosing a shot that shows motion, not by a lower threshold |
 | v1.22 | n/a | 4 | Masked shadows, SSR and shafts each got a CPU twin and a parity row; a dusk shot was rendered before choosing a radial pass over the froxel fog; an SSR self-hit and a step-over were root-caused (start offset, crossing bisection) rather than hidden by a tolerance; GPU test helpers were factored into one `test_util` module |
 | v1.21 | n/a | 5 | A missing feature (clouds) was traced to its cause (the cover map's pole overhead) by a throwaway shader rotation before any fix; the first depth-of-field strength was judged on rendered pictures and halved; geometry tests that failed after the new layout were fixed by changing the geometry, not the tests |
+| v1.23 | n/a | 5 | Rings on arch faces traced to per-sliver UV origins and fixed in the mesh builder, not hidden with a tile size; a first cloud threshold rendered an empty sky and was tuned from pictures; each shader change got a twin and a parity row |
 | v1.18 | n/a | 6 | Rejected output redone against reference photographs; a tolerance was root-caused by bisecting the renderer path (OIT off, 1 puff, 3 puffs, f32) instead of kept |
 
 ### Top Lessons (Verified Across Milestones)

@@ -83,6 +83,10 @@ pub enum Surface {
     Ashlar,
     /// Painted shutters.
     ShutterGreen,
+    /// Shutters painted blue (v1.23).
+    ShutterBlue,
+    /// Damp and rain-stained plaster: the foot of a wall and the streaks under sills (v1.23).
+    PlasterDamp,
     /// Bark of trees.
     Bark,
     /// Broadleaf foliage.

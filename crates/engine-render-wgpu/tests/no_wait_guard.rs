@@ -10,6 +10,7 @@ use std::path::Path;
 const PINNED: &[(&str, usize)] = &[
     ("ao.rs", 1),
     ("backend.rs", 8),
+    ("cloud_shape.rs", 1), // test readback
     ("instancing.rs", 1),
     ("program.rs", 4),
     ("shader_reload.rs", 1), // the test readback only; reload itself never waits on the GPU

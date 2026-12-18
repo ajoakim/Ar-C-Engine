@@ -183,6 +183,42 @@ fn bend_angle(x: f32) -> f32 {
     }
 }
 
+/// Sideways shift (metres, along x) of the north street and of the south road at `z` (v1.23): the
+/// north street swings east then west between the square's mouth and the church front, the south
+/// road the other way between the square and the bridge gate; both are zero at their ends.
+#[must_use]
+pub fn bend_x(z: f32) -> f32 {
+    let pi = std::f32::consts::PI;
+    if (-37.0..-12.0).contains(&z) {
+        2.0 * (pi * (z + 37.0) / 25.0).sin()
+    } else if (12.0..56.0).contains(&z) {
+        -2.2 * (pi * (z - 12.0) / 44.0).sin()
+    } else {
+        0.0
+    }
+}
+
+/// The angle (radians) the north street and the south road turn from +z at `z`.
+fn bend_x_angle(z: f32) -> f32 {
+    let pi = std::f32::consts::PI;
+    if (-37.0..-12.0).contains(&z) {
+        let k = pi / 25.0;
+        (2.0 * k * (k * (z + 37.0)).cos()).atan()
+    } else if (12.0..56.0).contains(&z) {
+        let k = pi / 44.0;
+        (-2.2 * k * (k * (z - 12.0)).cos()).atan()
+    } else {
+        0.0
+    }
+}
+
+/// Where a point laid out on the straight grid stands once the streets bend: the west street
+/// moves it along z, the north street and the south road along x.
+#[must_use]
+pub fn street_point(x: f32, z: f32) -> [f32; 2] {
+    [x + bend_x(z), z + bend(x)]
+}
+
 /// The tavern's specification (also needed by its interior).
 #[must_use]
 pub fn tavern_spec() -> HouseSpec {
@@ -340,14 +376,20 @@ pub fn buildings() -> Vec<Placed> {
     // The north street to the church.
     row(&mut b, [1.75, -22.0], FRAC_PI_2, 14.0, 23, [2, 4], 0.4);
     row(&mut b, [6.25, -36.0], -FRAC_PI_2, 14.0, 24, [2, 4], 0.4);
+    // The south road to the bridge; the north street and the south road follow their bends (v1.23),
+    // turned by half of it.
+    let bend_from = b.len() - 2;
+    row(&mut b, [-2.7, 50.0], FRAC_PI_2, 28.0, 25, [2, 3], 0.5);
+    row(&mut b, [2.7, 22.0], -FRAC_PI_2, 28.0, 26, [2, 3], 0.5);
+    for p in &mut b[bend_from..] {
+        p.at[0] += bend_x(p.at[1]);
+        p.yaw += 0.5 * bend_x_angle(p.at[1]);
+    }
     b.push(Placed {
         kind: Kind::Church,
         at: [4.0, -48.2],
         yaw: 0.0,
     });
-    // The south road to the bridge.
-    row(&mut b, [-2.7, 50.0], FRAC_PI_2, 28.0, 25, [2, 3], 0.5);
-    row(&mut b, [2.7, 22.0], -FRAC_PI_2, 28.0, 26, [2, 3], 0.5);
     // Lanes behind the main streets: south-west, east and north-east.
     row(&mut b, [-62.0, 33.3], 0.0, 36.0, 27, [2, 3], 0.6);
     row(&mut b, [-26.0, 38.7], PI, 36.0, 28, [2, 3], 0.6);
@@ -472,10 +514,12 @@ pub fn cables() -> Vec<([f32; 3], [f32; 3])> {
         x += 7.3;
     }
     for z in [-17.0, -26.0, -33.0] {
-        out.push(([1.8, 5.0, z], [6.2, 5.1, z]));
+        let s = bend_x(z);
+        out.push(([1.8 + s, 5.0, z], [6.2 + s, 5.1, z]));
     }
     for z in [18.0, 28.0, 38.0] {
-        out.push(([-2.8, 5.0, z], [2.8, 5.1, z]));
+        let s = bend_x(z);
+        out.push(([-2.8 + s, 5.0, z], [2.8 + s, 5.1, z]));
     }
     out
 }
@@ -483,7 +527,7 @@ pub fn cables() -> Vec<([f32; 3], [f32; 3])> {
 /// Every prop that stands on the ground and could be in front of a lens (x, z).
 #[must_use]
 pub fn props() -> Vec<[f32; 2]> {
-    let bent = |p: &[f32; 2]| [p[0], p[1] + bend(p[0])];
+    let bent = |p: &[f32; 2]| street_point(p[0], p[1]);
     let mut p: Vec<[f32; 2]> = LAMPS.iter().chain(&CRATES).map(bent).collect();
     p.extend(CAFE);
     p.extend(pots());
@@ -517,9 +561,25 @@ pub fn streets() -> Vec<Street> {
             5.6,
         ),
         // The north street to the church.
-        s(&[[4.0, -10.0], [4.0, -37.0]], 4.7),
+        s(
+            &(0..=27)
+                .map(|i| {
+                    let z = -10.0 - i as f32;
+                    [4.0 + bend_x(z), z]
+                })
+                .collect::<Vec<_>>(),
+            4.7,
+        ),
         // The south road, over the bridge.
-        s(&[[0.0, 10.0], [0.0, 56.0]], 5.6),
+        s(
+            &(0..=46)
+                .map(|i| {
+                    let z = 10.0 + i as f32;
+                    [bend_x(z), z]
+                })
+                .collect::<Vec<_>>(),
+            5.6,
+        ),
         s(&[[0.0, 88.0], [1.0, 105.0], [8.0, 140.0]], 5.2),
         // The lane to the mill and the lanes behind the main streets.
         s(

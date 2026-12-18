@@ -153,6 +153,8 @@ fn def(s: Surface) -> Def {
         Surface::TimberRed => timber([1.7, 0.68, 0.48]),
         Surface::Plank => timber([1.5, 1.15, 0.85]),
         Surface::ShutterGreen => timber([0.3, 0.8, 0.55]),
+        Surface::ShutterBlue => timber([0.3, 0.5, 1.0]),
+        Surface::PlasterDamp => plaster([0.5, 0.47, 0.4]),
         Surface::Thatch => d("thatch", Src::Straw, [1.0, 0.95, 0.8], 1.0, 0.0, [0.0; 3]),
         Surface::Tile => Def {
             normal_strength: 1.3,
@@ -383,6 +385,8 @@ fn photo(s: Surface) -> Option<Ph> {
         Surface::TimberRed => p("timber_rough", [1.1, 0.55, 0.4], 0.5, 1.0, None),
         Surface::Plank => p("timber_planks", [1.5, 1.2, 0.9], 0.5, 1.0, None),
         Surface::ShutterGreen => p("timber_planks", [0.5, 1.0, 0.7], 0.5, 1.0, None),
+        Surface::ShutterBlue => p("timber_planks", [0.45, 0.65, 1.4], 0.5, 1.0, None),
+        Surface::PlasterDamp => p("plaster_grey", [0.62, 0.58, 0.5], 0.35, 1.6, None),
         Surface::Thatch => p("roof_thatch", [1.0; 3], 0.5, 1.0, None),
         Surface::Tile => p("roof_clay", [1.0; 3], 0.5, 1.2, None),
         Surface::Slate => p("roof_slate", [1.0; 3], 0.5, 1.2, None),
@@ -531,7 +535,7 @@ fn wet_gloss(orm: &ImportedTexture) -> ImportedTexture {
 }
 
 /// Every surface the town draws.
-pub const ALL: [Surface; 28] = [
+pub const ALL: [Surface; 30] = [
     Surface::Plaster,
     Surface::PlasterOchre,
     Surface::PlasterPeach,
@@ -543,6 +547,8 @@ pub const ALL: [Surface; 28] = [
     Surface::TimberRed,
     Surface::Plank,
     Surface::ShutterGreen,
+    Surface::ShutterBlue,
+    Surface::PlasterDamp,
     Surface::Thatch,
     Surface::Tile,
     Surface::Slate,
@@ -583,7 +589,13 @@ fn with_height(orm: &ImportedTexture, height: &ImportedTexture) -> Option<Import
         return None;
     }
     let mut out = orm.clone();
-    for (o, h) in out.rgba8.chunks_exact_mut(4).zip(height.rgba8.chunks_exact(4)) {
+    for (o, h) in out
+        .rgba8
+        .as_chunks_mut::<4>()
+        .0
+        .iter_mut()
+        .zip(height.rgba8.as_chunks::<4>().0)
+    {
         o[3] = h[0];
     }
     Some(out)
@@ -606,6 +618,7 @@ pub struct Photos<'a> {
 ///
 /// # Errors
 /// A pack that does not load, or an upload the backend refuses.
+#[allow(clippy::too_many_arguments)]
 pub fn build(
     res: &mut Resources<'_>,
     scene: &mut SceneState,
@@ -739,7 +752,11 @@ pub fn build(
             let relief = ph.as_ref().map_or(0.0, |ph| ph.relief) * pom;
             let heightened = (relief > 0.0)
                 .then(|| {
-                    let h = ph.as_ref().and_then(|ph| sets[ph.set].as_ref())?.height.as_ref()?;
+                    let h = ph
+                        .as_ref()
+                        .and_then(|ph| sets[ph.set].as_ref())?
+                        .height
+                        .as_ref()?;
                     with_height(orm?, h)
                 })
                 .flatten();

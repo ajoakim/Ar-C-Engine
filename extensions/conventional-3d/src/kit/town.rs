@@ -269,9 +269,36 @@ fn arch_fill(m: &mut MeshBuilder, cx: f32, y: f32, r: f32, z: f32, tile: f32) {
     }
 }
 
+/// The points of an arch opening from the right spring to the left: a round arch of radius `r`
+/// (semicircle) or, with `pointed`, an equilateral Gothic arch of span `2 r` (two arcs of radius
+/// `2 r` centred on the opposite springs, apex at `spring + r sqrt(3)`).
+fn arch_points(cx: f32, spring: f32, r: f32, pointed: bool, n: u32) -> Vec<(f32, f32)> {
+    (0..=n)
+        .map(|i| {
+            if pointed {
+                let half = n / 2;
+                let j = if i <= half { i } else { n - i };
+                let a = PI / 3.0 * j as f32 / half as f32;
+                let (x, y) = (cx - r + 2.0 * r * a.cos(), spring + 2.0 * r * a.sin());
+                (if i <= half { x } else { 2.0 * cx - x }, y)
+            } else {
+                let a = PI * i as f32 / n as f32;
+                (cx + r * a.cos(), spring + r * a.sin())
+            }
+        })
+        .collect()
+}
+
+/// Height of the crown of an opening of radius `r` springing at `spring`.
+fn arch_crown(spring: f32, r: f32, pointed: bool) -> f32 {
+    spring + if pointed { r * 3.0f32.sqrt() } else { r }
+}
+
 /// A wall of `w` by `h` (x, y) with its front face at z = 0 (facing +z) and `t` metres behind it,
 /// with an arched hole of radius `r` centred at `cx` that springs at `spring` and is open from the
-/// floor; the soffit of the arch runs the whole thickness.
+/// floor; the soffit of the arch runs the whole thickness. The faces above the opening are
+/// projected on the wall plane (one texture across all the slivers, so courses run straight
+/// through the spandrel) and the soffit is laid out along the arch (v1.23).
 #[allow(clippy::too_many_arguments)]
 fn arched_wall(
     m: &mut MeshBuilder,
@@ -282,30 +309,42 @@ fn arched_wall(
     r: f32,
     spring: f32,
     tile: f32,
+    pointed: bool,
 ) {
     let (xl, xr) = (cx - r, cx + r);
     m.cuboid(v(0.0, 0.0, -t), v(xl, h, 0.0), tile);
     m.cuboid(v(xr, 0.0, -t), v(w, h, 0.0), tile);
-    let n = 16;
-    let arc = |i: u32| {
-        let a = PI * i as f32 / n as f32;
-        (cx + r * a.cos(), spring + r * a.sin())
-    };
-    for i in 0..n {
-        let ((x0, y0), (x1, y1)) = (arc(i), arc(i + 1));
+    let pts = arch_points(cx, spring, r, pointed, 16);
+    let mut s = 0.0;
+    for k in 0..pts.len() - 1 {
+        let ((x0, y0), (x1, y1)) = (pts[k], pts[k + 1]);
+        let (dx, dy) = (x1 - x0, y1 - y0);
+        let (s0, s1) = (s, s + (dx * dx + dy * dy).sqrt());
+        s = s1;
+        let wall = |x: f32, y: f32| [x / tile, -y / tile];
         // Spandrel above the arc, front and back.
-        m.quad(
+        m.quad_uv(
             [v(x1, y1, 0.0), v(x0, y0, 0.0), v(x0, h, 0.0), v(x1, h, 0.0)],
-            tile,
+            Vec3::Z,
+            [wall(x1, y1), wall(x0, y0), wall(x0, h), wall(x1, h)],
         );
-        m.quad(
+        m.quad_uv(
             [v(x0, y0, -t), v(x1, y1, -t), v(x1, h, -t), v(x0, h, -t)],
-            tile,
+            -Vec3::Z,
+            [wall(x0, y0), wall(x1, y1), wall(x1, h), wall(x0, h)],
         );
         // Soffit, facing into the opening.
-        m.quad(
+        let n = v(y0 - y1, x1 - x0, 0.0).normalize_or_zero();
+        let tz = t / tile;
+        m.quad_uv(
             [v(x1, y1, 0.0), v(x1, y1, -t), v(x0, y0, -t), v(x0, y0, 0.0)],
-            tile,
+            n,
+            [
+                [s1 / tile, 0.0],
+                [s1 / tile, tz],
+                [s0 / tile, tz],
+                [s0 / tile, 0.0],
+            ],
         );
     }
     // The straight part of the jambs below the spring is the faces of the two boxes; the top
@@ -314,6 +353,48 @@ fn arched_wall(
         [v(xl, h, 0.0), v(xr, h, 0.0), v(xr, h, -t), v(xl, h, -t)],
         tile,
     );
+}
+
+/// Stone tracery filling the head of a pointed opening of radius `r` springing at `spring`, in
+/// the middle of a wall `t` thick: a sill and a transom, a central mullion, and an oculus ring
+/// of eight stones above the two lancets (v1.23).
+fn tracery(m: &mut MeshBuilder, cx: f32, spring: f32, r: f32, t: f32) {
+    let z = -t * 0.5;
+    let bar =
+        |m: &mut MeshBuilder, a: Vec3, b: Vec3, w: f32| m.beam(a, b, w, t * 0.35, Vec3::Z, 1.0);
+    let sill = spring - r * 0.9;
+    let ring_c = v(cx, spring + r * 0.85, z);
+    let ring_r = r * 0.32;
+    // Mullion from the sill to the oculus, and the transom and sill bars across the opening.
+    bar(m, v(cx, sill, z), v(cx, ring_c.y - ring_r, z), 0.16);
+    bar(
+        m,
+        v(cx - r, spring - r * 0.1, z),
+        v(cx + r, spring - r * 0.1, z),
+        0.14,
+    );
+    bar(m, v(cx - r, sill, z), v(cx + r, sill, z), 0.2);
+    // The oculus: eight stones round a circle.
+    for k in 0..8u32 {
+        let (a0, a1) = (TAU_F * k as f32 / 8.0, TAU_F * (k + 1) as f32 / 8.0);
+        let p = |a: f32| ring_c + v(a.cos() * ring_r, a.sin() * ring_r, 0.0);
+        bar(m, p(a0), p(a1), 0.13);
+    }
+    // Two lancet heads: bars from the springing of the central mullion to the sides of the head.
+    for sx in [-1.0f32, 1.0] {
+        bar(
+            m,
+            v(cx + sx * r * 0.5, spring - r * 0.1, z),
+            v(cx + sx * r * 0.5, spring + r * 0.5, z),
+            0.12,
+        );
+        bar(
+            m,
+            v(cx + sx * r * 0.5, spring + r * 0.5, z),
+            v(cx + sx * r * 0.22, ring_c.y - ring_r * 0.2, z),
+            0.12,
+        );
+    }
 }
 
 /// A flat disc standing in the xy plane facing +z at `z`.
@@ -474,6 +555,32 @@ fn wall_face(
     let post = 0.17;
     let rail = 0.17;
     let ts = look.timber;
+    // Shutter paint: one colour per house; the leaves are slatted (louvres proud of the backing).
+    let shutter_paint = match (hash01(look.seed, 61) * 3.0) as u32 {
+        0 => Surface::ShutterGreen,
+        1 => Surface::ShutterBlue,
+        _ => Surface::TimberRed,
+    };
+    let shutter = |m: &mut MeshBuilder, xa: f32, xb: f32, ya: f32, yb: f32| {
+        m.cuboid(v(xa, ya, 0.0), v(xb, yb, 0.04), 0.5);
+        let n = (((yb - ya) / 0.11) as u32).max(3);
+        for i in 0..n {
+            let y = ya + 0.06 + (yb - ya - 0.14) * i as f32 / n as f32;
+            m.cuboid(v(xa + 0.04, y, 0.04), v(xb - 0.04, y + 0.045, 0.058), 0.5);
+        }
+        m.cuboid(v(xa, ya, 0.04), v(xb, ya + 0.05, 0.062), 0.5);
+        m.cuboid(v(xa, yb - 0.05, 0.04), v(xb, yb, 0.062), 0.5);
+    };
+    // The damp foot of a plastered ground floor: a ragged band that rises and falls.
+    if ground && !look.stone_ground {
+        let d = out.on(Surface::PlasterDamp);
+        let n = ((len / 0.6) as u32).max(1);
+        for i in 0..n {
+            let (xa, xb) = (len * i as f32 / n as f32, len * (i + 1) as f32 / n as f32);
+            let top = 0.3 + 0.45 * hash01(look.seed + tag, 140 + i);
+            d.cuboid(v(xa, 0.0, 0.0), v(xb, top, 0.012), 0.5);
+        }
+    }
     // Columns: (x0, x1) of the clear part of each slot, for the posts and the infill.
     let mut cols: Vec<(f32, f32)> = Vec::new();
     for s in &slots {
@@ -541,14 +648,88 @@ fn wall_face(
                 st.cuboid(v(x0 - 0.25, -0.12, 0.0), v(x1 + 0.25, 0.1, 0.55), 0.9);
                 continue;
             }
+            // Three door styles (v1.23): an arched stone frame, a timber-framed door with a
+            // transom board, and a plank door under a pent canopy.
+            let style = (hash01(look.seed + tag, 90) * 3.0) as u32;
             out.on(Surface::Plank)
                 .cuboid(v(x0, 0.0, -0.04), v(x1, dh, 0.03), 0.5);
-            arch_fill(out.on(Surface::Plank), s.cx, dh, r, 0.03, 0.5);
-            arch_ring(out.on(Surface::Ashlar), s.cx, dh, r, r + 0.18, 0.1);
-            out.on(Surface::Ashlar)
-                .cuboid(v(x0 - 0.25, -0.12, 0.0), v(x1 + 0.25, 0.1, 0.55), 0.9);
-            out.on(Surface::Iron)
-                .cuboid(v(x1 - 0.22, 1.0, 0.03), v(x1 - 0.12, 1.12, 0.1), 0.2);
+            // Battens over the planks, a centre joint and two strap hinges.
+            {
+                let b = out.on(Surface::Timber);
+                for j in 1..5 {
+                    let x = x0 + dw * j as f32 / 5.0;
+                    b.cuboid(v(x - 0.02, 0.05, 0.03), v(x + 0.02, dh - 0.05, 0.045), 0.3);
+                }
+                b.cuboid(v(x0 + 0.03, 0.05, 0.03), v(x1 - 0.03, 0.2, 0.05), 0.5);
+                b.cuboid(
+                    v(x0 + 0.03, dh - 0.3, 0.03),
+                    v(x1 - 0.03, dh - 0.12, 0.05),
+                    0.5,
+                );
+            }
+            {
+                let i = out.on(Surface::Iron);
+                for y in [0.5, dh - 0.5] {
+                    i.cuboid(v(x0, y, 0.045), v(x0 + 0.7, y + 0.07, 0.06), 0.2);
+                }
+                i.cuboid(v(x1 - 0.22, 1.0, 0.03), v(x1 - 0.12, 1.12, 0.1), 0.2);
+                i.cuboid(v(x1 - 0.3, 0.95, 0.05), v(x1 - 0.04, 0.99, 0.07), 0.2);
+            }
+            match style {
+                0 => {
+                    arch_fill(out.on(Surface::Plank), s.cx, dh, r, 0.03, 0.5);
+                    arch_ring(out.on(Surface::Ashlar), s.cx, dh, r, r + 0.18, 0.1);
+                    out.on(Surface::Ashlar).cuboid(
+                        v(x0 - 0.25, -0.12, 0.0),
+                        v(x1 + 0.25, 0.1, 0.55),
+                        0.9,
+                    );
+                }
+                1 => {
+                    let f = out.on(look.timber);
+                    f.cuboid(v(x0 - 0.14, 0.0, -0.05), v(x0, dh + 0.5, 0.1), 0.6);
+                    f.cuboid(v(x1, 0.0, -0.05), v(x1 + 0.14, dh + 0.5, 0.1), 0.6);
+                    f.cuboid(v(x0 - 0.14, dh, -0.05), v(x1 + 0.14, dh + 0.14, 0.1), 0.6);
+                    f.cuboid(
+                        v(x0 - 0.14, dh + 0.4, -0.05),
+                        v(x1 + 0.14, dh + 0.56, 0.1),
+                        0.6,
+                    );
+                    // A carved transom board (the wall behind is solid, so no glass here).
+                    out.on(Surface::Plank).cuboid(
+                        v(x0, dh + 0.14, -0.04),
+                        v(x1, dh + 0.4, 0.02),
+                        0.5,
+                    );
+                    out.on(Surface::Stone).cuboid(
+                        v(x0 - 0.2, -0.12, 0.0),
+                        v(x1 + 0.2, 0.1, 0.45),
+                        0.9,
+                    );
+                }
+                _ => {
+                    let a = v(s.cx, dh + 0.55, 0.0);
+                    let b = v(s.cx, dh + 0.3, 0.8);
+                    out.on(Surface::Tile)
+                        .beam(a, b, dw + 0.7, 0.06, Vec3::Y, 1.0);
+                    let t = out.on(look.timber);
+                    for x in [x0 - 0.2, x1 + 0.2] {
+                        t.beam(
+                            v(x, dh - 0.2, 0.02),
+                            v(x, dh + 0.5, 0.7),
+                            0.07,
+                            0.07,
+                            Vec3::X,
+                            0.5,
+                        );
+                    }
+                    out.on(Surface::Stone).cuboid(
+                        v(x0 - 0.2, -0.12, 0.0),
+                        v(x1 + 0.2, 0.1, 0.6),
+                        0.9,
+                    );
+                }
+            }
             continue;
         }
         let (x0, x1) = (s.cx - ww * 0.5, s.cx + ww * 0.5);
@@ -584,14 +765,26 @@ fn wall_face(
         }
         if look.shutters && ww < 1.25 && !lit {
             // A dark window has its shutters closed.
-            let sh = out.on(Surface::ShutterGreen);
-            sh.cuboid(v(x0 - 0.04, y0, 0.0), v(s.cx - 0.01, y1, 0.05), 0.5);
-            sh.cuboid(v(s.cx + 0.01, y0, 0.0), v(x1 + 0.04, y1, 0.05), 0.5);
+            let sh = out.on(shutter_paint);
+            shutter(sh, x0 - 0.04, s.cx - 0.01, y0, y1);
+            shutter(sh, s.cx + 0.01, x1 + 0.04, y0, y1);
         } else if look.shutters && ww < 1.25 && hash01(look.seed + tag, 60 + k as u32) > 0.2 {
             let sw = ww * 0.48;
-            let sh = out.on(Surface::ShutterGreen);
-            sh.cuboid(v(x0 - 0.1 - sw, y0, 0.0), v(x0 - 0.1, y1, 0.05), 0.5);
-            sh.cuboid(v(x1 + 0.1, y0, 0.0), v(x1 + 0.1 + sw, y1, 0.05), 0.5);
+            let sh = out.on(shutter_paint);
+            shutter(sh, x0 - 0.1 - sw, x0 - 0.1, y0, y1);
+            shutter(sh, x1 + 0.1, x1 + 0.1 + sw, y0, y1);
+        }
+        // Rain streaks under the sill of a plastered wall.
+        if !timbered && hash01(look.seed + tag, 120 + k as u32) > 0.45 {
+            let d = out.on(Surface::PlasterDamp);
+            for (i, fx) in [x0 + 0.1, x1 - 0.2].into_iter().enumerate() {
+                let len = 0.5 + 0.8 * hash01(look.seed + tag, 130 + 2 * k as u32 + i as u32);
+                d.cuboid(
+                    v(fx, (y0 - 0.1 - len).max(0.2), 0.0),
+                    v(fx + 0.09, y0 - 0.1, 0.012),
+                    0.5,
+                );
+            }
         }
         if look.flowers && hash01(look.seed + tag, 80 + k as u32) > 0.4 {
             out.on(Surface::Timber).cuboid(
@@ -1628,6 +1821,7 @@ pub fn clock_gate(w: f32, d: f32, h: f32, pass_w: f32) -> Parts {
         r,
         spring,
         1.2,
+        false,
     );
     {
         let s = front.on(Surface::Ashlar);
@@ -1775,6 +1969,18 @@ const TAU_F: f32 = 2.0 * PI;
 /// A round tower of `r` radius to height `h` with a pointed (or onion) roof of `roof_h`.
 #[must_use]
 pub fn round_tower(r: f32, h: f32, roof_h: f32, onion: bool, wall: Surface) -> Parts {
+    round_tower_roofed(r, h, roof_h, onion, wall, Surface::Slate)
+}
+
+/// [`round_tower`] with the roof in `roof` (slate, tile or thatch).
+fn round_tower_roofed(
+    r: f32,
+    h: f32,
+    roof_h: f32,
+    onion: bool,
+    wall: Surface,
+    roof: Surface,
+) -> Parts {
     let mut out = Parts::new();
     let mut m = MeshBuilder::new();
     m.revolve(
@@ -1812,7 +2018,7 @@ pub fn round_tower(r: f32, h: f32, roof_h: f32, onion: bool, wall: Surface) -> P
         ]
     };
     cr.revolve(Vec3::ZERO, &prof, 14, 1.0);
-    out.on(Surface::Slate).append_at(&cr, Vec3::ZERO);
+    out.on(roof).append_at(&cr, Vec3::ZERO);
     for k in 0..4u32 {
         let a = FRAC_PI_2 * k as f32;
         let p = v(a.cos() * (r + 0.01), h - 2.6, a.sin() * (r + 0.01));
@@ -1860,6 +2066,7 @@ pub fn stone_bridge(spans: u32, span: f32, width: f32, deck: f32) -> Parts {
             r,
             bed + 0.2,
             1.6,
+            false,
         );
         m.append_at(&w, Vec3::ZERO);
     }
@@ -1965,10 +2172,57 @@ fn merlons(m: &mut MeshBuilder, along_x: bool, a: f32, b: f32, c: f32, y: f32, o
     }
 }
 
-/// A castle on a hilltop (v1.21): a curtain wall round a courtyard with merlons, four round corner
-/// towers with conical roofs, a gatehouse with an arched passage on the +z side, a square keep with
-/// a hipped roof and a corner turret, and a tiled hall along the east wall. About 42 by 32 m; its
-/// ground level is y = 0 and a plinth runs 3 m below it to meet a slope.
+/// A narrow slit on a wall face: `base` is its bottom middle, `normal` the outward direction of the
+/// face (horizontal), `w` by `h` metres, drawn as a dark window leaf.
+fn slit(m: &mut MeshBuilder, base: Vec3, normal: Vec3, w: f32, h: f32) {
+    let right = Vec3::Y.cross(normal) * (w * 0.5);
+    let p = base + normal * 0.02;
+    m.quad(
+        [
+            p - right,
+            p + right,
+            p + right + v(0.0, h, 0.0),
+            p - right + v(0.0, h, 0.0),
+        ],
+        1.0,
+    );
+}
+
+/// The overhanging parapet of a wall run, carried on corbels (machicolations): a band `out`
+/// metres proud of the outer face `c` (`dir` is -1 for a face looking to -x or -z, 1 otherwise)
+/// from `a` to `b` along the wall, `y` the wall top; the corbels stand every 1.3 m under it.
+fn machicolation(m: &mut MeshBuilder, along_x: bool, a: f32, b: f32, c: f32, dir: f32, y: f32) {
+    let out = 0.6;
+    let (lo, hi) = (c.min(c + dir * out), c.max(c + dir * out));
+    // The band, and then the stub corbels of three courses under it.
+    if along_x {
+        m.cuboid(v(a, y - 1.1, lo), v(b, y, hi), 1.0);
+    } else {
+        m.cuboid(v(lo, y - 1.1, a), v(hi, y, b), 1.0);
+    }
+    let n = ((b - a) / 1.3).floor().max(1.0) as u32;
+    for i in 0..n {
+        let t = a + 0.35 + 1.3 * i as f32;
+        for (inset, drop) in [(0.0, 0.5), (0.2, 1.0)] {
+            let (l, h2) = (
+                c.min(c + dir * (out - inset)),
+                c.max(c + dir * (out - inset)),
+            );
+            if along_x {
+                m.cuboid(v(t, y - 1.1 - drop, l), v(t + 0.5, y - 1.1, h2), 1.0);
+            } else {
+                m.cuboid(v(l, y - 1.1 - drop, t), v(h2, y - 1.1, t + 0.5), 1.0);
+            }
+        }
+    }
+}
+
+/// A castle on a hilltop (v1.21, detailed in v1.23): a curtain wall of rough stone round a
+/// courtyard with machicolated parapets and merlons, arrow slits, four round corner towers with
+/// conical roofs (two in slate, two in tile), a gatehouse with a pointed arched passage on the +z
+/// side, a square keep with a hipped roof, string courses and a corner turret, and a tiled hall
+/// along the east wall. About 42 by 32 m; its ground level is y = 0 and a plinth runs 3 m below
+/// it to meet a slope.
 #[must_use]
 pub fn castle() -> Parts {
     let mut out = Parts::new();
@@ -1978,57 +2232,95 @@ pub fn castle() -> Parts {
     a.cuboid(
         v(-hx - 0.6, -3.0, -hz - 0.6),
         v(hx + 0.6, 0.0, hz + 0.6),
-        3.0,
+        1.5,
     );
-    // The curtain wall: north, east, west and the two halves of the south wall round the gate.
-    a.cuboid(v(-hx, 0.0, -hz), v(hx, wall_h, -hz + t), 3.0);
-    a.cuboid(v(hx - t, 0.0, -hz), v(hx, wall_h, hz), 3.0);
-    a.cuboid(v(-hx, 0.0, -hz), v(-hx + t, wall_h, hz), 3.0);
-    a.cuboid(v(-hx, 0.0, hz - t), v(-4.5, wall_h, hz), 3.0);
-    a.cuboid(v(4.5, 0.0, hz - t), v(hx, wall_h, hz), 3.0);
-    merlons(a, true, -hx, hx, -hz, wall_h, 0.7);
-    merlons(a, true, -hx, -4.5, hz - 0.7, wall_h, 0.7);
-    merlons(a, true, 4.5, hx, hz - 0.7, wall_h, 0.7);
-    merlons(a, false, -hz, hz, hx - 0.7, wall_h, 0.7);
-    merlons(a, false, -hz, hz, -hx, wall_h, 0.7);
-    // The gatehouse: higher than the wall, an arched passage, a parapet.
+    // Dressings in ashlar: the corbelled parapets with their merlons (outer faces: -z north,
+    // +x east, -x west, +z south).
+    for (along_x, a0, a1, c, dir) in [
+        (true, -hx, hx, -hz, -1.0),
+        (false, -hz, hz, hx, 1.0),
+        (false, -hz, hz, -hx, -1.0),
+        (true, -hx, -4.5, hz, 1.0),
+        (true, 4.5, hx, hz, 1.0),
+    ] {
+        machicolation(a, along_x, a0, a1, c, dir, wall_h);
+        merlons(a, along_x, a0, a1, c + dir * 0.6, wall_h, -dir * 0.6);
+    }
+    // The gatehouse: higher than the wall, a pointed arched passage, a corbelled parapet.
     let mut gate = MeshBuilder::new();
-    arched_wall(&mut gate, 9.0, 13.0, 6.0, 4.5, 2.1, 3.6, 3.0);
-    a.append(&gate, Quat::IDENTITY, v(-4.5, 0.0, hz));
-    merlons(a, true, -4.5, 4.5, hz - 0.7, 13.0, 0.7);
-    // Round towers on the corners.
+    arched_wall(&mut gate, 9.0, 13.0, 6.0, 4.5, 2.1, 3.6, 1.5, true);
+    out.on(Surface::Stone).append_at(&gate, v(-4.5, 0.0, hz));
+    let a = out.on(Surface::Ashlar);
+    machicolation(a, true, -4.5, 4.5, hz, 1.0, 13.0);
+    merlons(a, true, -4.5, 4.5, hz + 0.6, 13.0, -0.6);
+    // The curtain wall in rough stone: north, east, west and the two halves of the south wall.
+    let s = out.on(Surface::Stone);
+    s.cuboid(v(-hx, 0.0, -hz), v(hx, wall_h, -hz + t), 2.2);
+    s.cuboid(v(hx - t, 0.0, -hz), v(hx, wall_h, hz), 2.2);
+    s.cuboid(v(-hx, 0.0, -hz), v(-hx + t, wall_h, hz), 2.2);
+    s.cuboid(v(-hx, 0.0, hz - t), v(-4.5, wall_h, hz), 2.2);
+    s.cuboid(v(4.5, 0.0, hz - t), v(hx, wall_h, hz), 2.2);
+    // Arrow slits along the outer faces, two courses.
+    let w = out.on(Surface::Window);
+    for i in 0..7u32 {
+        let x = -hx + 3.5 + 5.3 * i as f32;
+        for y in [2.2f32, 5.6] {
+            slit(w, v(x, y, -hz), -Vec3::Z, 0.22, 1.3);
+        }
+        if i < 2 {
+            slit(
+                w,
+                v(-hx + 4.0 + 6.0 * i as f32, 3.0, hz),
+                Vec3::Z,
+                0.22,
+                1.3,
+            );
+            slit(w, v(hx - 4.0 - 6.0 * i as f32, 3.0, hz), Vec3::Z, 0.22, 1.3);
+        }
+    }
+    for i in 0..5u32 {
+        let z = -hz + 4.0 + 6.0 * i as f32;
+        slit(w, v(hx, 3.4, z), Vec3::X, 0.22, 1.3);
+        slit(w, v(-hx, 3.4, z), -Vec3::X, 0.22, 1.3);
+    }
+    // Round towers on the corners: slate on the north pair, tile on the south pair.
     for sx in [-1.0f32, 1.0] {
         for sz in [-1.0f32, 1.0] {
-            let tw = round_tower(3.6, 14.0, 9.0, false, Surface::Ashlar);
+            let roof = if sz < 0.0 {
+                Surface::Slate
+            } else {
+                Surface::Tile
+            };
+            let tw = round_tower_roofed(3.6, 14.0, 9.0, false, Surface::Stone, roof);
             out.place_at(&tw, v(sx * hx, -1.0, sz * hz));
         }
     }
-    let a = out.on(Surface::Ashlar);
+    let a = out.on(Surface::Stone);
     // The keep, with a hipped roof and a turret on its corner.
-    a.cuboid(v(-15.0, 0.0, -13.0), v(-4.0, 27.0, -2.0), 3.0);
-    a.cuboid(v(-15.3, 20.0, -13.3), v(-3.7, 21.0, -1.7), 2.0);
+    a.cuboid(v(-15.0, 0.0, -13.0), v(-4.0, 27.0, -2.0), 2.2);
+    let d = out.on(Surface::Ashlar);
+    for y in [8.0f32, 14.0, 20.0] {
+        d.cuboid(v(-15.2, y, -13.2), v(-3.8, y + 0.6, -1.8), 1.5);
+    }
+    d.cuboid(v(-15.3, 26.0, -13.3), v(-3.7, 27.0, -1.7), 1.5);
+    // Corner quoins up the keep.
+    for (qx, qz) in [(-15.0, -13.0), (-4.4, -13.0), (-15.0, -2.4), (-4.4, -2.4)] {
+        d.cuboid(v(qx - 0.1, 0.0, qz - 0.1), v(qx + 0.7, 27.0, qz + 0.7), 1.5);
+    }
     let mut roof = MeshBuilder::new();
     pyramid(&mut roof, 5.5, 27.0, 11.0, 0.9);
     out.on(Surface::Slate).append_at(&roof, v(-9.5, 0.0, -7.5));
-    let tur = round_tower(1.5, 31.0, 6.0, false, Surface::Ashlar);
+    let tur = round_tower_roofed(1.5, 31.0, 6.0, false, Surface::Stone, Surface::Tile);
     out.place_at(&tur, v(-4.0, -1.0, -2.0));
     // Slit windows on the keep faces.
     let w = out.on(Surface::Window);
     for k in 0..3 {
         let x = -13.0 + 3.6 * k as f32;
         for y in [9.0, 16.0] {
-            w.quad(
-                [
-                    v(x, y, -1.98),
-                    v(x + 0.4, y, -1.98),
-                    v(x + 0.4, y + 1.6, -1.98),
-                    v(x, y + 1.6, -1.98),
-                ],
-                1.0,
-            );
+            slit(w, v(x + 0.2, y, -2.0), Vec3::Z, 0.4, 1.6);
         }
     }
-    // The hall along the east wall, roofed in tile.
+    // The hall along the east wall, plastered and roofed in tile.
     let a = out.on(Surface::Plaster);
     a.cuboid(v(8.0, 0.0, -11.0), v(hx - t, 10.0, 9.0), 3.0);
     ridge_roof(
@@ -2044,20 +2336,25 @@ pub fn castle() -> Parts {
     out
 }
 
-/// A ruined abbey church (v1.21): a nave and choir along z (about 10 by 32 m) whose side walls
-/// are arcades of pointed arches broken off at different heights, a west front with a doorway, a
+/// A ruined abbey church (v1.21, Gothic in v1.23): a nave and choir along z (about 10 by 32 m)
+/// whose side walls are arcades of pointed arches with stone tracery, broken off at different
+/// heights, a west front with a doorway, a
 /// choir wall, a crossing tower reduced to a stump, a flagged floor and fallen stones. The west
 /// front faces +z; ground level is y = 0 with a plinth below it.
 #[must_use]
 pub fn abbey_ruin() -> Parts {
     let mut out = Parts::new();
     let mut walls = MeshBuilder::new();
-    // A bay with a pointed-looking arched opening, or a stump of its two piers when broken.
+    // A bay with a pointed arched opening and tracery in the head, or a stump of
+    // its two piers when broken.
     let bay =
         |m: &mut MeshBuilder, w: f32, h: f32, t: f32, r: f32, spring: f32, yaw: f32, at: Vec3| {
             let mut p = MeshBuilder::new();
-            if h > spring + r + 0.4 {
-                arched_wall(&mut p, w, h, t, w * 0.5, r, spring, 3.0);
+            if h > arch_crown(spring, r, true) + 0.4 {
+                arched_wall(&mut p, w, h, t, w * 0.5, r, spring, 2.2, true);
+                if r < 2.3 && spring > 4.0 {
+                    tracery(&mut p, w * 0.5, spring, r, t);
+                }
             } else {
                 let pier = (w * 0.5 - r).max(0.3);
                 p.cuboid(v(0.0, 0.0, -t), v(pier, h, 0.0), 3.0);

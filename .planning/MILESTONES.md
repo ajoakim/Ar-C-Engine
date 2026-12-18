@@ -1,5 +1,15 @@
 # Milestones
 
+## v1.23 Village photorealism gaps (Shipped: 2026-12-17)
+
+**Delivered:** Parallax occlusion mapping from the photo sets' height maps, riding in the orm alpha, with a CPU twin and a GPU parity test; village `--pom` (ADR-0131). Cumulus-shaped clouds through `CloudSettings::cumulus` and a shaping function with a CPU twin and compute parity (ADR-0132). Pointed Gothic arches and tracery on the abbey, the arch-face rings fixed at their cause (per-sliver UVs), a more detailed castle (ADR-0133). The north street and south road bend, doors in three styles, slatted shutters in three paints, plaster damp bands and streaks (ADR-0134).
+
+**Phases completed:** 5 phases (123-127), 4 of 4 requirements satisfied (ADR-0131 to ADR-0134)
+
+**Known gaps (tech debt):** POM moves faces only (no silhouette, no self-shadow); clouds are fair-weather cumulus on a half-resolution pass, only the shaping has a twin; abbey tracery unglazed; castle small at distance; plaster ageing is geometry; houses come from one generator; nothing pushed.
+
+---
+
 ## v1.22 Commercial-engine capability gaps (Shipped: 2026-12-17)
 
 **Delivered:** Alpha-masked materials cast the shadow of their cut-out (ADR-0128). Screen-space reflections in the HDR chain, with sky-probe fallback and roughness fade, so wet paving shows the lit buildings (ADR-0129). Radial light shafts from the sun (ADR-0130). The scalar `KHR_materials_specular` factor imports as reflectance. Each GPU pass has a CPU twin and a parity row; the village has `--ssr` and `--shafts`.

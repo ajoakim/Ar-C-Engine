@@ -90,6 +90,7 @@ impl Default for Options {
 pub const SHOTS: &[&str] = &[
     "street", "square", "tavern", "interior", "mill", "church", "aerial", "bridge", "stream",
     "lane", "vineyard", "barn", "game", "cobbles", "wall", "roofs", "sky", "castle", "abbey",
+    "north", "south",
 ];
 
 /// Eye and target of a shot (`None` for an unknown name). The tavern shots need the tavern.
@@ -129,6 +130,8 @@ pub fn shot(name: &str, tavern: &build::Tavern) -> Option<(DVec3, DVec3)> {
         "wall" => r([-26.0, 1.9, -0.6], [-27.0, 2.6, -4.6]),
         "castle" => w([-45.0, 45.0, 17.0], [-110.0, 62.0, -130.0]),
         "abbey" => w([90.0, 12.0, -6.0], [64.0, 6.0, -40.0]),
+        "north" => r([4.0, 1.7, -11.5], [4.0, 6.0, -36.0]),
+        "south" => r([0.0, 1.7, 12.0], [0.0, 5.0, 54.0]),
         "sky" => r([-26.0, 2.5, 98.0], [10.0, 40.0, 40.0]),
         "woods" => r([66.0, 1.7, -14.0], [96.0, 7.0, -44.0]),
         "roofs" => r([-30.0, 13.0, 9.0], [-36.0, 12.0, 4.0]),
