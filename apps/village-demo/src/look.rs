@@ -535,7 +535,7 @@ pub const GROUND_TONES: usize = 8;
 /// Colour factor of meadow tone `j` (0 lush and dark green, `GROUND_TONES - 1` dry and yellow).
 fn ground_tone(j: usize) -> [f32; 3] {
     let t = j as f32 / (GROUND_TONES - 1) as f32;
-    [0.7 + 0.75 * t, 1.0 - 0.14 * t, 0.9 - 0.35 * t]
+    [0.7 + 0.5 * t, 1.0 - 0.08 * t, 0.9 - 0.25 * t]
 }
 
 /// How many hue and value variants of each wall material there are; a building takes one.
@@ -552,13 +552,18 @@ fn wall_tone(j: u8) -> [f32; 3] {
 /// The weathered wall maps of a plaster photograph, shaded (a north wall) or not: the photograph
 /// at most 512 px, slightly desaturated, baked by `texgen::weathered_wall`. Cached, as the bake
 /// is the slow part and a test builds many villages. `None` when the set's maps differ in size.
-fn wall_bake(root: &Path, name: &str, set: &PhotoSet, shade: bool) -> Option<Arc<MaterialMaps>> {
+fn wall_bake(
+    root: &Path,
+    name: &str,
+    maps: [&ImportedTexture; 3],
+    shade: bool,
+) -> Option<Arc<MaterialMaps>> {
     type Cache = BTreeMap<(PathBuf, String, bool, u32), Arc<MaterialMaps>>;
     static CACHE: Mutex<Cache> = Mutex::new(BTreeMap::new());
     let mut cache = CACHE
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let src = [&set.albedo, &set.normal, &set.orm].map(|t| shrink(t, 512));
+    let src = maps.map(|t| shrink(t, 512));
     if src
         .iter()
         .any(|t| (t.width, t.height) != (src[0].width, src[0].height))
@@ -970,19 +975,35 @@ pub fn build(
             }
             // Walls: the weathered bakes, one upload per photograph and shade, a material per
             // building tone over it.
-            let wall_set = ph
-                .as_ref()
-                .filter(|_| std::ptr::eq(state, &wet) && is_wall_plaster(s));
-            if let (Some(ph), Some(root)) = (wall_set, photos) {
+            // The photograph's maps, or the procedural plaster's without photographs.
+            let wall_src = if std::ptr::eq(state, &wet) && is_wall_plaster(s) {
+                match (&ph, &d.src) {
+                    (Some(ph), _) => sets[ph.set]
+                        .as_ref()
+                        .map(|set| (ph.set, [&set.albedo, &set.normal, &set.orm])),
+                    (None, Src::Maps(k)) => {
+                        let m = &maps[k];
+                        Some(("procedural", [&m.albedo, &m.normal, &m.orm]))
+                    }
+                    _ => None,
+                }
+            } else {
+                None
+            };
+            if let Some((wall_name, wall_maps)) = wall_src {
                 for shade in [false, true] {
-                    let Some(set) = sets[ph.set].as_ref() else {
-                        break;
-                    };
-                    let Some(baked) = wall_bake(root, ph.set, set, shade) else {
+                    let Some(baked) =
+                        wall_bake(photos.unwrap_or(Path::new("")), wall_name, wall_maps, shade)
+                    else {
                         break;
                     };
                     let rough = (d.rough * rough_k).clamp(0.02, 1.0);
-                    let key = (ph.set, shade, rough.to_bits(), d.normal_strength.to_bits());
+                    let key = (
+                        wall_name,
+                        shade,
+                        rough.to_bits(),
+                        d.normal_strength.to_bits(),
+                    );
                     let tex = match wall_tex.get(&key) {
                         Some(t) => *t,
                         None => {

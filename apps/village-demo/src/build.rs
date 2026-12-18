@@ -1,7 +1,7 @@
 //! Putting the village together: the terrain, streets, buildings, props and trees as meshes and
 //! instance batches in the scene, and the list of things that move or glow (ADR-0105, ADR-0106).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::f32::consts::FRAC_PI_2;
 
 use conventional_3d::foliage;
@@ -108,13 +108,13 @@ enum Variant {
 
 /// The merged static meshes by surface and material variant.
 struct Statics {
-    /// Whether plaster walls take the weathered wall materials (they need photographic sets).
-    walls: bool,
+    /// The plaster surfaces whose walls take the weathered wall materials (those with a bake).
+    walls: BTreeSet<Surface>,
     map: BTreeMap<(Surface, Variant), MeshBuilder>,
 }
 
 impl Statics {
-    fn new(walls: bool) -> Self {
+    fn new(walls: BTreeSet<Surface>) -> Self {
         Self {
             walls,
             map: BTreeMap::new(),
@@ -190,7 +190,7 @@ fn add(statics: &mut Statics, parts: &Parts, yaw: f32, at: Vec3, burnt: bool, sn
                 }
             }
         };
-        if statics.walls && !burnt && look::is_wall_plaster(*s) {
+        if !burnt && statics.walls.contains(s) {
             let tone = (kit::hash01((at.x * 7.3 + at.z * 13.1) as i32 as u32, 39)
                 * f32::from(look::WALL_TONES)) as u8;
             let (walls, rest) = split_walls(m, yaw, at);
@@ -538,10 +538,10 @@ fn foliage_layers(
         (0.38..0.66).contains(&world::meadow_tone(x, z))
     })?;
     tuft.palette = [
-        [64, 62, 30, 255],
-        [124, 128, 56, 255],
-        [184, 172, 92, 255],
-        [184, 172, 92, 255],
+        [56, 64, 28, 255],
+        [100, 126, 50, 255],
+        [150, 164, 78, 255],
+        [150, 164, 78, 255],
     ];
     upload(res, scene, &tuft, grass(39), &|x, z| {
         world::meadow_tone(x, z) >= 0.66
@@ -687,7 +687,7 @@ pub fn assemble(
     for s in world::streets() {
         pave(&mut paving, &s.points, s.width);
     }
-    let mut statics = Statics::new(!looks.walls.is_empty());
+    let mut statics = Statics::new(looks.walls.keys().map(|k| k.0).collect());
     statics
         .map
         .entry((Surface::Paving, Variant::Plain))
@@ -797,8 +797,12 @@ pub fn assemble(
             Kind::Tavern(spec) => {
                 let ts = world::tavern_town_spec();
                 let (inside, hearth) = kit::tavern_interior(spec.width, spec.depth, spec.storey);
+                // The tavern is walked into and its shell is one mesh seen from both sides, so
+                // its plaster stays plain: the weathering is for outer walls.
+                let walls = std::mem::take(&mut statics.walls);
                 add(&mut statics, &kit::townhouse(&ts).0, b.yaw, at, false, snow);
                 add(&mut statics, &inside, b.yaw, at, false, snow);
+                statics.walls = walls;
                 out.tavern = Tavern {
                     at,
                     yaw: b.yaw,

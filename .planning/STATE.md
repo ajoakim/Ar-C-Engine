@@ -6,10 +6,10 @@ status: shipped
 last_updated: "2026-12-14T00:00:00.000Z"
 last_activity: 2026-12-18
 progress:
-  total_phases: 5
-  completed_phases: 5
-  total_plans: 5
-  completed_plans: 5
+  total_phases: 4
+  completed_phases: 4
+  total_plans: 4
+  completed_plans: 4
   percent: 100
 ---
 
