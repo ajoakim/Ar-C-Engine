@@ -58,6 +58,9 @@ pub struct Options {
     /// Light shafts from the sun: strength (0 off, at most 2). They fade in over the first three
     /// degrees of sun elevation and are off for a sun below the horizon.
     pub shafts: f32,
+    /// Street clutter density: carts, stacks of crates and barrels, sacks, firewood, hay, benches,
+    /// signs, stalls, washing lines and banners (0 bare streets, 1 full, default 1; v1.24).
+    pub props: f32,
 }
 
 impl Default for Options {
@@ -82,6 +85,7 @@ impl Default for Options {
             dof: 2.0,
             ssr: 1.0,
             shafts: 0.0,
+            props: 1.0,
         }
     }
 }
@@ -90,7 +94,7 @@ impl Default for Options {
 pub const SHOTS: &[&str] = &[
     "street", "square", "tavern", "interior", "mill", "church", "aerial", "bridge", "stream",
     "lane", "vineyard", "barn", "game", "cobbles", "wall", "roofs", "sky", "castle", "abbey",
-    "north", "south",
+    "north", "south", "clutter", "market", "puddles",
 ];
 
 /// Eye and target of a shot (`None` for an unknown name). The tavern shots need the tavern.
@@ -132,6 +136,9 @@ pub fn shot(name: &str, tavern: &build::Tavern) -> Option<(DVec3, DVec3)> {
         "abbey" => w([90.0, 12.0, -6.0], [64.0, 6.0, -40.0]),
         "north" => r([4.0, 1.7, -11.5], [4.0, 6.0, -36.0]),
         "south" => r([0.0, 1.7, 12.0], [0.0, 5.0, 54.0]),
+        "clutter" => r([20.0, 1.7, 36.0], [46.0, 2.6, 36.2]),
+        "market" => r([-1.5, 1.7, 0.8], [-10.6, 1.8, 6.2]),
+        "puddles" => r([-6.0, 1.3, 2.8], [1.5, 1.0, -9.0]),
         "sky" => r([-26.0, 2.5, 98.0], [10.0, 40.0, 40.0]),
         "woods" => r([66.0, 1.7, -14.0], [96.0, 7.0, -44.0]),
         "roofs" => r([-30.0, 13.0, 9.0], [-36.0, 12.0, 4.0]),
@@ -280,14 +287,34 @@ impl App for Village {
             hearth: conventional_3d::kit::tavern_interior(1.0, 1.0, 1.0).1,
             half: [0.0, 0.0],
         };
-        let start = match &self.opts.tour {
-            Some(path) => crate::tour::Tour::load(path)
-                .ok()
-                .map(|t| t.at(f64::from(self.opts.start_s), &dummy).0),
-            None => shot(&self.opts.shot, &dummy).map(|s| s.0),
+        let (start, view) = match &self.opts.tour {
+            Some(path) => (
+                crate::tour::Tour::load(path)
+                    .ok()
+                    .map(|t| t.at(f64::from(self.opts.start_s), &dummy).0),
+                [0.0, 0.0],
+            ),
+            None => {
+                let s = shot(&self.opts.shot, &dummy);
+                let d = s.map_or(DVec3::ZERO, |(e, t)| t - e);
+                let l = d.x.hypot(d.z).max(1e-6);
+                (s.map(|s| s.0), [(d.x / l) as f32, (d.z / l) as f32])
+            }
         };
         let clear = start.map_or([1.0e9; 2], |e| [e.x as f32, e.z as f32]);
-        let built = build::assemble(res, scene, &looks, snow, night, clear)?;
+        let built = build::assemble(
+            res,
+            scene,
+            &looks,
+            build::Dressing {
+                snow,
+                wet: self.opts.weather == Weather::Wet,
+                props: self.opts.props,
+                view,
+            },
+            night,
+            clear,
+        )?;
         self.static_triangles = built.triangles;
         sky::setup(scene, self.opts.sun_deg, self.opts.azimuth_deg, snow)?;
         let sun_colour = scene.light.color;
@@ -478,7 +505,7 @@ mod tests {
 
     #[test]
     fn no_shot_has_a_prop_or_wall_in_front_of_the_lens() {
-        let (t, b, props) = (tavern(), world::buildings(), world::props());
+        let (t, b) = (tavern(), world::buildings());
         for name in SHOTS
             .iter()
             .chain(&["woods"])
@@ -489,6 +516,7 @@ mod tests {
             let fwd = [d.x as f32, d.z as f32];
             let flen = fwd[0].hypot(fwd[1]).max(1e-6);
             let fwd = [fwd[0] / flen, fwd[1] / flen];
+            let props = world::props(e2, fwd);
             // The eye is not inside a building (grown 0.8 m) and no prop is within 1.5 m of it.
             assert!(
                 !b.iter().any(|p| p.contains(e2[0], e2[1], 0.8)),

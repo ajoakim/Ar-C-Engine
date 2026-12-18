@@ -261,6 +261,27 @@ fn def(s: Surface) -> Def {
             [0.0; 3],
         ),
         Surface::Flower => d("cloth", Src::Flat, [0.85, 0.12, 0.2], 0.6, 0.0, [0.0; 3]),
+        Surface::PlasterMoss => plaster([0.45, 0.6, 0.32]),
+        Surface::Stain => plaster([0.45, 0.43, 0.4]),
+        Surface::Brick => d(
+            "stone",
+            Src::Pack("bricks059"),
+            [1.0; 3],
+            1.0,
+            0.0,
+            [0.0; 3],
+        ),
+        Surface::CanvasBlue => d("cloth", Src::Flat, [0.1, 0.22, 0.55], 0.95, 0.0, [0.0; 3]),
+        Surface::CanvasWhite => d("cloth", Src::Flat, [0.6, 0.57, 0.5], 0.95, 0.0, [0.0; 3]),
+        Surface::CanvasYellow => d("cloth", Src::Flat, [0.8, 0.55, 0.12], 0.95, 0.0, [0.0; 3]),
+        Surface::Puddle => d(
+            "glass",
+            Src::Flat,
+            [0.012, 0.015, 0.018],
+            0.04,
+            0.0,
+            [0.0; 3],
+        ),
     }
 }
 
@@ -387,7 +408,9 @@ fn photo(s: Surface) -> Option<Ph> {
         Surface::ShutterGreen => p("timber_planks", [0.5, 1.0, 0.7], 0.5, 1.0, None),
         Surface::ShutterBlue => p("timber_planks", [0.45, 0.65, 1.4], 0.5, 1.0, None),
         Surface::PlasterDamp => p("plaster_grey", [0.62, 0.58, 0.5], 0.35, 1.6, None),
-        Surface::Thatch => p("roof_thatch", [1.0; 3], 0.5, 1.0, None),
+        Surface::PlasterMoss => p("plaster_grey", [0.4, 0.66, 0.22], 0.35, 1.6, moss),
+        Surface::Stain => p("plaster_grey", [0.46, 0.43, 0.4], 0.35, 1.6, dirt),
+        Surface::Thatch => p("roof_thatch", [1.7, 1.4, 1.0], 0.5, 1.0, None),
         Surface::Tile => p("roof_clay", [1.0; 3], 0.5, 1.2, None),
         Surface::Slate => p("roof_slate", [1.0; 3], 0.5, 1.2, None),
         Surface::Stone => deep(p("stone_old", [0.8; 3], 1.0, 1.0, moss), 0.02),
@@ -535,7 +558,7 @@ fn wet_gloss(orm: &ImportedTexture) -> ImportedTexture {
 }
 
 /// Every surface the town draws.
-pub const ALL: [Surface; 30] = [
+pub const ALL: [Surface; 37] = [
     Surface::Plaster,
     Surface::PlasterOchre,
     Surface::PlasterPeach,
@@ -566,6 +589,13 @@ pub const ALL: [Surface; 30] = [
     Surface::Leaf,
     Surface::Needle,
     Surface::Flower,
+    Surface::PlasterMoss,
+    Surface::Stain,
+    Surface::Brick,
+    Surface::CanvasBlue,
+    Surface::CanvasWhite,
+    Surface::CanvasYellow,
+    Surface::Puddle,
 ];
 
 /// Whether `bump` is on: with it off every normal map is replaced by a flat one (the material

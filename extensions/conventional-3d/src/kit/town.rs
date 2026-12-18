@@ -12,6 +12,7 @@ use std::f32::consts::{FRAC_PI_2, PI};
 use engine_sdk::{Quat, Vec3};
 
 use super::builder::MeshBuilder;
+use super::clutter::ragged_patch;
 use super::{Parts, Surface, hash01};
 
 fn v(x: f32, y: f32, z: f32) -> Vec3 {
@@ -43,6 +44,9 @@ pub enum RoofShape {
     /// Two slopes and two short, steep hips.
     HalfHip,
 }
+
+/// How far a cross-wing stands in front of the main body, metres.
+const WING_OUT: f32 = 0.9;
 
 /// A town house.
 #[derive(Debug, Clone, PartialEq)]
@@ -99,6 +103,16 @@ pub struct TownSpec {
     pub drainpipe: bool,
     /// The door is an open doorway without a leaf (the tavern).
     pub open_door: bool,
+    /// How far the roof reaches past the walls on the long sides, metres (v1.24).
+    pub eave: f32,
+    /// Sideways shift of the ridge from the middle, metres: a roof with one long and one short
+    /// slope (v1.24).
+    pub skew: f32,
+    /// A gabled cross-wing at the front on this side (-1 left, 1 right), an L-shaped footprint
+    /// without a larger footprint: the main body steps back behind it (v1.24).
+    pub wing: Option<i32>,
+    /// A lean-to shed against the back wall (v1.24).
+    pub shed: bool,
     /// Variation seed.
     pub seed: u32,
 }
@@ -117,7 +131,9 @@ impl TownSpec {
             Surface::Tile,
             Surface::Slate,
             Surface::Slate,
-        ][pick(2, 5)];
+            Surface::Thatch,
+            Surface::Tile,
+        ][pick(2, 7)];
         let pattern = [
             Pattern::Cross,
             Pattern::Diamond,
@@ -126,6 +142,8 @@ impl TownSpec {
             Pattern::Plain,
         ][pick(3, 5)];
         let gable_front = h(4) > 0.4;
+        let wing = (!gable_front && floors > 1 && width > 6.4 && h(22) > 0.72)
+            .then(|| if h(23) > 0.5 { 1 } else { -1 });
         let roof = if h(5) > 0.82 {
             RoofShape::HalfHip
         } else if h(5) < 0.1 && (width - depth).abs() < 1.5 {
@@ -137,8 +155,8 @@ impl TownSpec {
             width,
             depth,
             floors,
-            ground: 3.0,
-            storey: 2.7,
+            ground: 2.75 + 0.7 * h(24),
+            storey: 2.35 + 0.65 * h(25),
             jetty: if floors > 1 && h(6) > 0.3 { 0.4 } else { 0.0 },
             pitch: if roofing == Surface::Slate {
                 1.25
@@ -156,7 +174,7 @@ impl TownSpec {
             },
             pattern,
             framed: h(9) > 0.25,
-            stone_ground: h(10) > 0.85,
+            stone_ground: h(10) > 0.8,
             dormers: if gable_front { 0 } else { (h(11) * 3.5) as u32 },
             chimney: (h(12) > 0.3).then(|| depth * (h(13) - 0.5) * 0.6),
             oriel: (floors > 1 && width > 6.0 && h(14) > 0.7).then(|| width * (h(15) - 0.5) * 0.5),
@@ -165,9 +183,21 @@ impl TownSpec {
             shutters: h(17) > 0.35,
             flower_boxes: h(18) > 0.45,
             sign: h(19) > 0.6,
-            door: Some(0.2 + 0.6 * h(20)),
+            door: Some(match wing {
+                Some(1) => 0.1 + 0.3 * h(20),
+                Some(_) => 0.6 + 0.3 * h(20),
+                None => 0.2 + 0.6 * h(20),
+            }),
             drainpipe: h(21) > 0.4,
             open_door: false,
+            eave: 0.34 + 0.4 * h(26),
+            skew: if roof == RoofShape::Gable && h(27) > 0.5 {
+                (h(28) - 0.5) * 1.1
+            } else {
+                0.0
+            },
+            wing,
+            shed: h(29) > 0.7,
             seed,
         }
     }
@@ -184,7 +214,7 @@ impl TownSpec {
         let span = if self.gable_front {
             self.width
         } else {
-            self.depth + 2.0 * self.jetty
+            self.depth - if self.wing.is_some() { WING_OUT } else { 0.0 } + 2.0 * self.jetty
         };
         self.wall_top() + span * 0.5 * self.pitch
     }
@@ -490,6 +520,99 @@ fn infill(t: &mut MeshBuilder, pattern: Pattern, x0: f32, x1: f32, y0: f32, y1: 
     }
 }
 
+/// Weathering of one wall (v1.24, ADR-0135): thin ragged patches lying on the plaster, placed by
+/// height, orientation and the house's own wear. Moss and algae gather at the foot of a ground
+/// storey, soot and rain stain run down from the eaves, and on a plain plaster wall a patch of
+/// the plaster has fallen and shows the brick. Nothing covers a window or a door (`cols` are the
+/// clear spans of the openings). A freshly painted house carries little of it.
+fn weather(
+    out: &mut Parts,
+    look: &Look,
+    len: f32,
+    h: f32,
+    ground: bool,
+    cols: &[(f32, f32)],
+    tag: u32,
+) {
+    let seed = look.seed.wrapping_add(tag.wrapping_mul(131));
+    let f = |k: u32| hash01(seed, 300 + k);
+    let wear = 0.4 + 1.1 * hash01(look.seed, 299);
+    let free = |x: f32, r: f32| {
+        x - r > 0.35 && x + r < len - 0.35 && cols.iter().all(|(a, b)| x + r < *a || x - r > *b)
+    };
+    let (ux, uy) = (Vec3::X, Vec3::Y);
+    // Moss and algae at the foot, in the damp, more on the shaded sides.
+    if ground {
+        let n = (f(1) * 3.0 * wear) as u32 + u32::from(f(2) < wear * 0.6);
+        for i in 0..n {
+            let (x, r) = (len * f(3 + i), 0.35 + 0.5 * f(10 + i));
+            if free(x, r) {
+                ragged_patch(
+                    out.on(Surface::PlasterMoss),
+                    v(x, 0.35 * f(20 + i), 0.04),
+                    ux,
+                    uy,
+                    r,
+                    0.3 + 0.3 * f(30 + i),
+                    16,
+                    seed + i,
+                    1.0,
+                );
+            }
+        }
+    }
+    // Stain and soot run down from the eaves in long streaks.
+    let n = 2 + (f(40) * 4.0 * wear) as u32;
+    for i in 0..n {
+        let (x, r) = (len * f(41 + i), 0.1 + 0.2 * f(50 + i));
+        let drop = (0.6 + 1.6 * f(60 + i)).min(h - 0.4);
+        if free(x, r) {
+            ragged_patch(
+                out.on(Surface::Stain),
+                v(x, h - drop * 0.5 - 0.05, 0.017),
+                ux,
+                uy,
+                r,
+                drop * 0.5,
+                14,
+                seed + 40 + i,
+                1.0,
+            );
+        }
+    }
+    // A patch where the plaster has come off and the brick shows (plain plaster only).
+    let plain = !(look.framed && !ground) && !(ground && look.stone_ground);
+    if plain && f(70) < 0.55 * wear + 0.15 {
+        let (x, r) = (len * f(71), 0.3 + 0.35 * f(72));
+        let (y, ry) = (1.1 + (h - 2.4).max(0.0) * f(73), 0.25 + 0.3 * f(74));
+        if free(x, r) {
+            // A darker rim of damp round the hole, then the brick.
+            ragged_patch(
+                out.on(Surface::PlasterDamp),
+                v(x, y, 0.018),
+                ux,
+                uy,
+                r * 1.3,
+                ry * 1.3,
+                16,
+                seed + 80,
+                1.0,
+            );
+            ragged_patch(
+                out.on(Surface::Brick),
+                v(x, y, 0.024),
+                ux,
+                uy,
+                r,
+                ry,
+                16,
+                seed + 90,
+                0.9,
+            );
+        }
+    }
+}
+
 /// One opening in a wall: a window or the door.
 struct Slot {
     cx: f32,
@@ -573,12 +696,22 @@ fn wall_face(
     };
     // The damp foot of a plastered ground floor: a ragged band that rises and falls.
     if ground && !look.stone_ground {
-        let d = out.on(Surface::PlasterDamp);
+        // One house in three stands on a dressed stone footing instead (v1.24).
+        let stone = hash01(look.seed, 150) > 0.66;
+        let d = out.on(if stone {
+            Surface::Ashlar
+        } else {
+            Surface::PlasterDamp
+        });
         let n = ((len / 0.6) as u32).max(1);
         for i in 0..n {
             let (xa, xb) = (len * i as f32 / n as f32, len * (i + 1) as f32 / n as f32);
             let top = 0.3 + 0.45 * hash01(look.seed + tag, 140 + i);
-            d.cuboid(v(xa, 0.0, 0.0), v(xb, top, 0.012), 0.5);
+            d.cuboid(
+                v(xa, 0.0, 0.0),
+                v(xb, top, if stone { 0.035 } else { 0.012 }),
+                if stone { 0.9 } else { 0.5 },
+            );
         }
     }
     // Columns: (x0, x1) of the clear part of each slot, for the posts and the infill.
@@ -587,6 +720,7 @@ fn wall_face(
         let half = if s.door { 0.85 } else { ww * 0.5 + 0.12 };
         cols.push((s.cx - half, s.cx + half));
     }
+    weather(out, look, len, h, ground, &cols, tag);
     if timbered {
         let t = out.on(ts);
         t.cuboid(v(0.0, 0.0, -0.03), v(post, h, 0.07), 0.8);
@@ -827,6 +961,8 @@ struct RoofSpec {
     dormers: u32,
     seed: u32,
     gable_window: bool,
+    /// Overhang past the eave walls.
+    eave: f32,
 }
 
 /// A roof with the ridge along x and its eaves at z = +-d/2, walls ending at height `y`.
@@ -836,7 +972,7 @@ fn roof(out: &mut Parts, s: &RoofSpec) {
     } else {
         0.16
     };
-    let (oe, og) = (0.5, 0.35);
+    let (oe, og) = (s.eave, s.eave * 0.7);
     let hd = s.d * 0.5 + oe;
     let top_wall = s.y + th;
     let y_eave = top_wall - s.pitch * oe;
@@ -1067,12 +1203,27 @@ fn roof(out: &mut Parts, s: &RoofSpec) {
             v(xc + 0.7, ys + 1.32, zf + 0.12),
             0.5,
         );
-        out.on(s.surface).extrude(
-            &[[xc - 0.8, ys + 1.3], [xc + 0.8, ys + 1.3], [xc, ys + 2.1]],
-            zf - 1.8,
-            zf + 0.3,
-            0.9,
-        );
+        if hash01(s.seed, 520 + i) > 0.55 {
+            // A shed dormer: one slope falling to the front.
+            slab(
+                out.on(s.surface),
+                &[
+                    v(xc - 0.8, ys + 1.12, zf + 0.3),
+                    v(xc + 0.8, ys + 1.12, zf + 0.3),
+                    v(xc + 0.8, ys + 1.5, zf - 1.8),
+                    v(xc - 0.8, ys + 1.5, zf - 1.8),
+                ],
+                0.1,
+                0.9,
+            );
+        } else {
+            out.on(s.surface).extrude(
+                &[[xc - 0.8, ys + 1.3], [xc + 0.8, ys + 1.3], [xc, ys + 2.1]],
+                zf - 1.8,
+                zf + 0.3,
+                0.9,
+            );
+        }
         let g = if hash01(s.seed, 500 + i) > 0.3 {
             Surface::Window
         } else {
@@ -1105,15 +1256,31 @@ fn roof(out: &mut Parts, s: &RoofSpec) {
     if let Some(cx) = s.chimney {
         let hi = ridge + 1.3;
         let zc = 0.0;
-        let st = out.on(Surface::Stone);
         let _ = zc;
-        st.cuboid(v(cx - 0.34, s.y - 0.5, -0.34), v(cx + 0.34, hi, 0.34), 0.8);
-        st.cuboid(v(cx - 0.45, hi, -0.45), v(cx + 0.45, hi + 0.14, 0.45), 0.8);
-        st.cuboid(
-            v(cx - 0.2, hi + 0.14, -0.2),
-            v(cx + 0.2, hi + 0.5, 0.2),
-            0.8,
-        );
+        // Stone or brick, one stack or a pair joined by a cap.
+        let mat = if hash01(s.seed, 710) > 0.5 {
+            Surface::Brick
+        } else {
+            Surface::Stone
+        };
+        let pair = hash01(s.seed, 711) > 0.7;
+        let stacks: &[f32] = if pair { &[-0.5, 0.5] } else { &[0.0] };
+        let hw = if pair { 0.24 } else { 0.34 };
+        let st = out.on(mat);
+        for dx in stacks {
+            let c = (cx + dx).clamp(-s.w * 0.5 + 0.6, s.w * 0.5 - 0.6);
+            st.cuboid(v(c - hw, s.y - 0.5, -hw), v(c + hw, hi, hw), 0.8);
+            st.cuboid(
+                v(c - hw - 0.1, hi, -hw - 0.1),
+                v(c + hw + 0.1, hi + 0.14, hw + 0.1),
+                0.8,
+            );
+            st.cuboid(
+                v(c - 0.17, hi + 0.14, -0.17),
+                v(c + 0.17, hi + 0.5, 0.17),
+                0.8,
+            );
+        }
     }
 }
 
@@ -1121,8 +1288,112 @@ fn roof(out: &mut Parts, s: &RoofSpec) {
 // The house.
 
 /// A town house and the points where its lanterns glow (house coordinates).
+///
+/// With a cross-wing the main body steps back behind a gabled front volume; a lean-to shed leans
+/// against the back; then the whole house is warped as one (v1.24).
 #[must_use]
 pub fn townhouse(spec: &TownSpec) -> (Parts, Vec<Vec3>) {
+    let plain = TownSpec {
+        wing: None,
+        shed: false,
+        ..spec.clone()
+    };
+    let (mut out, lamps) = if let Some(side) = spec.wing {
+        let (proj, ww) = (WING_OUT, spec.width * 0.4);
+        let main = TownSpec {
+            depth: spec.depth - proj,
+            ..plain.clone()
+        };
+        let (mut parts, mut lamps) = townhouse_body(&main);
+        let shift = v(0.0, 0.0, -proj * 0.5);
+        let mut moved = Parts::new();
+        moved.place_at(&parts, shift);
+        parts = moved;
+        for l in &mut lamps {
+            *l += shift;
+        }
+        let wd = proj + 2.8;
+        let wing = TownSpec {
+            width: ww,
+            depth: wd,
+            jetty: 0.0,
+            gable_front: true,
+            roof: RoofShape::Gable,
+            door: None,
+            sign: false,
+            chimney: None,
+            dormers: 0,
+            oriel: None,
+            turret: None,
+            balcony: false,
+            drainpipe: false,
+            skew: 0.0,
+            seed: spec.seed.wrapping_add(77),
+            ..plain.clone()
+        };
+        let (w, _) = townhouse_body(&wing);
+        parts.place_at(
+            &w,
+            v(
+                side as f32 * (spec.width * 0.5 - ww * 0.5),
+                0.0,
+                spec.depth * 0.5 - wd * 0.5,
+            ),
+        );
+        (parts, lamps)
+    } else {
+        townhouse_body(&plain)
+    };
+    if spec.shed {
+        shed(&mut out, spec);
+    }
+    warp(&mut out, spec);
+    (out, lamps)
+}
+
+/// A lean-to against the back wall: plank walls, a roof falling away from the house.
+fn shed(out: &mut Parts, spec: &TownSpec) {
+    let h = |k: u32| hash01(spec.seed, 800 + k);
+    let (w, d) = (spec.width, spec.depth);
+    let sw = (w * (0.4 + 0.3 * h(1))).clamp(2.2, 5.0);
+    let cx = (h(2) - 0.5) * (w - sw - 0.8);
+    let (x0, x1) = (cx - sw * 0.5, cx + sw * 0.5);
+    let z0 = -d * 0.5;
+    let z1 = z0 - (1.7 + 0.8 * h(3));
+    let (hi, lo) = (
+        (spec.ground - 0.55).min(2.7),
+        (spec.ground - 0.55).min(2.7) - 0.75,
+    );
+    let p = out.on(Surface::Plank);
+    p.cuboid(v(x0, 0.0, z1), v(x1, lo, z1 + 0.06), 0.6);
+    for xs in [x0, x1] {
+        // A side wall: a trapezoid, both faces.
+        let q = [v(xs, 0.0, z1), v(xs, 0.0, z0), v(xs, hi, z0), v(xs, lo, z1)];
+        super::clutter::two_sided(p, q, 0.6);
+    }
+    let t = out.on(Surface::Timber);
+    for (x, z) in [(x0, z1), (x1 - 0.08, z1)] {
+        t.cuboid(v(x, 0.0, z), v(x + 0.08, lo + 0.1, z + 0.08), 0.3);
+    }
+    let roofing = if spec.roofing == Surface::Thatch {
+        Surface::Thatch
+    } else {
+        Surface::Tile
+    };
+    slab(
+        out.on(roofing),
+        &[
+            v(x0 - 0.2, lo + 0.12, z1 - 0.3),
+            v(x1 + 0.2, lo + 0.12, z1 - 0.3),
+            v(x1 + 0.2, hi + 0.12, z0 + 0.05),
+            v(x0 - 0.2, hi + 0.12, z0 + 0.05),
+        ],
+        0.12,
+        1.2,
+    );
+}
+
+fn townhouse_body(spec: &TownSpec) -> (Parts, Vec<Vec3>) {
     let mut out = Parts::new();
     let mut lamps = Vec::new();
     let look = Look {
@@ -1225,6 +1496,7 @@ pub fn townhouse(spec: &TownSpec) -> (Parts, Vec<Vec3>) {
         dormers: spec.dormers,
         seed: spec.seed,
         gable_window: spec.gable_front,
+        eave: spec.eave,
     };
     let mut r = Parts::new();
     roof(&mut r, &rs);
@@ -1291,7 +1563,6 @@ pub fn townhouse(spec: &TownSpec) -> (Parts, Vec<Vec3>) {
         out.place_at(&lamp, v(dx - 1.25, 2.55, d * 0.5));
         lamps.push(v(dx - 1.25, 2.55, d * 0.5) + flame);
     }
-    warp(&mut out, spec);
     (out, lamps)
 }
 
@@ -1313,6 +1584,13 @@ fn warp(out: &mut Parts, spec: &TownSpec) {
             let (x, y, z) = (p[0], p[1], p[2]);
             let up = (y / top.max(1.0)).clamp(0.0, 1.0);
             p[0] += lean_x * y;
+            // The ridge sits off the middle: eaves stay, everything above them shears sideways.
+            let k = ((y - y_eave) / (ridge - y_eave).max(0.5)).clamp(0.0, 1.0) * spec.skew;
+            if spec.gable_front {
+                p[0] += k;
+            } else {
+                p[2] += k;
+            }
             p[2] += lean_z * y + bow * (PI * (x / w + 0.5).clamp(0.0, 1.0)).sin() * up;
             let s = ((y - y_eave) / (ridge - y_eave).max(0.5)).clamp(0.0, 1.0);
             let u = if spec.gable_front {
@@ -2522,5 +2800,63 @@ mod tests {
         well_formed(&cafe_set(1));
         well_formed(&fountain(2.4));
         well_formed(&vine_row(12.0, 1));
+    }
+
+    #[test]
+    fn houses_differ_in_silhouette_and_carry_weathering() {
+        let (mut wings, mut sheds, mut skews, mut grounds) =
+            (0, 0, 0, std::collections::BTreeSet::new());
+        let (mut worn, mut moss, mut brick, mut stain) = (0, 0, 0, 0);
+        for seed in 0..120u32 {
+            let spec = TownSpec::from_seed(seed, 8.0, 9.0, 3);
+            let (p, _) = townhouse(&spec);
+            well_formed(&p);
+            wings += usize::from(spec.wing.is_some());
+            sheds += usize::from(spec.shed);
+            skews += usize::from(spec.skew != 0.0);
+            grounds.insert((spec.ground * 20.0) as i32);
+            let has = |s| p.0.get(&s).is_some_and(|m| !m.is_empty());
+            moss += usize::from(has(Surface::PlasterMoss));
+            brick += usize::from(has(Surface::Brick));
+            stain += usize::from(has(Surface::Stain));
+            worn += usize::from(
+                has(Surface::PlasterMoss) || has(Surface::Stain) || has(Surface::Brick),
+            );
+            // A cross-wing stays inside the footprint at the front and the shed behind it.
+            let (lo, hi) = p.bounds();
+            assert!(
+                hi.z < spec.depth * 0.5 + spec.jetty + spec.eave + 1.2,
+                "seed {seed}: {hi:?}"
+            );
+            assert!(
+                lo.z > -spec.depth * 0.5 - spec.jetty - 3.5,
+                "seed {seed}: {lo:?}"
+            );
+        }
+        assert!(
+            wings >= 6 && sheds >= 15 && skews >= 25,
+            "{wings} {sheds} {skews}"
+        );
+        assert!(grounds.len() >= 8, "ground storeys differ: {grounds:?}");
+        assert!(
+            worn >= 110 && moss >= 30 && brick >= 30 && stain >= 90,
+            "{worn} {moss} {brick} {stain}"
+        );
+    }
+
+    #[test]
+    fn a_house_with_a_cross_wing_steps_back_behind_it() {
+        let mut spec = TownSpec::from_seed(5, 9.0, 9.0, 2);
+        spec.gable_front = false;
+        spec.wing = Some(1);
+        spec.door = Some(0.2);
+        let with = townhouse(&spec).0;
+        let without = townhouse(&TownSpec {
+            wing: None,
+            ..spec.clone()
+        })
+        .0;
+        assert!(with.triangles() > without.triangles());
+        well_formed(&with);
     }
 }

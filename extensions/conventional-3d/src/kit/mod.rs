@@ -9,6 +9,7 @@
 
 mod builder;
 mod buildings;
+mod clutter;
 mod props;
 mod terrain;
 mod town;
@@ -21,6 +22,10 @@ use engine_sdk::{Quat, Vec3};
 pub use builder::MeshBuilder;
 pub use buildings::{
     HouseSpec, Opening, RoofKind, bridge, church, house, mill_house, panel, waterwheel,
+};
+pub use clutter::{
+    banner, barrel_stack, crate_stack, firewood_stack, hand_cart, hay_heap, laundry_line,
+    market_stall, pennant_line, ragged_patch, sack_pile, sign_post,
 };
 pub use props::{
     Hearth, barrel, bench, bottle, bucket, crate_box, fence, hay_bale, lantern_post, sign_board,
@@ -97,6 +102,20 @@ pub enum Surface {
     Flower,
     /// Brass: clock faces, sign ornaments.
     Brass,
+    /// Plaster gone green at the foot of a wall: moss and algae (v1.24).
+    PlasterMoss,
+    /// Dark soot and rain stain on a wall (v1.24).
+    Stain,
+    /// Fired brick showing where the plaster has fallen (v1.24).
+    Brick,
+    /// Blue canvas: awnings, banners, washing (v1.24).
+    CanvasBlue,
+    /// Bleached linen and sacking (v1.24).
+    CanvasWhite,
+    /// Ochre canvas: awnings and pennants (v1.24).
+    CanvasYellow,
+    /// A film of standing water on the paving; drawn only in the wet state (v1.24).
+    Puddle,
 }
 
 impl Surface {
@@ -233,6 +252,18 @@ mod tests {
         check("bottle", &bottle());
         check("skittle", &skittle());
         check("tavern", &tavern_interior(12.0, 9.0, 3.0).0);
+        check("cart", &hand_cart(1));
+        check("crates", &crate_stack(2));
+        check("barrels", &barrel_stack(3));
+        check("sacks", &sack_pile(4, 5));
+        check("firewood", &firewood_stack(1.6, 0.9, 5));
+        check("hay", &hay_heap(6));
+        check("market stall", &market_stall(2.8, 1.8, 7));
+        check("sign post", &sign_post(8));
+        check("banner", &banner(0.7, 2.0, 9));
+        let (a, b) = (Vec3::new(0.0, 3.5, 0.0), Vec3::new(5.0, 3.6, 0.5));
+        check("washing", &laundry_line(a, b, 10));
+        check("pennants", &pennant_line(a, b, 11));
     }
 
     #[test]
@@ -290,7 +321,8 @@ mod tests {
                 .filter(|v| (v.position[2] - front).abs() < 0.4 && v.position[1] < spec.ground)
                 .map(|v| v.position[2] - front)
                 .collect();
-            if !glass.is_empty() {
+            // A cross-wing's hanging lantern reaches the front plane; its glass is not a window.
+            if !glass.is_empty() && spec.wing.is_none() {
                 assert!(glass.iter().all(|z| *z < -0.1), "seed {seed}: {glass:?}");
             }
             // The ridge is lower than the nominal one by a few centimetres, never by a lot.

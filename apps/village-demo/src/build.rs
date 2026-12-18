@@ -13,7 +13,7 @@ use engine_sdk::prelude::*;
 use engine_sdk::{InstanceBatch, MeshHandle, bounding_sphere};
 
 use crate::look::Looks;
-use crate::world::{self, Kind, WATER_LEVEL};
+use crate::world::{self, Kind, Thing, WATER_LEVEL};
 
 /// A mesh set that moves: item indices in `scene.items`, the pivot and the rest orientation.
 #[derive(Debug, Clone)]
@@ -58,6 +58,20 @@ impl Tavern {
     pub fn to_world(&self, p: Vec3) -> Vec3 {
         Quat::from_rotation_y(self.yaw) * p + self.at
     }
+}
+
+/// How the town is dressed: the weather and how much clutter stands in the streets.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Dressing {
+    /// Snow on the roofs and the ground.
+    pub snow: bool,
+    /// Rain has fallen: puddles stand on the paving.
+    pub wet: bool,
+    /// Street clutter density, 0 (bare streets) to 1.
+    pub props: f32,
+    /// Direction (x, z, unit) the camera first looks in, zero when unknown: clutter keeps out of
+    /// the way of that view.
+    pub view: [f32; 2],
 }
 
 /// What `assemble` made besides the static items.
@@ -438,10 +452,11 @@ pub fn assemble(
     res: &mut Resources<'_>,
     scene: &mut SceneState,
     looks: &Looks,
-    snow: bool,
+    dress: Dressing,
     night: f32,
     clear: [f32; 2],
 ) -> Result<Assembled, SdkError> {
+    let snow = dress.snow;
     let root = scene.frames.root();
     // Terrain.
     let terrain = kit::tiled_terrain(
@@ -674,6 +689,85 @@ pub fn assemble(
             false,
             snow,
         );
+    }
+    // Street clutter (v1.24, ADR-0135): carts, stacks, sacks, firewood, hay, benches, signs, stalls
+    // and a well, seeded along the streets and across the square.
+    for c in world::clutter(dress.props, clear, dress.view) {
+        let parts = match c.thing {
+            Thing::Cart => kit::hand_cart(c.seed),
+            Thing::Crates => kit::crate_stack(c.seed),
+            Thing::Barrels => kit::barrel_stack(c.seed),
+            Thing::Sacks => kit::sack_pile(c.seed, 3 + c.seed % 3),
+            Thing::Firewood => kit::firewood_stack(1.5, 0.9, c.seed),
+            Thing::Hay => kit::hay_heap(c.seed),
+            Thing::Stall => kit::market_stall(2.8, 1.8, c.seed),
+            Thing::SignPost => kit::sign_post(c.seed),
+            Thing::Bench => kit::bench(1.6, 0.45),
+            Thing::Well => kit::well(0.9),
+        };
+        add(
+            &mut statics,
+            &parts,
+            c.yaw,
+            g0(c.at[0], c.at[1]),
+            false,
+            snow,
+        );
+    }
+    // Washing and bunting across the streets and banners on the facades.
+    let (lines, banners) = world::lines(dress.props, clear, dress.view);
+    for l in lines {
+        let ga = |p: [f32; 3]| Vec3::new(p[0], ground_at(p[0], p[2]) + p[1], p[2]);
+        let (a, b) = (ga(l.a), ga(l.b));
+        let parts = if l.pennants {
+            kit::pennant_line(a, b, l.seed)
+        } else {
+            kit::laundry_line(a, b, l.seed)
+        };
+        add(&mut statics, &parts, 0.0, Vec3::ZERO, false, snow);
+    }
+    for b in banners {
+        let at = Vec3::new(b.at[0], ground_at(b.at[0], b.at[2]) + b.at[1], b.at[2]);
+        add(
+            &mut statics,
+            &kit::banner(0.7, 1.9, b.seed),
+            b.yaw,
+            at,
+            false,
+            snow,
+        );
+    }
+    // Puddles after rain: thin mirrors on the paving.
+    if dress.wet {
+        for p in world::puddles() {
+            let (at, r, seed) = (p.at, p.radii, p.seed);
+            let (s, c) = p.yaw.sin_cos();
+            let mut parts = kit::Parts::new();
+            let m = parts.on(Surface::Puddle);
+            kit::ragged_patch(
+                m,
+                Vec3::new(at[0], 0.0, at[1]),
+                Vec3::new(s, 0.0, c),
+                Vec3::new(c, 0.0, -s),
+                r[1],
+                r[0],
+                14,
+                seed,
+                1.0,
+            );
+            // Standing water is level. The paving is a flat strip between the heights of its two
+            // edges, so the ground under a puddle can differ from it by a few centimetres; the
+            // water lies above the highest of them.
+            let level = m
+                .vertices
+                .iter()
+                .map(|v| ground_at(v.position[0], v.position[2]))
+                .fold(f32::MIN, f32::max);
+            for v in &mut m.vertices {
+                v.position[1] = level + 0.085;
+            }
+            add(&mut statics, &parts, 0.0, Vec3::ZERO, false, snow);
+        }
     }
     // Cables across the streets, each with a lantern hanging in the middle.
     for (a, b) in world::cables() {

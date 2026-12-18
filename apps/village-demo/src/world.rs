@@ -270,6 +270,11 @@ pub fn tavern_town_spec() -> TownSpec {
     s.door = Some(0.5);
     s.open_door = true;
     s.drainpipe = false;
+    // The tavern's inside is built for a plain gabled box.
+    s.wing = None;
+    s.shed = false;
+    s.skew = 0.0;
+    s.eave = 0.5;
     s
 }
 
@@ -524,15 +529,375 @@ pub fn cables() -> Vec<([f32; 3], [f32; 3])> {
     out
 }
 
-/// Every prop that stands on the ground and could be in front of a lens (x, z).
+/// How far from the first camera position (x, z) no clutter stands in the way of the view.
+pub const EYE_CLEAR: f32 = 8.0;
+
+/// Whether (x, z) blocks the view of a camera at `eye` looking along `dir` (unit; zero when the
+/// direction is not known, then everything within [`EYE_CLEAR`] counts): within 1.5 m of the
+/// lens, or ahead of it within [`EYE_CLEAR`] metres inside a cone of 26 degrees to each side.
 #[must_use]
-pub fn props() -> Vec<[f32; 2]> {
+pub fn blocks_view(p: [f32; 2], eye: [f32; 2], dir: [f32; 2]) -> bool {
+    let (dx, dz) = (p[0] - eye[0], p[1] - eye[1]);
+    let dist = dx.hypot(dz);
+    if dist < 1.5 {
+        return true;
+    }
+    if dist >= EYE_CLEAR {
+        return false;
+    }
+    dir == [0.0, 0.0] || (dx * dir[0] + dz * dir[1]) / dist > 0.9
+}
+
+/// Every prop that stands on the ground and could be in front of a lens (x, z): the fixed props
+/// and all the clutter at full density (a lower density keeps a subset of it), for a camera that
+/// starts at `eye` looking along `dir`.
+#[must_use]
+pub fn props(eye: [f32; 2], dir: [f32; 2]) -> Vec<[f32; 2]> {
     let bent = |p: &[f32; 2]| street_point(p[0], p[1]);
     let mut p: Vec<[f32; 2]> = LAMPS.iter().chain(&CRATES).map(bent).collect();
     p.extend(CAFE);
     p.extend(pots());
     p.push([0.0, 0.0]); // the fountain
+    p.extend(clutter(1.0, eye, dir).iter().map(|c| c.at));
     p
+}
+
+/// What a piece of street clutter is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Thing {
+    /// A hand cart with a load.
+    Cart,
+    /// A stack of crates.
+    Crates,
+    /// Barrels, one lying on two standing.
+    Barrels,
+    /// A heap of sacks.
+    Sacks,
+    /// A stack of firewood.
+    Firewood,
+    /// Hay bales.
+    Hay,
+    /// A market stall with a striped awning.
+    Stall,
+    /// A tradesman's sign post.
+    SignPost,
+    /// A bench.
+    Bench,
+    /// A well.
+    Well,
+}
+
+/// One piece of clutter on the ground: what, where, turned how (its `+x` side along the street).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Clutter {
+    /// What it is.
+    pub thing: Thing,
+    /// Position (x, z).
+    pub at: [f32; 2],
+    /// Rotation about Y.
+    pub yaw: f32,
+    /// Variation seed.
+    pub seed: u32,
+}
+
+/// Where a street runs next to its houses: the first point along `(x, z)` in direction `(dx, dz)`
+/// (unit) inside a building, at most 6 m away, with `reach` metres of the ray skipped.
+fn facade(b: &[Placed], x: f32, z: f32, dx: f32, dz: f32, reach: f32) -> Option<[f32; 2]> {
+    let mut t = reach;
+    while t < 6.0 {
+        let p = [x + dx * t, z + dz * t];
+        if b.iter().any(|q| q.contains(p[0], p[1], 0.0)) {
+            return Some(p);
+        }
+        t += 0.05;
+    }
+    None
+}
+
+/// The streets of the town that carry clutter, as polylines with their width (the country roads
+/// and the parts outside the walls have none).
+fn clutter_streets() -> Vec<Street> {
+    let s = streets();
+    [0usize, 1, 2, 4, 5, 6, 7]
+        .into_iter()
+        .map(|i| {
+            let mut st = s[i].clone();
+            // The west street ends at the gate.
+            st.points.retain(|p| p[0] > -64.0);
+            st
+        })
+        .collect()
+}
+
+/// Street clutter by density `props` (0 none, 1 full): carts, crates, barrels, sacks, firewood,
+/// hay, benches and sign posts along the street edges, stalls and a well on the square. Placement
+/// is seeded and deterministic; each candidate slot keeps its place and kind whatever the density,
+/// so a lower density is a subset of a higher one. Nothing stands inside a building, on a
+/// lamp, pot, table or crate, in the water, in the middle of a street, or in the way of the first
+/// view of a camera at `eye` looking along `dir` ([`blocks_view`]).
+#[must_use]
+pub fn clutter(props: f32, eye: [f32; 2], dir: [f32; 2]) -> Vec<Clutter> {
+    let density = props.clamp(0.0, 1.0);
+    let mut out = Vec::new();
+    if density <= 0.0 {
+        return out;
+    }
+    let b = buildings();
+    let bent = |p: &[f32; 2]| street_point(p[0], p[1]);
+    let mut fixed: Vec<[f32; 2]> = LAMPS.iter().chain(&CRATES).map(bent).collect();
+    fixed.extend(CAFE);
+    fixed.extend(pots());
+    fixed.push([0.0, 0.0]);
+    let ok = |p: [f32; 2], margin: f32, clear: f32| {
+        !b.iter().any(|q| q.contains(p[0], p[1], margin))
+            && !in_water(p[0], p[1], 1.0)
+            && fixed
+                .iter()
+                .all(|f| (f[0] - p[0]).hypot(f[1] - p[1]) > clear)
+            && !blocks_view(p, eye, dir)
+    };
+    for (si, st) in clutter_streets().iter().enumerate() {
+        let si = si as u32;
+        let (mut run, mut k) = (0.0f32, 0u32);
+        let mut next = 1.0;
+        for w in st.points.windows(2) {
+            let (a, c) = (w[0], w[1]);
+            let len = (c[0] - a[0]).hypot(c[1] - a[1]);
+            if len < 1e-3 {
+                continue;
+            }
+            let (tx, tz) = ((c[0] - a[0]) / len, (c[1] - a[1]) / len);
+            let yaw = (-tz).atan2(tx);
+            while next < run + len {
+                let f = (next - run) / len;
+                let (px, pz) = (a[0] + (c[0] - a[0]) * f, a[1] + (c[1] - a[1]) * f);
+                for side in [-1.0f32, 1.0] {
+                    let key = si * 1000 + k * 2 + u32::from(side > 0.0);
+                    let (u, kind) = (hash01(77, key), hash01(78, key));
+                    // Against the wall: the house front (where it can be found) less the item.
+                    let (nx, nz) = (-tz * side, tx * side);
+                    let wall = facade(&b, px, pz, nx, nz, 1.2)
+                        .map_or(st.width * 0.5, |q| (q[0] - px).hypot(q[1] - pz));
+                    let off = (wall - 0.5 - 0.25 * hash01(79, key)).max(0.9);
+                    // Against the wall, or one step inside where pots and lamps line it.
+                    let at = [0.0, 0.9, 1.6]
+                        .into_iter()
+                        .map(|back| (off - back).max(0.9))
+                        .map(|o| [px + nx * o, pz + nz * o])
+                        .find(|p| ok(*p, 0.25, 1.0))
+                        .unwrap_or([f32::MAX; 2]);
+                    let thing = match (kind * 100.0) as u32 {
+                        0..=14 => Thing::Crates,
+                        15..=29 => Thing::Barrels,
+                        30..=41 => Thing::Sacks,
+                        42..=54 => Thing::Firewood,
+                        55..=64 => Thing::Cart,
+                        65..=73 => Thing::Hay,
+                        74..=86 => Thing::Bench,
+                        _ => Thing::SignPost,
+                    };
+                    if u < density * 0.42
+                        && ok(at, 0.25, 1.0)
+                        && (at[0] - px).hypot(at[1] - pz) > 0.8
+                    {
+                        // Along the wall, the long side to the street's direction; benches and
+                        // signs face the street.
+                        out.push(Clutter {
+                            thing,
+                            at,
+                            yaw,
+                            seed: key.wrapping_mul(2654435761),
+                        });
+                    }
+                }
+                next += 1.7 + 1.5 * hash01(80, si * 1000 + k);
+                k += 1;
+            }
+            run += len;
+        }
+    }
+    // The square: stalls along the sides, a well in a corner.
+    let stalls = [
+        ([-10.6, 6.2], 0.0f32),
+        ([10.4, 5.6], std::f32::consts::PI),
+        ([-3.0, -9.0], 0.0),
+        ([6.0, 9.2], std::f32::consts::PI),
+    ];
+    for (i, (p, yaw)) in stalls.into_iter().enumerate() {
+        if hash01(81, i as u32) < 0.25 + 0.75 * density && !blocks_view(p, eye, dir) {
+            out.push(Clutter {
+                thing: Thing::Stall,
+                at: p,
+                yaw,
+                seed: 40 + i as u32,
+            });
+        }
+    }
+    if density > 0.3 && !blocks_view([-11.6, -7.4], eye, dir) {
+        out.push(Clutter {
+            thing: Thing::Well,
+            at: [-11.6, -7.4],
+            yaw: 0.0,
+            seed: 1,
+        });
+    }
+    out
+}
+
+/// A line hung across a street from facade to facade, in world coordinates (x, height above the
+/// ground, z); `pennants` lines carry bunting, the others washing.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Line {
+    /// One end.
+    pub a: [f32; 3],
+    /// The other.
+    pub b: [f32; 3],
+    /// Bunting instead of washing.
+    pub pennants: bool,
+    /// Variation seed.
+    pub seed: u32,
+}
+
+/// A banner hung from a facade on a pole.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Banner {
+    /// Where the pole leaves the wall (x, height above the ground, z).
+    pub at: [f32; 3],
+    /// The way it faces (yaw about Y), out of the wall into the street.
+    pub yaw: f32,
+    /// Variation seed.
+    pub seed: u32,
+}
+
+/// A puddle on the paving.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Puddle {
+    /// Middle (x, z).
+    pub at: [f32; 2],
+    /// Radii along and across `yaw`.
+    pub radii: [f32; 2],
+    /// Direction of the long side.
+    pub yaw: f32,
+    /// Variation seed.
+    pub seed: u32,
+}
+
+/// Washing and bunting lines across the streets, anchored where the facades really are, and the
+/// banners that hang from them (none where [`blocks_view`] says they stand in the first view): the line list and the banner list (position (x, height, z), the
+/// way the banner faces as a yaw).
+#[must_use]
+pub fn lines(props: f32, eye: [f32; 2], dir: [f32; 2]) -> (Vec<Line>, Vec<Banner>) {
+    let density = props.clamp(0.0, 1.0);
+    let (mut ls, mut bs) = (Vec::new(), Vec::new());
+    if density <= 0.0 {
+        return (ls, bs);
+    }
+    let b = buildings();
+    for (si, st) in clutter_streets().iter().enumerate() {
+        let si = si as u32;
+        let mut run = 0.0f32;
+        let mut next = 3.0;
+        let mut k = 0u32;
+        for w in st.points.windows(2) {
+            let (a, c) = (w[0], w[1]);
+            let len = (c[0] - a[0]).hypot(c[1] - a[1]);
+            if len < 1e-3 {
+                continue;
+            }
+            let (tx, tz) = ((c[0] - a[0]) / len, (c[1] - a[1]) / len);
+            while next < run + len {
+                let f = (next - run) / len;
+                let (px, pz) = (a[0] + (c[0] - a[0]) * f, a[1] + (c[1] - a[1]) * f);
+                let key = si * 1000 + k;
+                let (nx, nz) = (-tz, tx);
+                let l = facade(&b, px, pz, -nx, -nz, 1.0);
+                let r = facade(&b, px, pz, nx, nz, 1.0);
+                let near = blocks_view([px, pz], eye, dir);
+                if let (Some(l), Some(r), false) = (l, r, near) {
+                    let u = hash01(90, key);
+                    if u < density * 0.45 {
+                        let pennants = hash01(91, key) > 0.6;
+                        let y = if pennants { 5.4 } else { 3.7 } + 0.5 * hash01(92, key);
+                        ls.push(Line {
+                            a: [l[0], y, l[1]],
+                            b: [r[0], y + 0.1 * (hash01(93, key) - 0.5), r[1]],
+                            pennants,
+                            seed: key,
+                        });
+                    } else if u < density * 0.45 + density * 0.2 {
+                        // A banner on the left or the right facade, facing the street.
+                        let side = if hash01(94, key) > 0.5 { 1.0 } else { -1.0 };
+                        let q = if side > 0.0 { r } else { l };
+                        let (ox, oz) = (-nx * side, -nz * side);
+                        bs.push(Banner {
+                            at: [
+                                q[0] + ox * 0.05,
+                                4.6 + 0.5 * hash01(95, key),
+                                q[1] + oz * 0.05,
+                            ],
+                            yaw: ox.atan2(oz),
+                            seed: key,
+                        });
+                    }
+                }
+                next += 4.5 + 4.0 * hash01(96, si * 1000 + k);
+                k += 1;
+            }
+            run += len;
+        }
+    }
+    (ls, bs)
+}
+
+/// Puddles on the paving after rain.
+/// Seeded along the streets and across the square, where the cobbles are worn into dips.
+#[must_use]
+pub fn puddles() -> Vec<Puddle> {
+    let mut out = Vec::new();
+    for (si, st) in clutter_streets().iter().enumerate() {
+        let si = si as u32;
+        let (mut run, mut k) = (0.0f32, 0u32);
+        let mut next = 1.5;
+        for w in st.points.windows(2) {
+            let (a, c) = (w[0], w[1]);
+            let len = (c[0] - a[0]).hypot(c[1] - a[1]);
+            if len < 1e-3 {
+                continue;
+            }
+            let (tx, tz) = ((c[0] - a[0]) / len, (c[1] - a[1]) / len);
+            while next < run + len {
+                let f = (next - run) / len;
+                let (px, pz) = (a[0] + (c[0] - a[0]) * f, a[1] + (c[1] - a[1]) * f);
+                let key = si * 1000 + k;
+                let across = (hash01(100, key) - 0.5) * (st.width - 2.4);
+                out.push(Puddle {
+                    at: [px - tz * across, pz + tx * across],
+                    radii: [0.6 + 1.2 * hash01(101, key), 0.35 + 0.5 * hash01(102, key)],
+                    yaw: (-tz).atan2(tx),
+                    seed: key,
+                });
+                next += 3.0 + 4.0 * hash01(103, key);
+                k += 1;
+            }
+            run += len;
+        }
+    }
+    for i in 0..12u32 {
+        let at = [
+            SQUARE[0] + 2.5 + (SQUARE[2] - SQUARE[0] - 5.0) * hash01(104, i),
+            SQUARE[1] + 2.0 + (SQUARE[3] - SQUARE[1] - 4.0) * hash01(105, i),
+        ];
+        if at[0].hypot(at[1]) < 3.6 {
+            continue; // the fountain's basin
+        }
+        out.push(Puddle {
+            at,
+            radii: [1.2 + 2.0 * hash01(106, i), 0.8 + 1.0 * hash01(107, i)],
+            yaw: std::f32::consts::TAU * hash01(108, i),
+            seed: 500 + i,
+        });
+    }
+    out
 }
 
 /// A street as a polyline (x, z) and its width.
@@ -754,5 +1119,38 @@ mod tests {
         let rows = vine_rows();
         assert!(rows.len() > 40, "{} rows", rows.len());
         assert!(rows.iter().all(|r| r.0.is_finite() && r.2.is_finite()));
+    }
+
+    #[test]
+    fn clutter_is_deterministic_dense_enough_and_stays_out_of_the_way() {
+        let none = [1.0e9; 2];
+        let full = clutter(1.0, none, [0.0; 2]);
+        assert_eq!(full, clutter(1.0, none, [0.0; 2]));
+        assert!(full.len() >= 40, "{} pieces", full.len());
+        assert!(clutter(0.0, none, [0.0; 2]).is_empty());
+        // A lower density keeps a subset of the pieces of a higher one.
+        let half = clutter(0.5, none, [0.0; 2]);
+        assert!(half.len() < full.len() && half.len() > full.len() / 5);
+        assert!(half.iter().all(|c| full.contains(c)));
+        let kinds: std::collections::BTreeSet<String> =
+            full.iter().map(|c| format!("{:?}", c.thing)).collect();
+        assert!(kinds.len() >= 8, "{kinds:?}");
+        let b = buildings();
+        for c in &full {
+            assert!(
+                !b.iter().any(|q| q.contains(c.at[0], c.at[1], 0.0)),
+                "{c:?} in a wall"
+            );
+            assert!(!in_water(c.at[0], c.at[1], 0.0), "{c:?} in the water");
+        }
+        // The first view of a camera stays clear.
+        let (eye, dir) = ([-19.0, -0.8], [-1.0, 0.0]);
+        for c in clutter(1.0, eye, dir) {
+            assert!(!blocks_view(c.at, eye, dir), "{c:?}");
+        }
+        let (ls, bs) = lines(1.0, none, [0.0; 2]);
+        assert!(!ls.is_empty() && !bs.is_empty());
+        assert!(ls.iter().any(|l| l.pennants) && ls.iter().any(|l| !l.pennants));
+        assert!(puddles().len() >= 30);
     }
 }

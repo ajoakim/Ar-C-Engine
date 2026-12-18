@@ -1,5 +1,15 @@
 # Milestones
 
+## v1.24 Village lived-in detail (Shipped: 2026-12-17)
+
+**Delivered:** Street clutter from the procedural kit: hand carts, crate and barrel stacks, sacks, firewood, hay, benches, sign posts, market stalls with striped awnings, a well, washing lines, bunting and banners, seeded along streets and the square (village `--props <0..1>`, shots `clutter` and `market`), kept out of the first view of a camera. House silhouette variety: per-house storey heights and eaves, off-centre ridges, cross-wings, lean-to sheds, shed dormers, brick and paired chimneys, thatch. Wall weathering (moss, stain, fallen plaster showing brick, stone footings, per-house wear). Puddles on wet cobbles that reflect the buildings (shot `puddles`). ADR-0135.
+
+**Phases completed:** 5 phases (128-132), 4 of 4 requirements satisfied (ADR-0135)
+
+**Known gaps (tech debt):** clutter is static, sparse at distance and has no villagers; weathering is thin geometry with crisp edges and subtle on low-wear houses; rows share a footprint size and no corner buildings; puddles are plates above the paving and reflect only what is on screen; seven more surfaces and GPU material copies; nothing pushed.
+
+---
+
 ## v1.23 Village photorealism gaps (Shipped: 2026-12-17)
 
 **Delivered:** Parallax occlusion mapping from the photo sets' height maps, riding in the orm alpha, with a CPU twin and a GPU parity test; village `--pom` (ADR-0131). Cumulus-shaped clouds through `CloudSettings::cumulus` and a shaping function with a CPU twin and compute parity (ADR-0132). Pointed Gothic arches and tracery on the abbey, the arch-face rings fixed at their cause (per-sliver UVs), a more detailed castle (ADR-0133). The north street and south road bend, doors in three styles, slatted shutters in three paints, plaster damp bands and streaks (ADR-0134).
