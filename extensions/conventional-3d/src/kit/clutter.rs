@@ -507,9 +507,9 @@ pub fn pennant_line(a: Vec3, b: Vec3, seed: u32) -> Parts {
     let sag = 0.4;
     let n = ((b - a).length() / 0.45) as u32;
     // Festive colours only: no white.
-    let gay = [Surface::Cloth, Surface::CanvasBlue, Surface::CanvasYellow];
-    let c1 = gay[((hash01(seed, 1) * 3.0) as usize).min(2)];
-    let c2 = gay[((hash01(seed, 2) * 3.0) as usize).min(2)];
+    let festive = [Surface::Cloth, Surface::CanvasBlue, Surface::CanvasYellow];
+    let c1 = festive[((hash01(seed, 1) * 3.0) as usize).min(2)];
+    let c2 = festive[((hash01(seed, 2) * 3.0) as usize).min(2)];
     let c2 = if c1 == c2 { Surface::CanvasBlue } else { c2 };
     let c2 = if c1 == c2 { Surface::Cloth } else { c2 };
     for i in 0..n {

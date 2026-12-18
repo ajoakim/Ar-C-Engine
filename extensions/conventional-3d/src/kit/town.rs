@@ -521,7 +521,7 @@ fn infill(t: &mut MeshBuilder, pattern: Pattern, x0: f32, x1: f32, y0: f32, y1: 
 }
 
 /// Weathering of one wall (v1.24, ADR-0135): thin ragged patches lying on the plaster, placed by
-/// height, orientation and the house's own wear. Moss and algae gather at the foot of a ground
+/// height and the house's own wear. Moss and algae gather at the foot of a ground
 /// storey, soot and rain stain run down from the eaves, and on a plain plaster wall a patch of
 /// the plaster has fallen and shows the brick. Nothing covers a window or a door (`cols` are the
 /// clear spans of the openings). A freshly painted house carries little of it.
