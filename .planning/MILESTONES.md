@@ -1,5 +1,15 @@
 # Milestones
 
+## v1.27 Village photorealism, third pass (Shipped: 2026-12-19)
+
+**Delivered:** Vine rows of leaf cards on posts and wires with grapes; the castle on a battered rough-stone footing with boulders instead of a tan slab; a second cloud deck (`CloudSettings::upper_deck`, altocumulus at 6.2 km drifting faster than the cumulus, density function with CPU twin and parity row); warmer tree tints (ADR-0140).
+
+**Phases completed:** 4 phases (141-144), 1 of 4 requirements met, 2 met in part, 1 not met (ADR-0140)
+
+**Known gaps (tech debt):** vine wires and grapes are invisible at distance, leaves are opaque cards, rows only on flat terrace parts; the castle footing is not blended into the terrain and its boulders repeat one shape; the upper deck casts no ground shadow and its parallax was not recorded in motion; the distant forest is still cooler and hazier than reference 8; nothing pushed.
+
+---
+
 ## v1.26 Village photorealism, second pass (Shipped: 2026-12-19)
 
 **Delivered:** Greener vegetation (the conifer albedo was the cause: twice as bright, a more saturated meadow, ADR-0139); the wall bake two periods wide, string courses excluded from it, sooted chimneys, eave streaks, and the castle drawn from a weathered stone bake instead of a pale block (ADR-0138); cumulus with wind shear (shader function with CPU twin and parity row) and darker bases.

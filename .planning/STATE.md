@@ -1,7 +1,7 @@
 ---
 gsd_state_version: 1.0
-milestone: v1.26
-milestone_name: Village photorealism, second pass
+milestone: v1.27
+milestone_name: Village photorealism, third pass
 status: shipped
 last_updated: "2026-12-14T00:00:00.000Z"
 last_activity: 2026-12-18
@@ -20,13 +20,13 @@ progress:
 See: .planning/PROJECT.md (updated 2026-12-12; v1.16 opened 2026-12-14)
 
 **Core value:** The engine core stays general-purpose and independent of any specialized capability (planetary, physics, scripting).
-**Current focus:** v1.26 shipped; next milestone not chosen
+**Current focus:** v1.27 shipped; next milestone not chosen
 
 ## Current Position
 
-Phase: 140 (complete)
+Phase: 144 (complete)
 Plan: -
-Status: Milestone v1.26 Village photorealism, second pass shipped and tagged locally 2026-12-19 (phases 137 to 140, ADR-0138 and ADR-0139); Milestone v1.25 Village weathering and vegetation shipped and tagged locally 2026-12-18 (phases 133 to 136, ADR-0136 and ADR-0137); Milestone v1.24 Village lived-in detail shipped and tagged locally 2026-12-17 (phases 128 to 132, ADR-0135); Milestone v1.23 Village photorealism gaps shipped and tagged locally 2026-12-17 (phases 123 to 127, ADR-0131 to ADR-0134); Milestone v1.22 Commercial-engine capability gaps shipped and tagged locally 2026-12-17 (phases 119 to 122, ADR-0127 to ADR-0130); Milestone v1.21 Village sky, depth and form shipped and tagged locally 2026-12-16 (phases 114 to 118, ADR-0122 to ADR-0126); Milestone v1.20 Village form and light shipped and tagged locally 2026-12-15 (phases 107 to 111, ADR-0116 to ADR-0119); Milestone v1.19 Photoreal materials shipped and tagged locally 2026-12-15 (phases 103 to 106, ADR-0114 and ADR-0115); Milestone v1.18 Village overhaul shipped and tagged locally 2026-12-15 (phases 97 to 102, ADR-0111 to 0113); Milestone v1.17 German village demonstration shipped and tagged locally 2026-12-14 (phases 90 to 96, ADR-0105 to 0110), next milestone not chosen; Milestone v1.16 Demonstration foundations shipped and tagged locally 2026-12-14 (phases 83 to 89: scatter and foliage, mesh LOD, IBL, glTF PBR materials, water, content pipeline, gate; ADR-0099 to 0104); Milestone v1.15 shipped and tagged locally 2026-12-13 (phases 77 to 82, debt paydown and in-scene text, ADR-0094 to 0098), next milestone not chosen; Milestone v1.14 shipped and tagged locally 2026-12-13 (phases 71 to 76, scripting and material simulation, ADR-0087 to 0093), next milestone not chosen; Milestone v1.13 shipped and tagged locally 2026-12-13 (phases 68 to 70, force control and shot prediction, ADR-0084 to 0086), next milestone not chosen; Milestone v1.12 shipped and tagged locally (phases 64 to 67, ADR-0080 to 0083); earlier: phases 58 to 63 complete (world, collision, solver, materials, ball dynamics, pool table and live window; ADR-0073 to 0078); Milestone v1.11 shipped and tagged; next milestone not chosen
+Status: Milestone v1.27 Village photorealism, third pass shipped and tagged locally 2026-12-19 (phases 141 to 144, ADR-0140); Milestone v1.26 Village photorealism, second pass shipped and tagged locally 2026-12-19 (phases 137 to 140, ADR-0138 and ADR-0139); Milestone v1.25 Village weathering and vegetation shipped and tagged locally 2026-12-18 (phases 133 to 136, ADR-0136 and ADR-0137); Milestone v1.24 Village lived-in detail shipped and tagged locally 2026-12-17 (phases 128 to 132, ADR-0135); Milestone v1.23 Village photorealism gaps shipped and tagged locally 2026-12-17 (phases 123 to 127, ADR-0131 to ADR-0134); Milestone v1.22 Commercial-engine capability gaps shipped and tagged locally 2026-12-17 (phases 119 to 122, ADR-0127 to ADR-0130); Milestone v1.21 Village sky, depth and form shipped and tagged locally 2026-12-16 (phases 114 to 118, ADR-0122 to ADR-0126); Milestone v1.20 Village form and light shipped and tagged locally 2026-12-15 (phases 107 to 111, ADR-0116 to ADR-0119); Milestone v1.19 Photoreal materials shipped and tagged locally 2026-12-15 (phases 103 to 106, ADR-0114 and ADR-0115); Milestone v1.18 Village overhaul shipped and tagged locally 2026-12-15 (phases 97 to 102, ADR-0111 to 0113); Milestone v1.17 German village demonstration shipped and tagged locally 2026-12-14 (phases 90 to 96, ADR-0105 to 0110), next milestone not chosen; Milestone v1.16 Demonstration foundations shipped and tagged locally 2026-12-14 (phases 83 to 89: scatter and foliage, mesh LOD, IBL, glTF PBR materials, water, content pipeline, gate; ADR-0099 to 0104); Milestone v1.15 shipped and tagged locally 2026-12-13 (phases 77 to 82, debt paydown and in-scene text, ADR-0094 to 0098), next milestone not chosen; Milestone v1.14 shipped and tagged locally 2026-12-13 (phases 71 to 76, scripting and material simulation, ADR-0087 to 0093), next milestone not chosen; Milestone v1.13 shipped and tagged locally 2026-12-13 (phases 68 to 70, force control and shot prediction, ADR-0084 to 0086), next milestone not chosen; Milestone v1.12 shipped and tagged locally (phases 64 to 67, ADR-0080 to 0083); earlier: phases 58 to 63 complete (world, collision, solver, materials, ball dynamics, pool table and live window; ADR-0073 to 0078); Milestone v1.11 shipped and tagged; next milestone not chosen
 Last activity: 2026-12-14 - v1.16 closed
 
 ## Performance Metrics
