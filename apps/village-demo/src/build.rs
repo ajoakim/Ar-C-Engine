@@ -229,8 +229,7 @@ fn wooded(x: f64, z: f64, clear: [f32; 2]) -> bool {
         && !world::occupied(xf, zf, 5.0)
         && !world::in_water(xf, zf, 1.2)
         && world::vineyard_mask(xf, zf) < 0.05
-        && ((xf - world::CASTLE_HILL[0]).powi(2) + (zf - world::CASTLE_HILL[1]).powi(2)).sqrt()
-            > 30.0
+        && world::castle_distance(xf, zf) > 16.0
         && ((xf - world::ABBEY_AT[0]).powi(2) + (zf - world::ABBEY_AT[1]).powi(2)).sqrt() > 26.0
 }
 
@@ -647,14 +646,35 @@ pub fn assemble(
     // The meadow: triangles by tone of the ground under them, each tone its own tint of the ground
     // texture, so patches of lush and dry grass break up the tiling photograph.
     let tones = looks.ground_tones.len();
-    let mut buckets: Vec<Vec<u32>> = vec![Vec::new(); tones];
+    // The castle's rock is three more buckets: dry earth, mud and bare stone by `castle_rock`.
+    let mut buckets: Vec<Vec<u32>> = vec![Vec::new(); tones + 3];
     for t in terrain.indices.as_chunks::<3>().0 {
         let p = |i: u32| terrain.vertices[i as usize].position;
         let (a, b, c) = (p(t[0]), p(t[1]), p(t[2]));
-        let tone = world::meadow_tone((a[0] + b[0] + c[0]) / 3.0, (a[2] + b[2] + c[2]) / 3.0);
-        buckets[(tone * (tones - 1) as f32).round() as usize].extend_from_slice(t);
+        let (x, z) = ((a[0] + b[0] + c[0]) / 3.0, (a[2] + b[2] + c[2]) / 3.0);
+        let rock = world::castle_rock(x, z);
+        let slot = if rock > 0.62 {
+            tones + 2
+        } else if rock > 0.4 {
+            tones + 1
+        } else if rock > 0.2 {
+            tones
+        } else {
+            (world::meadow_tone(x, z) * (tones - 1) as f32).round() as usize
+        };
+        buckets[slot].extend_from_slice(t);
     }
-    for (material, indices) in looks.ground_tones.iter().zip(&buckets) {
+    let rock_materials = [
+        looks.ground_tones[tones - 1],
+        looks.mud,
+        looks.surface[&Surface::CastleStone],
+    ];
+    for (material, indices) in looks
+        .ground_tones
+        .iter()
+        .chain(&rock_materials)
+        .zip(&buckets)
+    {
         if indices.is_empty() {
             continue;
         }
@@ -1049,6 +1069,16 @@ pub fn assemble(
         false,
         snow,
     );
+    for (x, z, yaw, r, seed) in world::castle_rocks() {
+        add(
+            &mut statics,
+            &kit::boulder(seed, r),
+            yaw,
+            Vec3::new(x, g0(x, z).y - 0.15 * r, z),
+            false,
+            snow,
+        );
+    }
     for (i, (x, z, yaw)) in world::vine_rows().into_iter().enumerate() {
         add(
             &mut statics,

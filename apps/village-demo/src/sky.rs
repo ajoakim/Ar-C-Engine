@@ -104,6 +104,14 @@ pub fn sky_style(elevation_deg: f32) -> ([f32; 3], f32) {
     (ray, 40.0f32.powf(t) * (1.0 + day))
 }
 
+/// Factor on the in-scatter over the land that undoes the daylight brightening of the sky (the sky
+/// is up to twice as bright; the haze in front of the hills must not be, v1.28, ADR-0141). At and
+/// below the blue hour the art-directed scattering applies to the land too, so the factor is 1.
+#[must_use]
+pub fn haze_gain(elevation_deg: f32) -> f32 {
+    1.0 / (1.0 + ((elevation_deg - 6.0) / 14.0).clamp(0.0, 1.0))
+}
+
 /// How dark it is: 0 by day, 1 at night (scales the lit windows and the lanterns).
 #[must_use]
 pub fn night(elevation_deg: f32) -> f32 {
@@ -152,6 +160,8 @@ pub fn setup(
         *r *= k;
     }
     a.sun_irradiance *= boost;
+    // The boost is for the sky and the clouds; the haze over the land stays physical (v1.28).
+    a.aerial_inscatter_gain = haze_gain(elevation_deg);
     scene.light = DirectionalLight {
         direction: -sun_dir(elevation_deg, azimuth_deg),
         color: sun.color,
@@ -315,6 +325,14 @@ mod tests {
             );
             last = now;
         }
+    }
+
+    #[test]
+    fn the_haze_gain_undoes_the_daylight_sky_boost_and_is_plain_below() {
+        assert!((haze_gain(40.0) * sky_style(40.0).1 - 1.0).abs() < 1e-6);
+        assert_eq!(haze_gain(0.0), 1.0);
+        assert_eq!(haze_gain(-1.2), 1.0);
+        assert!(haze_gain(10.0) < 1.0 && haze_gain(10.0) > 0.5);
     }
 
     #[test]

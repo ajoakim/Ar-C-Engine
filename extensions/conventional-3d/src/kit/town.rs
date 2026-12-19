@@ -1981,12 +1981,12 @@ pub fn vine_row(len: f32, seed: u32) -> Parts {
     }
     for y in [0.55f32, 1.05, 1.55] {
         p.on(Surface::Iron)
-            .beam(v(0.0, y, 0.0), v(len, y, 0.0), 0.02, 0.02, Vec3::Y, 0.3);
+            .beam(v(0.0, y, 0.0), v(len, y, 0.0), 0.035, 0.035, Vec3::Y, 0.3);
     }
     // Each row picks a brightness band of the graded texture: young and old rows differ.
     let row_tone = hash01(seed, 7777);
-    let cards = (len * 46.0) as u32;
-    let m = p.on(Surface::TreeLeaf);
+    let cards = (len * 90.0) as u32;
+    let m = p.on(Surface::VineLeaf);
     let mut k = 0u32;
     let r = |k: &mut u32| {
         *k += 1;
@@ -2003,7 +2003,7 @@ pub fn vine_row(len: f32, seed: u32) -> Parts {
         let tilt = (r(&mut k) - 0.5) * 1.2;
         let along = v(ang.cos(), tilt, ang.sin() * 0.7).normalize();
         let across = along.cross(out).normalize_or_zero();
-        let s = 0.2 + 0.16 * r(&mut k);
+        let s = 0.19 + 0.1 * r(&mut k);
         let nrm = (along.cross(across).normalize_or_zero() * out.dot(Vec3::Z).signum() * 0.4
             + out * 0.9
             + Vec3::Y * 0.2)
@@ -2011,7 +2011,7 @@ pub fn vine_row(len: f32, seed: u32) -> Parts {
         let depth = (z.abs() / 0.27).clamp(0.0, 1.0);
         let top = ((y - 0.3) / 1.5).clamp(0.0, 1.0);
         let v0 = 0.76
-            * (0.15
+            * (0.3
                 + 0.4 * (1.0 - depth * 0.5)
                 + 0.25 * top
                 + 0.5 * row_tone
@@ -2449,39 +2449,67 @@ fn merlons(m: &mut MeshBuilder, along_x: bool, a: f32, b: f32, c: f32, y: f32, o
     }
 }
 
-/// A lumpy faceted boulder of rough stone: radii `r` (x, y, z) about `c`, its lower half buried.
-fn rock(m: &mut MeshBuilder, c: Vec3, r: Vec3, seed: u32) {
-    const N: u32 = 9;
-    let ring = |y: f32, rad: f32, phase: f32, salt: u32| -> Vec<Vec3> {
-        (0..N)
-            .map(|k| {
-                let a = (k as f32 + phase + 0.5 * hash01(seed + salt, k)) / N as f32 * 2.0 * PI;
-                let j = 0.6 + 0.85 * hash01(seed + salt + 50, k);
-                c + v(a.cos() * r.x * rad * j, y * r.y, a.sin() * r.z * rad * j)
+/// A faceted boulder of rough stone about the origin (v1.28, ADR-0141): `radius` metres across at
+/// the widest, its base at y = -0.45 r and its top near +0.8 r. The seed changes the number of
+/// sides, the stretch, the lean (the rings slide over each other), the height and the lumpiness, so
+/// no two boulders are alike; the lower part is meant to be buried.
+#[must_use]
+pub fn boulder(seed: u32, radius: f32) -> Parts {
+    let h = |k: u32| hash01(seed.wrapping_mul(0x9E37_79B1), k);
+    let n = 6 + (h(1) * 5.0) as usize;
+    let (sx, sz) = (0.65 + 0.5 * h(2), 0.65 + 0.5 * h(3));
+    let tall = 0.8 + 0.9 * h(4);
+    let lean = v(h(5) - 0.5, 0.0, h(6) - 0.5) * 0.9;
+    // (height, radius factor, share of the lean) from the base to the shoulder.
+    let rings = [
+        (-0.45, 0.7, 0.0),
+        (-0.1, 1.0, 0.3),
+        (0.3 * tall, 0.9, 0.7),
+        (0.62 * tall, 0.5, 1.0),
+    ];
+    let mut m = Parts::new();
+    let mb = m.on(Surface::CastleStone);
+    let mut ring = |j: usize| -> Vec<Vec3> {
+        let (y, k, l) = rings[j];
+        (0..n)
+            .map(|i| {
+                let a = (i as f32 + 0.6 * hash01(seed + j as u32 * 17, i as u32 + 40)) / n as f32
+                    * 2.0
+                    * PI;
+                let jit = 0.7 + 0.6 * hash01(seed + j as u32 * 31, i as u32 + 80);
+                v(a.cos() * sx * k * jit, y, a.sin() * sz * k * jit) * radius + lean * (l * radius)
             })
             .collect()
     };
-    let top = c + v(0.0, r.y * (0.85 + 0.3 * hash01(seed, 99)), 0.0);
-    let (r1, r2) = (ring(0.45, 0.8, 0.0, 1), ring(-0.2, 1.0, 0.4, 2));
+    let rs: Vec<Vec<Vec3>> = (0..rings.len()).map(&mut ring).collect();
+    let top = v(0.0, (0.8 * tall + 0.15 * h(7)) * radius, 0.0) + lean * radius;
+    let c = v(0.0, 0.1 * radius, 0.0) + lean * (0.4 * radius);
     let mut face = |a: Vec3, b: Vec3, d: Vec3| {
-        let n = (b - a).cross(d - a);
-        if n.dot((a + b + d) / 3.0 - c) >= 0.0 {
-            m.tri([a, b, d], 2.2);
+        let nrm = (b - a).cross(d - a);
+        if nrm.dot((a + b + d) / 3.0 - c) >= 0.0 {
+            mb.tri([a, b, d], 2.2);
         } else {
-            m.tri([a, d, b], 2.2);
+            mb.tri([a, d, b], 2.2);
         }
     };
-    for k in 0..N as usize {
-        let k1 = (k + 1) % N as usize;
-        face(top, r1[k], r1[k1]);
-        face(r1[k], r2[k], r2[k1]);
-        face(r1[k], r2[k1], r1[k1]);
+    for j in 0..rs.len() - 1 {
+        for i in 0..n {
+            let i1 = (i + 1) % n;
+            face(rs[j][i], rs[j + 1][i], rs[j + 1][i1]);
+            face(rs[j][i], rs[j + 1][i1], rs[j][i1]);
+        }
     }
+    for i in 0..n {
+        let i1 = (i + 1) % n;
+        face(top, rs[3][i], rs[3][i1]);
+        face(v(0.0, -0.45 * radius, 0.0), rs[0][i], rs[0][i1]);
+    }
+    m
 }
 
 /// The foot of the castle (v1.27, ADR-0140): a battered footing of rough stone that runs well
-/// into the hill, and a skirt of half-buried boulders round it (none before the gate), so the
-/// walls stand on rock instead of a pale slab. `ex`, `ez` are the half extents at the top.
+/// into the hill, so the walls stand on rock instead of a pale slab (v1.28: the terrain buries it and
+/// `boulder`s lie on the talus). `ex`, `ez` are the half extents at the top.
 fn castle_foot(m: &mut MeshBuilder, ex: f32, ez: f32, flare: f32) {
     let (top, bottom) = (0.4f32, -14.0f32);
     let c = |e: f32, f: f32, y: f32| {
@@ -2498,40 +2526,6 @@ fn castle_foot(m: &mut MeshBuilder, ex: f32, ez: f32, flare: f32) {
         m.quad([b[i], b[j], t[j], t[i]], 3.0);
     }
     m.quad([t[3], t[2], t[1], t[0]], 3.0);
-    // Boulders along the perimeter on two tiers of the batter (the lowest buried in the hill),
-    // larger on the lower tiers, none before the gate.
-    let perim = 2.0 * (2.0 * ex + 2.0 * ez);
-    let n = (perim / 4.2) as u32;
-    for tier in 0..2u32 {
-        let y = -0.8 - 4.6 * tier as f32;
-        let out_at = flare * (top - y) / (top - bottom);
-        for i in 0..n {
-            let id = tier * 1000 + i;
-            let d = (i as f32 + 0.5 * tier as f32 + 0.4 * hash01(30, id)) / n as f32 * perim;
-            let (x, z, nx, nz) = if d < 2.0 * ex {
-                (-ex + d, ez, 0.0, 1.0)
-            } else if d < 2.0 * ex + 2.0 * ez {
-                (ex, ez - (d - 2.0 * ex), 1.0, 0.0)
-            } else if d < 4.0 * ex + 2.0 * ez {
-                (ex - (d - 2.0 * ex - 2.0 * ez), -ez, 0.0, -1.0)
-            } else {
-                (-ex, -ez + (d - 4.0 * ex - 2.0 * ez), -1.0, 0.0)
-            };
-            if nz > 0.5 && x.abs() < 7.0 && tier == 0 {
-                continue;
-            }
-            let off = out_at + 0.4 + 0.8 * hash01(31, id);
-            let big = 1.0 + 0.25 * tier as f32 + 0.4 * hash01(32, id);
-            let h = (1.3 + 1.6 * hash01(33, id)) * big;
-            let rad = (1.8 + 1.6 * hash01(34, id)) * big;
-            rock(
-                m,
-                v(x + nx * off, y, z + nz * off),
-                v(rad, h, rad * (0.7 + 0.5 * hash01(36, id))),
-                1000 + id * 7,
-            );
-        }
-    }
 }
 
 /// A narrow slit on a wall face: `base` is its bottom middle, `normal` the outward direction of the
@@ -2883,9 +2877,24 @@ mod tests {
         well_formed(&vine_row(12.0, 1));
         // v1.27: a vine row is a canopy of leaf cards, wires and grapes, not a box.
         let vines = vine_row(5.0, 3);
-        assert!(vines.0.contains_key(&Surface::TreeLeaf) && vines.0.contains_key(&Surface::Iron));
-        assert!(vines.0[&Surface::TreeLeaf].triangles() > 200);
-        // v1.27: the castle stands on a rough-stone footing deep in the hill, with boulders.
+        assert!(vines.0.contains_key(&Surface::VineLeaf) && vines.0.contains_key(&Surface::Iron));
+        assert!(vines.0[&Surface::VineLeaf].triangles() > 1500);
+        // v1.28: boulders differ with the seed (sides, stretch, lean), stay inside their radius and
+        // are well formed; the lower part is below the origin.
+        let mut sizes = std::collections::BTreeSet::new();
+        for seed in 0..12 {
+            let b = boulder(seed, 2.0);
+            well_formed(&b);
+            let (lo, hi) = b.bounds();
+            assert!(lo.y < -0.5 && hi.y > 0.8 && hi.y < 3.5, "{lo} {hi}");
+            assert!(
+                lo.x > -4.0 && hi.x < 4.0 && lo.z > -4.0 && hi.z < 4.0,
+                "{lo} {hi}"
+            );
+            sizes.insert(b.0[&Surface::CastleStone].triangles());
+        }
+        assert!(sizes.len() >= 3, "{sizes:?}");
+        // v1.27: the castle stands on a rough-stone footing deep in the hill.
         let castle = castle();
         well_formed(&castle);
         let (lo, _) = castle.bounds();

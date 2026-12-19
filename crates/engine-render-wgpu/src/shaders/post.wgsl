@@ -375,7 +375,7 @@ fn apply_clouds_half(base: vec3<f32>, uv: vec2<f32>) -> vec3<f32> {
         surf = light_surface(scene.rgb, g.xyz, is_water, rough, o + pv * 0.001, d, max(dist_km * ang_px, 0.02));
       }
       let sc = atmosphere_ray(o, d, dist_km);
-      var lit = surf * sc.t + sc.l;
+      var lit = surf * sc.t + sc.l * post.a_ozone2.z;
       if (cloud_on()) {
         lit = apply_clouds_half(lit, i.uv);
       }

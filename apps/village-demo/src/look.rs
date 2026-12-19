@@ -88,6 +88,7 @@ enum MapKind {
     Needle,
     CrownLeaf,
     CrownNeedle,
+    VineLeaf,
     Iron,
 }
 
@@ -109,7 +110,30 @@ fn generate(k: MapKind, puddles: bool) -> MaterialMaps {
             texgen::graded_v(texgen::leaves(MAP_SIZE, [0.2, 0.42, 0.1], 8), 0.4, 1.25)
         }
         MapKind::CrownNeedle => texgen::graded_v(texgen::needles(MAP_SIZE, 9), 0.7, 2.1),
+        MapKind::VineLeaf => {
+            // Brighter, yellower green than the trees; the gaps between the leaves are cut away.
+            let mut m = texgen::leaves(MAP_SIZE, [0.32, 0.52, 0.1], 8);
+            cut_gaps(&mut m.albedo);
+            texgen::graded_v(m, 0.8, 1.6)
+        }
         MapKind::Iron => texgen::iron(MAP_SIZE, 10),
+    }
+}
+
+/// Make the texels between the leaves of a leaf texture transparent: those darker than a third of the
+/// way from the darkest texel to the mean are the gaps (alpha 0), the rest opaque.
+fn cut_gaps(t: &mut ImportedTexture) {
+    let lum =
+        |p: &[u8]| 0.2126 * f32::from(p[0]) + 0.7152 * f32::from(p[1]) + 0.0722 * f32::from(p[2]);
+    let n = t.rgba8.len() / 4;
+    let (mut lo, mut sum) = (f32::MAX, 0.0);
+    for p in t.rgba8.as_chunks::<4>().0.iter() {
+        lo = lo.min(lum(p));
+        sum += lum(p);
+    }
+    let thr = lo + (sum / n as f32 - lo) * 0.45;
+    for p in t.rgba8.as_chunks_mut::<4>().0.iter_mut() {
+        p[3] = if lum(p) < thr { 0 } else { 255 };
     }
 }
 
@@ -303,6 +327,14 @@ fn def(s: Surface) -> Def {
             [0.0; 3],
         ),
         Surface::Trim => plaster([0.98, 0.91, 0.7]),
+        Surface::VineLeaf => d(
+            "cloth",
+            Src::Maps(MapKind::VineLeaf),
+            [1.0; 3],
+            1.0,
+            0.0,
+            [0.0; 3],
+        ),
         Surface::Grape => d("cloth", Src::Flat, [0.09, 0.03, 0.12], 0.45, 0.0, [0.0; 3]),
         Surface::Soot => d("stone", Src::Flat, [0.03, 0.028, 0.026], 1.0, 0.0, [0.0; 3]),
         Surface::Puddle => d(
@@ -709,7 +741,7 @@ fn wet_gloss(orm: &ImportedTexture) -> ImportedTexture {
 }
 
 /// Every surface the town draws.
-pub const ALL: [Surface; 41] = [
+pub const ALL: [Surface; 42] = [
     Surface::Plaster,
     Surface::PlasterOchre,
     Surface::PlasterPeach,
@@ -750,6 +782,7 @@ pub const ALL: [Surface; 41] = [
     Surface::Trim,
     Surface::Soot,
     Surface::Grape,
+    Surface::VineLeaf,
     Surface::Puddle,
 ];
 
@@ -952,7 +985,7 @@ pub fn build(
             let glow_k = if s == Surface::Window { glow } else { 1.0 };
             let emissive = d.emissive.map(|e| e * glow_k);
             let id = res.create_pbr_material(&PbrMaterialDesc {
-                alpha_cutoff: 0.0,
+                alpha_cutoff: if s == Surface::VineLeaf { 0.5 } else { 0.0 },
                 parallax: if heightened.is_some() { relief } else { 0.0 },
                 label: "village",
                 base: map(base),
@@ -1193,6 +1226,15 @@ pub fn build(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_vine_leaf_map_cuts_the_gaps_and_keeps_the_leaves() {
+        let m = generate(MapKind::VineLeaf, false);
+        let n = m.albedo.rgba8.len() / 4;
+        let clear = m.albedo.rgba8.chunks(4).filter(|p| p[3] == 0).count();
+        assert!(clear > n / 10 && clear < n * 6 / 10, "{clear} of {n} cut");
+        assert!(m.albedo.rgba8.chunks(4).all(|p| p[3] == 0 || p[3] == 255));
+    }
 
     #[test]
     fn shrinking_averages_whole_blocks_and_keeps_small_maps() {

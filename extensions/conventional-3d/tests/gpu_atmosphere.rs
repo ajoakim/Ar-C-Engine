@@ -23,6 +23,7 @@ struct Shot {
     /// Face the sun (otherwise look along -Z).
     face_sun: bool,
     aerial_scale: f32,
+    inscatter_gain: f32,
     exposure_ev: f32,
     /// Boxes (centre relative to BASE, size).
     boxes: Vec<(DVec3, Vec3)>,
@@ -40,6 +41,7 @@ impl Shot {
             pitch: 0.0,
             face_sun: false,
             aerial_scale: 1.0,
+            inscatter_gain: 1.0,
             exposure_ev: 0.0,
             boxes: Vec::new(),
             shadows: false,
@@ -51,6 +53,7 @@ impl Shot {
         let h = self.cam_height as f32;
         AtmosphereSettings {
             aerial_distance_scale: self.aerial_scale,
+            aerial_inscatter_gain: self.inscatter_gain,
             ..AtmosphereSettings::ground_scene(self.elevation_deg.to_radians(), SUN_AZ, h)
         }
     }
@@ -253,6 +256,24 @@ fn aerial_perspective_pulls_distant_geometry_towards_the_sky() {
         "monotone haze: {gap:?}"
     );
     assert!(d(at(&hazy, 0), at(&clear, 0)) < 0.25 * d(at(&hazy, 5), at(&clear, 5)));
+}
+
+#[test]
+fn the_in_scatter_gain_scales_the_haze_over_geometry_only() {
+    let mut shot = Shot::new(35.0);
+    shot.boxes = far_boxes();
+    shot.aerial_scale = 30.0;
+    let Some(full) = render(&shot, "gain_1") else {
+        return;
+    };
+    shot.inscatter_gain = 0.0;
+    let none = render(&shot, "gain_0").expect("second render");
+    let (x, y) = far_pixel(5);
+    // With no in-scatter the far box is only dimmed by the air, so it is darker than with it;
+    // the sky overhead (no geometry there) is the same.
+    assert!(luma(none.patch(x, y)) < 0.8 * luma(full.patch(x, y)));
+    let (sx, sy) = (SIZE.0 / 2, 20);
+    assert_eq!(none.patch(sx, sy), full.patch(sx, sy));
 }
 
 #[test]

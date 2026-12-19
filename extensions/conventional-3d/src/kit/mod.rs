@@ -33,9 +33,9 @@ pub use props::{
 };
 pub use terrain::{ribbon, tiled_terrain};
 pub use town::{
-    Pattern, RoofShape, TownSpec, abbey_ruin, cafe_set, castle, clock_gate, flower_pot, fountain,
-    hanging_lantern, hanging_sign, round_tower, stone_bridge, street_lamp, town_wall, townhouse,
-    vine_row,
+    Pattern, RoofShape, TownSpec, abbey_ruin, boulder, cafe_set, castle, clock_gate, flower_pot,
+    fountain, hanging_lantern, hanging_sign, round_tower, stone_bridge, street_lamp, town_wall,
+    townhouse, vine_row,
 };
 pub use trees::{TreeKind, TreeMeshes, tree};
 
@@ -121,6 +121,8 @@ pub enum Surface {
     Trim,
     /// Dark grapes on the vines (v1.27).
     Grape,
+    /// Vine leaves: a leaf texture with an alpha cut, so a card shows only the leaves (v1.28).
+    VineLeaf,
     /// Soot: the flue end of a chimney stack (v1.26).
     Soot,
     /// A film of standing water on the paving; drawn only in the wet state (v1.24).

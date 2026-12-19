@@ -15,6 +15,11 @@ pub const HALF_EXTENT: f32 = 260.0;
 pub const SQUARE: [f32; 4] = [-13.0, -10.0, 13.0, 10.0];
 /// Centre of the castle hill.
 pub const CASTLE_HILL: [f32; 2] = [-110.0, -130.0];
+/// Half extents (x, z) of the castle's footing in its own frame (the kit castle at 1.3 times) and the
+/// yaw the castle is turned by (v1.28, ADR-0141).
+pub const CASTLE_HALF: [f32; 2] = [28.1, 21.6];
+/// Yaw of the castle about Y in radians.
+pub const CASTLE_YAW: f32 = 0.6;
 /// Where the ruined abbey stands, on a terrace east of the town; its west front faces the town.
 pub const ABBEY_AT: [f32; 2] = [64.0, -40.0];
 /// Where the mill stands.
@@ -106,7 +111,75 @@ pub fn height(x: f32, z: f32) -> f32 {
     };
     let (ka, ha) = level(ABBEY_AT, 20.0, 34.0);
     let h = natural_height(x, z);
-    h + (ha - h) * ka
+    let h = h + (ha - h) * ka;
+    // The castle's rock: a level floor under the walls and a talus of broken rock round it.
+    let d = castle_distance(x, z);
+    if d >= CASTLE_TALUS_REACH {
+        return h;
+    }
+    let top = natural_height(CASTLE_HILL[0], CASTLE_HILL[1]);
+    let near = smooth(0.0, 3.0, d);
+    let ledges =
+        3.2 * (ground_noise(x, z, 17.0, 31) - 0.5) + 1.6 * (ground_noise(x, z, 5.5, 32) - 0.5);
+    let drop = 8.0 * smooth(0.0, 6.0, d);
+    let talus = top - drop + ledges * near;
+    let w = 1.0 - smooth(8.0, CASTLE_TALUS_REACH, d);
+    h + (talus - h) * w
+}
+
+/// How far from the footing the talus blends into the hill.
+const CASTLE_TALUS_REACH: f32 = 22.0;
+
+/// Distance in metres from (x, z) to the castle's footing (0 inside it).
+#[must_use]
+pub fn castle_distance(x: f32, z: f32) -> f32 {
+    let (dx, dz) = (x - CASTLE_HILL[0], z - CASTLE_HILL[1]);
+    let (s, c) = CASTLE_YAW.sin_cos();
+    // Into the castle's frame: the inverse of "turn by yaw".
+    let (lx, lz) = (c * dx - s * dz, s * dx + c * dz);
+    (lx.abs() - CASTLE_HALF[0])
+        .max(0.0)
+        .hypot((lz.abs() - CASTLE_HALF[1]).max(0.0))
+}
+
+/// Share (0 to 1) of bare rock in the ground at (x, z): all rock at the footing, broken by grass
+/// patches further out (the terrain is drawn with rock, dry earth and grass by this).
+#[must_use]
+pub fn castle_rock(x: f32, z: f32) -> f32 {
+    let d = castle_distance(x, z);
+    let n = 0.6 * ground_noise(x, z, 4.0, 41) + 0.4 * ground_noise(x, z, 11.0, 42);
+    ((1.0 - smooth(3.0, 26.0, d)) * 1.4 + (n - 0.5) * 1.1).clamp(0.0, 1.0)
+        * (1.0 - smooth(22.0, 30.0, d))
+}
+
+/// Boulders on the castle's rock: (x, z, yaw, radius in metres, seed), larger and denser by the
+/// footing, none across the gate's way.
+#[must_use]
+pub fn castle_rocks() -> Vec<(f32, f32, f32, f32, u32)> {
+    let mut out = Vec::new();
+    let (s, c) = CASTLE_YAW.sin_cos();
+    let mut gz = CASTLE_HILL[1] - 70.0;
+    let mut k = 0u32;
+    while gz < CASTLE_HILL[1] + 70.0 {
+        let mut gx = CASTLE_HILL[0] - 70.0;
+        while gx < CASTLE_HILL[0] + 70.0 {
+            k += 1;
+            let (x, z) = (gx + 4.0 * hash01(k, 1), gz + 4.0 * hash01(k, 2));
+            let d = castle_distance(x, z);
+            let (dx, dz) = (x - CASTLE_HILL[0], z - CASTLE_HILL[1]);
+            let (lx, lz) = (c * dx - s * dz, s * dx + c * dz);
+            let gate = lz > 0.0 && lx.abs() < 12.0;
+            let p = (1.0 - d / 30.0).max(0.0).powf(0.8) * (0.3 + 0.7 * castle_rock(x, z));
+            if d > 0.6 && !(gate && d < 14.0) && hash01(k, 3) < p * 0.95 {
+                let r =
+                    (0.9 + 2.6 * hash01(k, 4).powf(1.6)) * (1.0 + 0.9 * (1.0 - d / 30.0).max(0.0));
+                out.push((x, z, hash01(k, 5) * std::f32::consts::TAU, r, k));
+            }
+            gx += 4.0;
+        }
+        gz += 4.0;
+    }
+    out
 }
 
 /// The ground before the building sites are levelled.
@@ -1041,36 +1114,51 @@ pub fn in_water(x: f32, z: f32, margin: f32) -> bool {
     height(x, z) < WATER_LEVEL + margin
 }
 
-/// Vine rows on the terraces: (x, z, yaw) of each 5 m row, along the contours.
+/// Vine rows on the terraces (v1.28): (x, z, yaw) of the start of each 5 m row, which runs along the
+/// contour (the direction across the slope averaged over a few terraces), on any flat tread of the
+/// vineyard, up the whole slope; a row is kept only where its middle and both ends lie on one tread
+/// with no riser within 0.7 m of it.
 #[must_use]
 pub fn vine_rows() -> Vec<(f32, f32, f32)> {
+    const LEN: f32 = 5.0;
     let mut out = Vec::new();
-    let mut z = -130.0f32;
-    while z < -60.0 {
-        let mut x = -44.0f32;
-        while x < 104.0 {
-            let (jx, jz) = (
-                hash01(x as u32 ^ 0x55, z as u32) * 0.3,
-                hash01(z as u32, x as u32) * 0.6,
+    let mut z = -134.0f32;
+    while z < -58.0 {
+        let mut x = -46.0f32;
+        while x < 106.0 {
+            let (px, pz) = (
+                x + 0.6 * hash01(x as u32 ^ 0x55, z as u32),
+                z + 0.5 * hash01(z as u32, x as u32),
             );
-            let (px, pz) = (x + jx, z + jz);
-            let m = vineyard_mask(px, pz);
-            let h = height(px, pz);
-            let f = (h / 2.4).fract();
-            // Only on the flat part of a step, not on its riser.
-            if m > 0.85 && (0.1..0.6).contains(&f) && h > 6.0 {
-                let e = 1.0;
-                let (gx, gz) = (
-                    height(px + e, pz) - height(px - e, pz),
-                    height(px, pz + e) - height(px, pz - e),
-                );
-                // The contour direction is perpendicular to the gradient.
-                let yaw = (-gz).atan2(gx) * 0.0 + (gx).atan2(gz) + std::f32::consts::FRAC_PI_2;
-                out.push((px, pz, yaw));
+            x += LEN + 0.2;
+            if vineyard_mask(px, pz) < 0.6 || height(px, pz) < 5.0 {
+                continue;
             }
-            x += 5.2;
+            let e = 3.0;
+            let (gx, gz) = (
+                height(px + e, pz) - height(px - e, pz),
+                height(px, pz + e) - height(px, pz - e),
+            );
+            let g = gx.hypot(gz);
+            if g < 0.05 {
+                continue;
+            }
+            // Along the contour: perpendicular to the gradient; the row's local x is (cos yaw, -sin yaw).
+            let (tx, tz) = (-gz / g, gx / g);
+            let (nx, nz) = (gx / g, gz / g);
+            let h0 = height(px, pz);
+            let on_tread = [-0.5f32, 0.0, 0.5].iter().all(|k| {
+                let (cx, cz) = (px + tx * LEN * k, pz + tz * LEN * k);
+                (height(cx, cz) - h0).abs() < 0.1
+                    && (height(cx + nx * 0.7, cz + nz * 0.7) - h0).abs() < 0.1
+                    && (height(cx - nx * 0.7, cz - nz * 0.7) - h0).abs() < 0.1
+            });
+            if on_tread {
+                let yaw = (-tz).atan2(tx);
+                out.push((px - tx * LEN * 0.5, pz - tz * LEN * 0.5, yaw));
+            }
         }
-        z += 1.9;
+        z += 1.7;
     }
     out
 }
@@ -1161,8 +1249,25 @@ mod tests {
     #[test]
     fn vineyards_have_many_rows_on_the_hillside() {
         let rows = vine_rows();
-        assert!(rows.len() > 40, "{} rows", rows.len());
+        assert!(rows.len() > 150, "{} rows", rows.len());
         assert!(rows.iter().all(|r| r.0.is_finite() && r.2.is_finite()));
+        // Every row stands level along its length, on ground that is not a riser.
+        for (x, z, yaw) in &rows {
+            let (dx, dz) = (yaw.cos(), -yaw.sin());
+            let h = height(*x, *z);
+            for k in [0.5f32, 1.0] {
+                assert!(
+                    (height(x + dx * 5.0 * k, z + dz * 5.0 * k) - h).abs() < 0.2,
+                    "row at {x} {z}"
+                );
+            }
+        }
+        // Rows reach the upper terraces as well as the lower ones.
+        let hs: Vec<f32> = rows.iter().map(|r| height(r.0, r.1)).collect();
+        let (lo, hi) = hs
+            .iter()
+            .fold((f32::MAX, f32::MIN), |a, h| (a.0.min(*h), a.1.max(*h)));
+        assert!(hi - lo > 9.0, "{lo} to {hi}");
     }
 
     #[test]

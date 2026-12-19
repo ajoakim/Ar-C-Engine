@@ -237,6 +237,11 @@ pub struct AtmosphereSettings {
     /// is applied (1 = physical). A stylisation for scenes a few hundred metres across; the sky
     /// itself is never scaled.
     pub aerial_distance_scale: f32,
+    /// Factor on the light scattered into the view between the camera and scene geometry (1 =
+    /// physical). A scene that brightens its sky by raising `sun_irradiance` for looks sets this to
+    /// the reciprocal so the haze over the land stays physical while the sky and clouds keep the
+    /// boost; the planetary renderer leaves it at 1.
+    pub aerial_inscatter_gain: f32,
     /// Build the transmittance and multiple-scattering tables with compute kernels when the
     /// device supports them (ADR-0042); the fragment-built tables are used otherwise.
     pub compute_tables: bool,
@@ -284,6 +289,7 @@ impl AtmosphereSettings {
             moon: None,
             sidereal_angle: 0.0,
             aerial_distance_scale: 1.0,
+            aerial_inscatter_gain: 1.0,
             compute_tables: false,
         }
     }
@@ -318,6 +324,8 @@ impl AtmosphereSettings {
             && self.sidereal_angle.is_finite()
             && self.aerial_distance_scale.is_finite()
             && (0.0..=1.0e4).contains(&self.aerial_distance_scale)
+            && self.aerial_inscatter_gain.is_finite()
+            && (0.0..=1.0e4).contains(&self.aerial_inscatter_gain)
             && self.moon.is_none_or(|m| {
                 m.direction.iter().all(|v| v.is_finite())
                     && (m.direction.iter().map(|v| v * v).sum::<f32>() - 1.0).abs() < 0.01
@@ -518,6 +526,18 @@ mod tests {
             e[0] - sr[0] - sm - a.mie_absorption * 1000.0 * (-h * 1000.0 / 1200.0).exp()
         };
         assert!(oz(e_c, 25.0) > oz(e_lo, 5.0) && oz(e_c, 25.0) > oz(e_hi, 50.0));
+    }
+
+    #[test]
+    fn the_in_scatter_gain_defaults_to_one_and_must_be_sane() {
+        let mut a = earth();
+        assert_eq!(a.aerial_inscatter_gain, 1.0);
+        a.aerial_inscatter_gain = 0.5;
+        assert!(a.validate().is_ok());
+        a.aerial_inscatter_gain = -0.1;
+        assert!(a.validate().is_err());
+        a.aerial_inscatter_gain = f32::NAN;
+        assert!(a.validate().is_err());
     }
 
     #[test]
