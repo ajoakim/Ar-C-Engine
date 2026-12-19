@@ -1,5 +1,15 @@
 # Milestones
 
+## v1.28 Village photorealism, fourth pass (Shipped: 2026-12-19)
+
+**Delivered:** The cool distant forest fixed at its cause (the daylight sky boost also doubled the in-scatter over the land; `AtmosphereSettings::aerial_inscatter_gain` with default 1, planet frames byte-identical); the castle as a cut crag of stone ground and seeded boulders instead of a plinth; vine rows on every level terrace with alpha-cut leaves, visible wires and a close-up picture (ADR-0141).
+
+**Phases completed:** 4 phases (145-148), 1 of 4 requirements met, 2 met in part, 1 not attempted (ADR-0141)
+
+**Known gaps (tech debt):** unhazed conifer hue a little cooler than reference 8; the crag's rock face is smooth at distance and its earth bands step at 1.5 m; one vine row per terrace in the main shot and the west terraces are empty; no ground cloud shadows (the village lit shader has no cloud mask); the upper deck's parallax in motion is still unrecorded; nothing pushed.
+
+---
+
 ## v1.27 Village photorealism, third pass (Shipped: 2026-12-19)
 
 **Delivered:** Vine rows of leaf cards on posts and wires with grapes; the castle on a battered rough-stone footing with boulders instead of a tan slab; a second cloud deck (`CloudSettings::upper_deck`, altocumulus at 6.2 km drifting faster than the cumulus, density function with CPU twin and parity row); warmer tree tints (ADR-0140).
