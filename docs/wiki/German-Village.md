@@ -37,6 +37,10 @@ Needle textures were twice too dark to be green under any light, so the firs are
 ![The castle](images/village/castle.png)
 ![The valley](images/village/aerial.png)
 
+## Vines, castle foot and a second cloud deck (v1.27)
+
+Vine rows are posts, wires and a hedge of leaf cards with grapes; the castle stands on a battered rough-stone footing with boulders instead of a pale slab; `CloudSettings::upper_deck` adds a higher deck of altocumulus over the cumulus (ADR-0140).
+
 ## Photographic materials (v1.19)
 
 v1.19 replaced the procedural maps with scanned CC0 texture sets from [Poly Haven](https://polyhaven.com) (16 sets at 1K in `assets/photo`, each with its licence, author, source and retrieval date; ADR-0114): cobbles, three weathered plasters tinted into the town palette, oak beams and planks, terracotta tiles, slate, reed, rough and dressed stone, rusty iron, moss and earth, oak bark. Textures repeat at their real size, every building gets its own phase of the pattern, dirt and moss are baked into the crevices of the cobbles and stone from the occlusion maps, and the picture gets ACES tone mapping with a little film grain and chromatic aberration (ADR-0115; `--grain`, `--aberration`, `--tonemap`). `--procedural-textures` draws the v1.18 maps again.

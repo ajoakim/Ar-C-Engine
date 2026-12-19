@@ -136,6 +136,7 @@ pub fn setup(
             // Towering cumulus with crisp edges (v1.23, ADR-0132): a layer 3.3 km deep (v1.26: towers to 4.6 km, shear on the drift), marched at
             // 24 steps so a 150 m billow is resolved, thick enough to shade white to grey.
             cumulus: true,
+            upper_deck: 0.9,
             base_m: 1_300.0,
             top_m: 4_600.0,
             extinction_per_km: 12.0,

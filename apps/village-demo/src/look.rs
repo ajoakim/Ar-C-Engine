@@ -303,6 +303,7 @@ fn def(s: Surface) -> Def {
             [0.0; 3],
         ),
         Surface::Trim => plaster([0.98, 0.91, 0.7]),
+        Surface::Grape => d("cloth", Src::Flat, [0.09, 0.03, 0.12], 0.45, 0.0, [0.0; 3]),
         Surface::Soot => d("stone", Src::Flat, [0.03, 0.028, 0.026], 1.0, 0.0, [0.0; 3]),
         Surface::Puddle => d(
             "glass",
@@ -534,10 +535,10 @@ pub const TREE_TINTS: usize = 4;
 #[must_use]
 pub fn tree_tint(j: usize) -> [f32; 3] {
     [
-        [1.0, 1.0, 1.0],
-        [0.8, 1.0, 0.72],
+        [1.15, 1.05, 0.78],
+        [0.95, 1.05, 0.66],
         [1.3, 1.15, 0.6],
-        [0.9, 1.08, 0.9],
+        [1.05, 1.1, 0.78],
     ][j % TREE_TINTS]
 }
 
@@ -708,7 +709,7 @@ fn wet_gloss(orm: &ImportedTexture) -> ImportedTexture {
 }
 
 /// Every surface the town draws.
-pub const ALL: [Surface; 40] = [
+pub const ALL: [Surface; 41] = [
     Surface::Plaster,
     Surface::PlasterOchre,
     Surface::PlasterPeach,
@@ -748,6 +749,7 @@ pub const ALL: [Surface; 40] = [
     Surface::CastleStone,
     Surface::Trim,
     Surface::Soot,
+    Surface::Grape,
     Surface::Puddle,
 ];
 

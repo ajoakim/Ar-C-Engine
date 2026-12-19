@@ -225,7 +225,12 @@ impl PostUniform {
                 c.extinction_per_km,
                 c.gain,
             ];
-            self.c2 = [c.map_tilt_rad, f32::from(u8::from(c.cumulus)), 0.0, 0.0];
+            self.c2 = [
+                c.map_tilt_rad,
+                f32::from(u8::from(c.cumulus)),
+                c.upper_deck,
+                0.0,
+            ];
         }
     }
 }

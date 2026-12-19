@@ -485,16 +485,59 @@ fn cirrus_layer(o: vec3<f32>, d: vec3<f32>, t_max: f32, ang_px: f32) -> CloudOut
   return res;
 }
 
-// Both layers along a ray, in depth order (the cirrus is nearer from above the slab).
-fn cloud_total(o: vec3<f32>, d: vec3<f32>, t_max: f32, ang_px: f32, ip: vec2<i32>) -> CloudOut {
-  let low = cloud_layer(o, d, t_max, ang_px, ip);
-  let ci = cirrus_layer(o, d, t_max, ang_px);
-  var f = low;
-  var k = ci;
-  if (length(o) > bot_km() + CIRRUS_KM) {
-    f = ci;
-    k = low;
+// The upper deck (v1.27, ADR-0140): one slab of patchy altocumulus at 6.2 km, the cover map seen
+// at another longitude and drifting 2.2 times as fast, so it slides over the low layer; shaped by
+// `alto_density`, lit like the cumulus.
+const ALTO_KM: f32 = 6.2;
+fn alto_layer(o: vec3<f32>, d: vec3<f32>, t_max: f32, ang_px: f32) -> CloudOut {
+  var res: CloudOut;
+  res.rad = vec3<f32>(0.0);
+  res.a = 1.0;
+  res.dist = 0.0;
+  if (post.c2.z <= 0.0) {
+    return res;
   }
+  let rc = bot_km() + ALTO_KM;
+  let hit = sphere_hit(o, d, rc);
+  if (hit.y <= hit.x) {
+    return res;
+  }
+  var t = hit.y;
+  if (length(o) > rc) {
+    t = hit.x;
+  }
+  if (t <= 0.0 || t >= t_max) {
+    return res;
+  }
+  let p = o + d * t;
+  let up = p / rc;
+  let m = textureSampleLevel(cloud_tex, cloud_smp, cloud_uv(rot_y(up, 1.2 * post.c1.x + 2.3)), 0.0);
+  // The deck is mostly noise-shaped: the map only modulates it, so it does not vanish where the
+  // map has no weather at its shifted longitude.
+  let cover = (0.25 + 0.65 * m.r) * post.c2.z * 1.4;
+  if (cover <= 0.004) {
+    return res;
+  }
+  let foot = max(t * ang_px, 0.02);
+  let q = rot_y(p, 2.2 * post.c1.x + 0.7);
+  let wb = smoothstep(0.6 * foot, 2.5 * foot, 1.5);
+  let we = smoothstep(0.6 * foot, 2.5 * foot, 0.6);
+  let bn = mix(0.5, 0.65 * vn3(q * 0.4, 71u) + 0.35 * vn3(q * 1.1 + vec3<f32>(4.0), 73u), wb);
+  let en = mix(0.5, 0.6 * vn3(q * 1.6 + vec3<f32>(8.0), 75u) + 0.4 * vn3(q * 3.5, 77u), we);
+  let dens = alto_density(cover, en, bn);
+  if (dens <= 0.002) {
+    return res;
+  }
+  let path = 1.0 / max(abs(dot(d, up)), 0.2);
+  res.a = exp(-2.4 * dens * path);
+  let l = cloud_light(rc, up, dot(d, post.a_sun.xyz), 1.4 * dens, 0.55, 1.0);
+  res.rad = (1.0 - res.a) * l * 0.9;
+  res.dist = t;
+  return res;
+}
+
+// Front to back over two layers.
+fn over2(f: CloudOut, k: CloudOut) -> CloudOut {
   var res: CloudOut;
   res.rad = f.rad + f.a * k.rad;
   res.a = f.a * k.a;
@@ -502,6 +545,18 @@ fn cloud_total(o: vec3<f32>, d: vec3<f32>, t_max: f32, ang_px: f32, ip: vec2<i32
   let wb = f.a * (1.0 - k.a);
   res.dist = (f.dist * wf + k.dist * wb) / max(wf + wb, 1.0e-4);
   return res;
+}
+
+// The layers along a ray, in depth order: the low layer, the upper deck, the cirrus from below;
+// the reverse from above the cirrus slab.
+fn cloud_total(o: vec3<f32>, d: vec3<f32>, t_max: f32, ang_px: f32, ip: vec2<i32>) -> CloudOut {
+  let low = cloud_layer(o, d, t_max, ang_px, ip);
+  let al = alto_layer(o, d, t_max, ang_px);
+  let ci = cirrus_layer(o, d, t_max, ang_px);
+  if (length(o) > bot_km() + CIRRUS_KM) {
+    return over2(ci, over2(al, low));
+  }
+  return over2(low, over2(al, ci));
 }
 
 // Transmittance of the sun's light through the cloud layer at a surface point: samples of the

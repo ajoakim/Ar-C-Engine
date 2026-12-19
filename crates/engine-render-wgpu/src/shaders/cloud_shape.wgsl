@@ -10,6 +10,14 @@ fn cumulus_shear(hf: f32) -> f32 {
   let k = clamp(hf / 0.7, 0.0, 1.0);
   return 1.0 + 0.4 * k * k * (3.0 - 2.0 * k);
 }
+// The upper deck (v1.27, ADR-0140): patchy altocumulus from the map's cover, an erosion noise and
+// a billow noise; rounded puffs with clear sky between them. Only + - * / and clamp, so the CPU
+// twin `engine_render::alto_density` follows it.
+fn alto_density(cover: f32, en: f32, bn: f32) -> f32 {
+  let s = cover * (0.6 + 0.8 * bn) + (en - 0.5) * 0.3;
+  let x = clamp((s - 0.45) / 0.2, 0.0, 1.0);
+  return x * x * (3.0 - 2.0 * x);
+}
 fn cumulus_density(cover: f32, hf: f32, ef: f32, bn: f32) -> f32 {
   let s = cover * (0.55 + 0.9 * bn);
   let rise = 0.12 + 0.62 * hf;

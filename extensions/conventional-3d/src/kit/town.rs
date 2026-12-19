@@ -1966,24 +1966,98 @@ pub fn fountain(r: f32) -> Parts {
     p
 }
 
-/// A row of grape vines on posts, `len` long along x.
+/// A row of grape vines trained on posts and three wires, `len` long along x: a leafy hedge of
+/// leaf cards (the graded tree-leaf texture, so each row picks its own green and the inside is
+/// darker than the rim) with a few bunches of dark grapes (v1.27, ADR-0140).
 #[must_use]
 pub fn vine_row(len: f32, seed: u32) -> Parts {
     let mut p = Parts::new();
     let n = (len / 2.0).ceil() as u32;
+    let post_h = 1.7;
     for i in 0..=n {
         let x = len * i as f32 / n as f32;
         p.on(Surface::Timber)
-            .cuboid(v(x - 0.04, 0.0, -0.04), v(x + 0.04, 1.5, 0.04), 0.3);
+            .cuboid(v(x - 0.045, 0.0, -0.045), v(x + 0.045, post_h, 0.045), 0.3);
     }
-    let l = p.on(Surface::Leaf);
-    for i in 0..n * 3 {
-        let x = len * i as f32 / (n * 3) as f32;
-        let hgt = 0.9 + 0.35 * hash01(seed, i);
-        l.cuboid(
-            v(x, 0.25, -0.28),
-            v(x + len / (n * 3) as f32 * 1.05, hgt, 0.28),
-            0.5,
+    for y in [0.55f32, 1.05, 1.55] {
+        p.on(Surface::Iron)
+            .beam(v(0.0, y, 0.0), v(len, y, 0.0), 0.02, 0.02, Vec3::Y, 0.3);
+    }
+    // Each row picks a brightness band of the graded texture: young and old rows differ.
+    let row_tone = hash01(seed, 7777);
+    let cards = (len * 46.0) as u32;
+    let m = p.on(Surface::TreeLeaf);
+    let mut k = 0u32;
+    let r = |k: &mut u32| {
+        *k += 1;
+        hash01(seed.wrapping_mul(31).wrapping_add(5), *k)
+    };
+    for _ in 0..cards {
+        let x = len * r(&mut k);
+        // A hedge 0.55 m thick, fuller above the lower wire, with a ragged top.
+        let y = 0.3 + 1.5 * r(&mut k).powf(0.8);
+        let z = 0.27 * (r(&mut k) * 2.0 - 1.0);
+        let c = v(x, y, z);
+        let out = v(0.0, (y - 1.0) * 0.5, z).normalize_or_zero();
+        let ang = r(&mut k) * std::f32::consts::TAU;
+        let tilt = (r(&mut k) - 0.5) * 1.2;
+        let along = v(ang.cos(), tilt, ang.sin() * 0.7).normalize();
+        let across = along.cross(out).normalize_or_zero();
+        let s = 0.2 + 0.16 * r(&mut k);
+        let nrm = (along.cross(across).normalize_or_zero() * out.dot(Vec3::Z).signum() * 0.4
+            + out * 0.9
+            + Vec3::Y * 0.2)
+            .normalize();
+        let depth = (z.abs() / 0.27).clamp(0.0, 1.0);
+        let top = ((y - 0.3) / 1.5).clamp(0.0, 1.0);
+        let v0 = 0.76
+            * (0.15
+                + 0.4 * (1.0 - depth * 0.5)
+                + 0.25 * top
+                + 0.5 * row_tone
+                + 0.2 * (r(&mut k) - 0.5))
+                .clamp(0.0, 1.0);
+        let u0 = r(&mut k);
+        let uv = |a: f32, b: f32| [u0 + a * 0.24, v0 + b * 0.24];
+        let q = [
+            c - along * s,
+            c + across * s * 0.6,
+            c + along * s,
+            c - across * s * 0.6,
+        ];
+        let t = [uv(0.0, 0.5), uv(0.5, 0.0), uv(1.0, 0.5), uv(0.5, 1.0)];
+        m.quad_uv(q, nrm, t);
+        // The back face, wound the other way.
+        m.quad_uv(
+            [q[3], q[2], q[1], q[0]],
+            (-nrm * 0.6 + Vec3::Y * 0.4).normalize(),
+            [t[3], t[2], t[1], t[0]],
+        );
+    }
+    // Bunches hang under the leaves on the south side.
+    let g = p.on(Surface::Grape);
+    for i in 0..n * 2 {
+        let x = len * (i as f32 + 0.3 + 0.4 * hash01(seed, i + 100)) / (n * 2) as f32;
+        let mut b = MeshBuilder::new();
+        b.revolve(
+            Vec3::ZERO,
+            &[
+                [0.0, 0.0],
+                [0.035, 0.03],
+                [0.05, 0.12],
+                [0.03, 0.2],
+                [0.0, 0.26],
+            ],
+            6,
+            0.2,
+        );
+        g.append_at(
+            &b,
+            v(
+                x,
+                0.5 + 0.2 * hash01(seed, i + 200),
+                0.2 * (hash01(seed, i + 300) - 0.5),
+            ),
         );
     }
     p
@@ -2375,6 +2449,91 @@ fn merlons(m: &mut MeshBuilder, along_x: bool, a: f32, b: f32, c: f32, y: f32, o
     }
 }
 
+/// A lumpy faceted boulder of rough stone: radii `r` (x, y, z) about `c`, its lower half buried.
+fn rock(m: &mut MeshBuilder, c: Vec3, r: Vec3, seed: u32) {
+    const N: u32 = 9;
+    let ring = |y: f32, rad: f32, phase: f32, salt: u32| -> Vec<Vec3> {
+        (0..N)
+            .map(|k| {
+                let a = (k as f32 + phase + 0.5 * hash01(seed + salt, k)) / N as f32 * 2.0 * PI;
+                let j = 0.6 + 0.85 * hash01(seed + salt + 50, k);
+                c + v(a.cos() * r.x * rad * j, y * r.y, a.sin() * r.z * rad * j)
+            })
+            .collect()
+    };
+    let top = c + v(0.0, r.y * (0.85 + 0.3 * hash01(seed, 99)), 0.0);
+    let (r1, r2) = (ring(0.45, 0.8, 0.0, 1), ring(-0.2, 1.0, 0.4, 2));
+    let mut face = |a: Vec3, b: Vec3, d: Vec3| {
+        let n = (b - a).cross(d - a);
+        if n.dot((a + b + d) / 3.0 - c) >= 0.0 {
+            m.tri([a, b, d], 2.2);
+        } else {
+            m.tri([a, d, b], 2.2);
+        }
+    };
+    for k in 0..N as usize {
+        let k1 = (k + 1) % N as usize;
+        face(top, r1[k], r1[k1]);
+        face(r1[k], r2[k], r2[k1]);
+        face(r1[k], r2[k1], r1[k1]);
+    }
+}
+
+/// The foot of the castle (v1.27, ADR-0140): a battered footing of rough stone that runs well
+/// into the hill, and a skirt of half-buried boulders round it (none before the gate), so the
+/// walls stand on rock instead of a pale slab. `ex`, `ez` are the half extents at the top.
+fn castle_foot(m: &mut MeshBuilder, ex: f32, ez: f32, flare: f32) {
+    let (top, bottom) = (0.4f32, -14.0f32);
+    let c = |e: f32, f: f32, y: f32| {
+        [
+            v(-ex - e, y, ez + f),
+            v(ex + e, y, ez + f),
+            v(ex + e, y, -ez - f),
+            v(-ex - e, y, -ez - f),
+        ]
+    };
+    let (b, t) = (c(flare, flare, bottom), c(0.0, 0.0, top));
+    for i in 0..4 {
+        let j = (i + 1) % 4;
+        m.quad([b[i], b[j], t[j], t[i]], 3.0);
+    }
+    m.quad([t[3], t[2], t[1], t[0]], 3.0);
+    // Boulders along the perimeter on two tiers of the batter (the lowest buried in the hill),
+    // larger on the lower tiers, none before the gate.
+    let perim = 2.0 * (2.0 * ex + 2.0 * ez);
+    let n = (perim / 4.2) as u32;
+    for tier in 0..2u32 {
+        let y = -0.8 - 4.6 * tier as f32;
+        let out_at = flare * (top - y) / (top - bottom);
+        for i in 0..n {
+            let id = tier * 1000 + i;
+            let d = (i as f32 + 0.5 * tier as f32 + 0.4 * hash01(30, id)) / n as f32 * perim;
+            let (x, z, nx, nz) = if d < 2.0 * ex {
+                (-ex + d, ez, 0.0, 1.0)
+            } else if d < 2.0 * ex + 2.0 * ez {
+                (ex, ez - (d - 2.0 * ex), 1.0, 0.0)
+            } else if d < 4.0 * ex + 2.0 * ez {
+                (ex - (d - 2.0 * ex - 2.0 * ez), -ez, 0.0, -1.0)
+            } else {
+                (-ex, -ez + (d - 4.0 * ex - 2.0 * ez), -1.0, 0.0)
+            };
+            if nz > 0.5 && x.abs() < 7.0 && tier == 0 {
+                continue;
+            }
+            let off = out_at + 0.4 + 0.8 * hash01(31, id);
+            let big = 1.0 + 0.25 * tier as f32 + 0.4 * hash01(32, id);
+            let h = (1.3 + 1.6 * hash01(33, id)) * big;
+            let rad = (1.8 + 1.6 * hash01(34, id)) * big;
+            rock(
+                m,
+                v(x + nx * off, y, z + nz * off),
+                v(rad, h, rad * (0.7 + 0.5 * hash01(36, id))),
+                1000 + id * 7,
+            );
+        }
+    }
+}
+
 /// A narrow slit on a wall face: `base` is its bottom middle, `normal` the outward direction of the
 /// face (horizontal), `w` by `h` metres, drawn as a dark window leaf.
 fn slit(m: &mut MeshBuilder, base: Vec3, normal: Vec3, w: f32, h: f32) {
@@ -2431,12 +2590,8 @@ pub fn castle() -> Parts {
     let mut out = Parts::new();
     let (hx, hz, t) = (21.0f32, 16.0f32, 1.8f32);
     let wall_h = 9.0;
+    castle_foot(out.on(Surface::CastleStone), hx + 0.6, hz + 0.6, 5.0);
     let a = out.on(Surface::Ashlar);
-    a.cuboid(
-        v(-hx - 0.6, -3.0, -hz - 0.6),
-        v(hx + 0.6, 0.0, hz + 0.6),
-        1.5,
-    );
     // Dressings in ashlar: the corbelled parapets with their merlons (outer faces: -z north,
     // +x east, -x west, +z south).
     for (along_x, a0, a1, c, dir) in [
@@ -2726,6 +2881,15 @@ mod tests {
         well_formed(&cafe_set(1));
         well_formed(&fountain(2.4));
         well_formed(&vine_row(12.0, 1));
+        // v1.27: a vine row is a canopy of leaf cards, wires and grapes, not a box.
+        let vines = vine_row(5.0, 3);
+        assert!(vines.0.contains_key(&Surface::TreeLeaf) && vines.0.contains_key(&Surface::Iron));
+        assert!(vines.0[&Surface::TreeLeaf].triangles() > 200);
+        // v1.27: the castle stands on a rough-stone footing deep in the hill, with boulders.
+        let castle = castle();
+        well_formed(&castle);
+        let (lo, _) = castle.bounds();
+        assert!(lo.y < -13.0, "footing reaches {}", lo.y);
     }
 
     #[test]

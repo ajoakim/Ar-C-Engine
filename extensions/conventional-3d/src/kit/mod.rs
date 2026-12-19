@@ -119,6 +119,8 @@ pub enum Surface {
     /// Light plaster trim (string courses): plaster that is not baked into the weathered wall
     /// lookup, so a thin band does not carry a wall's streaks (v1.26).
     Trim,
+    /// Dark grapes on the vines (v1.27).
+    Grape,
     /// Soot: the flue end of a chimney stack (v1.26).
     Soot,
     /// A film of standing water on the paving; drawn only in the wet state (v1.24).

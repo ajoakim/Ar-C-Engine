@@ -104,6 +104,10 @@ pub struct CloudSettings {
     /// Shape the layer as discrete cumulus (v1.23, ADR-0132): crisp edged towers whose height
     /// grows with the cover, instead of the planet map's soft sheets.
     pub cumulus: bool,
+    /// Strength (0 off, up to 1) of a second, higher deck of patchy altocumulus at 6.2 km that
+    /// drifts faster than the lower layer (v1.27, ADR-0140): a camera that moves sees the two decks
+    /// slide over each other. One thin slab, so it costs one sample per ray.
+    pub upper_deck: f32,
 }
 
 impl CloudSettings {
@@ -121,6 +125,7 @@ impl CloudSettings {
             map: None,
             map_tilt_rad: 0.0,
             cumulus: false,
+            upper_deck: 0.0,
         }
     }
 
@@ -139,6 +144,8 @@ impl CloudSettings {
             && self.time_s.is_finite()
             && self.drift_rad_per_s.is_finite()
             && self.map_tilt_rad.is_finite()
+            && self.upper_deck.is_finite()
+            && (0.0..=1.0).contains(&self.upper_deck)
             && self.map.as_ref().is_none_or(|m| m.validate().is_ok());
         if ok {
             Ok(())
@@ -159,6 +166,16 @@ pub fn cumulus_density(cover: f32, hf: f32, ef: f32, bn: f32) -> f32 {
     let x = ((s - rise + bite) / 0.14).clamp(0.0, 1.0);
     let base = (hf / 0.05).clamp(0.0, 1.0);
     x * x * (3.0 - 2.0 * x) * (base * base * (3.0 - 2.0 * base))
+}
+
+/// CPU twin of `alto_density` in `cloud_shape.wgsl`: the density in `[0, 1]` of the upper deck of
+/// patchy altocumulus from the map's `cover`, an erosion noise `en` and a billow noise `bn` (both in
+/// `[0, 1]`): rounded puffs with clear sky between them where the cover is thin.
+#[must_use]
+pub fn alto_density(cover: f32, en: f32, bn: f32) -> f32 {
+    let s = cover * (0.6 + 0.8 * bn) + (en - 0.5) * 0.3;
+    let x = ((s - 0.45) / 0.2).clamp(0.0, 1.0);
+    x * x * (3.0 - 2.0 * x)
 }
 
 /// CPU twin of `cumulus_shear` in `cloud_shape.wgsl`: the factor on the layer's drift at height

@@ -1050,7 +1050,7 @@ pub fn vine_rows() -> Vec<(f32, f32, f32)> {
         let mut x = -44.0f32;
         while x < 104.0 {
             let (jx, jz) = (
-                hash01(x as u32 ^ 0x55, z as u32) * 2.0,
+                hash01(x as u32 ^ 0x55, z as u32) * 0.3,
                 hash01(z as u32, x as u32) * 0.6,
             );
             let (px, pz) = (x + jx, z + jz);
@@ -1068,7 +1068,7 @@ pub fn vine_rows() -> Vec<(f32, f32, f32)> {
                 let yaw = (-gz).atan2(gx) * 0.0 + (gx).atan2(gz) + std::f32::consts::FRAC_PI_2;
                 out.push((px, pz, yaw));
             }
-            x += 6.0;
+            x += 5.2;
         }
         z += 1.9;
     }
