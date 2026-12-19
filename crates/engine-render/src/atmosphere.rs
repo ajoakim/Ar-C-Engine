@@ -161,6 +161,14 @@ pub fn cumulus_density(cover: f32, hf: f32, ef: f32, bn: f32) -> f32 {
     x * x * (3.0 - 2.0 * x) * (base * base * (3.0 - 2.0 * base))
 }
 
+/// CPU twin of `cumulus_shear` in `cloud_shape.wgsl`: the factor on the layer's drift at height
+/// fraction `hf` (1 at the base, 1.4 from 0.7 of the way up).
+#[must_use]
+pub fn cumulus_shear(hf: f32) -> f32 {
+    let k = (hf / 0.7).clamp(0.0, 1.0);
+    1.0 + 0.4 * k * k * (3.0 - 2.0 * k)
+}
+
 /// A planet atmosphere and where the sun and the planet are for one frame.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AtmosphereSettings {

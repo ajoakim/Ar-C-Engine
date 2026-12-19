@@ -3,6 +3,13 @@
 // CPU twin `engine_render::cumulus_density` follows it exactly. A cloud of strength `s` reaches
 // as high as the rising threshold lets it: weak cover makes a flat puff with a flat base, strong
 // cover a tower, and the erosion bites harder with height so the tops are cauliflower, not haze.
+// Wind shear (v1.26, ADR-0138): the factor on the layer's drift at height fraction `hf`. The air
+// near the base drifts at the layer's rate and the tops faster, so the towers lean downwind and
+// the high billows slide over the low ones (parallax between the levels of one layer).
+fn cumulus_shear(hf: f32) -> f32 {
+  let k = clamp(hf / 0.7, 0.0, 1.0);
+  return 1.0 + 0.4 * k * k * (3.0 - 2.0 * k);
+}
 fn cumulus_density(cover: f32, hf: f32, ef: f32, bn: f32) -> f32 {
   let s = cover * (0.55 + 0.9 * bn);
   let rise = 0.12 + 0.62 * hf;

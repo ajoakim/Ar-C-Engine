@@ -30,6 +30,13 @@ Wall weathering is a texture, not geometry (ADR-0136): each plaster photograph i
 ![A weathered wall](images/village/wall.png)
 ![The meadow](images/village/stream.png)
 
+## Greener vegetation, long walls and the castle (v1.26)
+
+Needle textures were twice too dark to be green under any light, so the firs are brighter and the meadow tint more saturated (ADR-0139); the wall bake is two periods wide, string courses are no longer weathered as walls, chimneys are sooted and the castle is drawn from a weathered stone bake (ADR-0138); the cumulus layer has a wind shear and darker bases.
+
+![The castle](images/village/castle.png)
+![The valley](images/village/aerial.png)
+
 ## Photographic materials (v1.19)
 
 v1.19 replaced the procedural maps with scanned CC0 texture sets from [Poly Haven](https://polyhaven.com) (16 sets at 1K in `assets/photo`, each with its licence, author, source and retrieval date; ADR-0114): cobbles, three weathered plasters tinted into the town palette, oak beams and planks, terracotta tiles, slate, reed, rough and dressed stone, rusty iron, moss and earth, oak bark. Textures repeat at their real size, every building gets its own phase of the pattern, dirt and moss are baked into the crevices of the cobbles and stone from the occlusion maps, and the picture gets ACES tone mapping with a little film grain and chromatic aberration (ADR-0115; `--grain`, `--aberration`, `--tonemap`). `--procedural-textures` draws the v1.18 maps again.

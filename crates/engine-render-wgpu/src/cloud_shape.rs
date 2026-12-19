@@ -3,16 +3,16 @@
 //! `engine_render::cumulus_density`. The function is `+ - * /` and `clamp` only, so the two sides
 //! agree to float rounding.
 
-use engine_render::cumulus_density;
+use engine_render::{cumulus_density, cumulus_shear};
 
 const KERNEL: &str = r"
 @group(0) @binding(0) var<storage, read> inp: array<vec4<f32>>;
-@group(0) @binding(1) var<storage, read_write> out: array<f32>;
+@group(0) @binding(1) var<storage, read_write> out: array<vec2<f32>>;
 @compute @workgroup_size(64)
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   if (gid.x < arrayLength(&inp)) {
     let v = inp[gid.x];
-    out[gid.x] = cumulus_density(v.x, v.y, v.z, v.w);
+    out[gid.x] = vec2<f32>(cumulus_density(v.x, v.y, v.z, v.w), cumulus_shear(v.y));
   }
 }";
 
@@ -31,7 +31,7 @@ fn grid() -> Vec<[f32; 4]> {
     v
 }
 
-fn run(device: &wgpu::Device, queue: &wgpu::Queue, input: &[[f32; 4]]) -> Vec<f32> {
+fn run(device: &wgpu::Device, queue: &wgpu::Queue, input: &[[f32; 4]]) -> Vec<[f32; 2]> {
     let src = format!("{}{KERNEL}", crate::post::SHADER_CLOUD_SHAPE);
     let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("cloud-shape-test"),
@@ -45,7 +45,7 @@ fn run(device: &wgpu::Device, queue: &wgpu::Queue, input: &[[f32; 4]]) -> Vec<f3
         compilation_options: wgpu::PipelineCompilationOptions::default(),
         cache: None,
     });
-    let bytes = (input.len() * 4) as u64;
+    let bytes = (input.len() * 8) as u64;
     let inp = wgpu::util::DeviceExt::create_buffer_init(
         device,
         &wgpu::util::BufferInitDescriptor {
@@ -112,7 +112,8 @@ fn the_cumulus_shape_matches_its_twin() {
         let mut worst = 0.0_f32;
         for (v, g) in input.iter().zip(&got) {
             let want = cumulus_density(v[0], v[1], v[2], v[3]);
-            worst = worst.max((want - g).abs());
+            worst = worst.max((want - g[0]).abs());
+            worst = worst.max((cumulus_shear(v[1]) - g[1]).abs());
         }
         println!(
             "cloud shape on {name}: worst {worst:e} over {} points",
@@ -122,6 +123,10 @@ fn the_cumulus_shape_matches_its_twin() {
         ran += 1;
     }
     let _ = ran;
+    // The shear: the drift at the base, a little faster with height, flat from 0.7 of the way up.
+    assert_eq!(cumulus_shear(0.0), 1.0);
+    assert!((cumulus_shear(0.7) - 1.4).abs() < 1e-6 && cumulus_shear(1.0) == cumulus_shear(0.7));
+    assert!(cumulus_shear(0.5) > cumulus_shear(0.3));
     // The twin itself: flat base, a cloud only where the cover beats the rising threshold.
     assert_eq!(
         cumulus_density(0.5, 0.0, 0.5, 0.5),

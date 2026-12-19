@@ -260,7 +260,7 @@ fn cloud_density(p: vec3<f32>, foot: f32, detail: bool) -> f32 {
   if (post.c2.y > 0.5) {
     // Cumulus (v1.23, ADR-0132): billows of 0.6 to 2 km and, with detail, the erosion octaves
     // decide where the cloud stands and how high; the shape is `cumulus_density`.
-    let qc = rot_y(p, post.c1.x);
+    let qc = rot_y(p, post.c1.x * cumulus_shear(hf));
     let wb = smoothstep(0.6 * foot, 2.5 * foot, 2.0);
     let bn = mix(0.5, 0.65 * vn3(qc * 0.55, 41u) + 0.35 * vn3(qc * 1.6 + vec3<f32>(7.0), 43u), wb);
     var ec = 0.5;
@@ -358,7 +358,9 @@ fn cloud_light(r: f32, up: vec3<f32>, cos_vs: f32, tau_s: f32, hf: f32, pw: f32)
   }
   let irr = irr_lookup(mu_s, r);
   let bounce = post.a_ground.xyz * (tsun * max(mu_s, 0.0) + irr) * (1.0 - hf) * 0.5;
-  let amb = e_sun * (irr * mix(0.7, 1.0, hf) + bounce) * (1.0 / (4.0 * PI));
+  // A cumulus has a dark base and a bright top: less sky light reaches its underside (v1.26).
+  let low = select(0.7, 0.55, post.c2.y > 0.5);
+  let amb = e_sun * (irr * mix(low, 1.0, hf) + bounce) * (1.0 / (4.0 * PI));
   // Starlight and airglow floor, so clouds on the night side are visible against the sea.
   let night = vec3<f32>(0.0035, 0.0050, 0.0095) * 0.35;
   return (e_sun * tsun * sun_l * pw + amb + night) * post.c1.w;

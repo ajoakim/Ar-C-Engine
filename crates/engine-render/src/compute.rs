@@ -654,10 +654,10 @@ pub const CORE_KERNEL_PARITY: [KernelParityRow; 9] = [
         test: "crates/engine-render-wgpu/src/shafts.rs",
     },
     KernelParityRow {
-        kernel: "cumulus_density",
+        kernel: "cumulus_density and cumulus_shear",
         shader: "crates/engine-render-wgpu/src/shaders/cloud_shape.wgsl",
-        cpu_twin: "cumulus_density",
-        tolerance: "1e-4 absolute on the density (worst seen 1.1e-6 on hardware, 0 on WARP: + - * / and clamp only, a 3575 point grid)",
+        cpu_twin: "cumulus_density, cumulus_shear",
+        tolerance: "1e-4 absolute on the density and the shear (worst seen 1.1e-6 on hardware, 0 on WARP: + - * / and clamp only, a 3575 point grid)",
         adapters: "Intel Arc B580 (Vulkan) and WARP (DX12 Basic Render Driver)",
         test: "crates/engine-render-wgpu/src/cloud_shape.rs",
     },

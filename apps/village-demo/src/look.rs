@@ -294,6 +294,16 @@ fn def(s: Surface) -> Def {
         Surface::CanvasBlue => d("cloth", Src::Flat, [0.1, 0.22, 0.55], 0.95, 0.0, [0.0; 3]),
         Surface::CanvasWhite => d("cloth", Src::Flat, [0.6, 0.57, 0.5], 0.95, 0.0, [0.0; 3]),
         Surface::CanvasYellow => d("cloth", Src::Flat, [0.8, 0.55, 0.12], 0.95, 0.0, [0.0; 3]),
+        Surface::CastleStone => d(
+            "stone",
+            Src::Pack("rock030"),
+            [0.85, 0.82, 0.78],
+            1.0,
+            0.0,
+            [0.0; 3],
+        ),
+        Surface::Trim => plaster([0.98, 0.91, 0.7]),
+        Surface::Soot => d("stone", Src::Flat, [0.03, 0.028, 0.026], 1.0, 0.0, [0.0; 3]),
         Surface::Puddle => d(
             "glass",
             Src::Flat,
@@ -432,6 +442,7 @@ fn photo(s: Surface) -> Option<Ph> {
         Surface::Tile => p("roof_clay", [1.0; 3], 0.5, 1.2, None),
         Surface::Slate => p("roof_slate", [1.0; 3], 0.5, 1.2, None),
         Surface::Stone => deep(p("stone_old", [0.8; 3], 1.0, 1.0, moss), 0.02),
+        Surface::CastleStone => deep(p("stone_old", [0.62, 0.6, 0.58], 1.0, 1.0, moss), 0.02),
         Surface::Ashlar => deep(p("stone_ashlar", [0.85, 0.8, 0.74], 1.5, 1.0, None), 0.015),
         Surface::Paving => deep(p("cobble_a", [1.0; 3], 0.8, 1.2, dirt), 0.03),
         Surface::Iron => p("iron_rust", [0.16, 0.15, 0.14], 1.0, 1.0, None),
@@ -503,7 +514,8 @@ fn age_plaster(t: &mut ImportedTexture, seed: u32) {
 pub fn is_wall_plaster(s: Surface) -> bool {
     matches!(
         s,
-        Surface::Plaster
+        Surface::CastleStone
+            | Surface::Plaster
             | Surface::PlasterOchre
             | Surface::PlasterPeach
             | Surface::PlasterBlue
@@ -523,9 +535,9 @@ pub const TREE_TINTS: usize = 4;
 pub fn tree_tint(j: usize) -> [f32; 3] {
     [
         [1.0, 1.0, 1.0],
-        [0.78, 0.95, 0.72],
+        [0.8, 1.0, 0.72],
         [1.3, 1.15, 0.6],
-        [0.9, 1.05, 0.95],
+        [0.9, 1.08, 0.9],
     ][j % TREE_TINTS]
 }
 
@@ -535,7 +547,7 @@ pub const GROUND_TONES: usize = 8;
 /// Colour factor of meadow tone `j` (0 lush and dark green, `GROUND_TONES - 1` dry and yellow).
 fn ground_tone(j: usize) -> [f32; 3] {
     let t = j as f32 / (GROUND_TONES - 1) as f32;
-    [0.7 + 0.5 * t, 1.0 - 0.08 * t, 0.9 - 0.25 * t]
+    [0.8 + 0.4 * t, 1.0 - 0.06 * t, 0.9 - 0.3 * t]
 }
 
 /// How many hue and value variants of each wall material there are; a building takes one.
@@ -550,20 +562,21 @@ fn wall_tone(j: u8) -> [f32; 3] {
 }
 
 /// The weathered wall maps of a plaster photograph, shaded (a north wall) or not: the photograph
-/// at most 512 px, slightly desaturated, baked by `texgen::weathered_wall`. Cached, as the bake
+/// at most 384 px, slightly desaturated, baked by `texgen::weathered_wall`. Cached, as the bake
 /// is the slow part and a test builds many villages. `None` when the set's maps differ in size.
 fn wall_bake(
     root: &Path,
     name: &str,
     maps: [&ImportedTexture; 3],
     shade: bool,
+    stone: bool,
 ) -> Option<Arc<MaterialMaps>> {
-    type Cache = BTreeMap<(PathBuf, String, bool, u32), Arc<MaterialMaps>>;
+    type Cache = BTreeMap<(PathBuf, String, bool, u32, bool), Arc<MaterialMaps>>;
     static CACHE: Mutex<Cache> = Mutex::new(BTreeMap::new());
     let mut cache = CACHE
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let src = maps.map(|t| shrink(t, 512));
+    let src = maps.map(|t| shrink(t, 384));
     if src
         .iter()
         .any(|t| (t.width, t.height) != (src[0].width, src[0].height))
@@ -573,7 +586,13 @@ fn wall_bake(
     }
     Some(
         cache
-            .entry((root.to_path_buf(), name.to_owned(), shade, src[0].width))
+            .entry((
+                root.to_path_buf(),
+                name.to_owned(),
+                shade,
+                src[0].width,
+                stone,
+            ))
             .or_insert_with(|| {
                 let [mut albedo, normal, orm] = src;
                 for px in albedo.rgba8.as_chunks_mut::<4>().0.iter_mut() {
@@ -584,7 +603,12 @@ fn wall_bake(
                     }
                 }
                 let seed = name.len() as u32 * 131 + u32::from(name.as_bytes()[name.len() - 1]);
-                Arc::new(texgen::weathered_wall(
+                let bake = if stone {
+                    texgen::weathered_stone
+                } else {
+                    texgen::weathered_wall
+                };
+                Arc::new(bake(
                     &MaterialMaps {
                         albedo,
                         normal,
@@ -684,7 +708,7 @@ fn wet_gloss(orm: &ImportedTexture) -> ImportedTexture {
 }
 
 /// Every surface the town draws.
-pub const ALL: [Surface; 37] = [
+pub const ALL: [Surface; 40] = [
     Surface::Plaster,
     Surface::PlasterOchre,
     Surface::PlasterPeach,
@@ -721,6 +745,9 @@ pub const ALL: [Surface; 37] = [
     Surface::CanvasBlue,
     Surface::CanvasWhite,
     Surface::CanvasYellow,
+    Surface::CastleStone,
+    Surface::Trim,
+    Surface::Soot,
     Surface::Puddle,
 ];
 
@@ -992,9 +1019,13 @@ pub fn build(
             };
             if let Some((wall_name, wall_maps)) = wall_src {
                 for shade in [false, true] {
-                    let Some(baked) =
-                        wall_bake(photos.unwrap_or(Path::new("")), wall_name, wall_maps, shade)
-                    else {
+                    let Some(baked) = wall_bake(
+                        photos.unwrap_or(Path::new("")),
+                        wall_name,
+                        wall_maps,
+                        shade,
+                        s == Surface::CastleStone,
+                    ) else {
                         break;
                     };
                     let rough = (d.rough * rough_k).clamp(0.02, 1.0);
@@ -1068,7 +1099,7 @@ pub fn build(
         [2.6, 2.7, 3.0]
     } else {
         let k = if ground_photo.is_some() {
-            [0.52, 0.97, 0.5]
+            [0.44, 0.97, 0.36]
         } else {
             [0.5, 0.72, 0.38]
         };
@@ -1219,7 +1250,9 @@ mod tests {
         for s in ALL {
             assert_eq!(
                 is_wall_plaster(s),
-                photo(s).is_some_and(|p| p.set.starts_with("plaster")) && s != Surface::PlasterDamp,
+                (photo(s).is_some_and(|p| p.set.starts_with("plaster"))
+                    && s != Surface::PlasterDamp)
+                    || s == Surface::CastleStone,
                 "{s:?}"
             );
         }

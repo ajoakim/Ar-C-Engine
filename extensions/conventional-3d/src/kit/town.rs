@@ -659,8 +659,21 @@ fn wall_face(
         );
     } else {
         // Plain plaster: a light string course under the top edge and corner quoins.
-        out.on(Surface::PlasterCream)
+        out.on(Surface::Trim)
             .cuboid(v(0.0, h - 0.2, -0.03), v(len, h - 0.04, 0.07), 1.0);
+        // Rain from the eave: streaks hanging from the roof edge at a few rafter ends.
+        if hash01(look.seed + tag, 160) > 0.4 {
+            let d = out.on(Surface::PlasterDamp);
+            let n = (len / 1.4) as u32;
+            for i in 0..n {
+                if hash01(look.seed + tag, 161 + i) < 0.55 {
+                    continue;
+                }
+                let fx = len * (i as f32 + 0.2 + 0.6 * hash01(look.seed + tag, 190 + i)) / n as f32;
+                let drop = 0.5 + 1.1 * hash01(look.seed + tag, 220 + i);
+                d.cuboid(v(fx, h - 0.2 - drop, 0.0), v(fx + 0.1, h - 0.2, 0.012), 0.5);
+            }
+        }
         let q = out.on(Surface::Ashlar);
         q.cuboid(v(0.0, 0.0, -0.03), v(0.35, h, 0.07), 1.0);
         q.cuboid(v(len - 0.35, 0.0, -0.03), v(len, h, 0.07), 1.0);
@@ -1162,6 +1175,22 @@ fn roof(out: &mut Parts, s: &RoofSpec) {
         let pair = hash01(s.seed, 711) > 0.7;
         let stacks: &[f32] = if pair { &[-0.5, 0.5] } else { &[0.0] };
         let hw = if pair { 0.24 } else { 0.34 };
+        let stack_x = |dx: &f32| (cx + dx).clamp(-s.w * 0.5 + 0.6, s.w * 0.5 - 0.6);
+        // Soot: the flue end of the stack is black, with a tongue down the front.
+        let soot = out.on(Surface::Soot);
+        for dx in stacks {
+            let c = stack_x(dx);
+            soot.cuboid(
+                v(c - hw - 0.01, hi - 0.45, -hw - 0.01),
+                v(c + hw + 0.01, hi, hw + 0.01),
+                0.8,
+            );
+            soot.cuboid(
+                v(c - 0.1, hi - 1.3, hw),
+                v(c + 0.1, hi - 0.45, hw + 0.012),
+                0.5,
+            );
+        }
         let st = out.on(mat);
         for dx in stacks {
             let c = (cx + dx).clamp(-s.w * 0.5 + 0.6, s.w * 0.5 - 0.6);
@@ -2423,12 +2452,13 @@ pub fn castle() -> Parts {
     // The gatehouse: higher than the wall, a pointed arched passage, a corbelled parapet.
     let mut gate = MeshBuilder::new();
     arched_wall(&mut gate, 9.0, 13.0, 6.0, 4.5, 2.1, 3.6, 1.5, true);
-    out.on(Surface::Stone).append_at(&gate, v(-4.5, 0.0, hz));
+    out.on(Surface::CastleStone)
+        .append_at(&gate, v(-4.5, 0.0, hz));
     let a = out.on(Surface::Ashlar);
     machicolation(a, true, -4.5, 4.5, hz, 1.0, 13.0);
     merlons(a, true, -4.5, 4.5, hz + 0.6, 13.0, -0.6);
     // The curtain wall in rough stone: north, east, west and the two halves of the south wall.
-    let s = out.on(Surface::Stone);
+    let s = out.on(Surface::CastleStone);
     s.cuboid(v(-hx, 0.0, -hz), v(hx, wall_h, -hz + t), 2.2);
     s.cuboid(v(hx - t, 0.0, -hz), v(hx, wall_h, hz), 2.2);
     s.cuboid(v(-hx, 0.0, -hz), v(-hx + t, wall_h, hz), 2.2);
@@ -2465,11 +2495,11 @@ pub fn castle() -> Parts {
             } else {
                 Surface::Tile
             };
-            let tw = round_tower_roofed(3.6, 14.0, 9.0, false, Surface::Stone, roof);
+            let tw = round_tower_roofed(3.6, 14.0, 9.0, false, Surface::CastleStone, roof);
             out.place_at(&tw, v(sx * hx, -1.0, sz * hz));
         }
     }
-    let a = out.on(Surface::Stone);
+    let a = out.on(Surface::CastleStone);
     // The keep, with a hipped roof and a turret on its corner.
     a.cuboid(v(-15.0, 0.0, -13.0), v(-4.0, 27.0, -2.0), 2.2);
     let d = out.on(Surface::Ashlar);
@@ -2484,7 +2514,7 @@ pub fn castle() -> Parts {
     let mut roof = MeshBuilder::new();
     pyramid(&mut roof, 5.5, 27.0, 11.0, 0.9);
     out.on(Surface::Slate).append_at(&roof, v(-9.5, 0.0, -7.5));
-    let tur = round_tower_roofed(1.5, 31.0, 6.0, false, Surface::Stone, Surface::Tile);
+    let tur = round_tower_roofed(1.5, 31.0, 6.0, false, Surface::CastleStone, Surface::Tile);
     out.place_at(&tur, v(-4.0, -1.0, -2.0));
     // Slit windows on the keep faces.
     let w = out.on(Surface::Window);

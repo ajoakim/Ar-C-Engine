@@ -137,5 +137,7 @@ To add an ADR, copy `0000-template.md` to the next free number (4-digit zero-pad
 | [0135](0135-street-clutter-silhouettes-weathering-puddles.md) | Street clutter, house silhouettes, weathering and puddles | accepted |
 | [0136](0136-wall-mask-weathering.md) | Wall weathering as a texture mask | accepted |
 | [0137](0137-meadow-flowers-and-forest-crowns.md) | Meadow tones, wildflowers and forest crowns | accepted |
+| [0138](0138-wall-span-trim-soot-and-castle-stone.md) | Wall span, trim, soot and castle stone | accepted |
+| [0139](0139-vegetation-colour-and-cumulus-depth.md) | Vegetation colour and cumulus depth | accepted |
 
 The LOD transition technique (WS-05) is the combination of [ADR-0010](0010-terrain-lod-skirts-and-shared-border-sampling.md) (skirts, shared-border sampling) and [ADR-0014](0014-vertex-morph-attribute-geomorphing.md) (geomorphing), extended by [ADR-0031](0031-appearance-morph.md) (appearance morph).

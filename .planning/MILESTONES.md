@@ -1,5 +1,15 @@
 # Milestones
 
+## v1.26 Village photorealism, second pass (Shipped: 2026-12-19)
+
+**Delivered:** Greener vegetation (the conifer albedo was the cause: twice as bright, a more saturated meadow, ADR-0139); the wall bake two periods wide, string courses excluded from it, sooted chimneys, eave streaks, and the castle drawn from a weathered stone bake instead of a pale block (ADR-0138); cumulus with wind shear (shader function with CPU twin and parity row) and darker bases.
+
+**Phases completed:** 4 phases (137-140), 1 of 4 requirements met, 3 met in part (ADR-0138, ADR-0139)
+
+**Known gaps (tech debt):** distant forest still cooler and hazier than the references; sill and eave streaks and soot are geometry; walls over 18.3 m repeat the bake; round towers show stone facets; no towering anvils and no second cloud deck (parallax needs a second march); cloud march and ambient change have no CPU twin; nothing pushed.
+
+---
+
 ## v1.25 Village weathering and vegetation (Shipped: 2026-12-18)
 
 **Delivered:** Wall weathering as a texture mask (replacing v1.24's geometry decals): each plaster photograph is baked into a wall-sized lookup with rising damp, moss (more on a north wall), rain streaks and plaster fallen to show brick, mapped at placement by distance along the wall and height over the ground with a per-building offset and one of six hue/value tones (ADR-0136). A meadow with lush and dry tone patches, grass tufts in three palettes at four times the density and clumps of wildflowers; tree crowns darker inside and lighter at the rim in groves of slightly different green (ADR-0137). No shader changed.

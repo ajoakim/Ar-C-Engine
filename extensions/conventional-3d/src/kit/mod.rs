@@ -114,6 +114,13 @@ pub enum Surface {
     CanvasWhite,
     /// Ochre canvas: awnings and pennants (v1.24).
     CanvasYellow,
+    /// Rough stone of the castle: drawn from a weathered stone bake like the plaster walls (v1.26).
+    CastleStone,
+    /// Light plaster trim (string courses): plaster that is not baked into the weathered wall
+    /// lookup, so a thin band does not carry a wall's streaks (v1.26).
+    Trim,
+    /// Soot: the flue end of a chimney stack (v1.26).
+    Soot,
     /// A film of standing water on the paving; drawn only in the wet state (v1.24).
     Puddle,
 }

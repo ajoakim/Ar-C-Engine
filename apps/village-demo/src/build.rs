@@ -124,7 +124,8 @@ impl Statics {
 
 /// Split a plaster mesh at a placed building into weathered walls and the rest (v1.25, ADR-0136).
 /// Vertical faces get wall-space UVs: `u` is the distance along the wall plus a per-building
-/// offset, `v` the height above the building's ground, both over the wall bake's period, so the
+/// offset over the wall bake's span (two periods, v1.26), `v` the height above the building's
+/// ground over its period, so the
 /// weathering of `texgen::weathered_wall` lies where it belongs (damp at the foot, streaks
 /// higher up) and differs from building to building. Faces looking north (-z) take the shaded
 /// bake. The returned meshes are in the building's own frame, like the input: the walls by
@@ -132,7 +133,8 @@ impl Statics {
 fn split_walls(m: &MeshBuilder, yaw: f32, at: Vec3) -> ([MeshBuilder; 2], MeshBuilder) {
     let rot = Quat::from_rotation_y(yaw);
     let b = |k: u32| kit::hash01((at.x * 7.3 + at.z * 13.1) as i32 as u32, 40 + k);
-    let off = b(1) * texgen::WALL_PERIOD_M;
+    let span = texgen::WALL_PERIOD_M * texgen::WALL_SPAN as f32;
+    let off = b(1) * span;
     let mut walls = [MeshBuilder::new(), MeshBuilder::new()];
     let mut rest = MeshBuilder::new();
     for t in m.indices.as_chunks::<3>().0 {
@@ -153,7 +155,7 @@ fn split_walls(m: &MeshBuilder, yaw: f32, at: Vec3) -> ([MeshBuilder; 2], MeshBu
                 let period = texgen::WALL_PERIOD_M;
                 let h = v.position[1].max(0.0);
                 let h = if h > period { 2.0 * period - h } else { h };
-                v.uv = [u / period, -h / period];
+                v.uv = [u / span, -h / period];
             }
             dst.vertices.push(v);
         }
@@ -1178,7 +1180,10 @@ mod tests {
             let us: Vec<f32> = w.vertices.iter().map(|v| v.uv[0]).collect();
             let span = us.iter().cloned().fold(f32::MIN, f32::max)
                 - us.iter().cloned().fold(f32::MAX, f32::min);
-            assert!((span - 2.0 / p).abs() < 1e-5, "{span}");
+            assert!(
+                (span - 2.0 / (p * texgen::WALL_SPAN as f32)).abs() < 1e-5,
+                "{span}"
+            );
         }
         // The roof-like face keeps its own UVs.
         assert_eq!(rest.vertices[0].uv, m.vertices[8].uv);
