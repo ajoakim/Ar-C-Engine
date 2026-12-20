@@ -118,6 +118,14 @@ pub fn night(elevation_deg: f32) -> f32 {
     ((14.0 - elevation_deg) / 12.0).clamp(0.0, 1.0)
 }
 
+/// Where the clouds stand at scene time 0, as seconds of drift (v1.30, ADR-0143). With the cover map
+/// as it is, the sun ray at the default azimuth (157.5) and elevation (38) crossed no cloud at all at
+/// phase 0 (the cloud-shadow mask was 1 over the whole valley). The village starts its sky 450000 s
+/// (0.9 rad of the drift) on, where a bank of cumulus lies across that ray over the foreground and ends
+/// short of the far hill: the town is shaded, the hill and the castle are lit, and the sky has a cloudy
+/// and a blue half.
+pub const CLOUD_PHASE_S: f32 = 450_000.0;
+
 /// Set up the light, the sky, the environment and the effects.
 pub fn setup(
     scene: &mut SceneState,
@@ -252,7 +260,7 @@ pub fn refresh(
             -(cam.z as f32),
         ];
         if let Some(c) = a.clouds.as_mut() {
-            c.time_s = time_s;
+            c.time_s = time_s + CLOUD_PHASE_S;
         }
     }
     if let Some(f) = post.fog.as_mut() {

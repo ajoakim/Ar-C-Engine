@@ -1969,11 +1969,18 @@ impl WgpuBackend {
         self.queue.write_buffer(
             &self.frame_buffer,
             0,
-            bytemuck::bytes_of(&FrameUniform::from_frame(
-                &packet.light,
-                &packet.fog,
-                hdr && self.post.as_ref().is_some_and(|p| p.atmosphere.is_some()),
-            )),
+            bytemuck::bytes_of(&{
+                let mut u = FrameUniform::from_frame(
+                    &packet.light,
+                    &packet.fog,
+                    hdr && self.post.as_ref().is_some_and(|p| p.atmosphere.is_some()),
+                );
+                // The wind time for the vertex sway (0 without wind).
+                u.light_color[3] = engine_render::WindSettings::uniform_value(
+                    self.post.as_ref().and_then(|p| p.wind.as_ref()),
+                );
+                u
+            }),
         );
         // Upload all per-draw uniforms first (bounded by validate_packet). One write of the whole
         // table by default: the per-draw `write_buffer` calls cost about 4 us each (plan 16-01).

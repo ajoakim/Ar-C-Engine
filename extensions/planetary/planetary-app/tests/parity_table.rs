@@ -38,7 +38,7 @@ fn every_row_names_existing_files_and_all_fields() {
 
 /// The v1.5 compute shaders (Phases 29 to 32) and the v1.6 ones (Phase 33 pack scatter, Phase 34 cell kernel). A new compute shader of the milestone must be
 /// added here and to a table.
-const MILESTONE_SHADERS: [&str; 13] = [
+const MILESTONE_SHADERS: [&str; 14] = [
     "crates/engine-render-wgpu/src/shaders/tile_decode.wgsl",
     "crates/engine-render-wgpu/src/shaders/tile_array_sample.wgsl",
     "crates/engine-render-wgpu/src/shaders/vertex_scatter.wgsl",
@@ -52,6 +52,7 @@ const MILESTONE_SHADERS: [&str; 13] = [
     "crates/engine-render-wgpu/src/shaders/shafts.wgsl",
     "crates/engine-render-wgpu/src/shaders/cloud_shape.wgsl",
     "crates/engine-render-wgpu/src/shaders/cloud_shadow.wgsl",
+    "crates/engine-render-wgpu/src/shaders/wind.wgsl",
 ];
 
 #[test]

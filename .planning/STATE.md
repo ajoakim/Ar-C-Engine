@@ -1,10 +1,10 @@
 ---
 gsd_state_version: 1.0
-milestone: v1.29
-milestone_name: Village photorealism, fifth pass
+milestone: v1.30
+milestone_name: Village photorealism, sixth pass
 status: shipped
 last_updated: "2026-12-14T00:00:00.000Z"
-last_activity: 2026-12-19
+last_activity: 2026-12-20
 progress:
   total_phases: 4
   completed_phases: 4

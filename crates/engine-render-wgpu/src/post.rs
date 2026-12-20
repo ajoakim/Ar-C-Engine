@@ -2037,7 +2037,7 @@ mod tests {
                 "{name}: {lit} lit, {shaded} shaded"
             );
             assert!(
-                darkest as f32 >= 0.17 * 255.0 - 1.0,
+                darkest as f32 >= engine_render::CLOUD_SHADOW_FLOOR * 255.0 - 1.0,
                 "{name}: a cloud never blackens the ground ({darkest})"
             );
             shot = Some(first);

@@ -574,6 +574,42 @@ pub fn tree_tint(j: usize) -> [f32; 3] {
     ][j % TREE_TINTS]
 }
 
+/// Sway in metres of the foliage surfaces at wind strength 1 (v1.30, ADR-0143): the crowns of the
+/// scattered trees move the most (by height, with the weight of the shader), the needles less, the
+/// leaf cards and grapes of the vine rows a few centimetres. The bark stays still.
+fn sway_of(s: Surface) -> f32 {
+    match s {
+        Surface::TreeLeaf => 0.3,
+        Surface::TreeNeedle => 0.14,
+        Surface::VineLeaf => 0.035,
+        Surface::Grape => 0.02,
+        _ => 0.0,
+    }
+}
+
+/// How many tone variants of the crag's rock there are (v1.30): grey, warm, dark and pale. Triangles
+/// and boulders take one by where they lie, so the face is not one grey.
+pub const ROCK_TONES: usize = 4;
+
+/// Metres one repeat of the rock texture covers.
+pub const ROCK_PERIOD_M: f32 = 6.0;
+
+/// Colour factor of rock tone `j`.
+fn rock_tone(j: usize) -> [f32; 3] {
+    [
+        [1.0, 1.0, 1.0],
+        [1.14, 1.0, 0.8],
+        [0.74, 0.77, 0.84],
+        [1.12, 1.09, 1.02],
+    ][j % ROCK_TONES]
+}
+
+/// The baked rock maps (`texgen::rock`), made once: the bake is the slow part.
+fn rock_maps() -> &'static MaterialMaps {
+    static ROCK: std::sync::OnceLock<MaterialMaps> = std::sync::OnceLock::new();
+    ROCK.get_or_init(|| texgen::rock(512, ROCK_PERIOD_M, 0x0C46))
+}
+
 /// How many tone variants of the meadow ground there are, from lush to dry.
 pub const GROUND_TONES: usize = 8;
 
@@ -674,6 +710,8 @@ pub struct Looks {
     pub tints: BTreeMap<Surface, Vec<MaterialId>>,
     /// The ground by meadow tone (the ground texture with a tint per tone).
     pub ground_tones: Vec<MaterialId>,
+    /// The crag's rock by tone (`ROCK_TONES`): the procedural rock bake with a tint per tone.
+    pub rock: Vec<MaterialId>,
     /// The terrain.
     pub ground: MaterialId,
     /// Trodden earth and road edges.
@@ -846,6 +884,7 @@ pub fn build(
     glow: f32,
     bump: bool,
     pom: f32,
+    wind: f32,
 ) -> Result<Looks, SdkError> {
     let photo_max_px = photos.and_then(|p| p.max_px);
     let photos = photos.map(|p| p.dir);
@@ -987,6 +1026,7 @@ pub fn build(
             let id = res.create_pbr_material(&PbrMaterialDesc {
                 alpha_cutoff: if s == Surface::VineLeaf { 0.5 } else { 0.0 },
                 parallax: if heightened.is_some() { relief } else { 0.0 },
+                sway: sway_of(s) * wind,
                 label: "village",
                 base: map(base),
                 normal: normal.as_ref().map(map),
@@ -1076,6 +1116,7 @@ pub fn build(
                             let t = res.create_pbr_material(&PbrMaterialDesc {
                                 alpha_cutoff: 0.0,
                                 parallax: 0.0,
+                                sway: 0.0,
                                 label: "village wall",
                                 base: map(&baked.albedo),
                                 normal: Some(map(&if bump {
@@ -1143,6 +1184,7 @@ pub fn build(
     let gid = res.create_pbr_material(&PbrMaterialDesc {
         alpha_cutoff: 0.0,
         parallax: 0.0,
+        sway: 0.0,
         label: "ground",
         base: map(&g.base),
         normal: g.normal.as_ref().map(map),
@@ -1183,11 +1225,51 @@ pub fn build(
             })
         })
         .collect::<Result<Vec<_>, _>>()?;
+    // The crag's rock: beds, cracks, lichen and moss baked once, a tint per tone.
+    let (rock_wet, rock_rough) = state_factors(&lib, "stone", &wet);
+    let rock_maps = rock_maps();
+    let rock_tex = res.create_pbr_material(&PbrMaterialDesc {
+        alpha_cutoff: 0.0,
+        parallax: 0.0,
+        sway: 0.0,
+        label: "rock",
+        base: map(&rock_maps.albedo),
+        normal: Some(map(&if bump {
+            rock_maps.normal.clone()
+        } else {
+            flat_normal(&rock_maps.normal)
+        })),
+        orm: Some(map(&rock_maps.orm)),
+        roughness: rock_rough.clamp(0.02, 1.0),
+        metallic: 0.0,
+        clearcoat: 0.0,
+        clearcoat_roughness: 0.1,
+        reflectance: 0.5,
+        normal_strength: 1.0,
+        occlusion_strength: 1.0,
+        emissive: [0.0; 3],
+    })?;
+    let rock = (0..ROCK_TONES)
+        .map(|j| {
+            let k = rock_tone(j);
+            scene.add_material(Material {
+                base_color: [
+                    (k[0] * rock_wet[0]).min(1.0),
+                    (k[1] * rock_wet[1]).min(1.0),
+                    (k[2] * rock_wet[2]).min(1.0),
+                    1.0,
+                ],
+                base_color_texture: Some(rock_tex),
+                ..Material::default()
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
     let mud_photo = photo_set("ground_dirt");
     let mud_tex = noise_texture(64, [70, 52, 36], 20);
     let mid = res.create_pbr_material(&PbrMaterialDesc {
         alpha_cutoff: 0.0,
         parallax: 0.0,
+        sway: 0.0,
         label: "mud",
         base: map(mud_photo.as_ref().map_or(&mud_tex, |p| &p.albedo)),
         normal: mud_photo.as_ref().map(|p| map(&p.normal)),
@@ -1218,6 +1300,7 @@ pub fn build(
         walls,
         tints,
         ground_tones,
+        rock,
         ground,
         mud,
     })

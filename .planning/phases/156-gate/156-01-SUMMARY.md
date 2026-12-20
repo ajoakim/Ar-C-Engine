@@ -1,0 +1,3 @@
+# Phase 156 summary: gate
+
+The 13 pictures from v1.29 were viewed against their HEAD originals (abbey, barn, bridge, mill, stream, sky, roofs, puddles, wall, bump-roofs, bump-wall, aerial-shafts, times-of-day). The only regression found was the sky: the new cloud phase gives a cloudy half and a blue half, which is intended; the barn lost its long ground shadow (cloud shade replaces it) and the aerial showed lone cypress cones (fixed by the LOD ratios). The gallery was regenerated twice (the second after the cloud phase moved from 650000 to 450000 and the shadow extinction factor) and the whole set viewed.

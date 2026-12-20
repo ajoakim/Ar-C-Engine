@@ -628,6 +628,124 @@ fn bake_wall(
     }
 }
 
+/// Weathered rock of a crag (v1.30, ADR-0143): `size` x `size` texels covering `period_m` metres,
+/// periodic, with horizontal beds (each its own tone and a dark joint along its upper edge, wavy
+/// where `fbm` warps it), cracks that outline irregular blocks (dark and deep, with moss in the
+/// wide ones), pale crustose lichen with orange speckles, a warm and cool drift between beds and
+/// blocks and smooth roughness. The normal map comes from the same height field. The same
+/// arguments give the same bits.
+#[must_use]
+pub fn rock(size: u32, period_m: f32, seed: u32) -> MaterialMaps {
+    let n = size as usize;
+    let beds = (period_m / 1.2).round().max(2.0) as i32;
+    let cells = (period_m / 2.0).round().max(2.0) as i32;
+    #[derive(Clone, Copy, Default)]
+    struct Texel {
+        h: f32,
+        colour: [f32; 3],
+        crack: f32,
+        joint: f32,
+        lichen: f32,
+        moss: f32,
+        rough: f32,
+    }
+    let mut t = vec![Texel::default(); n * n];
+    for y in 0..n {
+        let v = (y as f32 + 0.5) / n as f32;
+        for x in 0..n {
+            let u = (x as f32 + 0.5) / n as f32;
+            let warp = fbm(u, v, 3, 3, 3, seed ^ 1) - 0.5;
+            let s = (v + 0.2 * warp) * beds as f32;
+            let (bed, f) = (s.floor(), s - s.floor());
+            let bed_id = (bed as i32).rem_euclid(beds);
+            let bed_hash = hash(bed_id, 0, seed ^ 2);
+            let joint = 1.0 - step(0.0, 0.1, f);
+            // Vertical joints cut each bed into blocks of its own length (some joints stop short),
+            // with a few diagonal fractures across them.
+            let cb = 1 + (hash(bed_id, 1, seed ^ 3) * 2.0) as i32;
+            let p = u * cb as f32 + hash(bed_id, 2, seed ^ 3) * cb as f32 + 0.04 * warp;
+            let (blk, fp) = (p.floor(), p - p.floor());
+            let block_hash = hash(blk as i32, bed_id, seed ^ 4);
+            let dist = (fp.min(1.0 - fp) / cb as f32) * period_m;
+            let open = step(0.45, 0.55, hash(blk as i32, bed_id, seed ^ 14));
+            let (d1, d2, _, _, _) = voronoi(u + 0.03 * warp, v, cells, 1.0, seed ^ 15);
+            let edge = d2 - d1 + 0.05 * (fbm(u, v, 24, 24, 2, seed ^ 5) - 0.5);
+            let crack = ((1.0 - step(0.015, 0.07, dist + 0.02 * warp)) * open)
+                .max(0.7 * (1.0 - step(0.008, 0.035, edge)));
+            let wide = ((1.0 - step(0.05, 0.14, dist)) * open).max(1.0 - step(0.03, 0.08, edge));
+            let lump = fbm(u, v, 4, 4, 5, seed ^ 6);
+            let fine = fbm(u, v, 48, 48, 3, seed ^ 7);
+            let patch = fbm(u, v, 9, 9, 4, seed ^ 8);
+            let lichen = step(0.5, 0.64, patch) * (1.0 - crack) * (1.0 - 0.6 * joint);
+            let moss = wide * step(0.38, 0.55, fbm(u, v, 14, 14, 3, seed ^ 9));
+            let streak = step(0.55, 0.9, vnoise(u, v, 70, 3, seed ^ 10))
+                * step(0.35, 0.7, vnoise(u, v, 5, 2, seed ^ 11));
+            // Bed and block tones: grey with a warm or cool drift.
+            let drift = bed_hash - 0.5 + 0.5 * (block_hash - 0.5);
+            let tone = (0.7 + 0.5 * bed_hash)
+                * (0.88 + 0.24 * block_hash)
+                * (0.65 + 0.7 * lump)
+                * (0.92 + 0.16 * fine);
+            let mut c = [
+                0.43 * (1.0 + 0.22 * drift),
+                0.41,
+                0.38 * (1.0 - 0.25 * drift),
+            ];
+            c = scale(c, tone);
+            c = scale(c, 1.0 - 0.3 * streak);
+            c = mix(c, scale(c, 0.4), (0.75 * crack).max(0.5 * joint));
+            c = mix(c, [0.66, 0.66, 0.5], lichen * 0.55);
+            let speck = step(0.7, 0.78, vnoise(u, v, 96, 96, seed ^ 12)) * lichen;
+            c = mix(c, [0.78, 0.6, 0.22], speck * 0.8);
+            c = mix(c, [0.13, 0.2, 0.07], moss * 0.8);
+            let w = &mut t[y * n + x];
+            // Height: lumps, beds that step down at each joint, blocks at their own level.
+            w.h = 0.9 * lump + 0.12 * (bed_hash + 0.5 * f) + 0.05 * fine + 0.1 * block_hash
+                - 0.5 * crack
+                - 0.25 * joint;
+            (w.colour, w.crack, w.joint, w.lichen, w.moss) = (c, crack, joint, lichen, moss);
+            w.rough = 0.76 + 0.1 * fbm(u, v, 5, 5, 2, seed ^ 13) + 0.06 * lichen + 0.06 * moss;
+        }
+    }
+    let byte = |c: f32| (c.clamp(0.0, 1.0) * 255.0).round() as u8;
+    // Metres of relief that a height of 1 stands for, over metres per texel.
+    let k = 0.16 / (period_m / n as f32);
+    let mut albedo = Vec::with_capacity(n * n * 4);
+    let mut normal = Vec::with_capacity(n * n * 4);
+    let mut orm = Vec::with_capacity(n * n * 4);
+    for y in 0..n {
+        for x in 0..n {
+            let w = t[y * n + x];
+            albedo.extend_from_slice(&[
+                byte(w.colour[0]),
+                byte(w.colour[1]),
+                byte(w.colour[2]),
+                255,
+            ]);
+            let h = |dx: usize, dy: usize| t[((y + dy) % n) * n + (x + dx) % n].h;
+            let (gx, gy) = (
+                (h(1, 0) - h(n - 1, 0)) * 0.5 * k,
+                (h(0, 1) - h(0, n - 1)) * 0.5 * k,
+            );
+            let len = (gx * gx + gy * gy + 1.0).sqrt();
+            let e = |c: f32| byte(c * 0.5 + 0.5);
+            normal.extend_from_slice(&[e(-gx / len), e(-gy / len), e(1.0 / len), 255]);
+            let ao = 1.0 - 0.6 * w.crack - 0.35 * w.joint - 0.2 * w.moss;
+            orm.extend_from_slice(&[byte(ao), byte(w.rough), 0, 255]);
+        }
+    }
+    let tex = |rgba8| ImportedTexture {
+        width: size,
+        height: size,
+        rgba8,
+    };
+    MaterialMaps {
+        albedo: tex(albedo),
+        normal: tex(normal),
+        orm: tex(orm),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -645,6 +763,46 @@ mod tests {
             n * n
         );
         assert!(m.normal.rgba8.chunks(4).all(|p| p[2] >= 128));
+    }
+
+    #[test]
+    fn rock_has_beds_cracks_lichen_and_tiles() {
+        let n = 128u32;
+        let a = rock(n, 6.0, 5);
+        check(&a, n);
+        assert_eq!(a, rock(n, 6.0, 5), "deterministic");
+        assert_ne!(a, rock(n, 6.0, 6), "seeded");
+        let luma =
+            |p: &[u8]| 0.3 * f32::from(p[0]) + 0.59 * f32::from(p[1]) + 0.11 * f32::from(p[2]);
+        let l: Vec<f32> = a.albedo.rgba8.chunks(4).map(luma).collect();
+        let mean = l.iter().sum::<f32>() / l.len() as f32;
+        let sd = (l.iter().map(|x| (x - mean).powi(2)).sum::<f32>() / l.len() as f32).sqrt();
+        assert!(sd / mean > 0.25, "colour varies: sd {sd} of mean {mean}");
+        // Dark cracks and green moss are both present.
+        assert!(l.iter().any(|x| *x < 0.45 * mean), "cracks");
+        assert!(
+            a.albedo
+                .rgba8
+                .chunks(4)
+                .any(|p| p[1] > p[0] + 8 && p[1] > p[2] + 8),
+            "moss"
+        );
+        // The edges meet: the step across the wrap is no larger than the worst step inside.
+        let row = |y: u32| -> Vec<f32> {
+            (0..n)
+                .map(|x| luma(&a.albedo.rgba8[((y * n + x) * 4) as usize..]))
+                .collect()
+        };
+        let diff =
+            |p: u32, q: u32| -> f32 { row(p).iter().zip(row(q)).map(|(a, b)| (a - b).abs()).sum() };
+        let worst = (0..n - 1).map(|y| diff(y, y + 1)).fold(0.0, f32::max);
+        assert!(
+            diff(n - 1, 0) <= worst,
+            "periodic: {} vs {worst}",
+            diff(n - 1, 0)
+        );
+        // Smooth roughness: every texel inside the matt range.
+        assert!(a.orm.rgba8.chunks(4).all(|p| (190..=250).contains(&p[1])));
     }
 
     #[test]

@@ -224,6 +224,7 @@ fn desc() -> PbrMaterialDesc<'static> {
     PbrMaterialDesc {
         alpha_cutoff: 0.0,
         parallax: 0.0,
+        sway: 0.0,
         label: "pbr-test",
         base: PbrMap {
             width: 1,

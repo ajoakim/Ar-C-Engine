@@ -41,17 +41,18 @@ mod text;
 mod tile_array;
 mod tile_payload;
 mod water;
+mod wind;
 
 pub use ao::{
     AO_MAX_DENOISE, AO_SLICES, AO_STEPS, AoFrame, AoSettings, DepthImage, ao_factor,
     bilateral_pixel, gtao_pixel, linear_depth,
 };
 pub use atmosphere::{
-    AtmosphereSettings, CLOUD_SHADOW_FLOOR, CLOUD_SHADOW_RES, CloudMap, CloudQuality,
-    CloudSettings, MULTISCATTER_SIZE, MoonSettings, TRANSMITTANCE_SIZE, alto_density,
-    cloud_shadow_basis, cloud_shadow_edge, cloud_shadow_transmit, cloud_shadow_uv, cumulus_density,
-    cumulus_shear, distance_to_top, medium, transmittance_params, transmittance_to_top,
-    transmittance_uv,
+    AtmosphereSettings, CLOUD_SHADOW_AMBIENT_DIM, CLOUD_SHADOW_FLOOR, CLOUD_SHADOW_RES, CloudMap,
+    CloudQuality, CloudSettings, MULTISCATTER_SIZE, MoonSettings, TRANSMITTANCE_SIZE, alto_density,
+    cloud_shadow_ambient, cloud_shadow_basis, cloud_shadow_edge, cloud_shadow_transmit,
+    cloud_shadow_uv, cumulus_density, cumulus_shear, distance_to_top, medium, transmittance_params,
+    transmittance_to_top, transmittance_uv,
 };
 pub use atmosphere_ref::{
     AtmosphereTables, IRR_STEPS, MS_DIRS, MS_STEPS, SKYVIEW_SIZE, SKYVIEW_STEPS, SunLight,
@@ -177,3 +178,4 @@ pub use tile_payload::{
 pub use water::{
     WaterSettings, WaterTap, refraction_offset_px, water_hit, water_normal, water_shade,
 };
+pub use wind::{WIND_DIR, WIND_PERIOD_S, WindSettings, wind_offset, wind_weight};

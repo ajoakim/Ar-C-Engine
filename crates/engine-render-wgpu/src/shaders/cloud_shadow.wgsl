@@ -12,5 +12,8 @@ fn cloud_shadow_edge(uv: vec2<f32>) -> f32 {
   return 1.0 - t * t * (3.0 - 2.0 * t);
 }
 fn cloud_shadow_transmit(tau: f32) -> f32 {
-  return 0.18 + 0.82 * exp(-0.5 * tau);
+  return 0.12 + 0.88 * exp(-0.5 * tau);
+}
+fn cloud_shadow_ambient(s: f32) -> f32 {
+  return 1.0 - 0.3 * (1.0 - s);
 }

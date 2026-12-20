@@ -197,7 +197,7 @@ pub fn cumulus_shear(hf: f32) -> f32 {
 pub const CLOUD_SHADOW_RES: u32 = 256;
 /// Share of the sun that still reaches the ground under the thickest cloud (forward-scattered
 /// light fills in: a cloud shadow is never black).
-pub const CLOUD_SHADOW_FLOOR: f32 = 0.18;
+pub const CLOUD_SHADOW_FLOOR: f32 = 0.12;
 
 /// The two unit vectors that span the plane across the sun's rays, for the ground cloud shadow
 /// mask (v1.29, ADR-0142): `sun` is the unit vector towards the sun in the camera-relative world
@@ -245,6 +245,17 @@ pub fn cloud_shadow_edge(uv: [f32; 2]) -> f32 {
 #[must_use]
 pub fn cloud_shadow_transmit(tau: f32) -> f32 {
     CLOUD_SHADOW_FLOOR + (1.0 - CLOUD_SHADOW_FLOOR) * (-0.5 * tau).exp()
+}
+
+/// Share of the ambient light kept in full cloud shadow (v1.30): the shadowed sky is a little
+/// darker too, as the cloud over the valley takes part of the skylight.
+pub const CLOUD_SHADOW_AMBIENT_DIM: f32 = 0.3;
+
+/// CPU twin of `cloud_shadow_ambient` in `cloud_shadow.wgsl`: the factor on the ambient term where
+/// the sun's share is `s` (1 in the open, exactly 1 for a scene without cloud shadows).
+#[must_use]
+pub fn cloud_shadow_ambient(s: f32) -> f32 {
+    1.0 - CLOUD_SHADOW_AMBIENT_DIM * (1.0 - s)
 }
 
 /// A planet atmosphere and where the sun and the planet are for one frame.
@@ -729,5 +740,11 @@ mod tests {
         assert!((cloud_shadow_transmit(0.0) - 1.0).abs() < 1e-6);
         assert!(cloud_shadow_transmit(40.0) >= CLOUD_SHADOW_FLOOR);
         assert!(cloud_shadow_transmit(1.0) > cloud_shadow_transmit(2.0));
+        assert_eq!(cloud_shadow_ambient(1.0), 1.0);
+        assert!((cloud_shadow_ambient(CLOUD_SHADOW_FLOOR) - 0.736).abs() < 1e-6);
+        assert!(
+            cloud_shadow_ambient(0.5) < 1.0
+                && cloud_shadow_ambient(0.5) > cloud_shadow_ambient(0.2)
+        );
     }
 }

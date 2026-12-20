@@ -56,7 +56,7 @@ pub use engine_render::{
 };
 pub use engine_render::{
     AoSettings, ColorLut, DepthOfField, DrawMotion, GradeSettings, LightShafts, Occluder,
-    OitSettings, ProbeSettings, ProbeVolume, ScreenSpaceReflections, TaaSettings,
+    OitSettings, ProbeSettings, ProbeVolume, ScreenSpaceReflections, TaaSettings, WindSettings,
     bake_probe_volume,
 };
 pub use engine_render::{

@@ -113,6 +113,9 @@ pub struct PostSettings {
     /// Water plane (`None` = off, the default; Phase 87). Needs the HDR chain: without `post`
     /// nothing is drawn.
     pub water: Option<WaterSettings>,
+    /// Wind for the vertex sway of materials with `PbrMaterialDesc::sway` above 0 (`None` = off,
+    /// the default; v1.30, ADR-0143).
+    pub wind: Option<crate::wind::WindSettings>,
 }
 
 /// Veiling glare of a bright point source (here the sun) as a sum of blur levels of the HDR scene.
@@ -416,6 +419,7 @@ impl Default for PostSettings {
             prev_view_proj: Mat4::IDENTITY,
             fog: None,
             water: None,
+            wind: None,
         }
     }
 }
@@ -458,6 +462,7 @@ impl PostSettings {
             && self.ssr.is_none_or(|s| s.validate().is_ok())
             && self.shafts.is_none_or(|s| s.validate().is_ok())
             && self.taa.is_none_or(|t| t.validate().is_ok())
+            && self.wind.is_none_or(|w| w.validate())
             && self.auto_exposure.is_none_or(|a| a.validate())
             && self.ray_tracing.is_none_or(|r| r.validate())
             && self

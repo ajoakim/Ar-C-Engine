@@ -70,7 +70,10 @@ fn cloud_shadow_edge(uv: vec2<f32>) -> f32 {
   return 1.0 - t * t * (3.0 - 2.0 * t);
 }
 fn cloud_shadow_transmit(tau: f32) -> f32 {
-  return 0.18 + 0.82 * exp(-0.5 * tau);
+  return 0.12 + 0.88 * exp(-0.5 * tau);
+}
+fn cloud_shadow_ambient(s: f32) -> f32 {
+  return 1.0 - 0.3 * (1.0 - s);
 }
 fn cloud_shadow_at(rel: vec3<f32>) -> f32 {
   if (cshadow.e1.w <= 0.0) {
@@ -126,20 +129,45 @@ var<private> g_ssr_w: f32;
 // first instance, `draw.mvp` is the camera-relative view-projection.
 @group(3) @binding(0) var<storage, read> inst_models: array<mat4x4<f32>>;
 @group(3) @binding(1) var<storage, read> inst_visible: array<u32>;
+// Wind sway (v1.30, ADR-0143): the maths of the vertex displacement of foliage, embedded verbatim in
+// the lit shader (a test compares the two). The CPU twins are `engine_render::wind_weight` and
+// `wind_offset`. `ph` is the time angle over one period (the frame uniform carries `1 + ph`, 0 for no
+// wind), `amp` the material's sway in metres, `weight` how much of it this vertex takes.
+fn wind_weight(y: f32) -> f32 {
+  let w = clamp(y * 0.08, 0.0, 1.0);
+  return w * w;
+}
+fn wind_offset(pos: vec3<f32>, phase: f32, ph: f32, amp: f32, weight: f32) -> vec3<f32> {
+  let a = 10.0 * ph + phase + pos.y * 0.35;
+  let b = 17.0 * ph + phase * 1.7 + pos.x * 0.5;
+  let s = (sin(a) * 0.65 + sin(b) * 0.35 + 0.35) * amp * weight;
+  return vec3<f32>(0.8 * s, 0.0, 0.6 * s);
+}
 struct VsIn { @location(0) pos: vec3<f32>, @location(1) nrm: vec3<f32>, @location(2) uv: vec2<f32> };
 struct VsMorphIn { @location(0) pos: vec3<f32>, @location(1) nrm: vec3<f32>, @location(2) uv: vec2<f32>, @location(3) mpos: vec3<f32>, @location(4) muv: vec2<f32>, @location(5) mnrm: vec4<f32> };
 struct VsOut { @builtin(position) clip: vec4<f32>, @location(0) nrm: vec3<f32>, @location(1) uv: vec2<f32>, @location(2) rel: vec3<f32> };
 @vertex fn vs_main(i: VsIn) -> VsOut {
   var o: VsOut;
-  o.clip = draw.mvp * vec4<f32>(i.pos, 1.0);
+  var p = i.pos;
+  // Wind (v1.30): a material with sway moves all of its vertices; the phase follows the position.
+  if (pbr.d.w > 0.0 && frame.light_color.w > 0.5) {
+    p = p + wind_offset(i.pos, i.pos.x * 0.7 + i.pos.z * 0.9, frame.light_color.w - 1.0, pbr.d.w, 1.0);
+  }
+  o.clip = draw.mvp * vec4<f32>(p, 1.0);
   o.nrm = draw.normal * i.nrm;
   o.uv = i.uv;
-  o.rel = (draw.model * vec4<f32>(i.pos, 1.0)).xyz;
+  o.rel = (draw.model * vec4<f32>(p, 1.0)).xyz;
   return o;
 }
 @vertex fn vs_instanced(i: VsIn, @builtin(instance_index) ii: u32) -> VsOut {
   let m = inst_models[inst_visible[u32(draw.params.y) + ii]];
-  let wp = m * vec4<f32>(i.pos, 1.0);
+  var p = i.pos;
+  // Wind (v1.30): by height above the foot, out of phase between instances (the phase is the
+  // instance's own yaw and scale, which is stable as the camera moves).
+  if (pbr.d.w > 0.0 && frame.light_color.w > 0.5) {
+    p = p + wind_offset(i.pos, m[0].x * 7.0 + m[0].z * 11.0, frame.light_color.w - 1.0, pbr.d.w, wind_weight(i.pos.y));
+  }
+  let wp = m * vec4<f32>(p, 1.0);
   var o: VsOut;
   o.clip = draw.mvp * wp;
   // Inverse transpose by cofactors (columns b x c, c x a, a x b over the determinant); the
@@ -702,7 +730,8 @@ fn main_pbr(i: VsOut) -> vec4<f32> {
   if (shadow.params.x > 0.5 && ndl_g > 0.0) {
     vis = sun_scale(sun_visibility(i.rel, ng, ndl_g));
   }
-  let sun = frame.light_color.xyz * (vis * cloud_shadow_at(i.rel));
+  let cs = cloud_shadow_at(i.rel);
+  let sun = frame.light_color.xyz * (vis * cs);
   pbr_accumulate(sun, n, v, sun_l);
   var direct = sun * ndl;
   var extra = vec3<f32>(0.0);
@@ -711,7 +740,7 @@ fn main_pbr(i: VsOut) -> vec4<f32> {
   } else if (ext.mode.x != 0u) {
     extra = pool_lights(i.rel, n, v);
   }
-  let amb = ambient_at(i.rel, n);
+  let amb = ambient_at(i.rel, n) * cloud_shadow_ambient(cs);
   let ndv = max(dot(n, v), 1.0e-4);
   let r = n * (2.0 * dot(n, v)) - v;
   var env = pbr_environment(amb, r);
@@ -758,14 +787,15 @@ fn main_lit(i: VsOut) -> vec4<f32> {
   if (shadow.params.x > 0.5 && ndl > 0.0) {
     direct = direct * sun_scale(sun_visibility(i.rel, n, ndl));
   }
-  direct = direct * cloud_shadow_at(i.rel);
+  let cs = cloud_shadow_at(i.rel);
+  direct = direct * cs;
   var extra = vec3<f32>(0.0);
   if (lights.count.x > 0u) {
     extra = extra_lights(i.rel, n, -normalize(i.rel));
   } else if (ext.mode.x != 0u) {
     extra = pool_lights(i.rel, n, -normalize(i.rel));
   }
-  var color = vec4<f32>(albedo.rgb * (ambient_at(i.rel, n) + direct + extra), albedo.a);
+  var color = vec4<f32>(albedo.rgb * (ambient_at(i.rel, n) * cloud_shadow_ambient(cs) + direct + extra), albedo.a);
   if (shadow.params.x > 0.5 && shadow.bias.z > 0.5) {
     color = vec4<f32>(color.rgb * shadow_tint(dot(i.rel, shadow.cam_fwd.xyz)), color.a);
   }

@@ -557,3 +557,50 @@ fn the_picture_does_not_depend_on_the_order_of_the_instances() {
         "the picture depends on the instance order: {d}"
     );
 }
+
+#[test]
+fn cloud_shadows_darken_the_valley_at_the_default_sun_and_wind_moves_the_crowns() {
+    if !have_adapter("cloud shadow and wind") {
+        return;
+    }
+    // The valley by day at the default azimuth: the village's cloud phase puts cloud on the sun's
+    // ray, so the ground is darker with the shadow window than without it (v1.30, ADR-0143: at
+    // phase 0 this difference was zero).
+    let spec = Spec::new("aerial").sun(38);
+    let draw = |shadow: f32, wind: f32| {
+        let mut o = spec.options();
+        o.cloud_shadow_km = shadow;
+        o.wind = wind;
+        render_with(o, frames(), 1.0 / 60.0, |_| {})
+            .expect("render")
+            .1
+    };
+    let (shaded, open) = (draw(6.0, 0.0), draw(0.0, 0.0));
+    let (w, h) = shaded.size;
+    let lower = (w * h / 2 * 4) as usize..shaded.rgba.len();
+    let mean = |f: &Frame| {
+        lower
+            .clone()
+            .step_by(4)
+            .map(|i| f32::from(f.rgba[i + 1]))
+            .sum::<f32>()
+            / (lower.len() / 4) as f32
+    };
+    let (a, b) = (mean(&shaded), mean(&open));
+    println!("ground green {a:.1} shaded, {b:.1} open");
+    assert!(a < 0.97 * b, "cloud shadow darkens the ground: {a} vs {b}");
+    // Wind: the same picture with the wind on differs where the trees are, and with it off it is
+    // the same picture twice.
+    let (windy, calm) = (draw(6.0, 1.0), draw(6.0, 0.0));
+    assert_eq!(calm.rgba, shaded.rgba, "wind 0 is the picture without wind");
+    let moved = windy
+        .rgba
+        .chunks(4)
+        .zip(calm.rgba.chunks(4))
+        .filter(|(p, q)| (0..3).any(|c| p[c].abs_diff(q[c]) > 6))
+        .count();
+    let share = moved as f32 / (w * h) as f32;
+    println!("wind moves {:.2} per cent of the pixels", share * 100.0);
+    assert!(share > 0.002, "the crowns move: {share}");
+    assert!(share < 0.5, "only foliage moves: {share}");
+}

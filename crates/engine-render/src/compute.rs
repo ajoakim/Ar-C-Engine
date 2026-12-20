@@ -588,7 +588,7 @@ pub struct KernelParityRow {
 }
 
 /// Parity rows of the kernels the engine core owns (no planet types).
-pub const CORE_KERNEL_PARITY: [KernelParityRow; 10] = [
+pub const CORE_KERNEL_PARITY: [KernelParityRow; 11] = [
     KernelParityRow {
         kernel: "cull",
         shader: "crates/engine-render-wgpu/src/shaders/cull.wgsl",
@@ -664,9 +664,17 @@ pub const CORE_KERNEL_PARITY: [KernelParityRow; 10] = [
     KernelParityRow {
         kernel: "ground cloud shadow (mask coordinates, window edge, transmittance)",
         shader: "crates/engine-render-wgpu/src/shaders/cloud_shadow.wgsl",
-        cpu_twin: "cloud_shadow_uv, cloud_shadow_edge, cloud_shadow_transmit (the axes come from cloud_shadow_basis on the CPU)",
+        cpu_twin: "cloud_shadow_uv, cloud_shadow_edge, cloud_shadow_transmit, cloud_shadow_ambient (the axes come from cloud_shadow_basis on the CPU)",
         tolerance: "1e-4 absolute on the mask coordinates, the edge weight and the transmittance (worst seen 9.5e-7 on hardware, 3e-8 on WARP: dot products, smoothstep and one exp over a 1444 point grid)",
         adapters: "Intel Arc B580 (Vulkan) and WARP (DX12 Basic Render Driver)",
         test: "crates/engine-render-wgpu/src/cloud_shadow.rs",
+    },
+    KernelParityRow {
+        kernel: "foliage wind sway (height weight and displacement)",
+        shader: "crates/engine-render-wgpu/src/shaders/wind.wgsl",
+        cpu_twin: "wind_weight, wind_offset",
+        tolerance: "2e-4 metres absolute on the displacement and 1e-5 on the weight (sine arguments stay under 120 rad because the time angle wraps on the CPU)",
+        adapters: "Intel Arc B580 (Vulkan) and WARP (DX12 Basic Render Driver)",
+        test: "crates/engine-render-wgpu/src/wind.rs",
     },
 ];

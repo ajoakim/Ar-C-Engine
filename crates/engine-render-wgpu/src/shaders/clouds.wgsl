@@ -610,9 +610,9 @@ fn cloud_ground_shadow(pos: vec3<f32>, sun: vec3<f32>, foot: f32) -> f32 {
   }
   let l1 = sh.s1.y - sh.s1.x;
   if (l1 > 1.0e-4) {
-    for (var k = 0.0; k < 16.0; k = k + 1.0) {
-      let t = sh.s1.x + l1 * (k + 0.5) / 16.0;
-      tau = tau + cloud_density(pos + sun * t, foot, false) * sigma * (l1 / 16.0);
+    for (var k = 0.0; k < 32.0; k = k + 1.0) {
+      let t = sh.s1.x + l1 * (k + 0.5) / 32.0;
+      tau = tau + cloud_density(pos + sun * t, foot, true) * sigma * (l1 / 32.0);
     }
   }
   // The upper deck: one slab, so one sample, thickened along the slant path as its own pass does.
@@ -625,5 +625,7 @@ fn cloud_ground_shadow(pos: vec3<f32>, sun: vec3<f32>, foot: f32) -> f32 {
       tau = tau + 2.4 * alto_dens_at(p, up, foot) / max(abs(dot(sun, up)), 0.2);
     }
   }
-  return cloud_shadow_transmit(tau);
+  // The sky march's extinction is set low so a cloud shades white to grey; real cumulus stops the
+  // sun three times as hard, which is what makes a patch of shadow end at an edge.
+  return cloud_shadow_transmit(tau * 3.0);
 }

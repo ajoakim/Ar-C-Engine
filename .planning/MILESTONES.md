@@ -1,5 +1,15 @@
 # Milestones
 
+## v1.30 Village photorealism, sixth pass (Shipped: 2026-12-20)
+
+**Delivered:** A baked procedural rock (strata, cracks, lichen, moss, normal map) on the castle crag and its boulders; cloud shadows visible at the default azimuth (the village sky starts later in the drift, the ground march keeps its detail, the ambient dims in shade); cypress, elm and poplar variety and a vertex wind with a CPU twin and parity row (`--wind`) (ADR-0143).
+
+**Phases completed:** 4 phases (153-156), 2 of 4 requirements met, 2 met in part (ADR-0143)
+
+**Known gaps (tech debt):** rock texture seams where the projection axis changes and a smooth mud band; the cloud shadow is a broad bank of shade, not dapples; no bark sway or shadow-map sway, fixed wind direction; nothing pushed.
+
+---
+
 ## v1.29 Village photorealism, fifth pass (Shipped: 2026-12-19)
 
 **Delivered:** Soft cloud shadows on the village ground (a sun-aligned mask pass, `CloudSettings::ground_shadow_km`, `--cloud-shadow`, CPU twins and a parity row, planet frames byte-identical); the crag's earth borders ragged by noise and boulders in three shape classes; vine rows as contour chains of 2.5 m pieces with several rows per tread and the west planted (ADR-0142).

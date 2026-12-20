@@ -30,6 +30,10 @@ pub enum TreeKind {
     Fir,
     /// A tall narrow spruce.
     Spruce,
+    /// A cypress: a dense dark column of needles, narrower than a poplar (v1.30).
+    Cypress,
+    /// An elm: a vase of a crown, narrow at the trunk and wide at the top (v1.30).
+    Elm,
 }
 
 /// A tree as two meshes.
@@ -184,6 +188,7 @@ impl Gen {
         let mut prev = self.ring(pos, d, r, row);
         let up_bias = match self.kind {
             TreeKind::Poplar => 0.5,
+            TreeKind::Elm => 0.45,
             TreeKind::Oak => 0.12,
             _ => 0.2,
         };
@@ -395,6 +400,17 @@ pub fn tree(kind: TreeKind, seed: u32) -> TreeMeshes {
             g.leaf_size = 0.4;
             g.grow(Vec3::ZERO, Vec3::Y, 4.2, 0.2, 3, 0.0);
         }
+        TreeKind::Elm => {
+            g.crown_r = h(&mut g, 4.2, 5.0);
+            g.centre = Vec3::new(0.0, 8.0, 0.0);
+            g.leaf_size = 0.42;
+            let l = h(&mut g, 3.0, 3.6);
+            g.grow(Vec3::ZERO, Vec3::Y, l, 0.28, 4, 0.0);
+        }
+        TreeKind::Cypress => {
+            let height = h(&mut g, 9.0, 12.0);
+            g.conifer(height, 0.2, 0.5, 6, 0.95);
+        }
         TreeKind::Fir => {
             let height = h(&mut g, 10.0, 13.0);
             g.conifer(height, 0.26, 0.95, 7, 3.0);
@@ -405,7 +421,7 @@ pub fn tree(kind: TreeKind, seed: u32) -> TreeMeshes {
         }
     }
     let height = g.max_y.max(1.0)
-        + if matches!(kind, TreeKind::Fir | TreeKind::Spruce) {
+        + if matches!(kind, TreeKind::Fir | TreeKind::Spruce | TreeKind::Cypress) {
             1.0
         } else {
             g.crown_r * 0.2
@@ -429,6 +445,8 @@ mod tests {
             TreeKind::Poplar,
             TreeKind::Fir,
             TreeKind::Spruce,
+            TreeKind::Cypress,
+            TreeKind::Elm,
         ] {
             let t = tree(kind, 3);
             let (b, l) = (t.bark.indices.len() / 3, t.leaves.indices.len() / 3);

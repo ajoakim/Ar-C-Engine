@@ -237,7 +237,12 @@ pub(crate) fn create_bind_group_layouts(device: &wgpu::Device) -> BindGroupLayou
     let frame = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some("frame-uniform-layout"),
         entries: &[
-            uniform(wgpu::ShaderStages::FRAGMENT, false, FRAME_UNIFORM_BYTES),
+            // The vertex stage reads the wind time (v1.30).
+            uniform(
+                wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
+                false,
+                FRAME_UNIFORM_BYTES,
+            ),
             frag_uniform(1, LIGHTS_UNIFORM_BYTES),
             frag_uniform(2, SHADOW_UNIFORM_BYTES),
             wgpu::BindGroupLayoutEntry {
@@ -338,7 +343,15 @@ pub(crate) fn create_bind_group_layouts(device: &wgpu::Device) -> BindGroupLayou
                 },
                 count: None,
             },
-            frag_uniform(4, crate::pbr_tex::PBR_UNIFORM_BYTES),
+            // The vertex stage reads the sway (v1.30).
+            wgpu::BindGroupLayoutEntry {
+                binding: 4,
+                ..uniform(
+                    wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
+                    false,
+                    crate::pbr_tex::PBR_UNIFORM_BYTES,
+                )
+            },
             wgpu::BindGroupLayoutEntry {
                 binding: 5,
                 visibility: wgpu::ShaderStages::FRAGMENT,

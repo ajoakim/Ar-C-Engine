@@ -276,6 +276,10 @@ pub struct PbrMaterialDesc<'a> {
     /// surface at a grazing view when the ray goes from the top of the relief to its bottom. 0 is
     /// off. The height map is the alpha channel of `orm` (1 = high, 0 = low); it needs `orm`.
     pub parallax: f32,
+    /// Wind sway in metres (v1.30, ADR-0143): the vertex shader moves every vertex of a mesh drawn
+    /// with this material downwind by up to about this much while `PostSettings::wind` is set; an
+    /// instanced mesh takes it by height above its foot. 0 (the default) never moves a vertex.
+    pub sway: f32,
 }
 
 /// Layers of the parallax march (the shader's `POM_STEPS` is the same).
@@ -368,6 +372,7 @@ impl PbrMaterialDesc<'_> {
             self.emissive[2],
             self.alpha_cutoff,
             self.parallax,
+            self.sway,
         ];
         if !f.iter().all(|x| x.is_finite() && *x >= 0.0) {
             return Err(crate::RenderError::InvalidLight(

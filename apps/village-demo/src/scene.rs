@@ -61,6 +61,10 @@ pub struct Options {
     /// Side in kilometres of the window over which the clouds' shadow falls on the ground (0 off,
     /// at most 20, default 6; v1.29). Only a daylight sky has clouds.
     pub cloud_shadow_km: f32,
+    /// Wind strength (0 off, at most 2, default 1; v1.30): the sway of the tree crowns, the vine
+    /// leaves and the grapes, in multiples of their authored amplitude. The material amplitude is
+    /// fixed when the village is built, so it is read once at start.
+    pub wind: f32,
     /// Street clutter density: carts, stacks of crates and barrels, sacks, firewood, hay, benches,
     /// signs, stalls, washing lines and banners (0 bare streets, 1 full, default 1; v1.24).
     pub props: f32,
@@ -89,6 +93,7 @@ impl Default for Options {
             ssr: 1.0,
             shafts: 0.0,
             cloud_shadow_km: 6.0,
+            wind: 1.0,
             props: 1.0,
         }
     }
@@ -307,6 +312,7 @@ impl App for Village {
             night,
             self.opts.bump,
             self.opts.pom,
+            self.opts.wind,
         )?;
         let dummy = build::Tavern {
             at: Vec3::ZERO,
@@ -481,6 +487,11 @@ impl App for Village {
             self.opts.sun_deg,
             self.opts.azimuth_deg,
         );
+        if let Some(post) = scene.post.as_mut() {
+            post.wind = (self.opts.wind > 0.0).then_some(engine_sdk::WindSettings {
+                time_s: self.time_s,
+            });
+        }
         if let Some(b) = &self.built {
             // Indoors the sky's ambient and sun fade out: the room is lit by its own flames.
             let k = b.tavern.indoors(eye.as_vec3());

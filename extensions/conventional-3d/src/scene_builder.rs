@@ -96,6 +96,7 @@ fn upload_parts(
             emissive: m.emissive,
             alpha_cutoff: alpha.cutoff,
             parallax: 0.0,
+            sway: 0.0,
         })?;
         material_ids.push(scene.add_material(Material {
             base_color,

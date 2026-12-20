@@ -43,6 +43,8 @@ mod text_pass;
 mod tile_array;
 mod tile_decode;
 mod water;
+#[cfg(test)]
+mod wind;
 
 pub use backend::WgpuBackend;
 pub use caps::CapPolicy;

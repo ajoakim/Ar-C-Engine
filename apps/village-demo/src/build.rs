@@ -254,7 +254,7 @@ fn tree_layer(
 ) -> Result<(), SdkError> {
     let root = scene.frames.root();
     let t = kit::tree(kind, seed);
-    let leaf_surface = if matches!(kind, TreeKind::Fir | TreeKind::Spruce) {
+    let leaf_surface = if matches!(kind, TreeKind::Fir | TreeKind::Spruce | TreeKind::Cypress) {
         Surface::TreeNeedle
     } else {
         Surface::TreeLeaf
@@ -467,6 +467,56 @@ fn foliage_layers(
         },
         RATIOS,
     )?;
+    // Variety near the town and the vineyard (v1.30): elms in loose groves, cypresses in ones and
+    // twos round the terraces and the outskirts, and poplars along the lanes by the vines.
+    let town = |x: f64, z: f64| (x * x + (z - 20.0) * (z - 20.0)).sqrt();
+    let near_vines = |x: f64, z: f64| (-70.0..125.0).contains(&x) && (-150.0..-40.0).contains(&z);
+    tree_layer(
+        res,
+        scene,
+        looks,
+        out,
+        TreeKind::Elm,
+        8,
+        180.0,
+        s(18, 10.0, 7.0, 0.7, [0.85, 1.2]),
+        &|x, z| {
+            wooded(x, z, clear)
+                && (28.0..150.0).contains(&town(x, z))
+                && f64::from(ground_at(x as f32, z as f32)) < 30.0
+                && grove(x, z, 15.0) > 0.5
+        },
+        RATIOS,
+    )?;
+    tree_layer(
+        res,
+        scene,
+        looks,
+        out,
+        TreeKind::Cypress,
+        9,
+        180.0,
+        s(19, 9.0, 8.0, 0.4, [0.85, 1.25]),
+        &|x, z| {
+            wooded(x, z, clear)
+                && (near_vines(x, z) || (24.0..90.0).contains(&town(x, z)))
+                && grove(x, z, 11.0) > 0.5
+        },
+        // A cypress is thin: the usual simplification leaves only its leader (a lone cone).
+        &[0.7, 0.45],
+    )?;
+    tree_layer(
+        res,
+        scene,
+        looks,
+        out,
+        TreeKind::Poplar,
+        10,
+        180.0,
+        s(20, 9.0, 8.0, 0.4, [0.9, 1.25]),
+        &|x, z| wooded(x, z, clear) && near_vines(x, z) && grove(x, z, 13.0) > 0.5,
+        RATIOS,
+    )?;
     // Grass tufts in the open near the town, in three palettes that follow the tone of the meadow
     // (dark and lush, plain, dry and yellow), and wildflowers in clumps of four colours.
     let open_ground = move |x: f64, z: f64| {
@@ -646,17 +696,24 @@ pub fn assemble(
     // The meadow: triangles by tone of the ground under them, each tone its own tint of the ground
     // texture, so patches of lush and dry grass break up the tiling photograph.
     let tones = looks.ground_tones.len();
-    // The castle's rock is three more buckets: dry earth, mud and bare stone by `castle_rock`.
-    let mut buckets: Vec<Vec<u32>> = vec![Vec::new(); tones + 3];
+    // The castle's rock is two more buckets, dry earth and mud, and the bare stone by tone, all by
+    // `castle_rock`.
+    let mut buckets: Vec<Vec<u32>> = vec![Vec::new(); tones + 2];
+    let mut rock_tris: Vec<Vec<u32>> = vec![Vec::new(); looks.rock.len()];
     for t in terrain.indices.as_chunks::<3>().0 {
         let p = |i: u32| terrain.vertices[i as usize].position;
         let (a, b, c) = (p(t[0]), p(t[1]), p(t[2]));
         let (x, z) = ((a[0] + b[0] + c[0]) / 3.0, (a[2] + b[2] + c[2]) / 3.0);
         // A fine noise ragged the borders, so the bands read as patches and not as triangle steps.
         let rock = world::castle_rock(x, z) + 0.16 * (world::ground_noise(x, z, 1.7, 77) - 0.5);
-        let slot = if rock > 0.62 {
-            tones + 2
-        } else if rock > 0.4 {
+        if rock > 0.5 {
+            // Patches of one tone about 12 m across, so the face is not one grey.
+            let tone = (world::ground_noise(x, z, 12.0, 91) * rock_tris.len() as f32) as usize;
+            let last = rock_tris.len() - 1;
+            rock_tris[tone.min(last)].extend_from_slice(t);
+            continue;
+        }
+        let slot = if rock > 0.4 {
             tones + 1
         } else if rock > 0.2 {
             tones
@@ -665,15 +722,10 @@ pub fn assemble(
         };
         buckets[slot].extend_from_slice(t);
     }
-    let rock_materials = [
-        looks.ground_tones[tones - 1],
-        looks.mud,
-        looks.surface[&Surface::CastleStone],
-    ];
     for (material, indices) in looks
         .ground_tones
         .iter()
-        .chain(&rock_materials)
+        .chain([&looks.ground_tones[tones - 1], &looks.mud])
         .zip(&buckets)
     {
         if indices.is_empty() {
@@ -695,6 +747,41 @@ pub fn assemble(
         let mesh = res.create_lit_mesh("terrain", &vertices, &indices)?;
         scene.items.push(
             RenderItem::new(mesh, WorldPos::new(root, DVec3::ZERO)?).with_material(*material),
+        );
+    }
+    // The bare rock: each triangle on its own vertices with UVs projected along its dominant axis
+    // (the strata keep horizontal on a steep face, which the terrain's top-down UVs would smear),
+    // grouped by tone.
+    for (j, tri) in rock_tris.iter().enumerate() {
+        if tri.is_empty() {
+            continue;
+        }
+        let mut vertices = Vec::with_capacity(tri.len() * 3);
+        for t in tri.as_chunks::<3>().0 {
+            let p = t.map(|i| terrain.vertices[i as usize]);
+            let (a, b, c) = (
+                Vec3::from(p[0].position),
+                Vec3::from(p[1].position),
+                Vec3::from(p[2].position),
+            );
+            let n = (b - a).cross(c - a).normalize_or_zero();
+            for mut v in p {
+                let q = Vec3::from(v.position);
+                let uv = if n.y.abs() >= n.x.abs().max(n.z.abs()) * 0.8 {
+                    [q.x, q.z]
+                } else if n.x.abs() > n.z.abs() {
+                    [q.z, -q.y]
+                } else {
+                    [q.x, -q.y]
+                };
+                v.uv = [uv[0] / look::ROCK_PERIOD_M, uv[1] / look::ROCK_PERIOD_M];
+                vertices.push(v);
+            }
+        }
+        let indices: Vec<u32> = (0..vertices.len() as u32).collect();
+        let mesh = res.create_lit_mesh("crag", &vertices, &indices)?;
+        scene.items.push(
+            RenderItem::new(mesh, WorldPos::new(root, DVec3::ZERO)?).with_material(looks.rock[j]),
         );
     }
     // Cobbles: the square and the streets.
@@ -1070,14 +1157,37 @@ pub fn assemble(
         false,
         snow,
     );
+    // Boulders: the crag's rock bake, a tone each, one mesh per tone.
+    let mut rocks: Vec<MeshBuilder> = looks.rock.iter().map(|_| MeshBuilder::new()).collect();
     for (x, z, yaw, r, seed) in world::castle_rocks() {
-        add(
-            &mut statics,
-            &kit::boulder(seed, r),
-            yaw,
+        let Some(m) = kit::boulder(seed, r).0.remove(&Surface::CastleStone) else {
+            continue;
+        };
+        let tone = ((kit::hash01(seed, 7) * rocks.len() as f32) as usize).min(rocks.len() - 1);
+        let dst = &mut rocks[tone];
+        let from = dst.vertices.len();
+        dst.append(
+            &m,
+            Quat::from_rotation_y(yaw),
             Vec3::new(x, g0(x, z).y - 0.15 * r, z),
-            false,
-            snow,
+        );
+        // The kit's UVs are in 2.2 m units; the bake covers `ROCK_PERIOD_M`, offset per boulder.
+        let (k, o) = (
+            2.2 / look::ROCK_PERIOD_M,
+            [kit::hash01(seed, 8), kit::hash01(seed, 9)],
+        );
+        for v in &mut dst.vertices[from..] {
+            v.uv = [v.uv[0] * k + o[0], v.uv[1] * k + o[1]];
+        }
+    }
+    for (m, material) in rocks.iter().zip(&looks.rock) {
+        if m.is_empty() {
+            continue;
+        }
+        out.triangles += m.triangles();
+        let mesh = res.create_lit_mesh("boulders", &m.vertices, &m.indices)?;
+        scene.items.push(
+            RenderItem::new(mesh, WorldPos::new(root, DVec3::ZERO)?).with_material(*material),
         );
     }
     for (i, (x, z, yaw, _row)) in world::vine_rows().into_iter().enumerate() {

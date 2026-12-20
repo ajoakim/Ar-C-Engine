@@ -270,7 +270,7 @@ pub(crate) fn uniform_bytes(d: &PbrMaterialDesc<'_>) -> [u8; PBR_UNIFORM_BYTES a
         d.emissive[0],
         d.emissive[1],
         d.emissive[2],
-        0.0,
+        d.sway,
     ];
     let mut out = [0u8; PBR_UNIFORM_BYTES as usize];
     for (i, v) in f.iter().enumerate() {
@@ -319,6 +319,7 @@ mod tests {
         let d = PbrMaterialDesc {
             alpha_cutoff: 0.0,
             parallax: 0.0,
+            sway: 0.0,
             label: "t",
             base: PbrMap {
                 width: 1,
