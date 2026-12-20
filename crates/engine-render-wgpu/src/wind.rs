@@ -2,7 +2,7 @@
 //! vertices against the CPU twins in `engine_render` (`wind_weight`, `wind_offset`), and the check
 //! that the lit shader embeds the same text.
 
-use engine_render::{WindSettings, wind_offset, wind_weight};
+use engine_render::{WindSettings, wind_offset, wind_weight, wind_weight_low};
 
 const TIME_S: f32 = 41.7;
 const AMP: f32 = 0.35;
@@ -11,7 +11,7 @@ fn ph() -> f32 {
     WindSettings::uniform_value(Some(&WindSettings { time_s: TIME_S })) - 1.0
 }
 
-fn kernel() -> String {
+fn kernel(weight: &str) -> String {
     format!(
         "{}
 @group(0) @binding(0) var<storage, read> inp: array<vec4<f32>>;
@@ -20,8 +20,8 @@ fn kernel() -> String {
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
   if (gid.x < arrayLength(&inp)) {{
     let v = inp[gid.x];
-    let o = wind_offset(v.xyz, v.w, {:?}, {:?}, wind_weight(v.y));
-    out[gid.x] = vec4<f32>(o.x, o.z, wind_weight(v.y), o.y);
+    let o = wind_offset(v.xyz, v.w, {:?}, {:?}, {weight}(v.y));
+    out[gid.x] = vec4<f32>(o.x, o.z, {weight}(v.y), o.y);
   }}
 }}",
         include_str!("shaders/wind.wgsl"),
@@ -30,18 +30,21 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
     )
 }
 
-/// Vertices of a tree 0 to 20 m tall over a 40 m square, with phases over a few turns.
+/// Vertices of trees and tufts over a 40 m square, with phases over a few turns.
 fn grid() -> Vec<[f32; 4]> {
     let mut v = Vec::new();
     for x in -5..=5 {
         for z in -5..=5 {
             for y in 0..=10 {
-                v.push([
-                    x as f32 * 4.0,
-                    y as f32 * 2.0,
-                    z as f32 * 4.0,
-                    (x * 7 + z * 3 + y) as f32 * 0.37,
-                ]);
+                // A tree 0 to 20 m tall, and a tuft of grass 0 to 0.6 m.
+                for h in [y as f32 * 2.0, y as f32 * 0.06] {
+                    v.push([
+                        x as f32 * 4.0,
+                        h,
+                        z as f32 * 4.0,
+                        (x * 7 + z * 3 + y) as f32 * 0.37,
+                    ]);
+                }
             }
         }
     }
@@ -51,20 +54,25 @@ fn grid() -> Vec<[f32; 4]> {
 #[test]
 fn the_wind_maths_matches_its_twins() {
     let input = grid();
-    let src = kernel();
     for software in [false, true] {
         let Some((device, queue, name)) = crate::test_util::device(software) else {
             println!("SKIP wind ({software}): no adapter");
             continue;
         };
-        let got = crate::cloud_shape::run_kernel(&device, &queue, &src, &input);
         let (mut worst, mut worst_w) = (0.0_f32, 0.0_f32);
-        for (v, g) in input.iter().zip(&got) {
-            let w = wind_weight(v[1]);
-            let o = wind_offset([v[0], v[1], v[2]], v[3], ph(), AMP, w);
-            worst = worst.max((o[0] - g[0]).abs()).max((o[2] - g[1]).abs());
-            worst_w = worst_w.max((w - g[2]).abs());
-            assert_eq!(g[3], 0.0, "no vertical sway");
+        // The tree weight and the ground-cover weight (v1.31), each against its twin.
+        for (name_fn, twin) in [
+            ("wind_weight", wind_weight as fn(f32) -> f32),
+            ("wind_weight_low", wind_weight_low),
+        ] {
+            let got = crate::cloud_shape::run_kernel(&device, &queue, &kernel(name_fn), &input);
+            for (v, g) in input.iter().zip(&got) {
+                let w = twin(v[1]);
+                let o = wind_offset([v[0], v[1], v[2]], v[3], ph(), AMP, w);
+                worst = worst.max((o[0] - g[0]).abs()).max((o[2] - g[1]).abs());
+                worst_w = worst_w.max((w - g[2]).abs());
+                assert_eq!(g[3], 0.0, "no vertical sway");
+            }
         }
         println!(
             "wind maths on {name}: worst {worst:e} (weight {worst_w:e}) over {} vertices",

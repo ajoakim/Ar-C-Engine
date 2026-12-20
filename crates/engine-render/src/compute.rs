@@ -672,7 +672,7 @@ pub const CORE_KERNEL_PARITY: [KernelParityRow; 11] = [
     KernelParityRow {
         kernel: "foliage wind sway (height weight and displacement)",
         shader: "crates/engine-render-wgpu/src/shaders/wind.wgsl",
-        cpu_twin: "wind_weight, wind_offset",
+        cpu_twin: "wind_weight, wind_weight_low, wind_offset",
         tolerance: "2e-4 metres absolute on the displacement and 1e-5 on the weight (sine arguments stay under 120 rad because the time angle wraps on the CPU)",
         adapters: "Intel Arc B580 (Vulkan) and WARP (DX12 Basic Render Driver)",
         test: "crates/engine-render-wgpu/src/wind.rs",

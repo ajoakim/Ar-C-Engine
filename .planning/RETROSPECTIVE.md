@@ -552,6 +552,10 @@
 | v1.30 | n/a | 4 | The cloud shadow was invisible because the sun ray crossed no cloud at drift phase 0, found by sweeping the phase and measuring the share of the picture the shadow changes (0 up to 250000, 57 percent at 450000); the first rock bakes read as cobbles and masonry and were retuned from renders; wind was carried in two existing uniforms to avoid touching 53 draw literals |
 | v1.18 | n/a | 6 | Rejected output redone against reference photographs; a tolerance was root-caused by bisecting the renderer path (OIT off, 1 puff, 3 puffs, f32) instead of kept |
 
+## Milestone: v1.31 Village photorealism, seventh pass
+
+Looking at renders found two root causes no earlier pass saw: lawns inside the town terrace never grew (the placement mask), and the wall bake never ran with photographic sets (map sizes differed), so chipped plaster had not been drawn since v1.25. Fixing causes beat tuning: the first horizon ring was buried in navy hills and needed halving. Lesson: measure that a bake or mask runs at all before tuning its parameters.
+
 ### Top Lessons (Verified Across Milestones)
 
 1. Accepting tech debt at close works only if it is written down; each milestone audit has carried items forward.

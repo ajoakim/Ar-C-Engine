@@ -1,5 +1,14 @@
 # Milestones
 
+## v1.31 Village photorealism, seventh pass (Shipped: 2026-12-20)
+
+**Delivered:** Ground cover with wind (a negative `sway` selects `wind_weight_low`, CPU twin and parity), meadow grass with LOD, flower clumps, ivy and roses on walls; per-stone cobble colour; the wall bake fixed so plaster finally chips, saturated tints; a cyan day sky and vivid grade; a far country of ridges and a snow peak; six new matching framings (ADR-0144).
+
+**Phases completed:** 5 phases (157-161), 2 of 5 requirements met, 3 met in part
+
+**Known gaps (tech debt):** opaque ivy and rose cards, no trellis arches or moss geometry, no sand paths, quoins, cornices, slopes or scaffolding; revealed stone tinted by the paint; the snow peak and ridges are smooth; nothing pushed.
+
+---
 ## v1.30 Village photorealism, sixth pass (Shipped: 2026-12-20)
 
 **Delivered:** A baked procedural rock (strata, cracks, lichen, moss, normal map) on the castle crag and its boulders; cloud shadows visible at the default azimuth (the village sky starts later in the drift, the ground march keeps its detail, the ambient dims in shade); cypress, elm and poplar variety and a vertex wind with a CPU twin and parity row (`--wind`) (ADR-0143).

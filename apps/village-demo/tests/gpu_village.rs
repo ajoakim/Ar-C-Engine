@@ -604,3 +604,50 @@ fn cloud_shadows_darken_the_valley_at_the_default_sun_and_wind_moves_the_crowns(
     assert!(share > 0.002, "the crowns move: {share}");
     assert!(share < 0.5, "only foliage moves: {share}");
 }
+
+#[test]
+fn the_ground_cover_bends_with_the_wind_and_the_gallery_shots_draw() {
+    if !have_adapter("ground cover") {
+        return;
+    }
+    // Close-range grass and flowers (v1.31, ADR-0144) take the ground-cover weight of the wind
+    // shader: from a tuft's own height up, so the meadow shot, which is mostly grass, changes much
+    // more than a tree-only wind would change it; with the wind off nothing moves.
+    let spec = Spec::new("meadow").sun(38);
+    let draw = |wind: f32| {
+        let mut o = spec.options();
+        o.wind = wind;
+        render_with(o, frames(), 1.0 / 60.0, |_| {})
+            .expect("render")
+            .1
+    };
+    let (windy, calm) = (draw(1.0), draw(0.0));
+    assert_eq!(calm.rgba, draw(0.0).rgba, "the calm picture repeats");
+    let (w, h) = windy.size;
+    let moved = windy
+        .rgba
+        .chunks(4)
+        .zip(calm.rgba.chunks(4))
+        .filter(|(p, q)| (0..3).any(|c| p[c].abs_diff(q[c]) > 6))
+        .count();
+    let share = moved as f32 / (w * h) as f32;
+    println!(
+        "wind moves {:.2} per cent of the meadow shot",
+        share * 100.0
+    );
+    assert!(share > 0.004, "the grass moves: {share}");
+    // The new gallery framings all draw something: not a black or flat frame.
+    for shot in ["street-eye", "corner", "courtyard", "hilltop", "tower"] {
+        let f = pic(Spec::new(shot).sun(38));
+        let mean = mean_luma(&f);
+        let spread = f
+            .rgba
+            .chunks(4)
+            .step_by(97)
+            .map(|p| (luma(p) - mean).abs())
+            .sum::<f32>()
+            / (f.rgba.len() / 4 / 97) as f32;
+        println!("{shot}: mean {mean:.1}, spread {spread:.1}");
+        assert!(mean > 20.0 && spread > 8.0, "{shot} is flat or dark");
+    }
+}

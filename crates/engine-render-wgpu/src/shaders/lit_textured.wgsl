@@ -137,6 +137,12 @@ fn wind_weight(y: f32) -> f32 {
   let w = clamp(y * 0.08, 0.0, 1.0);
   return w * w;
 }
+// Ground cover (v1.31, ADR-0144): a material whose sway is negative moves like grass, flowers and
+// ivy: the whole of it from a third of a metre up, not the 12 m of a tree.
+fn wind_weight_low(y: f32) -> f32 {
+  let w = clamp(y * 3.0, 0.0, 1.0);
+  return w * w;
+}
 fn wind_offset(pos: vec3<f32>, phase: f32, ph: f32, amp: f32, weight: f32) -> vec3<f32> {
   let a = 10.0 * ph + phase + pos.y * 0.35;
   let b = 17.0 * ph + phase * 1.7 + pos.x * 0.5;
@@ -150,8 +156,8 @@ struct VsOut { @builtin(position) clip: vec4<f32>, @location(0) nrm: vec3<f32>, 
   var o: VsOut;
   var p = i.pos;
   // Wind (v1.30): a material with sway moves all of its vertices; the phase follows the position.
-  if (pbr.d.w > 0.0 && frame.light_color.w > 0.5) {
-    p = p + wind_offset(i.pos, i.pos.x * 0.7 + i.pos.z * 0.9, frame.light_color.w - 1.0, pbr.d.w, 1.0);
+  if (pbr.d.w != 0.0 && frame.light_color.w > 0.5) {
+    p = p + wind_offset(i.pos, i.pos.x * 0.7 + i.pos.z * 0.9, frame.light_color.w - 1.0, abs(pbr.d.w), 1.0);
   }
   o.clip = draw.mvp * vec4<f32>(p, 1.0);
   o.nrm = draw.normal * i.nrm;
@@ -164,8 +170,8 @@ struct VsOut { @builtin(position) clip: vec4<f32>, @location(0) nrm: vec3<f32>, 
   var p = i.pos;
   // Wind (v1.30): by height above the foot, out of phase between instances (the phase is the
   // instance's own yaw and scale, which is stable as the camera moves).
-  if (pbr.d.w > 0.0 && frame.light_color.w > 0.5) {
-    p = p + wind_offset(i.pos, m[0].x * 7.0 + m[0].z * 11.0, frame.light_color.w - 1.0, pbr.d.w, wind_weight(i.pos.y));
+  if (pbr.d.w != 0.0 && frame.light_color.w > 0.5) {
+    p = p + wind_offset(i.pos, m[0].x * 7.0 + m[0].z * 11.0, frame.light_color.w - 1.0, abs(pbr.d.w), select(wind_weight(i.pos.y), wind_weight_low(i.pos.y), pbr.d.w < 0.0));
   }
   let wp = m * vec4<f32>(p, 1.0);
   var o: VsOut;

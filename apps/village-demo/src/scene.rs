@@ -126,6 +126,12 @@ pub const SHOTS: &[&str] = &[
     "clutter",
     "market",
     "puddles",
+    "meadow",
+    "street-eye",
+    "corner",
+    "courtyard",
+    "hilltop",
+    "tower",
 ];
 
 /// Eye and target of a shot (`None` for an unknown name). The tavern shots need the tavern.
@@ -172,6 +178,12 @@ pub fn shot(name: &str, tavern: &build::Tavern) -> Option<(DVec3, DVec3)> {
         "market" => r([-1.5, 1.7, 0.8], [-10.6, 1.8, 6.2]),
         "puddles" => r([-6.0, 1.3, 2.8], [1.5, 1.0, -9.0]),
         "sky" => r([-26.0, 2.5, 98.0], [10.0, 40.0, 40.0]),
+        "meadow" => r([-20.0, 0.8, 30.0], [-26.0, 0.3, 38.0]),
+        "street-eye" => r([4.0, 1.7, -14.0], [3.0, 2.8, -40.0]),
+        "corner" => r([-13.0, 1.7, -0.3], [-21.5, 2.3, 6.0]),
+        "courtyard" => r([-19.0, 1.6, 44.0], [-27.0, 1.6, 47.0]),
+        "hilltop" => r([-58.0, 1.7, -62.0], [-84.0, 7.0, -100.0]),
+        "tower" => w([-58.0, 66.0, -76.0], [80.0, 42.0, 40.0]),
         "woods" => r([66.0, 1.7, -14.0], [96.0, 7.0, -44.0]),
         "roofs" => r([-30.0, 13.0, 9.0], [-36.0, 12.0, 4.0]),
         _ => return None,

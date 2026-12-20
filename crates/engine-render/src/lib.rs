@@ -178,4 +178,4 @@ pub use tile_payload::{
 pub use water::{
     WaterSettings, WaterTap, refraction_offset_px, water_hit, water_normal, water_shade,
 };
-pub use wind::{WIND_DIR, WIND_PERIOD_S, WindSettings, wind_offset, wind_weight};
+pub use wind::{WIND_DIR, WIND_PERIOD_S, WindSettings, wind_offset, wind_weight, wind_weight_low};

@@ -220,6 +220,41 @@ fn natural_height(x: f32, z: f32) -> f32 {
     h + (bed - h) * carve
 }
 
+/// Where the snow mountain of the horizon stands (v1.31, ADR-0144): about nine kilometres off to the
+/// south-east, the way the sun's default azimuth points.
+pub const PEAK_AT: [f32; 2] = [7000.0, 6000.0];
+
+/// Height of the peak above the plain in metres.
+pub const PEAK_HEIGHT: f32 = 2300.0;
+
+/// Ground height of the far country beyond the terrain's square (v1.31, ADR-0144): the terrain's own
+/// formula at its edge, then layered ridges that rise with the distance and a snow massif at
+/// [`PEAK_AT`]. At the terrain's edge it equals [`height`], so the ring that draws it meets the
+/// terrain without a crack. `s` is the Chebyshev distance over the half extent, 1 at the edge.
+#[must_use]
+pub fn horizon_height(x: f32, z: f32) -> f32 {
+    let s = x.abs().max(z.abs()) / HALF_EXTENT;
+    let base = natural_height(x, z);
+    // Ridges of 700 m and 2.4 km wavelength, growing from the edge outwards.
+    let near = 120.0 * ground_noise(x, z, 700.0, 21) * smooth(1.05, 3.0, s);
+    let far = 380.0 * ground_noise(x, z, 2400.0, 22) * smooth(2.5, 12.0, s);
+    // The massif: a broad cone with a craggy rim, the noise moving the flanks about.
+    let d = (x - PEAK_AT[0]).hypot(z - PEAK_AT[1])
+        + 700.0 * (ground_noise(x, z, 900.0, 31) - 0.5)
+        + 220.0 * (ground_noise(x, z, 260.0, 32) - 0.5);
+    let peak = PEAK_HEIGHT * (1.0 - smooth(0.0, 4200.0, d)).powf(1.6);
+    base + near + far + peak
+}
+
+/// Palette index along the colour run for the far country at height `h` (v1.31): 0 forest, 1 rock,
+/// 2 snow, as a continuous value so a triangle blends them: forest below about 700 m, rock to the
+/// snow line near 1500 m (moved about by noise), snow above.
+#[must_use]
+pub fn horizon_tone(x: f32, z: f32, h: f32) -> f32 {
+    let line = 1500.0 + 260.0 * (ground_noise(x, z, 380.0, 41) - 0.5);
+    smooth(500.0, 900.0, h) + smooth(line - 160.0, line + 160.0, h)
+}
+
 /// A building to place.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Kind {
@@ -861,6 +896,101 @@ pub fn clutter(props: f32, eye: [f32; 2], dir: [f32; 2]) -> Vec<Clutter> {
     out
 }
 
+/// A climbing plant on a wall (v1.31, ADR-0144): ivy, or a rose in one of three colours.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Climber {
+    /// Where the patch stands: the foot of the wall (x, z), already pushed out of the wall.
+    pub at: [f32; 2],
+    /// Rotation about Y that turns the patch's +Z (its face) away from the wall.
+    pub yaw: f32,
+    /// 0 ivy, 1 to 3 a rose in red, pink and cream.
+    pub kind: u32,
+    /// Which of the variant meshes of its kind it is.
+    pub variant: u32,
+    /// Scale of the patch, 0.8 to 1.35.
+    pub scale: f32,
+    /// Height in metres above the ground where the foot starts (a rose starts on the step).
+    pub lift: f32,
+}
+
+/// The climbers of the village: ivy and roses on the open faces of the houses and the walls, found
+/// where a point a metre in front of the face is free (not in a building, not in water). Seeded,
+/// so the layout never changes; a house takes at most one patch a face, and none beside the door.
+#[must_use]
+pub fn climbers() -> Vec<Climber> {
+    use std::f32::consts::{FRAC_PI_2, PI};
+    let b = buildings();
+    let mut out = Vec::new();
+    for (i, q) in b.iter().enumerate() {
+        let i = i as u32;
+        // The faces: local outward direction, the half length along it and the half length of
+        // the face, the yaw offset that turns a card's +Z to the outward normal.
+        let (hw, hd, door) = match &q.kind {
+            Kind::House(s) => (
+                s.width * 0.5,
+                s.depth * 0.5,
+                s.door.map_or(f32::MAX, |d| (d - 0.5) * s.width),
+            ),
+            Kind::Wall(l, _) => (*l * 0.5, 0.7, f32::MAX),
+            _ => continue,
+        };
+        let faces = [
+            ([0.0, 1.0], hd, hw, 0.0),
+            ([0.0, -1.0], hd, hw, PI),
+            ([1.0, 0.0], hw, hd, FRAC_PI_2),
+            ([-1.0, 0.0], hw, hd, -FRAC_PI_2),
+        ];
+        let (s, c) = q.yaw.sin_cos();
+        // Local (lx, lz) to world: the inverse of `contains`.
+        let world = |lx: f32, lz: f32| [q.at[0] + c * lx + s * lz, q.at[1] - s * lx + c * lz];
+        for (f, (n, depth, length, turn)) in faces.into_iter().enumerate() {
+            let key = i * 8 + f as u32;
+            // Roses and ivy on about three faces in five.
+            if hash01(0xC11B, key) > 0.6 {
+                continue;
+            }
+            let usable = length - 0.9;
+            if usable < 0.4 {
+                continue;
+            }
+            let along = (hash01(0xC11C, key) * 2.0 - 1.0) * usable;
+            // Not in front of the door (the front face of a house).
+            if f == 0 && (along - door).abs() < 1.0 {
+                continue;
+            }
+            // The face is local x or z: `along` runs on the other axis.
+            let (lx, lz) = if n[0] == 0.0 {
+                (along, n[1] * depth)
+            } else {
+                (n[0] * depth, along)
+            };
+            let probe = world(lx + n[0] * 1.2, lz + n[1] * 1.2);
+            let at = world(lx + n[0] * 0.03, lz + n[1] * 0.03);
+            if b.iter()
+                .any(|o| o.contains(probe[0], probe[1], 0.1) || o.contains(at[0], at[1], 0.0))
+                || in_water(probe[0], probe[1], 0.5)
+            {
+                continue;
+            }
+            let kind = match (hash01(0xC11D, key) * 100.0) as u32 {
+                0..=44 => 0,
+                45..=70 => 1,
+                71..=88 => 2,
+                _ => 3,
+            };
+            out.push(Climber {
+                at,
+                yaw: q.yaw + turn,
+                kind,
+                variant: (hash01(0xC11E, key) * 4.0) as u32 % 4,
+                scale: 0.8 + 0.55 * hash01(0xC11F, key),
+                lift: 0.05,
+            });
+        }
+    }
+    out
+}
+
 /// A line hung across a street from facade to facade, in world coordinates (x, height above the
 /// ground, z); `pennants` lines carry bunting, the others washing.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -1083,14 +1213,19 @@ pub fn streets() -> Vec<Street> {
 /// Whether (x, z) is built over or paved (nothing grows there), with `margin` metres around.
 #[must_use]
 pub fn occupied(x: f32, z: f32, margin: f32) -> bool {
+    (terrace_radius(x, z) < 1.02 && z < 60.0) || built(x, z, margin)
+}
+
+/// Whether (x, z) is the square, a street or inside a building, with `margin` around: the ground
+/// that is not a lawn. Unlike [`occupied`] it leaves the lawns inside the town's terrace free
+/// (v1.31), so grass and flowers grow between the houses.
+#[must_use]
+pub fn built(x: f32, z: f32, margin: f32) -> bool {
     if x > SQUARE[0] - margin
         && x < SQUARE[2] + margin
         && z > SQUARE[1] - margin
         && z < SQUARE[3] + margin
     {
-        return true;
-    }
-    if terrace_radius(x, z) < 1.02 && z < 60.0 {
         return true;
     }
     if buildings().iter().any(|b| b.contains(x, z, margin)) {
@@ -1418,5 +1553,58 @@ mod tests {
             .count();
         assert!((60..800).contains(&flowers), "{flowers} of 2000 samples");
         assert!((0..50).all(|i| grove_tint(i as f32 * 9.0, 5.0, 4) < 4));
+    }
+}
+
+#[cfg(test)]
+mod horizon_tests {
+    use super::*;
+
+    #[test]
+    fn the_far_country_meets_the_terrain_and_rises_to_a_snow_peak() {
+        // At the edge of the terrain's square it is the terrain.
+        for (x, z) in [
+            (260.0, 0.0),
+            (-260.0, 100.0),
+            (30.0, 260.0),
+            (-120.0, -260.0),
+        ] {
+            assert!((horizon_height(x, z) - height(x, z)).abs() < 3.0, "{x} {z}");
+        }
+        // Far out it rises: ridges of hundreds of metres, a peak of more than two kilometres.
+        let top = horizon_height(PEAK_AT[0], PEAK_AT[1]);
+        assert!(top > 2000.0 && top < 3500.0, "{top}");
+        let ridge = (0..64)
+            .map(|i| horizon_height(-6000.0 + i as f32 * 40.0, -7000.0))
+            .fold(0.0f32, f32::max);
+        assert!(ridge > 100.0, "{ridge}");
+        assert!(horizon_tone(0.0, 0.0, 30.0) < 0.01, "forest on the plain");
+        assert!(
+            horizon_tone(PEAK_AT[0], PEAK_AT[1], top) > 1.95,
+            "snow on the peak"
+        );
+        let mid = horizon_tone(PEAK_AT[0], PEAK_AT[1], 1100.0);
+        assert!((0.9..1.3).contains(&mid), "rock between: {mid}");
+    }
+}
+
+#[cfg(test)]
+mod climber_tests {
+    use super::*;
+
+    #[test]
+    fn climbers_stand_outside_every_building_on_a_free_face() {
+        let (c, b) = (climbers(), buildings());
+        assert!(c.len() > 30, "{}", c.len());
+        assert_eq!(c, climbers(), "seeded");
+        for k in &c {
+            assert!(
+                b.iter().all(|o| !o.contains(k.at[0], k.at[1], -0.005)),
+                "inside a building at {:?}",
+                k.at
+            );
+            assert!(k.kind <= 3 && k.variant < 4 && (0.8..=1.35).contains(&k.scale));
+        }
+        assert!(c.iter().any(|k| k.kind == 0) && c.iter().any(|k| k.kind == 1));
     }
 }

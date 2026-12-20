@@ -94,14 +94,28 @@ fn palette(e: f32) -> Palette {
 /// the sky's brightness (the light on the surfaces stays physical). The twilight sky of the
 /// physical model is a dull mauve-grey; a blue hour photograph has a saturated deep blue, so below
 /// the horizon the red and green scattering are cut and the blue raised (ADR-0116). By day the sky
-/// is brightened up to twice so it reads as the pale blue of a photograph.
+/// is brightened up to twice, and (v1.31) its red scattering is cut and its blue raised, so it
+/// reads as the saturated cyan-blue of a clear day and not as the pale blue of a haze.
 #[must_use]
 pub fn sky_style(elevation_deg: f32) -> ([f32; 3], f32) {
     const BLUE_HOUR: [f32; 3] = [0.06, 0.05, 4.0];
+    const DAY: [f32; 3] = [0.5, 1.15, 1.3];
     let t = ((2.0 - elevation_deg) / 3.0).clamp(0.0, 1.0);
     let day = ((elevation_deg - 6.0) / 14.0).clamp(0.0, 1.0);
-    let ray = BLUE_HOUR.map(|k| k.powf(t));
+    let mut ray = BLUE_HOUR.map(|k| k.powf(t));
+    for (r, k) in ray.iter_mut().zip(DAY) {
+        *r *= k.powf(day);
+    }
     (ray, 40.0f32.powf(t) * (1.0 + day))
+}
+
+/// Saturation and contrast of the grade for a sun elevation (v1.31): neutral at and below the blue
+/// hour (as before), a vivid daylight grade at noon (saturation 1.25, contrast 1.12 about mid grey),
+/// so the sun's side is bright and the shade deep and warm, as in a photograph of a clear day.
+#[must_use]
+pub fn day_grade(elevation_deg: f32) -> (f32, f32) {
+    let day = ((elevation_deg - 6.0) / 14.0).clamp(0.0, 1.0);
+    (1.05 + 0.2 * day, 1.0 + 0.12 * day)
 }
 
 /// Factor on the in-scatter over the land that undoes the daylight brightening of the sky (the sky
@@ -220,7 +234,8 @@ pub fn setup(
         stars: pal.stars,
         tonemap: Tonemap::Aces,
         bloom_strength: 0.22,
-        saturation: 1.05,
+        saturation: day_grade(elevation_deg).0,
+        contrast: day_grade(elevation_deg).1,
         atmosphere: Some(a),
         fog: Some(FogSettings {
             density: pal.fog,
@@ -316,8 +331,14 @@ mod tests {
     #[test]
     fn the_sky_style_is_plain_at_noon_blue_at_the_blue_hour_and_continuous() {
         let (r, k) = sky_style(40.0);
-        assert_eq!(r, [1.0; 3]);
+        // By day the red scattering is cut and the blue raised, the brightness doubled.
+        assert!(
+            r[0] < 0.55 && r[2] > 1.25 && (r[1] - 1.15).abs() < 1e-6,
+            "{r:?}"
+        );
         assert!((k - 2.0).abs() < 1e-6);
+        // Between the blue hour and the day grade the sky is untouched.
+        assert_eq!(sky_style(4.0).0, [1.0; 3]);
         let (r, k) = sky_style(-1.2);
         assert!(r[2] > 3.9 && r[0] < 0.1 && k > 39.0, "{r:?} {k}");
         let mut last = sky_style(-5.0);
@@ -333,6 +354,13 @@ mod tests {
             );
             last = now;
         }
+    }
+
+    #[test]
+    fn the_day_grade_is_vivid_at_noon_and_neutral_in_the_evening() {
+        assert_eq!(day_grade(40.0), (1.25, 1.12));
+        assert_eq!(day_grade(6.0), (1.05, 1.0));
+        assert_eq!(day_grade(-1.2), (1.05, 1.0));
     }
 
     #[test]

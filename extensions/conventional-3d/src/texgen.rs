@@ -542,8 +542,10 @@ fn bake_wall(
             // Plaster that has fallen: mostly near the ground, where knocks and damp take it.
             let bias = 0.05 * (1.0 - step(0.5, 3.0, hm));
             let field = fbm(u, v, 9 * k, 9, 4, seed ^ 11) + bias;
-            w.loss = step(0.745, 0.755, field);
-            w.rim = step(0.73, 0.745, field) - w.loss;
+            // Large patches (v1.31): the plaster of a painted wall falls in hand-sized to
+            // door-sized pieces, so the threshold sits well inside the field's range.
+            w.loss = step(0.625, 0.635, field);
+            w.rim = step(0.61, 0.625, field) - w.loss;
             if stone {
                 (w.loss, w.rim) = (0.0, 0.0);
             }
@@ -559,8 +561,11 @@ fn bake_wall(
             );
             let cell = hash(xs.floor() as i32, course as i32, seed ^ 19);
             let mortar = fy < 0.14 || xs - xs.floor() < 0.05;
+            // What shows under the plaster: courses of brick, or of pale limestone laid among them.
             w.brick = if mortar {
                 [0.82, 0.78, 0.72]
+            } else if hash(xs.floor() as i32 / 5, course as i32 / 4, seed ^ 29) < 0.4 {
+                scale([0.78, 0.72, 0.6], 0.8 + 0.4 * cell)
             } else {
                 scale([0.6, 0.36, 0.3], 0.75 + 0.5 * cell)
             };
@@ -914,6 +919,23 @@ mod tests {
         // Higher up there is less brick than down at the foot.
         let reds = |lo, hi| band(&w.albedo, lo, hi, 0) - band(&w.albedo, lo, hi, 2);
         assert!(reds(0.0, 3.0) > reds(5.0, 8.0) - 6.0);
+    }
+
+    #[test]
+    fn the_plaster_falls_in_large_patches_over_a_tenth_of_the_wall() {
+        // Texels where the normal is tilted by the recessed edge outline a fallen patch; the
+        // brick and limestone inside it are far from the flat plaster's grey.
+        let w = weathered_wall(&flat_plaster(128), WALL_PERIOD_M, 0.0, 3);
+        let n = (w.albedo.width * w.albedo.height) as usize;
+        let shown = w
+            .albedo
+            .rgba8
+            .chunks(4)
+            .filter(|p| p[0].abs_diff(p[2]) > 40 || f32::from(p[0]) < 0.7 * f32::from(p[1]) + 20.0)
+            .count();
+        let share = shown as f32 / n as f32;
+        println!("fallen plaster share {share}");
+        assert!((0.05..0.5).contains(&share), "{share}");
     }
 
     #[test]

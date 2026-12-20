@@ -110,6 +110,87 @@ pub fn blend_crevices(
     }
 }
 
+/// Give every stone of a paving its own colour (v1.31, ADR-0144): the height map is cut into
+/// stones (texels above four fifths of its mean, joined across the tile's edge, raised until no stone holds more
+/// than a third of the tile), each stone gets one factor of `palette` by a hash of `seed` and its
+/// number, and the texels on a stone's rim are lightened a little, as the edges of a worn cobble
+/// are. The joints keep the albedo as it is. A height map of another size leaves the albedo alone.
+pub fn tint_stones(
+    albedo: &mut ImportedTexture,
+    height: &ImportedTexture,
+    palette: &[[f32; 3]],
+    seed: u32,
+) {
+    let (w, h) = (albedo.width as usize, albedo.height as usize);
+    if palette.is_empty() || (height.width as usize, height.height as usize) != (w, h) {
+        return;
+    }
+    let value = |i: usize| f32::from(height.rgba8[i * 4]);
+    let mean = (0..w * h).map(value).sum::<f32>() / (w * h) as f32;
+    let mut label = vec![0u32; w * h];
+    for step in 0..4 {
+        let cut = mean * 0.8 + 10.0 * step as f32;
+        label.fill(0);
+        let mut next = 0u32;
+        let mut biggest = 0usize;
+        let mut stack = Vec::new();
+        for start in 0..w * h {
+            if label[start] != 0 || value(start) <= cut {
+                continue;
+            }
+            next += 1;
+            label[start] = next;
+            stack.push(start);
+            let mut count = 0;
+            while let Some(i) = stack.pop() {
+                count += 1;
+                let (x, y) = (i % w, i / w);
+                for j in [
+                    y * w + (x + 1) % w,
+                    y * w + (x + w - 1) % w,
+                    ((y + 1) % h) * w + x,
+                    ((y + h - 1) % h) * w + x,
+                ] {
+                    if label[j] == 0 && value(j) > cut {
+                        label[j] = next;
+                        stack.push(j);
+                    }
+                }
+            }
+            biggest = biggest.max(count);
+        }
+        if biggest * 3 <= w * h {
+            break;
+        }
+    }
+    let pick = |l: u32| {
+        let hsh = (l.wrapping_mul(0x9E37_79B1) ^ seed.wrapping_mul(0x85EB_CA6B))
+            .wrapping_mul(0x2C1B_3C6D);
+        palette[(hsh >> 8) as usize % palette.len()]
+    };
+    let before = albedo.rgba8.clone();
+    for i in 0..w * h {
+        if label[i] == 0 {
+            continue;
+        }
+        let (x, y) = (i % w, i / w);
+        let rim = [
+            y * w + (x + 1) % w,
+            y * w + (x + w - 1) % w,
+            ((y + 1) % h) * w + x,
+            ((y + h - 1) % h) * w + x,
+        ]
+        .iter()
+        .any(|&j| label[j] != label[i]);
+        let f = pick(label[i]);
+        for c in 0..3 {
+            let v = f32::from(before[i * 4 + c]) * f[c];
+            let v = if rim { v + (255.0 - v) * 0.12 } else { v };
+            albedo.rgba8[i * 4 + c] = v.round().clamp(0.0, 255.0) as u8;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -134,6 +215,60 @@ mod tests {
         blend_crevices(&mut a, &orm, None, [40, 60, 20], 1.0);
         assert_eq!(&a.rgba8[..3], &[40, 60, 20]);
         assert_eq!(&a.rgba8[4..7], &[255, 255, 255]);
+    }
+
+    /// Two bright stones (heights 200) in a 8 x 4 tile of joints (heights 20), one cut by the edge.
+    fn stones() -> (ImportedTexture, ImportedTexture) {
+        let (w, h) = (8usize, 4usize);
+        let mut hg = vec![20u8; w * h];
+        for y in 1..3 {
+            for x in [1usize, 2, 5, 6] {
+                hg[y * w + x] = 200;
+            }
+        }
+        let tex = |f: &dyn Fn(usize) -> u8| ImportedTexture {
+            width: w as u32,
+            height: h as u32,
+            rgba8: (0..w * h).flat_map(|i| [f(i), f(i), f(i), 255]).collect(),
+        };
+        (tex(&|_| 120), tex(&|i| hg[i]))
+    }
+
+    #[test]
+    fn each_stone_takes_its_own_factor_and_the_joints_stay() {
+        let (mut a, hg) = stones();
+        let palette = [[1.5, 1.0, 0.5], [0.5, 1.0, 1.5]];
+        tint_stones(&mut a, &hg, &palette, 3);
+        let px = |x: usize, y: usize| a.rgba8[(y * 8 + x) * 4..(y * 8 + x) * 4 + 3].to_vec();
+        // Joints (and the texels that are not stone) keep the albedo.
+        assert_eq!(px(0, 0), vec![120; 3]);
+        assert_eq!(px(3, 1), vec![120; 3]);
+        // A stone takes a factor (and the rim of a 2 x 2 stone is all rim): one stone, one colour.
+        let (a1, a2) = (px(1, 1), px(2, 2));
+        assert_ne!(a1, vec![120; 3]);
+        assert!(
+            a1.iter().zip(&a2).all(|(p, q)| p.abs_diff(*q) < 4),
+            "{a1:?} {a2:?}"
+        );
+        // The same arguments give the same bits; another seed another assignment (some seed does).
+        let (mut b, hg2) = stones();
+        tint_stones(&mut b, &hg2, &palette, 3);
+        assert_eq!(a, b);
+        let differs = (0..16).any(|seed| {
+            let (mut c, hg3) = stones();
+            tint_stones(&mut c, &hg3, &palette, seed);
+            c != a
+        });
+        assert!(differs);
+    }
+
+    #[test]
+    fn a_wrong_size_height_map_leaves_the_paving_alone() {
+        let (mut a, mut hg) = stones();
+        let before = a.clone();
+        hg.width = 4;
+        tint_stones(&mut a, &hg, &[[2.0; 3]], 1);
+        assert_eq!(a, before);
     }
 
     #[test]

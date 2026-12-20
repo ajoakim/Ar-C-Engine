@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 
 use conventional_3d::kit::{Surface, hash01};
 use conventional_3d::material_pbr::pack_maps;
-use conventional_3d::photo_pack::{PhotoSet, blend_crevices, load_photo_set};
+use conventional_3d::photo_pack::{PhotoSet, blend_crevices, load_photo_set, tint_stones};
 use conventional_3d::procedural::{noise_texture, straw_textures};
 use conventional_3d::texgen::{self, MaterialMaps};
 use conventional_3d::{ImportedTexture, load_material_named};
@@ -426,6 +426,49 @@ fn shrink(t: &ImportedTexture, max: u32) -> ImportedTexture {
     }
 }
 
+/// A square `t` resampled to `side` pixels a side: averaged when shrinking, bilinear when
+/// growing, both wrapping (the maps are tiles).
+fn resize_square(t: &ImportedTexture, side: u32) -> ImportedTexture {
+    if t.width == side {
+        return t.clone();
+    }
+    let (n, m) = (t.width as usize, side as usize);
+    let at = |x: usize, y: usize, c: usize| f32::from(t.rgba8[((y % n) * n + x % n) * 4 + c]);
+    let mut rgba8 = Vec::with_capacity(m * m * 4);
+    for y in 0..m {
+        for x in 0..m {
+            // The span of the target texel in source texels, sampled 2 x 2 or more.
+            let k = (n as f32 / m as f32).ceil().max(2.0) as usize;
+            for c in 0..4 {
+                let mut acc = 0.0;
+                for dy in 0..k {
+                    for dx in 0..k {
+                        let sx =
+                            (x as f32 + (dx as f32 + 0.5) / k as f32) * n as f32 / m as f32 - 0.5;
+                        let sy =
+                            (y as f32 + (dy as f32 + 0.5) / k as f32) * n as f32 / m as f32 - 0.5;
+                        let (x0, y0) = (sx.floor(), sy.floor());
+                        let (fx, fy) = (sx - x0, sy - y0);
+                        let (x0, y0) = (
+                            x0.rem_euclid(n as f32) as usize,
+                            y0.rem_euclid(n as f32) as usize,
+                        );
+                        let top = at(x0, y0, c) * (1.0 - fx) + at(x0 + 1, y0, c) * fx;
+                        let bot = at(x0, y0 + 1, c) * (1.0 - fx) + at(x0 + 1, y0 + 1, c) * fx;
+                        acc += top * (1.0 - fy) + bot * fy;
+                    }
+                }
+                rgba8.push((acc / (k * k) as f32).round().clamp(0.0, 255.0) as u8);
+            }
+        }
+    }
+    ImportedTexture {
+        width: side,
+        height: side,
+        rgba8,
+    }
+}
+
 /// How a kit surface is drawn from a photographic set (v1.19, ADR-0114).
 struct Ph {
     /// Set folder under [`photo_dir`].
@@ -459,12 +502,12 @@ fn photo(s: Surface) -> Option<Ph> {
     let moss = Some(([52, 66, 30], 0.55));
     match s {
         Surface::Plaster => p("plaster_grey", [1.35, 1.3, 1.2], 0.35, 1.6, None),
-        Surface::PlasterOchre => p("plaster_ochre", [1.55, 1.2, 0.7], 0.35, 1.6, None),
-        Surface::PlasterPeach => p("plaster_rose", [1.6, 1.25, 1.0], 0.35, 1.6, None),
-        Surface::PlasterBlue => p("plaster_grey", [0.85, 1.05, 1.4], 0.35, 1.6, None),
-        Surface::PlasterGreen => p("plaster_grey", [1.0, 1.3, 0.95], 0.35, 1.6, None),
+        Surface::PlasterOchre => p("plaster_ochre", [1.75, 1.2, 0.45], 0.35, 1.6, None),
+        Surface::PlasterPeach => p("plaster_rose", [1.85, 1.1, 0.55], 0.35, 1.6, None),
+        Surface::PlasterBlue => p("plaster_grey", [0.5, 0.95, 1.6], 0.35, 1.6, None),
+        Surface::PlasterGreen => p("plaster_grey", [0.8, 1.28, 0.8], 0.35, 1.6, None),
         Surface::PlasterCream => p("plaster_beige", [1.55, 1.38, 0.95], 0.35, 1.6, None),
-        Surface::PlasterRose => p("plaster_rose", [1.35, 1.0, 0.95], 0.35, 1.6, None),
+        Surface::PlasterRose => p("plaster_rose", [1.6, 0.66, 0.58], 0.35, 1.6, None),
         Surface::Timber => p("timber_rough", [0.8, 0.62, 0.5], 0.5, 1.0, None),
         Surface::TimberRed => p("timber_rough", [1.1, 0.55, 0.4], 0.5, 1.0, None),
         Surface::Plank => p("timber_planks", [1.5, 1.2, 0.9], 0.5, 1.0, None),
@@ -533,7 +576,7 @@ fn age_plaster(t: &mut ImportedTexture, seed: u32) {
             let dirt = [0.55, 0.5, 0.4];
             let k = (0.18 * damp + 0.4 * run).min(0.5);
             for i in 0..3 {
-                let grey = luma + (c[i] - luma) * 0.85;
+                let grey = luma + (c[i] - luma) * 1.0;
                 let aged =
                     grey * (1.0 - 0.1 * damp - 0.25 * run) * (1.0 - k) + luma * dirt[i] * k * 1.4;
                 px[i] = aged.clamp(0.0, 255.0) as u8;
@@ -610,6 +653,22 @@ fn rock_maps() -> &'static MaterialMaps {
     ROCK.get_or_init(|| texgen::rock(512, ROCK_PERIOD_M, 0x0C46))
 }
 
+/// Colour factors of the cobbles (v1.31): about two stones in five orange or rust, the rest grey
+/// and warm grey, so a street reads as a mix of fired and quarried stone. A tone listed twice is
+/// twice as likely.
+const COBBLE_TONES: [[f32; 3]; 10] = [
+    [1.55, 0.92, 0.6],
+    [0.9, 0.92, 0.98],
+    [1.4, 0.78, 0.58],
+    [1.35, 1.05, 0.72],
+    [0.9, 0.92, 0.98],
+    [0.9, 0.92, 0.98],
+    [0.82, 0.86, 0.95],
+    [1.1, 1.0, 0.9],
+    [1.1, 1.0, 0.9],
+    [0.7, 0.72, 0.76],
+];
+
 /// How many tone variants of the meadow ground there are, from lush to dry.
 pub const GROUND_TONES: usize = 8;
 
@@ -622,11 +681,11 @@ fn ground_tone(j: usize) -> [f32; 3] {
 /// How many hue and value variants of each wall material there are; a building takes one.
 pub const WALL_TONES: u8 = 6;
 
-/// Colour factor of wall tone `j`: a value between 0.85 and 1.1 and a hue drift of up to 9 per
+/// Colour factor of wall tone `j`: a value between 0.88 and 1.1 and a hue drift of up to 14 per
 /// cent between red and blue, fixed by the index.
 fn wall_tone(j: u8) -> [f32; 3] {
     let h = |k: u32| hash01(0x57A1, u32::from(j) * 7 + k);
-    let (value, hue) = (0.85 + 0.25 * h(1), (h(2) - 0.5) * 0.18);
+    let (value, hue) = (0.88 + 0.22 * h(1), (h(2) - 0.5) * 0.28);
     [value * (1.0 + hue), value, value * (1.0 - hue)]
 }
 
@@ -645,14 +704,14 @@ fn wall_bake(
     let mut cache = CACHE
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
+    // The albedo and the orm of a set are often twice the normal's size: bring the three to the
+    // smallest square side (v1.31; a size mismatch used to skip the bake, so no wall was weathered).
     let src = maps.map(|t| shrink(t, 384));
-    if src
-        .iter()
-        .any(|t| (t.width, t.height) != (src[0].width, src[0].height))
-        || src[0].width != src[0].height
-    {
+    if src.iter().any(|t| t.width != t.height) {
         return None;
     }
+    let side = src.iter().map(|t| t.width).min()?;
+    let src = src.map(|t| resize_square(&t, side));
     Some(
         cache
             .entry((
@@ -668,7 +727,7 @@ fn wall_bake(
                     let c = [f32::from(px[0]), f32::from(px[1]), f32::from(px[2])];
                     let luma = 0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2];
                     for i in 0..3 {
-                        px[i] = ((luma + (c[i] - luma) * 0.85) * 0.95).clamp(0.0, 255.0) as u8;
+                        px[i] = (luma + (c[i] - luma) * 1.15).clamp(0.0, 255.0) as u8;
                     }
                 }
                 let seed = name.len() as u32 * 131 + u32::from(name.as_bytes()[name.len() - 1]);
@@ -716,6 +775,9 @@ pub struct Looks {
     pub ground: MaterialId,
     /// Trodden earth and road edges.
     pub mud: MaterialId,
+    /// Wind strength the village was built with (v1.31): the sway of the ground cover is fixed
+    /// in its materials, like that of the trees.
+    pub wind: f32,
 }
 
 fn map(t: &ImportedTexture) -> PbrMap<'_> {
@@ -975,6 +1037,13 @@ pub fn build(
                         &mut albedo,
                         ph.set.len() as u32 * 131 + u32::from(ph.set.as_bytes()[8]),
                     );
+                }
+                // Every cobble its own colour, orange and rust among the greys (v1.31, ADR-0144).
+                if s == Surface::Paving
+                    && weather != Weather::Snow
+                    && let Some(height) = &set.height
+                {
+                    tint_stones(&mut albedo, height, &COBBLE_TONES, 0xC0B1);
                 }
                 if let Some((grime, k)) = ph.grime {
                     blend_crevices(&mut albedo, &set.orm, set.height.as_ref(), grime, k);
@@ -1303,6 +1372,7 @@ pub fn build(
         rock,
         ground,
         mud,
+        wind,
     })
 }
 

@@ -278,7 +278,9 @@ pub struct PbrMaterialDesc<'a> {
     pub parallax: f32,
     /// Wind sway in metres (v1.30, ADR-0143): the vertex shader moves every vertex of a mesh drawn
     /// with this material downwind by up to about this much while `PostSettings::wind` is set; an
-    /// instanced mesh takes it by height above its foot. 0 (the default) never moves a vertex.
+    /// instanced mesh takes it by height above its foot. A negative value is ground cover (v1.31,
+    /// ADR-0144): the amplitude is its magnitude and the weight reaches 1 at a third of a metre
+    /// instead of 12 m. 0 (the default) never moves a vertex.
     pub sway: f32,
 }
 
@@ -372,9 +374,9 @@ impl PbrMaterialDesc<'_> {
             self.emissive[2],
             self.alpha_cutoff,
             self.parallax,
-            self.sway,
         ];
-        if !f.iter().all(|x| x.is_finite() && *x >= 0.0) {
+        // A negative sway is ground cover (v1.31): only a non-finite one is refused.
+        if !f.iter().all(|x| x.is_finite() && *x >= 0.0) || !self.sway.is_finite() {
             return Err(crate::RenderError::InvalidLight(
                 "pbr factor not finite or negative",
             ));
@@ -520,5 +522,41 @@ mod tests {
         let a = Vec3::splat(0.3);
         assert!(environment(a, Vec3::Y).x > environment(a, -Vec3::Y).x);
         assert!((environment(a, Vec3::X).x - 0.3).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_negative_sway_is_ground_cover_but_a_non_finite_one_is_refused() {
+        let rgba = [255u8; 4];
+        let desc = |sway: f32| PbrMaterialDesc {
+            label: "t",
+            base: PbrMap {
+                width: 1,
+                height: 1,
+                rgba8: &rgba,
+            },
+            normal: None,
+            orm: None,
+            roughness: 0.5,
+            metallic: 0.0,
+            clearcoat: 0.0,
+            clearcoat_roughness: 0.1,
+            reflectance: 0.5,
+            normal_strength: 1.0,
+            occlusion_strength: 1.0,
+            emissive: [0.0; 3],
+            alpha_cutoff: 0.0,
+            parallax: 0.0,
+            sway,
+        };
+        assert!(desc(-0.1).validate().is_ok() && desc(0.2).validate().is_ok());
+        assert!(desc(f32::NAN).validate().is_err() && desc(f32::INFINITY).validate().is_err());
+        assert!(
+            PbrMaterialDesc {
+                roughness: -1.0,
+                ..desc(0.0)
+            }
+            .validate()
+            .is_err()
+        );
     }
 }

@@ -8,10 +8,12 @@ use conventional_3d::foliage;
 use conventional_3d::import::ImportedMesh;
 use conventional_3d::kit::{self, MeshBuilder, Parts, Surface, TreeKind};
 use conventional_3d::mesh_lod::{LodBatch, LodMeshLevel, build_chain};
-use conventional_3d::scatter::{ScatterRegion, ScatterSettings, scatter_batch};
+use conventional_3d::scatter::{ScatterRegion, ScatterSettings, scatter_batch, scatter_transforms};
 use conventional_3d::texgen;
 use engine_sdk::prelude::*;
-use engine_sdk::{InstanceBatch, InstanceTransform, MeshHandle, bounding_sphere};
+use engine_sdk::{
+    InstanceBatch, InstanceTransform, MeshHandle, PbrMap, PbrMaterialDesc, bounding_sphere,
+};
 
 use crate::look::{self, Looks};
 use crate::world::{self, Kind, Thing, WATER_LEVEL};
@@ -337,6 +339,53 @@ fn lod_batch(
     LodBatch::new(levels, material, items).map_err(|e| SdkError::App(e.into()))
 }
 
+/// A texels-per-colour width of the palette of a ground-cover material: the colours stay crisp
+/// through the mip chain's first levels (a 4 texel palette would blur to its mean at once).
+const PALETTE_SPAN: usize = 16;
+
+/// The lit material of a ground-cover mesh (grass, flowers, climbers): its palette as the base
+/// colour and a negative `sway` (v1.31, ADR-0144), so it bends from a third of a metre up. `sway`
+/// is the amplitude in metres at wind 1, already times the wind strength.
+fn cover_material(
+    res: &mut Resources<'_>,
+    scene: &mut SceneState,
+    palette: &[[u8; 4]; foliage::PALETTE_LEN as usize],
+    sway: f32,
+) -> Result<MaterialId, SdkError> {
+    let rgba8: Vec<u8> = palette
+        .iter()
+        .flat_map(|c| std::iter::repeat_n(*c, PALETTE_SPAN))
+        .flatten()
+        .collect();
+    let id = res.create_pbr_material(&PbrMaterialDesc {
+        alpha_cutoff: 0.0,
+        parallax: 0.0,
+        sway: -sway,
+        label: "cover",
+        base: PbrMap {
+            width: foliage::PALETTE_LEN * PALETTE_SPAN as u32,
+            height: 1,
+            rgba8: &rgba8,
+        },
+        normal: None,
+        orm: None,
+        roughness: 0.85,
+        metallic: 0.0,
+        clearcoat: 0.0,
+        clearcoat_roughness: 0.1,
+        reflectance: 0.3,
+        normal_strength: 1.0,
+        occlusion_strength: 1.0,
+        emissive: [0.0; 3],
+    })?;
+    scene.add_material(Material {
+        base_color: [1.0; 4],
+        base_color_texture: Some(id),
+        roughness: 0.85,
+        ..Material::default()
+    })
+}
+
 /// Trees and grass: oaks, limes and poplars in the valley, firs and spruces on the hills, and
 /// tufts of grass in the open.
 fn foliage_layers(
@@ -347,6 +396,7 @@ fn foliage_layers(
     clear: [f32; 2],
 ) -> Result<(), SdkError> {
     let root = scene.frames.root();
+    let wind = looks.wind;
     let s = |seed: u64, cell: f64, spacing: f64, density: f32, scale: [f32; 2]| ScatterSettings {
         seed,
         cell,
@@ -521,7 +571,7 @@ fn foliage_layers(
     // (dark and lush, plain, dry and yellow), and wildflowers in clumps of four colours.
     let open_ground = move |x: f64, z: f64| {
         (wooded(x, z, clear)
-            || (!world::occupied(x as f32, z as f32, 0.6)
+            || (!world::built(x as f32, z as f32, 0.4)
                 && !world::in_water(x as f32, z as f32, 0.3)))
         .then(|| f64::from(ground_at(x as f32, z as f32)))
         .filter(|h| *h > f64::from(WATER_LEVEL) + 0.3)
@@ -534,16 +584,10 @@ fn foliage_layers(
                       scene: &mut SceneState,
                       tuft: &foliage::FoliageMesh,
                       settings: ScatterSettings,
+                      sway: f32,
                       mask: &dyn Fn(f32, f32) -> bool|
      -> Result<(), SdkError> {
-        let tex = foliage::palette_texture(&tuft.palette);
-        let texture = res.create_texture("palette", tex.width, tex.height, &tex.rgba8)?;
-        let material = scene.add_material(Material {
-            base_color: [1.0; 4],
-            base_color_texture: Some(texture),
-            roughness: 1.0,
-            ..Material::default()
-        })?;
+        let material = cover_material(res, scene, &tuft.palette, sway * wind)?;
         let mesh = res.create_lit_mesh("grass", &tuft.mesh.vertices, &tuft.mesh.indices)?;
         let ground = |x: f64, z: f64| {
             mask(x as f32, z as f32)
@@ -581,11 +625,11 @@ fn foliage_layers(
         [96, 140, 62, 255],
         [96, 140, 62, 255],
     ];
-    upload(res, scene, &tuft, grass(37), &|x, z| {
+    upload(res, scene, &tuft, grass(37), 0.07, &|x, z| {
         world::meadow_tone(x, z) < 0.38
     })?;
     tuft = foliage::grass_tuft(12, 0.2, 0.32);
-    upload(res, scene, &tuft, grass(38), &|x, z| {
+    upload(res, scene, &tuft, grass(38), 0.07, &|x, z| {
         (0.38..0.66).contains(&world::meadow_tone(x, z))
     })?;
     tuft.palette = [
@@ -594,7 +638,7 @@ fn foliage_layers(
         [150, 164, 78, 255],
         [150, 164, 78, 255],
     ];
-    upload(res, scene, &tuft, grass(39), &|x, z| {
+    upload(res, scene, &tuft, grass(39), 0.07, &|x, z| {
         world::meadow_tone(x, z) >= 0.66
     })?;
     // Wildflowers: white, yellow, violet and red, each in its own clumps.
@@ -621,9 +665,229 @@ fn foliage_layers(
                 tilt_max: 0.15,
                 ..ScatterSettings::default()
             },
+            0.08,
             &|x, z| world::flower_patch(x, z, k as u32) > 0.66,
         )?;
     }
+    // Close-range cover (v1.31, ADR-0144): tall meadow grass on the slopes and in the lush patches,
+    // and dense clumps of red, violet and white flowers with their own leaves, in the patches the
+    // flowers already follow. They bend with the wind from a third of a metre up.
+    // Tall meadow grass by distance: sixty-four thin blades close up, fourteen and three wider ones
+    // further out (the level of detail picks by the size of the error on the screen).
+    let palette = [
+        [30, 58, 24, 255],
+        [66, 118, 34, 255],
+        [138, 170, 58, 255],
+        [138, 170, 58, 255],
+    ];
+    let material = cover_material(res, scene, &palette, 0.14 * wind)?;
+    let mut levels = Vec::new();
+    for (blades, width, error) in [(64, 1.0, 0.0), (14, 2.1, 0.12), (3, 4.0, 0.5)] {
+        let tuft = foliage::meadow_tuft(blades, 0.45, 0.8, width);
+        let handle = res.create_lit_mesh("meadow", &tuft.mesh.vertices, &tuft.mesh.indices)?;
+        let (bound_center, bound_radius) =
+            bounding_sphere(tuft.mesh.vertices.iter().map(|v| v.position));
+        levels.push(LodMeshLevel {
+            mesh: handle,
+            bound_center,
+            bound_radius,
+            error,
+            triangles: tuft.mesh.indices.len() / 3,
+        });
+    }
+    let items = scatter_transforms(
+        root,
+        DVec3::ZERO,
+        &region,
+        &ScatterSettings {
+            seed: 41,
+            cell: 0.65,
+            min_spacing: 0.35,
+            density: 0.9,
+            scale: [0.6, 1.3],
+            tilt_max: 0.3,
+            ..ScatterSettings::default()
+        },
+        &|x, z| {
+            (!world::built(x as f32, z as f32, 0.5))
+                .then(|| open_ground(x, z))
+                .flatten()
+        },
+    )
+    .map_err(|e| SdkError::App(e.to_string()))?;
+    out.lod
+        .push(LodBatch::new(levels, material, items).map_err(|e| SdkError::App(e.into()))?);
+    for (k, (petals, centre)) in [
+        ([214, 28, 34], [60, 20, 20]),
+        ([150, 90, 214], [240, 220, 120]),
+        ([246, 244, 236], [235, 190, 40]),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut clump = foliage::wildflowers(12, 0.5, 0.55, petals, centre);
+        // A clump is flowers among leaves: the second palette colour is the stem and the leaf.
+        clump.palette[0] = [40, 78, 30, 255];
+        upload(
+            res,
+            scene,
+            &clump,
+            ScatterSettings {
+                seed: 60 + k as u64,
+                cell: 2.0,
+                min_spacing: 1.2,
+                density: 0.55,
+                scale: [0.9, 1.7],
+                tilt_max: 0.12,
+                ..ScatterSettings::default()
+            },
+            0.09,
+            &|x, z| {
+                world::flower_patch(x, z, (k as u32 + 1) % 4) > 0.5
+                    || ground_at(x, z) > 4.2 && world::flower_patch(x, z, k as u32) > 0.4
+            },
+        )?;
+    }
+    climbers(res, scene, out, wind)?;
+    horizon_ring(res, scene, out)?;
+    Ok(())
+}
+
+/// Ivy and climbing roses on the walls (v1.31, ADR-0144): four variant meshes of ivy and of each
+/// of three roses, drawn as instances turned to the face of the wall they grow on.
+fn climbers(
+    res: &mut Resources<'_>,
+    scene: &mut SceneState,
+    out: &mut Assembled,
+    wind: f32,
+) -> Result<(), SdkError> {
+    let root = scene.frames.root();
+    let petals = [[0u8; 3], [205, 32, 48], [232, 120, 150], [244, 232, 190]];
+    let all = world::climbers();
+    for (kind, petal) in petals.into_iter().enumerate() {
+        let kind = kind as u32;
+        for variant in 0..4u32 {
+            let items: Vec<InstanceTransform> = all
+                .iter()
+                .filter(|c| c.kind == kind && c.variant == variant)
+                .map(|c| {
+                    let y = ground_at(c.at[0], c.at[1]) + c.lift;
+                    Ok(InstanceTransform {
+                        position: WorldPos::new(
+                            root,
+                            DVec3::new(f64::from(c.at[0]), f64::from(y), f64::from(c.at[1])),
+                        )
+                        .map_err(|e| SdkError::App(e.to_string()))?,
+                        rotation: Quat::from_rotation_y(c.yaw),
+                        scale: Vec3::splat(c.scale),
+                    })
+                })
+                .collect::<Result<_, SdkError>>()?;
+            if items.is_empty() {
+                continue;
+            }
+            // Ivy covers a wall; a rose is a smaller, flowering patch.
+            let (w, h, leaves) = if kind == 0 {
+                (1.8, 2.7, 640)
+            } else {
+                (1.4, 2.2, 330)
+            };
+            let seed = 7 + variant * 31 + kind * 5;
+            let patch = foliage::climber(w, h, leaves, seed, (kind > 0).then_some(petal));
+            let material = cover_material(res, scene, &patch.palette, 0.03 * wind)?;
+            let mesh = res.create_lit_mesh("climber", &patch.mesh.vertices, &patch.mesh.indices)?;
+            let (bound_center, bound_radius) =
+                bounding_sphere(patch.mesh.vertices.iter().map(|v| v.position));
+            out.plain.push(InstanceBatch {
+                mesh,
+                material,
+                bound_center,
+                bound_radius,
+                items,
+            });
+        }
+    }
+    Ok(())
+}
+
+/// The far country (v1.31, ADR-0144): a ring of ground from the terrain's square out to 10 km, laid
+/// on a square grid of rays so its inner edge is the terrain's own edge, with the ridges, the
+/// forest, the rock and the snow massif of `world::horizon_height`. One instance; the atmosphere's
+/// aerial perspective hazes it by its depth.
+fn horizon_ring(
+    res: &mut Resources<'_>,
+    scene: &mut SceneState,
+    out: &mut Assembled,
+) -> Result<(), SdkError> {
+    const RAYS: usize = 320;
+    const RINGS: usize = 64;
+    const OUTER: f32 = 40.0;
+    let h = world::HALF_EXTENT;
+    let mut vertices = Vec::with_capacity((RAYS + 1) * (RINGS + 1));
+    for i in 0..=RAYS {
+        let a = std::f32::consts::TAU * (i % RAYS) as f32 / RAYS as f32;
+        let (sin, cos) = a.sin_cos();
+        let edge = h / cos.abs().max(sin.abs());
+        for j in 0..=RINGS {
+            // Rings crowd towards the terrain, where the eye is nearest.
+            let s = 1.0 + (OUTER - 1.0) * (j as f32 / RINGS as f32).powf(2.4);
+            let (x, z) = (cos * edge * s, sin * edge * s);
+            let y = world::horizon_height(x, z);
+            // The normal from the slope over 30 m.
+            let e = 30.0;
+            let (dx, dz) = (
+                world::horizon_height(x + e, z) - world::horizon_height(x - e, z),
+                world::horizon_height(x, z + e) - world::horizon_height(x, z - e),
+            );
+            let n = Vec3::new(-dx, 2.0 * e, -dz).normalize();
+            // The colour run is the uv: forest, rock and snow along the palette.
+            let u = (world::horizon_tone(x, z, y) + 0.5) / foliage::PALETTE_LEN as f32;
+            vertices.push(engine_sdk::VertexPosNormalUv {
+                position: [x, y, z],
+                normal: n.to_array(),
+                uv: [u, 0.5],
+            });
+        }
+    }
+    let at = |i: usize, j: usize| (i * (RINGS + 1) + j) as u32;
+    let mut indices = Vec::with_capacity(RAYS * RINGS * 6);
+    for i in 0..RAYS {
+        for j in 0..RINGS {
+            let (a, b, c, d) = (at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1));
+            for tri in [[a, b, c], [a, c, d]] {
+                let p = |k: u32| Vec3::from_array(vertices[k as usize].position);
+                let up = (p(tri[1]) - p(tri[0])).cross(p(tri[2]) - p(tri[0])).y;
+                // Counter-clockwise seen from above.
+                if up >= 0.0 {
+                    indices.extend_from_slice(&tri);
+                } else {
+                    indices.extend_from_slice(&[tri[0], tri[2], tri[1]]);
+                }
+            }
+        }
+    }
+    // Forest, rock, snow, and a spare: dark hazy green, grey-brown rock, white snow.
+    let palette = [
+        [70, 104, 72, 255],
+        [124, 120, 122, 255],
+        [226, 232, 246, 255],
+        [226, 232, 246, 255],
+    ];
+    let material = cover_material(res, scene, &palette, 0.0)?;
+    let mesh = res.create_lit_mesh("horizon", &vertices, &indices)?;
+    let (bound_center, bound_radius) = bounding_sphere(vertices.iter().map(|v| v.position));
+    out.plain.push(InstanceBatch {
+        mesh,
+        material,
+        bound_center,
+        bound_radius,
+        items: vec![InstanceTransform {
+            position: WorldPos::new(scene.frames.root(), DVec3::ZERO)
+                .map_err(|e| SdkError::App(e.to_string()))?,
+            rotation: Quat::IDENTITY,
+            scale: Vec3::ONE,
+        }],
+    });
     Ok(())
 }
 

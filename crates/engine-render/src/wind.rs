@@ -42,6 +42,14 @@ pub fn wind_weight(y: f32) -> f32 {
     w * w
 }
 
+/// CPU twin of `wind_weight_low` in `wind.wgsl` (v1.31, ADR-0144): the weight of ground cover, a
+/// material whose sway is negative: 0 at the foot, 1 from a third of a metre, quadratic.
+#[must_use]
+pub fn wind_weight_low(y: f32) -> f32 {
+    let w = (y * 3.0).clamp(0.0, 1.0);
+    w * w
+}
+
 /// CPU twin of `wind_offset` in `wind.wgsl`: the displacement in metres of a vertex at `pos`
 /// (the mesh's own coordinates) with a per-object `phase`, at the time angle `ph` (see
 /// [`WindSettings::uniform_value`]), for sway amplitude `amp` metres and weight `weight`.
@@ -89,6 +97,8 @@ mod tests {
             worst <= 1.35 * amp + 1e-5 && worst > 0.5 * amp,
             "worst {worst}"
         );
+        assert_eq!(wind_weight_low(0.0), 0.0);
+        assert!(wind_weight_low(0.1) < 0.12 && (wind_weight_low(0.5) - 1.0).abs() < 1e-6);
         assert_eq!(wind_weight(0.0), 0.0);
         assert!(wind_weight(3.0) < 0.1 && (wind_weight(20.0) - 1.0).abs() < 1e-6);
         assert_eq!(wind_offset([0.0; 3], 0.0, 1.0, 0.4, 0.0), [0.0; 3]);

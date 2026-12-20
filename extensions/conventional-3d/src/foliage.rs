@@ -166,6 +166,61 @@ impl Builder {
         }
     }
 
+    /// A diamond card (a leaf) of half sizes `w` and `h` rolled by `roll` about +Z, centred at
+    /// `at` and facing +Z with its normal leaned up; both faces.
+    fn leaf(&mut self, at: [f32; 3], w: f32, h: f32, roll: f32, u: f32) {
+        let (s, c) = roll.sin_cos();
+        let corner = |x: f32, y: f32| [at[0] + x * c - y * s, at[1] + x * s + y * c, at[2]];
+        let pts = [
+            corner(0.0, -h),
+            corner(w, 0.0),
+            corner(0.0, h),
+            corner(-w, 0.0),
+        ];
+        for (front, n) in [(true, [0.0, 0.35, 1.0]), (false, [0.0, 0.35, -1.0])] {
+            let base = self.v.len() as u32;
+            for p in pts {
+                self.vert(p, n, u);
+            }
+            if front {
+                self.tri(base, base + 1, base + 2);
+                self.tri(base, base + 2, base + 3);
+            } else {
+                self.tri(base, base + 2, base + 1);
+                self.tri(base, base + 3, base + 2);
+            }
+        }
+    }
+
+    /// A flat six-sided bloom of radius `r` at `at` facing +Z, petals round a centre; both faces.
+    fn bloom(&mut self, at: [f32; 3], r: f32, yaw: f32, petal: f32, centre: f32) {
+        for (rad, u, lift) in [(r, petal, 0.0), (r * 0.35, centre, 0.004)] {
+            for (front, nz) in [(true, 1.0), (false, -1.0)] {
+                let base = self.v.len() as u32;
+                self.vert([at[0], at[1], at[2] + lift * nz], [0.0, 0.0, nz], u);
+                for k in 0..6 {
+                    let a = yaw + TAU * k as f32 / 6.0;
+                    self.vert(
+                        [
+                            at[0] + rad * a.cos(),
+                            at[1] + rad * a.sin(),
+                            at[2] + lift * nz,
+                        ],
+                        [0.0, 0.0, nz],
+                        u,
+                    );
+                }
+                for k in 0..6u32 {
+                    if front {
+                        self.tri(base, base + 1 + k, base + 1 + (k + 1) % 6);
+                    } else {
+                        self.tri(base, base + 1 + (k + 1) % 6, base + 1 + k);
+                    }
+                }
+            }
+        }
+    }
+
     fn finish(self) -> ImportedMesh {
         ImportedMesh {
             vertices: self.v,
@@ -302,6 +357,80 @@ pub fn grass_tuft(count: u32, radius: f32, height: f32) -> FoliageMesh {
     }
 }
 
+/// A climber on a wall (v1.31, ADR-0144): `leaves` leaf cards spread over a patch `width` wide and
+/// `height` tall along a few wandering stems, thickest low down and ragged at the top, standing
+/// 0 to 0.1 m off the wall plane (z = 0, facing +Z, x centred, y up from the foot). With `bloom`
+/// (petal colour) it carries about one bloom for six leaves, as a climbing rose does. Palette: dark
+/// leaf, leaf, light leaf, bloom (the petals).
+#[must_use]
+pub fn climber(
+    width: f32,
+    height: f32,
+    leaves: u32,
+    seed: u32,
+    bloom: Option<[u8; 3]>,
+) -> FoliageMesh {
+    let mut b = Builder::default();
+    let stems = 3 + seed % 3;
+    for k in 0..leaves {
+        let u = |j: u32| unit(seed.wrapping_mul(977).wrapping_add(k), j);
+        // Thickest low: the height of a leaf is a power of a uniform, so the foot is dense.
+        let y = 0.1 + (height - 0.2) * u(1).powf(1.6);
+        let stem = (u(2) * stems as f32).floor();
+        let sx = (stem + 0.5) / stems as f32 - 0.5;
+        // The stem wanders; the leaves spread wider as the vine climbs and thins out at the edge.
+        let wander = 0.12 * width * (y * 2.3 + stem * 1.9 + seed as f32).sin();
+        let spread = width * (0.12 + 0.18 * y / height) * (u(3) - 0.5) * 2.0;
+        let x = (sx * width * 0.9 + wander + spread).clamp(-0.5 * width, 0.5 * width);
+        let size = 0.04 + 0.045 * u(4);
+        let colour = (u(5) * 3.0).floor().min(2.0);
+        b.leaf(
+            [x, y, 0.1 * u(6)],
+            size * 0.8,
+            size * 1.15,
+            TAU * u(7),
+            colour,
+        );
+        if bloom.is_some() && k % 6 == 0 {
+            b.bloom(
+                [x, y, 0.1 * u(6) + 0.015],
+                0.045 + 0.025 * u(8),
+                TAU * u(9),
+                3.0,
+                2.0,
+            );
+        }
+    }
+    let petal = bloom.unwrap_or([0, 0, 0]);
+    FoliageMesh {
+        mesh: b.finish(),
+        palette: [
+            [26, 50, 24, 255],
+            [48, 92, 36, 255],
+            [92, 138, 52, 255],
+            [petal[0], petal[1], petal[2], 255],
+        ],
+    }
+}
+
+/// A meadow tuft of up to 64 blades whose blades are `width_scale` times as wide as a grass
+/// tuft's (v1.31): the near level of a grass patch has many thin blades, the far levels few wide
+/// ones, so the patch keeps its cover as the blades thin out with distance.
+#[must_use]
+pub fn meadow_tuft(count: u32, radius: f32, height: f32, width_scale: f32) -> FoliageMesh {
+    FoliageMesh {
+        mesh: blades(
+            count.clamp(1, 64),
+            radius,
+            height,
+            height * 0.045 * width_scale,
+            height * 0.35,
+            2.0,
+        ),
+        ..grass_tuft(1, radius, height)
+    }
+}
+
 /// A tuft of `count` wildflowers in a disc: thin stems with a flat six-petal head on each.
 /// Palette: stem root, stem, petals, centre.
 #[must_use]
@@ -378,6 +507,56 @@ mod tests {
             assert!(v.position[1] >= -1e-5 && v.position[1] <= max_height + 1e-4);
             assert!((0.0..=1.0).contains(&v.uv[0]));
         }
+    }
+
+    #[test]
+    fn a_climber_stays_in_its_patch_and_a_rose_carries_blooms() {
+        let ivy = climber(1.6, 2.5, 140, 3, None);
+        let rose = climber(1.6, 2.5, 140, 3, Some([200, 30, 50]));
+        for f in [&ivy, &rose] {
+            for v in &f.mesh.vertices {
+                let p = v.position;
+                assert!(p[0].abs() <= 0.5 * 1.6 + 0.1 && (-0.001..=2.5 + 0.001).contains(&p[1]));
+                assert!((-0.001..=0.13).contains(&p[2]), "{}", p[2]);
+            }
+            assert!(f.mesh.indices.len().is_multiple_of(3));
+        }
+        // 140 leaves of two faces each are 560 triangles; a bloom adds 24 per six leaves.
+        assert_eq!(ivy.mesh.indices.len() / 3, 140 * 4);
+        assert_eq!(rose.mesh.indices.len() / 3, 140 * 4 + 24 * 24);
+        assert_eq!(ivy, climber(1.6, 2.5, 140, 3, None), "deterministic");
+        // The foot is thicker than the top.
+        let low = ivy
+            .mesh
+            .vertices
+            .iter()
+            .filter(|v| v.position[1] < 0.8)
+            .count();
+        let high = ivy
+            .mesh
+            .vertices
+            .iter()
+            .filter(|v| v.position[1] > 1.7)
+            .count();
+        assert!(low > 2 * high, "{low} {high}");
+    }
+
+    #[test]
+    fn a_meadow_tuft_thins_out_into_fewer_wider_blades() {
+        let (near, far) = (
+            meadow_tuft(40, 0.3, 0.8, 1.0),
+            meadow_tuft(5, 0.3, 0.8, 3.0),
+        );
+        check(&near, 0.8);
+        check(&far, 0.8);
+        assert_eq!(near.mesh.indices.len() / 3, 40 * 8);
+        assert!(far.mesh.indices.len() * 6 < near.mesh.indices.len());
+        let width = |f: &FoliageMesh| {
+            let xs = f.mesh.vertices.iter().take(2).map(|v| v.position);
+            let p: Vec<_> = xs.collect();
+            (p[0][0] - p[1][0]).hypot(p[0][2] - p[1][2])
+        };
+        assert!(width(&far) > 2.5 * width(&near));
     }
 
     #[test]
