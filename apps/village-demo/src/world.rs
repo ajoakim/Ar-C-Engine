@@ -37,7 +37,7 @@ fn smooth(a: f32, b: f32, x: f32) -> f32 {
 }
 
 /// Smooth value noise over the ground: bilinear between hashed lattice points `scale` metres apart.
-fn ground_noise(x: f32, z: f32, scale: f32, seed: u32) -> f32 {
+pub fn ground_noise(x: f32, z: f32, scale: f32, seed: u32) -> f32 {
     let (x, z) = (x / scale, z / scale);
     let (xi, zi) = (x.floor(), z.floor());
     let (fx, fz) = (smooth(0.0, 1.0, x - xi), smooth(0.0, 1.0, z - zi));
@@ -97,7 +97,7 @@ fn terrace_radius(x: f32, z: f32) -> f32 {
 pub fn vineyard_mask(x: f32, z: f32) -> f32 {
     smooth(-62.0, -78.0, z)
         * smooth(-135.0, -112.0, z)
-        * smooth(-45.0, -28.0, x)
+        * smooth(-46.0, -38.0, x)
         * smooth(105.0, 85.0, x)
 }
 
@@ -1114,51 +1114,117 @@ pub fn in_water(x: f32, z: f32, margin: f32) -> bool {
     height(x, z) < WATER_LEVEL + margin
 }
 
-/// Vine rows on the terraces (v1.28): (x, z, yaw) of the start of each 5 m row, which runs along the
-/// contour (the direction across the slope averaged over a few terraces), on any flat tread of the
-/// vineyard, up the whole slope; a row is kept only where its middle and both ends lie on one tread
-/// with no riser within 0.7 m of it.
+/// Length in metres of one vine row piece (v1.29): a row is a chain of these, each turned to the
+/// contour where it stands.
+pub const VINE_LEN: f32 = 2.5;
+
+/// Whether a piece of vine row of `VINE_LEN` metres starting at (x, z) in the direction (tx, tz) lies
+/// level on one tread: its start, middle and end within 10 cm of the start's height, and the ground
+/// 0.4 m uphill and downhill of each of them as well (no riser under the posts).
+fn vine_piece_level(x: f32, z: f32, tx: f32, tz: f32) -> bool {
+    let h0 = height(x, z);
+    let (nx, nz) = (-tz, tx);
+    [0.0f32, 0.5, 1.0].iter().all(|k| {
+        let (cx, cz) = (x + tx * VINE_LEN * k, z + tz * VINE_LEN * k);
+        [0.0f32, 0.4, -0.4]
+            .iter()
+            .all(|o| (height(cx + nx * o, cz + nz * o) - h0).abs() < 0.1)
+    })
+}
+
+/// The unit direction along the contour at (x, z), pointing to +x, from the gradient averaged over
+/// 3 m, or over wider spans (up to 24 m) on a tread too flat to have one there; `None` where the
+/// ground is flat all round or the contour runs across x.
+fn contour_at(x: f32, z: f32) -> Option<(f32, f32)> {
+    for e in [3.0f32, 6.0, 12.0, 24.0] {
+        let (gx, gz) = (
+            height(x + e, z) - height(x - e, z),
+            height(x, z + e) - height(x, z - e),
+        );
+        let g = gx.hypot(gz);
+        if g < 0.05 {
+            continue;
+        }
+        let (tx, tz) = (-gz / g, gx / g);
+        return (tx.abs() > 0.3).then_some(if tx > 0.0 { (tx, tz) } else { (-tx, -tz) });
+    }
+    None
+}
+
+/// Vine rows on the terraces (v1.29): (x, z, yaw, row) of the start of each `VINE_LEN` piece. A row
+/// is a chain of pieces that follows the contour of one tread (each step is moved back onto the
+/// tread's height), so rows curve with the hill and meet end to end; a tread holds as many rows
+/// 1.7 m apart as fit with 0.4 m clear of the risers. Pieces are kept only where they lie level on a
+/// tread; a chain walks on through a gap and ends after four pieces in a row that do not fit.
 #[must_use]
-pub fn vine_rows() -> Vec<(f32, f32, f32)> {
-    const LEN: f32 = 5.0;
-    let mut out = Vec::new();
-    let mut z = -134.0f32;
-    while z < -58.0 {
-        let mut x = -46.0f32;
-        while x < 106.0 {
-            let (px, pz) = (
-                x + 0.6 * hash01(x as u32 ^ 0x55, z as u32),
-                z + 0.5 * hash01(z as u32, x as u32),
-            );
-            x += LEN + 0.2;
-            if vineyard_mask(px, pz) < 0.6 || height(px, pz) < 5.0 {
+pub fn vine_rows() -> Vec<(f32, f32, f32, u32)> {
+    const SPACING: f32 = 1.7;
+    let mut out: Vec<(f32, f32, f32, u32)> = Vec::new();
+    // Positions of every piece start taken so far with the tread's height, to keep rows apart.
+    let mut taken: Vec<(f32, f32, f32)> = Vec::new();
+    let mut row = 0u32;
+    for seed_x in [30.0f32, -12.0, 70.0] {
+        let mut z = -134.0f32;
+        while z < -58.0 {
+            z += 0.25;
+            if vineyard_mask(seed_x, z) < 0.5 || height(seed_x, z) < 5.0 {
                 continue;
             }
-            let e = 3.0;
-            let (gx, gz) = (
-                height(px + e, pz) - height(px - e, pz),
-                height(px, pz + e) - height(px, pz - e),
-            );
-            let g = gx.hypot(gz);
-            if g < 0.05 {
+            let Some((tx, tz)) = contour_at(seed_x, z) else {
+                continue;
+            };
+            let h0 = height(seed_x, z);
+            if !vine_piece_level(seed_x, z, tx, tz)
+                || taken
+                    .iter()
+                    .any(|t| (t.2 - h0).abs() < 0.15 && (t.0 - seed_x).hypot(t.1 - z) < SPACING)
+            {
                 continue;
             }
-            // Along the contour: perpendicular to the gradient; the row's local x is (cos yaw, -sin yaw).
-            let (tx, tz) = (-gz / g, gx / g);
-            let (nx, nz) = (gx / g, gz / g);
-            let h0 = height(px, pz);
-            let on_tread = [-0.5f32, 0.0, 0.5].iter().all(|k| {
-                let (cx, cz) = (px + tx * LEN * k, pz + tz * LEN * k);
-                (height(cx, cz) - h0).abs() < 0.1
-                    && (height(cx + nx * 0.7, cz + nz * 0.7) - h0).abs() < 0.1
-                    && (height(cx - nx * 0.7, cz - nz * 0.7) - h0).abs() < 0.1
-            });
-            if on_tread {
-                let yaw = (-tz).atan2(tx);
-                out.push((px - tx * LEN * 0.5, pz - tz * LEN * 0.5, yaw));
+            row += 1;
+            for dir in [1.0f32, -1.0] {
+                let (mut px, mut pz) = (seed_x, z);
+                let mut misses = 0;
+                for _ in 0..90 {
+                    let Some((tx, tz)) = contour_at(px, pz) else {
+                        break;
+                    };
+                    // The piece starts at the near end for the +x walk and ends there for -x.
+                    let (sx, sz) = if dir > 0.0 {
+                        (px, pz)
+                    } else {
+                        (px - tx * VINE_LEN, pz - tz * VINE_LEN)
+                    };
+                    if !(-70.0..112.0).contains(&sx) {
+                        break;
+                    }
+                    let keep = vineyard_mask(sx, sz) >= 0.3 && vine_piece_level(sx, sz, tx, tz);
+                    if keep {
+                        misses = 0;
+                        out.push((sx, sz, (-tz).atan2(tx), row));
+                        taken.push((sx, sz, h0));
+                    } else {
+                        misses += 1;
+                        if misses > 3 {
+                            break;
+                        }
+                    }
+                    // Walk one piece on and move back onto the tread's height.
+                    let (mut qx, mut qz) = (px + dir * tx * VINE_LEN, pz + dir * tz * VINE_LEN);
+                    for _ in 0..3 {
+                        let (nx, nz) = (-tz, tx);
+                        let dh = height(qx, qz) - h0;
+                        let gn = (height(qx + nx, qz + nz) - height(qx - nx, qz - nz)) * 0.5;
+                        if gn.abs() > 0.02 {
+                            let k = (dh / gn).clamp(-0.6, 0.6);
+                            qx -= nx * k;
+                            qz -= nz * k;
+                        }
+                    }
+                    (px, pz) = (qx, qz);
+                }
             }
         }
-        z += 1.7;
     }
     out
 }
@@ -1247,18 +1313,18 @@ mod tests {
     }
 
     #[test]
-    fn vineyards_have_many_rows_on_the_hillside() {
+    fn vineyards_have_rows_on_every_tread_in_chains_that_follow_the_contour() {
         let rows = vine_rows();
-        assert!(rows.len() > 150, "{} rows", rows.len());
+        assert!(rows.len() > 400, "{} pieces", rows.len());
         assert!(rows.iter().all(|r| r.0.is_finite() && r.2.is_finite()));
-        // Every row stands level along its length, on ground that is not a riser.
-        for (x, z, yaw) in &rows {
+        // Every piece stands level along its length.
+        for (x, z, yaw, _) in &rows {
             let (dx, dz) = (yaw.cos(), -yaw.sin());
             let h = height(*x, *z);
             for k in [0.5f32, 1.0] {
                 assert!(
-                    (height(x + dx * 5.0 * k, z + dz * 5.0 * k) - h).abs() < 0.2,
-                    "row at {x} {z}"
+                    (height(x + dx * VINE_LEN * k, z + dz * VINE_LEN * k) - h).abs() < 0.2,
+                    "piece at {x} {z}"
                 );
             }
         }
@@ -1268,6 +1334,37 @@ mod tests {
             .iter()
             .fold((f32::MAX, f32::MIN), |a, h| (a.0.min(*h), a.1.max(*h)));
         assert!(hi - lo > 9.0, "{lo} to {hi}");
+        // More than one row stands on a tread, the west is planted, and a row is long: pieces of one
+        // row meet end to end and do not all point the same way (it curves with the hill).
+        let mut per_tread =
+            std::collections::BTreeMap::<i32, std::collections::BTreeSet<u32>>::new();
+        for r in &rows {
+            per_tread
+                .entry((height(r.0, r.1) / 0.4).round() as i32)
+                .or_default()
+                .insert(r.3);
+        }
+        let multi = per_tread.values().filter(|s| s.len() >= 2).count();
+        assert!(
+            multi * 2 > per_tread.len(),
+            "{multi} of {} treads",
+            per_tread.len()
+        );
+        assert!(
+            rows.iter().filter(|r| r.0 < -30.0).count() > 20,
+            "the west is planted"
+        );
+        let mut longest = 0;
+        for id in 1..=rows.iter().map(|r| r.3).max().unwrap_or(0) {
+            let n = rows.iter().filter(|r| r.3 == id).count();
+            longest = longest.max(n);
+        }
+        assert!(longest >= 20, "a row is {longest} pieces long at most");
+        let yaws: Vec<f32> = rows.iter().map(|r| r.2).collect();
+        let (ymin, ymax) = yaws
+            .iter()
+            .fold((f32::MAX, f32::MIN), |a, y| (a.0.min(*y), a.1.max(*y)));
+        assert!(ymax - ymin > 0.1, "rows do not turn: {ymin} to {ymax}");
     }
 
     #[test]

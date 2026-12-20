@@ -489,6 +489,23 @@ fn cirrus_layer(o: vec3<f32>, d: vec3<f32>, t_max: f32, ang_px: f32) -> CloudOut
 // at another longitude and drifting 2.2 times as fast, so it slides over the low layer; shaped by
 // `alto_density`, lit like the cumulus.
 const ALTO_KM: f32 = 6.2;
+// Density of the upper deck at the point `p` of its slab, `up` the unit radial there and `foot` the
+// footprint of a pixel in km.
+fn alto_dens_at(p: vec3<f32>, up: vec3<f32>, foot: f32) -> f32 {
+  let m = textureSampleLevel(cloud_tex, cloud_smp, cloud_uv(rot_y(up, 1.2 * post.c1.x + 2.3)), 0.0);
+  // The deck is mostly noise-shaped: the map only modulates it, so it does not vanish where the
+  // map has no weather at its shifted longitude.
+  let cover = (0.25 + 0.65 * m.r) * post.c2.z * 1.4;
+  if (cover <= 0.004) {
+    return 0.0;
+  }
+  let q = rot_y(p, 2.2 * post.c1.x + 0.7);
+  let wb = smoothstep(0.6 * foot, 2.5 * foot, 1.5);
+  let we = smoothstep(0.6 * foot, 2.5 * foot, 0.6);
+  let bn = mix(0.5, 0.65 * vn3(q * 0.4, 71u) + 0.35 * vn3(q * 1.1 + vec3<f32>(4.0), 73u), wb);
+  let en = mix(0.5, 0.6 * vn3(q * 1.6 + vec3<f32>(8.0), 75u) + 0.4 * vn3(q * 3.5, 77u), we);
+  return alto_density(cover, en, bn);
+}
 fn alto_layer(o: vec3<f32>, d: vec3<f32>, t_max: f32, ang_px: f32) -> CloudOut {
   var res: CloudOut;
   res.rad = vec3<f32>(0.0);
@@ -511,20 +528,7 @@ fn alto_layer(o: vec3<f32>, d: vec3<f32>, t_max: f32, ang_px: f32) -> CloudOut {
   }
   let p = o + d * t;
   let up = p / rc;
-  let m = textureSampleLevel(cloud_tex, cloud_smp, cloud_uv(rot_y(up, 1.2 * post.c1.x + 2.3)), 0.0);
-  // The deck is mostly noise-shaped: the map only modulates it, so it does not vanish where the
-  // map has no weather at its shifted longitude.
-  let cover = (0.25 + 0.65 * m.r) * post.c2.z * 1.4;
-  if (cover <= 0.004) {
-    return res;
-  }
-  let foot = max(t * ang_px, 0.02);
-  let q = rot_y(p, 2.2 * post.c1.x + 0.7);
-  let wb = smoothstep(0.6 * foot, 2.5 * foot, 1.5);
-  let we = smoothstep(0.6 * foot, 2.5 * foot, 0.6);
-  let bn = mix(0.5, 0.65 * vn3(q * 0.4, 71u) + 0.35 * vn3(q * 1.1 + vec3<f32>(4.0), 73u), wb);
-  let en = mix(0.5, 0.6 * vn3(q * 1.6 + vec3<f32>(8.0), 75u) + 0.4 * vn3(q * 3.5, 77u), we);
-  let dens = alto_density(cover, en, bn);
+  let dens = alto_dens_at(p, up, max(t * ang_px, 0.02));
   if (dens <= 0.002) {
     return res;
   }
@@ -584,4 +588,42 @@ fn cloud_shadow(pos: vec3<f32>, sun: vec3<f32>, foot: f32) -> f32 {
   }
   // Light scattered forward through the cloud fills in: shadows are never black.
   return exp(-tau * 0.5);
+}
+
+// Transmittance of the sun through the cloud layer for the ground cloud shadow mask (v1.29,
+// ADR-0142): the planet path's `cloud_shadow` above is left as it is. 16 samples of the layer's
+// shape (no erosion octaves: a march step is wider than they are) along the part of the sun ray
+// that lies inside the shell, 4 for a camera inside the layer.
+fn cloud_ground_shadow(pos: vec3<f32>, sun: vec3<f32>, foot: f32) -> f32 {
+  if (!cloud_on()) {
+    return 1.0;
+  }
+  let sh = shell_segments(pos, sun, 1.0e6);
+  let sigma = post.c1.z;
+  var tau = 0.0;
+  let l0 = sh.s0.y - sh.s0.x;
+  if (l0 > 1.0e-4) {
+    for (var k = 0.0; k < 4.0; k = k + 1.0) {
+      let t = sh.s0.x + l0 * (k + 0.5) / 4.0;
+      tau = tau + cloud_density(pos + sun * t, foot, false) * sigma * (l0 / 4.0);
+    }
+  }
+  let l1 = sh.s1.y - sh.s1.x;
+  if (l1 > 1.0e-4) {
+    for (var k = 0.0; k < 16.0; k = k + 1.0) {
+      let t = sh.s1.x + l1 * (k + 0.5) / 16.0;
+      tau = tau + cloud_density(pos + sun * t, foot, false) * sigma * (l1 / 16.0);
+    }
+  }
+  // The upper deck: one slab, so one sample, thickened along the slant path as its own pass does.
+  if (post.c2.z > 0.0) {
+    let rc = bot_km() + ALTO_KM;
+    let hit = sphere_hit(pos, sun, rc);
+    if (hit.y > 0.0) {
+      let p = pos + sun * hit.y;
+      let up = p / rc;
+      tau = tau + 2.4 * alto_dens_at(p, up, foot) / max(abs(dot(sun, up)), 0.2);
+    }
+  }
+  return cloud_shadow_transmit(tau);
 }

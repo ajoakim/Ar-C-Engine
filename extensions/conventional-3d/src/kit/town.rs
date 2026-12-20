@@ -2457,8 +2457,22 @@ fn merlons(m: &mut MeshBuilder, along_x: bool, a: f32, b: f32, c: f32, y: f32, o
 pub fn boulder(seed: u32, radius: f32) -> Parts {
     let h = |k: u32| hash01(seed.wrapping_mul(0x9E37_79B1), k);
     let n = 6 + (h(1) * 5.0) as usize;
-    let (sx, sz) = (0.65 + 0.5 * h(2), 0.65 + 0.5 * h(3));
-    let tall = 0.8 + 0.9 * h(4);
+    let (mut sx, mut sz) = (0.65 + 0.5 * h(2), 0.65 + 0.5 * h(3));
+    let mut tall = 0.8 + 0.9 * h(4);
+    // Three shape classes: a squat round stone, a flat slab, a tall blocky outcrop.
+    match (h(8) * 3.0) as u32 {
+        0 => tall *= 0.6,
+        1 => {
+            sx *= 1.5;
+            sz *= 0.75;
+            tall *= 0.45;
+        }
+        _ => {
+            sx *= 0.75;
+            sz *= 0.75;
+            tall *= 1.3;
+        }
+    }
     let lean = v(h(5) - 0.5, 0.0, h(6) - 0.5) * 0.9;
     // (height, radius factor, share of the lean) from the base to the shoulder.
     let rings = [
@@ -2888,7 +2902,7 @@ mod tests {
             let (lo, hi) = b.bounds();
             assert!(lo.y < -0.5 && hi.y > 0.8 && hi.y < 3.5, "{lo} {hi}");
             assert!(
-                lo.x > -4.0 && hi.x < 4.0 && lo.z > -4.0 && hi.z < 4.0,
+                lo.x > -5.0 && hi.x < 5.0 && lo.z > -5.0 && hi.z < 5.0,
                 "{lo} {hi}"
             );
             sizes.insert(b.0[&Surface::CastleStone].triangles());

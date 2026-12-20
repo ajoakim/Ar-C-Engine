@@ -19,11 +19,52 @@ const SHADER_RT_LIGHT: &str = include_str!("shaders/rt_light.wgsl");
 const SHADER_LUT: &str = include_str!("shaders/atmo_lut.wgsl");
 const SHADER_CLOUDS: &str = include_str!("shaders/clouds.wgsl");
 pub(crate) const SHADER_CLOUD_SHAPE: &str = include_str!("shaders/cloud_shape.wgsl");
+pub(crate) const SHADER_CLOUD_SHADOW: &str = include_str!("shaders/cloud_shadow.wgsl");
 /// Size of the procedurally generated cloud cover map.
 /// Seed of the blue-noise tile (fixed: the pattern is part of the look).
 const BLUE_SEED: u64 = 0x5EED_B10E;
 const CLOUD_MAP_SIZE: (u32, u32) = (4096, 2048);
 const CLOUD_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+/// Format of the ground cloud shadow mask (the forward lit shader reads it with `textureLoad`).
+pub(crate) const CLOUD_SHADOW_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R8Unorm;
+/// The window uniform of the ground cloud shadow mask for this frame: `e1`, `e2` and 1 / side
+/// (`e1.w`), the axes taken from the atmosphere's sun. All zero when the atmosphere has no cloud
+/// shadow.
+pub(crate) fn cloud_shadow_window(post: &PostSettings) -> [f32; 8] {
+    let Some((a, c)) = post
+        .atmosphere
+        .as_ref()
+        .and_then(|a| a.clouds.as_ref().map(|c| (a, c)))
+        .filter(|(_, c)| c.ground_shadow_km > 0.0)
+    else {
+        return [0.0; 8];
+    };
+    let s = a.sun_direction;
+    let l = (s[0] * s[0] + s[1] * s[1] + s[2] * s[2]).sqrt().max(1.0e-9);
+    let (e1, e2) = engine_render::cloud_shadow_basis([s[0] / l, s[1] / l, s[2] / l]);
+    let inv = 1.0 / (c.ground_shadow_km * 1000.0);
+    [e1[0], e1[1], e1[2], inv, e2[0], e2[1], e2[2], 0.0]
+}
+
+/// The mask texture, its view and the window uniform (the texture is read only while the uniform
+/// is not zero, after the mask pass has drawn it).
+pub(crate) fn cloud_shadow_mask(
+    device: &wgpu::Device,
+) -> (wgpu::Texture, wgpu::TextureView, wgpu::Buffer) {
+    let n = engine_render::CLOUD_SHADOW_RES;
+    let (t, v) = make_texture(device, "cloud-shadow-mask", n, n, CLOUD_SHADOW_FORMAT, true);
+    let params = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("cloud-shadow-window"),
+        size: CLOUD_SHADOW_PARAM_BYTES,
+        usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    (t, v, params)
+}
+
+/// Bytes of the mask's parameter uniform: two `vec4`s, `e1` and `e2` (the window's axes), `e1.w`
+/// the reciprocal of the window side in metres (0: no mask).
+pub(crate) const CLOUD_SHADOW_PARAM_BYTES: u64 = 32;
 /// Largest number of bloom levels (each is half the size of the previous).
 const MAX_BLOOM_LEVELS: u32 = 6;
 
@@ -388,6 +429,8 @@ pub(crate) struct PostPlan {
     pub exposure_hist: bool,
     pub glare: bool,
     pub bloom: bool,
+    /// The ground cloud shadow mask is drawn before the scene (v1.29).
+    pub cloud_shadow: bool,
 }
 
 /// Everything a post pass reads from the frame: device, settings and targets.
@@ -443,6 +486,9 @@ pub(crate) struct PostChain {
     lut_ms: wgpu::RenderPipeline,
     lut_irr: wgpu::RenderPipeline,
     cloud_gen: wgpu::RenderPipeline,
+    /// The ground cloud shadow mask pass and the layout of its parameter group.
+    cloud_shadow: wgpu::RenderPipeline,
+    layout_cs: wgpu::BindGroupLayout,
     layout_atmo: wgpu::BindGroupLayout,
     cloud_smp: wgpu::Sampler,
     down_first: wgpu::RenderPipeline,
@@ -567,7 +613,7 @@ impl PostChain {
         let post_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("post"),
             source: wgpu::ShaderSource::Wgsl(
-                format!("{SHADER_ATMOSPHERE}{SHADER_CLOUD_SHAPE}{SHADER_CLOUDS}{SHADER_RT_LIGHT}{SHADER_POST}").into(),
+                format!("{SHADER_ATMOSPHERE}{SHADER_CLOUD_SHAPE}{SHADER_CLOUD_SHADOW}{SHADER_CLOUDS}{SHADER_RT_LIGHT}{SHADER_POST}").into(),
             ),
         });
         let lut_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -772,6 +818,33 @@ impl PostChain {
             CLOUD_FORMAT,
             None,
         );
+        let layout_cs = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("cloud-shadow-params-layout"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: wgpu::BufferSize::new(CLOUD_SHADOW_PARAM_BYTES),
+                },
+                count: None,
+            }],
+        });
+        // Groups 0 (the uniform), 1 (the tables and the cover map) and 3 (the window); the rt
+        // group of the module is not used by this entry point.
+        let pl_cs = pl(
+            "cloud-shadow-layout",
+            &[Some(&layout_u), Some(&layout_atmo), None, Some(&layout_cs)],
+        );
+        let cloud_shadow = make(
+            "cloud-shadow",
+            &post_module,
+            &pl_cs,
+            "fs_cloud_shadow",
+            CLOUD_SHADOW_FORMAT,
+            None,
+        );
         let cloud_smp = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("cloud-sampler"),
             mag_filter: wgpu::FilterMode::Linear,
@@ -900,6 +973,8 @@ impl PostChain {
             lut_ms,
             lut_irr,
             cloud_gen,
+            cloud_shadow,
+            layout_cs,
             clouds,
             clouds_on: false,
             lum,
@@ -1230,6 +1305,11 @@ impl PostChain {
             exposure_hist: compute && post.auto_exposure.is_some_and(|a| a.histogram),
             glare: glare_n > 0,
             bloom: post.bloom_strength > 0.0,
+            cloud_shadow: post
+                .atmosphere
+                .as_ref()
+                .and_then(|a| a.clouds.as_ref())
+                .is_some_and(|c| c.ground_shadow_km > 0.0),
         }
     }
 
@@ -1342,6 +1422,58 @@ impl PostChain {
             &[&gc, &self.tables.group_sky, &self.rt_dummy],
             t.as_ref().and_then(|t| t.writes(true, true)),
         );
+    }
+
+    /// Pass `cloud-shadow` (v1.29, ADR-0142): the share of the sun that gets through the cloud
+    /// layer, over a window seen along the sun, into `mask`. It runs before the scene, so it makes
+    /// the cover map itself and writes the post uniform (the first post pass of the frame writes
+    /// it again, with the ray tracing flags the acceleration structure decides; the passes all
+    /// run after both writes, so they see that one).
+    pub(crate) fn cloud_shadow(
+        &mut self,
+        ctx: &PostCtx<'_>,
+        encoder: &mut wgpu::CommandEncoder,
+        _stamps: &mut Stamps,
+        mask: &wgpu::TextureView,
+        params: &wgpu::Buffer,
+    ) {
+        let Some(c) = ctx.post.atmosphere.as_ref().and_then(|a| a.clouds.as_ref()) else {
+            return;
+        };
+        let pu = PostUniform::from_settings(ctx.post, self.size, false);
+        ctx.queue
+            .write_buffer(&self.uniform, 0, bytemuck::bytes_of(&pu));
+        self.ensure_clouds(ctx.device, ctx.queue, encoder, c);
+        let ug = self.uniform_group(ctx.device);
+        let pg = ctx.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("cloud-shadow-params"),
+            layout: &self.layout_cs,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: params.as_entire_binding(),
+            }],
+        });
+        let mut rp = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("cloud-shadow"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: mask,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::WHITE),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+        rp.set_pipeline(&self.cloud_shadow);
+        rp.set_bind_group(0, &ug, &[]);
+        rp.set_bind_group(1, &self.tables.group_sky, &[]);
+        rp.set_bind_group(3, &pg, &[]);
+        rp.draw(0..3, 0..1);
     }
 
     /// Pass `rt-trace` (ADR-0029): shadows, sky visibility and mirror-ray hits from the depth and
@@ -1779,7 +1911,7 @@ mod tests {
     #[test]
     fn shader_has_entry_points() {
         let src = format!(
-            "{SHADER_ATMOSPHERE}{SHADER_CLOUD_SHAPE}{SHADER_CLOUDS}{SHADER_POST}{SHADER_LUT}"
+            "{SHADER_ATMOSPHERE}{SHADER_CLOUD_SHAPE}{SHADER_CLOUD_SHADOW}{SHADER_CLOUDS}{SHADER_POST}{SHADER_LUT}"
         );
         for e in [
             "fn vs_full",
@@ -1787,6 +1919,7 @@ mod tests {
             "fn fs_ms",
             "fn fs_irr",
             "fn fs_cloud_gen",
+            "fn fs_cloud_shadow",
             "fn fs_sky",
             "fn fs_down_first",
             "fn fs_down",
@@ -1801,5 +1934,114 @@ mod tests {
         ] {
             assert!(src.contains(e), "{e}");
         }
+    }
+
+    /// The village's cloud layer (cumulus and upper deck, 38 degrees of sun) over a camera 100 m
+    /// above the ground, with a 6 km mask: the pass fills the mask with shade where a cloud stands
+    /// in the sun's way and with full sun where it does not, and is repeatable; off, it draws nothing.
+    #[test]
+    fn the_cloud_shadow_pass_shades_part_of_the_window_and_repeats() {
+        let mut shot = None;
+        for software in [false, true] {
+            let Some((device, queue, name)) = crate::test_util::device(software) else {
+                println!("SKIP cloud shadow pass ({software}): no adapter");
+                continue;
+            };
+            let mut post = PostSettings::photographic();
+            let mut a = AtmosphereSettings::ground_scene(38f32.to_radians(), 1.6, 100.0);
+            a.clouds = Some(engine_render::CloudSettings {
+                map_tilt_rad: 1.4,
+                coverage: 1.8,
+                cumulus: true,
+                upper_deck: 0.9,
+                base_m: 1_300.0,
+                top_m: 4_600.0,
+                extinction_per_km: 12.0,
+                ground_shadow_km: 6.0,
+                ..engine_render::CloudSettings::earth_like()
+            });
+            post.atmosphere = Some(a);
+            let mut chain = PostChain::new(&device, (64, 64), wgpu::TextureFormat::Rgba8Unorm);
+            let (tex, view, params) = cloud_shadow_mask(&device);
+            queue.write_buffer(
+                &params,
+                0,
+                bytemuck::cast_slice(&cloud_shadow_window(&post)),
+            );
+            let depth = crate::test_util::texture(
+                &device,
+                "test-depth",
+                wgpu::TextureFormat::Depth32Float,
+                wgpu::TextureUsages::TEXTURE_BINDING,
+            )
+            .create_view(&Default::default());
+            let out = depth.clone();
+            let mut read = || {
+                let mut enc = device.create_command_encoder(&Default::default());
+                let ctx = PostCtx {
+                    device: &device,
+                    queue: &queue,
+                    post: &post,
+                    depth: &depth,
+                    out: &out,
+                    rt: None,
+                    compute: false,
+                };
+                chain.plan(&post, false, false);
+                chain.cloud_shadow(&ctx, &mut enc, &mut Stamps::none(), &view, &params);
+                let n = engine_render::CLOUD_SHADOW_RES as u64;
+                let buf = device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("mask-read"),
+                    size: n * n,
+                    usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                    mapped_at_creation: false,
+                });
+                enc.copy_texture_to_buffer(
+                    tex.as_image_copy(),
+                    wgpu::TexelCopyBufferInfo {
+                        buffer: &buf,
+                        layout: wgpu::TexelCopyBufferLayout {
+                            offset: 0,
+                            bytes_per_row: Some(n as u32),
+                            rows_per_image: Some(n as u32),
+                        },
+                    },
+                    wgpu::Extent3d {
+                        width: n as u32,
+                        height: n as u32,
+                        depth_or_array_layers: 1,
+                    },
+                );
+                queue.submit([enc.finish()]);
+                buf.slice(..)
+                    .map_async(wgpu::MapMode::Read, |r| r.expect("map"));
+                device
+                    .poll(wgpu::PollType::wait_indefinitely())
+                    .expect("poll");
+                let v = buf.slice(..).get_mapped_range().expect("range").to_vec();
+                buf.unmap();
+                v
+            };
+            let first = read();
+            let second = read();
+            assert_eq!(first, second, "{name}: the mask repeats");
+            let lit = first.iter().filter(|v| **v > 240).count();
+            let shaded = first.iter().filter(|v| **v < 200).count();
+            let darkest = *first.iter().min().expect("texels");
+            println!(
+                "cloud shadow mask on {name}: {lit} lit, {shaded} shaded, darkest {darkest} of {}",
+                first.len()
+            );
+            assert!(
+                lit > 2_000 && shaded > 2_000,
+                "{name}: {lit} lit, {shaded} shaded"
+            );
+            assert!(
+                darkest as f32 >= 0.17 * 255.0 - 1.0,
+                "{name}: a cloud never blackens the ground ({darkest})"
+            );
+            shot = Some(first);
+        }
+        let _ = shot;
     }
 }

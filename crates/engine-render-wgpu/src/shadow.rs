@@ -338,6 +338,9 @@ pub(crate) struct FrameResources<'a> {
     pub cmp: &'a wgpu::Sampler,
     pub lighting: &'a crate::lighting::LightingBuffers,
     pub local_view: &'a wgpu::TextureView,
+    /// The ground cloud shadow window uniform and mask (bindings 12 and 13).
+    pub cloud_params: &'a wgpu::Buffer,
+    pub cloud_mask: &'a wgpu::TextureView,
 }
 
 /// The frame bind group (group 0).
@@ -398,6 +401,14 @@ pub(crate) fn frame_group(
             wgpu::BindGroupEntry {
                 binding: 11,
                 resource: r.lighting.ibl.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 12,
+                resource: r.cloud_params.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 13,
+                resource: wgpu::BindingResource::TextureView(r.cloud_mask),
             },
         ],
     })

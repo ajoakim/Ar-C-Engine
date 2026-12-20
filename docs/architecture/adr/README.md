@@ -141,5 +141,6 @@ To add an ADR, copy `0000-template.md` to the next free number (4-digit zero-pad
 | [0139](0139-vegetation-colour-and-cumulus-depth.md) | Vegetation colour and cumulus depth | accepted |
 | [0140](0140-vines-castle-foot-and-upper-cloud-deck.md) | Vines, the castle's foot and an upper cloud deck | accepted |
 | [0141](0141-physical-haze-castle-outcrop-and-vine-treads.md) | Physical haze over the land, the castle as an outcrop, vines on every tread | accepted |
+| [0142](0142-cloud-shadows-ragged-crag-and-contour-vine-chains.md) | Cloud shadows on the ground, a ragged crag, contour vine chains | accepted |
 
 The LOD transition technique (WS-05) is the combination of [ADR-0010](0010-terrain-lod-skirts-and-shared-border-sampling.md) (skirts, shared-border sampling) and [ADR-0014](0014-vertex-morph-attribute-geomorphing.md) (geomorphing), extended by [ADR-0031](0031-appearance-morph.md) (appearance morph).

@@ -32,10 +32,25 @@ fn grid() -> Vec<[f32; 4]> {
 }
 
 fn run(device: &wgpu::Device, queue: &wgpu::Queue, input: &[[f32; 4]]) -> Vec<[f32; 4]> {
-    let src = format!("{}{KERNEL}", crate::post::SHADER_CLOUD_SHAPE);
+    run_kernel(
+        device,
+        queue,
+        &format!("{}{KERNEL}", crate::post::SHADER_CLOUD_SHAPE),
+        input,
+    )
+}
+
+/// Run the compute kernel `main` of `src` (bindings: `inp` storage 0, `out` storage 1, both arrays
+/// of `vec4<f32>`) over `input` and read the result back.
+pub(crate) fn run_kernel(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    src: &str,
+    input: &[[f32; 4]],
+) -> Vec<[f32; 4]> {
     let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("cloud-shape-test"),
-        source: wgpu::ShaderSource::Wgsl(src.into()),
+        source: wgpu::ShaderSource::Wgsl(src.to_owned().into()),
     });
     let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
         label: Some("cloud-shape-test"),

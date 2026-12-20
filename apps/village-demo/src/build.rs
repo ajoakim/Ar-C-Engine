@@ -652,7 +652,8 @@ pub fn assemble(
         let p = |i: u32| terrain.vertices[i as usize].position;
         let (a, b, c) = (p(t[0]), p(t[1]), p(t[2]));
         let (x, z) = ((a[0] + b[0] + c[0]) / 3.0, (a[2] + b[2] + c[2]) / 3.0);
-        let rock = world::castle_rock(x, z);
+        // A fine noise ragged the borders, so the bands read as patches and not as triangle steps.
+        let rock = world::castle_rock(x, z) + 0.16 * (world::ground_noise(x, z, 1.7, 77) - 0.5);
         let slot = if rock > 0.62 {
             tones + 2
         } else if rock > 0.4 {
@@ -1079,10 +1080,10 @@ pub fn assemble(
             snow,
         );
     }
-    for (i, (x, z, yaw)) in world::vine_rows().into_iter().enumerate() {
+    for (i, (x, z, yaw, _row)) in world::vine_rows().into_iter().enumerate() {
         add(
             &mut statics,
-            &kit::vine_row(5.0, i as u32),
+            &kit::vine_row(world::VINE_LEN, i as u32),
             yaw,
             g0(x, z),
             false,

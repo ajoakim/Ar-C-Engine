@@ -275,6 +275,18 @@ pub(crate) fn create_bind_group_layouts(device: &wgpu::Device) -> BindGroupLayou
             },
             // Phase 85 (ADR-0101): the image-based lighting environment.
             frag_storage(11),
+            // v1.29 (ADR-0142): the ground cloud shadow mask's window and the mask itself.
+            frag_uniform(12, crate::post::CLOUD_SHADOW_PARAM_BYTES),
+            wgpu::BindGroupLayoutEntry {
+                binding: 13,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            },
         ],
     });
     let draw = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {

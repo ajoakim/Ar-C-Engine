@@ -50,6 +50,50 @@ struct Ext {
 // irradiance coefficients, then five octahedral specular levels. `ext.probe_params.y` is its
 // intensity and 0 when it is off.
 @group(0) @binding(11) var<storage, read> ibl: array<vec4<f32>>;
+// v1.29 (ADR-0142): the share of the sun that gets through the cloud layer, drawn before the scene
+// into a window of `1 / cshadow.e1.w` metres seen along the sun. `cshadow.e1.w` is 0 when there is no
+// mask (planets, scenes without cloud shadows): the lookup then returns 1 without a texture read.
+struct CloudShadow { e1: vec4<f32>, e2: vec4<f32> };
+@group(0) @binding(12) var<uniform> cshadow: CloudShadow;
+@group(0) @binding(13) var cshadow_tex: texture_2d<f32>;
+// Ground cloud shadows (v1.29, ADR-0142): the maths shared by the mask pass (post.wgsl) and the
+// forward lit shader (lit_textured.wgsl embeds this text verbatim; a test compares the two). The
+// CPU twins are `engine_render::cloud_shadow_uv`, `cloud_shadow_edge` and `cloud_shadow_transmit`.
+// The mask is an orthographic view along the sun: `rel` is camera-relative, `e1` and `e2` span the
+// plane across the sun's rays, `inv_extent` is 1 / the window side in metres.
+fn cloud_shadow_uv(rel: vec3<f32>, e1: vec3<f32>, e2: vec3<f32>, inv_extent: f32) -> vec2<f32> {
+  return vec2<f32>(dot(rel, e1), dot(rel, e2)) * inv_extent + vec2<f32>(0.5);
+}
+fn cloud_shadow_edge(uv: vec2<f32>) -> f32 {
+  let d = max(abs(uv.x - 0.5), abs(uv.y - 0.5)) * 2.0;
+  let t = clamp((d - 0.8) / 0.2, 0.0, 1.0);
+  return 1.0 - t * t * (3.0 - 2.0 * t);
+}
+fn cloud_shadow_transmit(tau: f32) -> f32 {
+  return 0.18 + 0.82 * exp(-0.5 * tau);
+}
+fn cloud_shadow_at(rel: vec3<f32>) -> f32 {
+  if (cshadow.e1.w <= 0.0) {
+    return 1.0;
+  }
+  let uv = cloud_shadow_uv(rel, cshadow.e1.xyz, cshadow.e2.xyz, cshadow.e1.w);
+  let edge = cloud_shadow_edge(uv);
+  if (edge <= 0.0) {
+    return 1.0;
+  }
+  // Bilinear by hand: the mask is read with textureLoad (no sampler in the frame group).
+  let dims = vec2<f32>(textureDimensions(cshadow_tex));
+  let p = uv * dims - vec2<f32>(0.5);
+  let f = fract(p);
+  let i0 = vec2<i32>(floor(p));
+  let hi = vec2<i32>(dims) - vec2<i32>(1);
+  let t00 = textureLoad(cshadow_tex, clamp(i0, vec2<i32>(0), hi), 0).x;
+  let t10 = textureLoad(cshadow_tex, clamp(i0 + vec2<i32>(1, 0), vec2<i32>(0), hi), 0).x;
+  let t01 = textureLoad(cshadow_tex, clamp(i0 + vec2<i32>(0, 1), vec2<i32>(0), hi), 0).x;
+  let t11 = textureLoad(cshadow_tex, clamp(i0 + vec2<i32>(1, 1), vec2<i32>(0), hi), 0).x;
+  let t = mix(mix(t00, t10, f.x), mix(t01, t11, f.x), f.y);
+  return mix(1.0, t, edge);
+}
 @group(1) @binding(0) var<uniform> draw: Draw;
 @group(2) @binding(0) var base_tex: texture_2d<f32>;
 @group(2) @binding(1) var base_smp: sampler;
@@ -658,7 +702,7 @@ fn main_pbr(i: VsOut) -> vec4<f32> {
   if (shadow.params.x > 0.5 && ndl_g > 0.0) {
     vis = sun_scale(sun_visibility(i.rel, ng, ndl_g));
   }
-  let sun = frame.light_color.xyz * vis;
+  let sun = frame.light_color.xyz * (vis * cloud_shadow_at(i.rel));
   pbr_accumulate(sun, n, v, sun_l);
   var direct = sun * ndl;
   var extra = vec3<f32>(0.0);
@@ -714,6 +758,7 @@ fn main_lit(i: VsOut) -> vec4<f32> {
   if (shadow.params.x > 0.5 && ndl > 0.0) {
     direct = direct * sun_scale(sun_visibility(i.rel, n, ndl));
   }
+  direct = direct * cloud_shadow_at(i.rel);
   var extra = vec3<f32>(0.0);
   if (lights.count.x > 0u) {
     extra = extra_lights(i.rel, n, -normalize(i.rel));

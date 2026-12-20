@@ -58,6 +58,9 @@ pub struct Options {
     /// Light shafts from the sun: strength (0 off, at most 2). They fade in over the first three
     /// degrees of sun elevation and are off for a sun below the horizon.
     pub shafts: f32,
+    /// Side in kilometres of the window over which the clouds' shadow falls on the ground (0 off,
+    /// at most 20, default 6; v1.29). Only a daylight sky has clouds.
+    pub cloud_shadow_km: f32,
     /// Street clutter density: carts, stacks of crates and barrels, sacks, firewood, hay, benches,
     /// signs, stalls, washing lines and banners (0 bare streets, 1 full, default 1; v1.24).
     pub props: f32,
@@ -85,6 +88,7 @@ impl Default for Options {
             dof: 2.0,
             ssr: 1.0,
             shafts: 0.0,
+            cloud_shadow_km: 6.0,
             props: 1.0,
         }
     }
@@ -340,6 +344,14 @@ impl App for Village {
         )?;
         self.static_triangles = built.triangles;
         sky::setup(scene, self.opts.sun_deg, self.opts.azimuth_deg, snow)?;
+        if let Some(c) = scene
+            .post
+            .as_mut()
+            .and_then(|p| p.atmosphere.as_mut())
+            .and_then(|a| a.clouds.as_mut())
+        {
+            c.ground_shadow_km = self.opts.cloud_shadow_km;
+        }
         let sun_colour = scene.light.color;
         if let Some(post) = scene.post.as_mut() {
             post.tonemap = self.opts.tonemap;

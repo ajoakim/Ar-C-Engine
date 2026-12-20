@@ -18,6 +18,7 @@ pub(crate) const INST_CULL: &str = "instance-cull";
 pub(crate) const CLUSTER_CULL: &str = "cluster-cull";
 pub(crate) const SHADOW: &str = "shadow-cascades";
 pub(crate) const LOCAL_SHADOW: &str = "local-shadows";
+pub(crate) const CLOUD_SHADOW: &str = "cloud-shadow";
 pub(crate) const SCENE: &str = "scene";
 pub(crate) const INST_DRAW: &str = "instance-draw";
 pub(crate) const DEPTH_PYRAMID: &str = "depth-pyramid";
@@ -56,12 +57,13 @@ pub(crate) const TEXT: &str = "text";
 pub(crate) const OVERLAY: &str = "overlay";
 
 /// Every pass name the frame can run, in declaration (recording) order.
-const ALL: [&str; 41] = [
+const ALL: [&str; 42] = [
     CULL,
     INST_CULL,
     CLUSTER_CULL,
     SHADOW,
     LOCAL_SHADOW,
+    CLOUD_SHADOW,
     SCENE,
     INST_DRAW,
     DEPTH_PYRAMID,
@@ -309,6 +311,12 @@ pub(crate) fn declare(flags: FrameFlags) -> RenderGraph {
             Lifetime::Persistent,
         ),
         ok_desc(
+            "cloud-shadow",
+            SizeClass::Fixed(0, 0),
+            ResourceFormat::R32Float,
+            Lifetime::Persistent,
+        ),
+        ok_desc(
             "shadow-map",
             SizeClass::Fixed(0, 0),
             ResourceFormat::R32Float,
@@ -353,11 +361,11 @@ pub(crate) fn declare(flags: FrameFlags) -> RenderGraph {
         .chain(bloom_names.iter().map(String::as_str))
         .collect();
     // The instance draws add to what the scene pass wrote: they read and write the same targets.
-    let inst_reads: Vec<&str> = ["inst-args", "shadow-map"]
+    let inst_reads: Vec<&str> = ["inst-args", "shadow-map", "cloud-shadow"]
         .into_iter()
         .chain(hdr_scene_writes.iter().copied())
         .collect();
-    let inst_late_reads: Vec<&str> = ["inst-args-late", "shadow-map"]
+    let inst_late_reads: Vec<&str> = ["inst-args-late", "shadow-map", "cloud-shadow"]
         .into_iter()
         .chain(hdr_scene_writes.iter().copied())
         .collect();
@@ -402,12 +410,13 @@ pub(crate) fn declare(flags: FrameFlags) -> RenderGraph {
     } else {
         taa_or_ldr
     };
-    let passes: [(&str, &[&str], &[&str]); 41] = [
+    let passes: [(&str, &[&str], &[&str]); 42] = [
         (CULL, &[], &["draw-args"]),
         (INST_CULL, &[], &["inst-args"]),
         (CLUSTER_CULL, &[], &["cluster-lists"]),
         (SHADOW, &[], &["shadow-map"]),
         (LOCAL_SHADOW, &[], &["local-shadow-map"]),
+        (CLOUD_SHADOW, &[], &["cloud-shadow"]),
         (
             SCENE,
             &[
@@ -415,6 +424,7 @@ pub(crate) fn declare(flags: FrameFlags) -> RenderGraph {
                 "shadow-map",
                 "cluster-lists",
                 "local-shadow-map",
+                "cloud-shadow",
             ],
             hdr_scene_writes,
         ),
@@ -457,7 +467,13 @@ pub(crate) fn declare(flags: FrameFlags) -> RenderGraph {
         (FOG_APPLY, &["fog-volume", DEPTH, "hdr-b"], &["hdr-b"]),
         (
             OIT_ACCUM,
-            &[DEPTH, "shadow-map", "cluster-lists", "local-shadow-map"],
+            &[
+                DEPTH,
+                "shadow-map",
+                "cluster-lists",
+                "local-shadow-map",
+                "cloud-shadow",
+            ],
             &["oit-accum", "oit-reveal"],
         ),
         (
@@ -497,6 +513,7 @@ pub(crate) fn declare(flags: FrameFlags) -> RenderGraph {
         (INST_DRAW_LATE, i.draw && i.gpu_cull && i.occlusion),
         (SHADOW, flags.shadow),
         (LOCAL_SHADOW, flags.local_shadow),
+        (CLOUD_SHADOW, on(p.cloud_shadow)),
         (CLUSTER_CULL, flags.cluster),
         (CONTACT, flags.contact),
         (AO_DEPTH, flags.ao),
@@ -560,6 +577,7 @@ pub(crate) fn glare_bloom_sharing(size: (u32, u32)) -> Vec<Option<usize>> {
         exposure_hist: false,
         glare: true,
         bloom: true,
+        cloud_shadow: false,
     };
     let flags = FrameFlags {
         size,
@@ -674,6 +692,7 @@ mod tests {
             exposure_hist: false,
             glare: true,
             bloom: true,
+            cloud_shadow: false,
         }
     }
 
@@ -833,7 +852,7 @@ mod tests {
     /// order with exactly the disabled passes (and the passes only they fed) removed.
     #[test]
     fn every_flag_combination_keeps_recording_order_without_errors() {
-        for bits in 0u32..(1 << 9) {
+        for bits in 0u32..(1 << 10) {
             let b = |i: u32| bits & (1 << i) != 0;
             let post = PostPlan {
                 atmosphere: b(0),
@@ -844,12 +863,14 @@ mod tests {
                 exposure_hist: false,
                 glare: b(5),
                 bloom: b(6),
+                cloud_shadow: b(9),
             };
             let f = flags(true, b(7), b(8), post);
             let got = order(f);
             let mut expect: Vec<&str> = vec![];
             for (name, on) in [
                 (CULL, f.cull),
+                (CLOUD_SHADOW, post.cloud_shadow),
                 (SCENE, true),
                 (AS_BUILD, f.rt && post.rt),
                 (LUTS, post.atmosphere),

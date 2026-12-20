@@ -32,6 +32,7 @@ with tempfile.TemporaryDirectory() as t:
         grid(file, [shot(name, t, "--no-bump"), shot(name, t)], 2)
     grid("ssr-off-on.png", [shot("cobbles", t, "--weather", "wet", "--ssr", "0"), shot("cobbles", t, "--weather", "wet")], 2)
     shot("aerial", t, "--sun", "3", "--azimuth", "242", "--shafts", "0.8", size="1280x720").save(os.path.join(OUT, "aerial-shafts.png"))
+    grid("cloud-shadow-off-on.png", [shot("aerial", t, "--sun", "38", "--azimuth", "100", "--cloud-shadow", "0"), shot("aerial", t, "--sun", "38", "--azimuth", "100")], 1)
     grid("props-off-on.png", [shot("clutter", t, "--props", "0"), shot("clutter", t)], 2)
     shot("puddles", t, "--weather", "wet", "--sun", "8", size="1280x720").save(os.path.join(OUT, "puddles.png"))
     grid("wet-dry-cobbles.png", [shot("cobbles", t), shot("cobbles", t, "--weather", "wet")], 2)

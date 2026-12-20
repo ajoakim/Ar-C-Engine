@@ -404,6 +404,9 @@ pub struct WgpuBackend {
     /// Stand-in for the local shadow atlas while none exists.
     #[allow(dead_code)] // keeps the stand-in texture alive for the frame bind group
     local_dummy: (wgpu::Texture, wgpu::TextureView),
+    /// The ground cloud shadow mask, its window uniform (`e1`, `e2`, 1 / side; zero when off) and
+    /// the view the lit shader reads (v1.29, ADR-0142).
+    cloud_mask: (wgpu::Texture, wgpu::TextureView, wgpu::Buffer),
     /// The cluster-cull kernel, built when the adapter can run it.
     cluster_culler: Option<ClusterCuller>,
     /// Phase 26 features of the next submit (one-shot).
@@ -780,6 +783,7 @@ impl WgpuBackend {
         let shadow_sampler = crate::shadow::comparison_sampler(&device);
         let lighting_buffers = LightingBuffers::new(&device);
         let local_dummy = crate::shadow::dummy_shadow_view(&device);
+        let cloud_mask = crate::post::cloud_shadow_mask(&device);
         let frame_bind_group = crate::shadow::frame_group(
             &device,
             &layouts,
@@ -791,6 +795,8 @@ impl WgpuBackend {
                 cmp: &shadow_sampler,
                 lighting: &lighting_buffers,
                 local_view: &local_dummy.1,
+                cloud_params: &cloud_mask.2,
+                cloud_mask: &cloud_mask.1,
             },
         );
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
@@ -895,6 +901,7 @@ impl WgpuBackend {
             frame_group_map: None,
             lighting_buffers,
             local_dummy,
+            cloud_mask,
             cluster_culler,
             lighting_in: LightingFrame::default(),
             lights: Vec::new(),
@@ -957,6 +964,8 @@ impl WgpuBackend {
                 cmp: &self.shadow_sampler,
                 lighting: &self.lighting_buffers,
                 local_view: local.map_or(&self.local_dummy.1, |m| &m.array_view),
+                cloud_params: &self.cloud_mask.2,
+                cloud_mask: &self.cloud_mask.1,
             },
         );
         self.frame_group_map = Some(key);
@@ -2026,6 +2035,13 @@ impl WgpuBackend {
             }
             _ => PostPlan::default(),
         };
+        // The ground cloud shadow window (v1.29): zero (off) unless the pass runs this frame.
+        let window = match (self.post.as_ref(), plan.cloud_shadow) {
+            (Some(p), true) => crate::post::cloud_shadow_window(p),
+            _ => [0.0; 8],
+        };
+        self.queue
+            .write_buffer(&self.cloud_mask.2, 0, bytemuck::cast_slice(&window));
         // Froxel fog (Phase 28): needs the HDR chain and compute; otherwise it is skipped.
         let fog_cfg: Option<engine_render::FogSettings> =
             self.post.as_ref().and_then(|p| p.fog.clone()).filter(|f| {
@@ -2192,7 +2208,7 @@ impl WgpuBackend {
         // Runs one post pass method with the frame's post context (ray tracing inputs exist only
         // when the acceleration structure was built this frame).
         macro_rules! post_pass {
-            ($method:ident) => {{
+            ($method:ident $(, $arg:expr)*) => {{
                 let (Some(chain), Some(post), Some(depth)) = (
                     self.post_chain.as_mut(),
                     self.post.as_ref(),
@@ -2213,7 +2229,7 @@ impl WgpuBackend {
                     rt,
                     compute: self.caps.compute && !self.cs_off,
                 };
-                chain.$method(&ctx, &mut encoder, &mut stamps);
+                chain.$method(&ctx, &mut encoder, &mut stamps $(, $arg)*);
             }};
         }
         let mut t_post = std::time::Instant::now();
@@ -2294,6 +2310,9 @@ impl WgpuBackend {
                         let _ = a;
                         state.record_apply(&self.device, &mut encoder, view, format, &depth.1, ts);
                     }
+                }
+                frame_graph::CLOUD_SHADOW => {
+                    post_pass!(cloud_shadow, &self.cloud_mask.1, &self.cloud_mask.2)
                 }
                 frame_graph::SCENE => {
                     let last_pass = packet.passes.len().saturating_sub(1);

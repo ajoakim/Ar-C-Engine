@@ -47,9 +47,11 @@ pub use ao::{
     bilateral_pixel, gtao_pixel, linear_depth,
 };
 pub use atmosphere::{
-    AtmosphereSettings, CloudMap, CloudQuality, CloudSettings, MULTISCATTER_SIZE, MoonSettings,
-    TRANSMITTANCE_SIZE, alto_density, cumulus_density, cumulus_shear, distance_to_top, medium,
-    transmittance_params, transmittance_to_top, transmittance_uv,
+    AtmosphereSettings, CLOUD_SHADOW_FLOOR, CLOUD_SHADOW_RES, CloudMap, CloudQuality,
+    CloudSettings, MULTISCATTER_SIZE, MoonSettings, TRANSMITTANCE_SIZE, alto_density,
+    cloud_shadow_basis, cloud_shadow_edge, cloud_shadow_transmit, cloud_shadow_uv, cumulus_density,
+    cumulus_shear, distance_to_top, medium, transmittance_params, transmittance_to_top,
+    transmittance_uv,
 };
 pub use atmosphere_ref::{
     AtmosphereTables, IRR_STEPS, MS_DIRS, MS_STEPS, SKYVIEW_SIZE, SKYVIEW_STEPS, SunLight,

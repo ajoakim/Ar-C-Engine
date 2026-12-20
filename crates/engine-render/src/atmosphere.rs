@@ -108,6 +108,10 @@ pub struct CloudSettings {
     /// drifts faster than the lower layer (v1.27, ADR-0140): a camera that moves sees the two decks
     /// slide over each other. One thin slab, so it costs one sample per ray.
     pub upper_deck: f32,
+    /// Side in kilometres of the window, centred on the camera and seen along the sun, over which
+    /// the cloud layer's shadow is computed once per frame and read by the forward lit shader
+    /// (v1.29, ADR-0142); 0 turns ground cloud shadows off (the default).
+    pub ground_shadow_km: f32,
 }
 
 impl CloudSettings {
@@ -126,6 +130,7 @@ impl CloudSettings {
             map_tilt_rad: 0.0,
             cumulus: false,
             upper_deck: 0.0,
+            ground_shadow_km: 0.0,
         }
     }
 
@@ -146,6 +151,8 @@ impl CloudSettings {
             && self.map_tilt_rad.is_finite()
             && self.upper_deck.is_finite()
             && (0.0..=1.0).contains(&self.upper_deck)
+            && self.ground_shadow_km.is_finite()
+            && (0.0..=50.0).contains(&self.ground_shadow_km)
             && self.map.as_ref().is_none_or(|m| m.validate().is_ok());
         if ok {
             Ok(())
@@ -184,6 +191,60 @@ pub fn alto_density(cover: f32, en: f32, bn: f32) -> f32 {
 pub fn cumulus_shear(hf: f32) -> f32 {
     let k = (hf / 0.7).clamp(0.0, 1.0);
     1.0 + 0.4 * k * k * (3.0 - 2.0 * k)
+}
+
+/// Texels along one side of the ground cloud shadow mask.
+pub const CLOUD_SHADOW_RES: u32 = 256;
+/// Share of the sun that still reaches the ground under the thickest cloud (forward-scattered
+/// light fills in: a cloud shadow is never black).
+pub const CLOUD_SHADOW_FLOOR: f32 = 0.18;
+
+/// The two unit vectors that span the plane across the sun's rays, for the ground cloud shadow
+/// mask (v1.29, ADR-0142): `sun` is the unit vector towards the sun in the camera-relative world
+/// frame. The mask is an orthographic view along the sun, so a point's mask coordinates do not
+/// depend on its height. `e1` runs horizontally.
+#[must_use]
+pub fn cloud_shadow_basis(sun: [f32; 3]) -> ([f32; 3], [f32; 3]) {
+    // Horizontal axis across the sun's azimuth; straight overhead has no azimuth, take +x.
+    let (mut x, mut z) = (-sun[2], sun[0]);
+    let l = (x * x + z * z).sqrt();
+    if l < 1.0e-4 {
+        (x, z) = (1.0, 0.0);
+    } else {
+        (x, z) = (x / l, z / l);
+    }
+    let e1 = [x, 0.0, z];
+    let e2 = [
+        sun[1] * e1[2] - sun[2] * e1[1],
+        sun[2] * e1[0] - sun[0] * e1[2],
+        sun[0] * e1[1] - sun[1] * e1[0],
+    ];
+    (e1, e2)
+}
+
+/// CPU twin of `cloud_shadow_uv` in `cloud_shadow.wgsl`: where the camera-relative point `rel`
+/// falls in the mask (`0..1` inside the window), `inv_extent` the reciprocal of the window side in
+/// metres.
+#[must_use]
+pub fn cloud_shadow_uv(rel: [f32; 3], e1: [f32; 3], e2: [f32; 3], inv_extent: f32) -> [f32; 2] {
+    let d = |a: [f32; 3]| rel[0] * a[0] + rel[1] * a[1] + rel[2] * a[2];
+    [d(e1) * inv_extent + 0.5, d(e2) * inv_extent + 0.5]
+}
+
+/// CPU twin of `cloud_shadow_edge` in `cloud_shadow.wgsl`: 1 inside the window, falling to 0 over
+/// its outer fifth, so the shadow fades out instead of ending at a line.
+#[must_use]
+pub fn cloud_shadow_edge(uv: [f32; 2]) -> f32 {
+    let d = ((uv[0] - 0.5).abs().max((uv[1] - 0.5).abs())) * 2.0;
+    let t = ((d - 0.8) / 0.2).clamp(0.0, 1.0);
+    1.0 - t * t * (3.0 - 2.0 * t)
+}
+
+/// CPU twin of `cloud_shadow_transmit` in `cloud_shadow.wgsl`: the share of the sun that gets
+/// through a cloud column of optical depth `tau`.
+#[must_use]
+pub fn cloud_shadow_transmit(tau: f32) -> f32 {
+    CLOUD_SHADOW_FLOOR + (1.0 - CLOUD_SHADOW_FLOOR) * (-0.5 * tau).exp()
 }
 
 /// A planet atmosphere and where the sun and the planet are for one frame.
@@ -613,5 +674,60 @@ mod tests {
         // A horizontal ray from the ground (mu = 0) exits at sqrt(top^2 - r^2).
         let d = distance_to_top(6371.0, 0.0, 6471.0);
         assert!((d - (6471.0f32 * 6471.0 - 6371.0 * 6371.0).sqrt()).abs() < 1e-2);
+    }
+
+    #[test]
+    fn the_ground_cloud_shadow_is_off_by_default_and_bounded() {
+        let mut c = CloudSettings::earth_like();
+        assert_eq!(c.ground_shadow_km, 0.0);
+        assert!(c.validate().is_ok());
+        c.ground_shadow_km = 6.0;
+        assert!(c.validate().is_ok());
+        for bad in [-1.0, 51.0, f32::NAN] {
+            c.ground_shadow_km = bad;
+            assert!(c.validate().is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_shadow_basis_is_orthonormal_across_the_sun_and_height_does_not_move_a_point() {
+        for sun in [
+            [0.6f32, 0.64, 0.48],
+            [0.0, 1.0, 0.0],
+            [-0.3, 0.05, 0.95],
+            [0.0, -0.2, -0.98],
+        ] {
+            let n = (sun[0] * sun[0] + sun[1] * sun[1] + sun[2] * sun[2]).sqrt();
+            let sun = sun.map(|v| v / n);
+            let (e1, e2) = cloud_shadow_basis(sun);
+            let dot = |a: [f32; 3], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+            assert!((dot(e1, e1) - 1.0).abs() < 1e-5 && (dot(e2, e2) - 1.0).abs() < 1e-5);
+            assert!(
+                dot(e1, e2).abs() < 1e-5 && dot(e1, sun).abs() < 1e-5 && dot(e2, sun).abs() < 1e-5
+            );
+            // Sliding a point along the sun's ray keeps its mask coordinates.
+            let p = [12.0, -3.0, 40.0];
+            let q = [
+                p[0] + sun[0] * 500.0,
+                p[1] + sun[1] * 500.0,
+                p[2] + sun[2] * 500.0,
+            ];
+            let (a, b) = (
+                cloud_shadow_uv(p, e1, e2, 1e-3),
+                cloud_shadow_uv(q, e1, e2, 1e-3),
+            );
+            assert!((a[0] - b[0]).abs() < 1e-5 && (a[1] - b[1]).abs() < 1e-5);
+        }
+    }
+
+    #[test]
+    fn the_shadow_window_fades_at_its_edge_and_a_cloud_never_blackens_the_ground() {
+        assert_eq!(cloud_shadow_edge([0.5, 0.5]), 1.0);
+        assert_eq!(cloud_shadow_edge([0.9, 0.5]), 1.0);
+        assert_eq!(cloud_shadow_edge([1.0, 0.5]), 0.0);
+        assert!(cloud_shadow_edge([0.95, 0.5]) > 0.0 && cloud_shadow_edge([0.95, 0.5]) < 1.0);
+        assert!((cloud_shadow_transmit(0.0) - 1.0).abs() < 1e-6);
+        assert!(cloud_shadow_transmit(40.0) >= CLOUD_SHADOW_FLOOR);
+        assert!(cloud_shadow_transmit(1.0) > cloud_shadow_transmit(2.0));
     }
 }

@@ -1,5 +1,15 @@
 # Milestones
 
+## v1.29 Village photorealism, fifth pass (Shipped: 2026-12-19)
+
+**Delivered:** Soft cloud shadows on the village ground (a sun-aligned mask pass, `CloudSettings::ground_shadow_km`, `--cloud-shadow`, CPU twins and a parity row, planet frames byte-identical); the crag's earth borders ragged by noise and boulders in three shape classes; vine rows as contour chains of 2.5 m pieces with several rows per tread and the west planted (ADR-0142).
+
+**Phases completed:** 4 phases (149-152), 1 of 3 requirements met, 2 met in part, optional goal not attempted (ADR-0142)
+
+**Known gaps (tech debt):** crag rock face still has no texture, strata or normal map; cloud shadows are weak at the default azimuth and only the sun term is shadowed; flat light-green canopy patches not separately fixed; nothing pushed.
+
+---
+
 ## v1.28 Village photorealism, fourth pass (Shipped: 2026-12-19)
 
 **Delivered:** The cool distant forest fixed at its cause (the daylight sky boost also doubled the in-scatter over the land; `AtmosphereSettings::aerial_inscatter_gain` with default 1, planet frames byte-identical); the castle as a cut crag of stone ground and seeded boulders instead of a plinth; vine rows on every level terrace with alpha-cut leaves, visible wires and a close-up picture (ADR-0141).

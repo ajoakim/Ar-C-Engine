@@ -729,3 +729,18 @@ fn tonemap(x: vec3<f32>, mode: u32) -> vec3<f32> {
   }
   return vec4<f32>(t, 1.0);
 }
+
+// Ground cloud shadow mask (v1.29, ADR-0142), drawn before the scene: one texel is the share of
+// the sun that reaches the points on that sun ray. The window is `extent` metres across, centred
+// on the camera, in the plane through the camera across the sun's rays; the forward lit shader
+// finds a fragment's texel with `cloud_shadow_uv`, so the shadow does not depend on height.
+struct CloudShadowParams { e1: vec4<f32>, e2: vec4<f32> };
+@group(3) @binding(0) var<uniform> cshadow_p: CloudShadowParams;
+@fragment fn fs_cloud_shadow(i: FsIn) -> @location(0) vec4<f32> {
+  let extent = 1.0 / cshadow_p.e1.w;
+  let rel = cshadow_p.e1.xyz * ((i.uv.x - 0.5) * extent) + cshadow_p.e2.xyz * ((i.uv.y - 0.5) * extent);
+  // Planet-centred position in km: the camera is at minus the planet centre.
+  let pos = -post.a_planet.xyz + rel * 0.001;
+  let t = cloud_ground_shadow(pos, post.a_sun.xyz, 0.05);
+  return vec4<f32>(t, t, t, 1.0);
+}
