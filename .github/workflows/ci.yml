@@ -126,7 +126,7 @@ jobs:
   # rasteriser cannot starve image-diff. macOS has no software adapter, so it draws on the runner's
   # Metal device; --nocapture prints the device, its features and the stage sweep of the repeat test.
   village:
-    name: village (${{ matrix.os }})
+    name: village (${{ matrix.os }}${{ matrix.shard && format(' shard {0}', matrix.shard) || '' }})
     strategy:
       fail-fast: false
       matrix:
@@ -139,6 +139,42 @@ jobs:
             wgpu_backend: dx12     # WARP is built in
             require_adapter: "1"
             software: "1"
+            shard: "0"
+          - os: windows-latest
+            wgpu_backend: dx12     # WARP is built in
+            require_adapter: "1"
+            software: "1"
+            shard: "1"
+          - os: windows-latest
+            wgpu_backend: dx12     # WARP is built in
+            require_adapter: "1"
+            software: "1"
+            shard: "2"
+          - os: windows-latest
+            wgpu_backend: dx12     # WARP is built in
+            require_adapter: "1"
+            software: "1"
+            shard: "3"
+          - os: windows-latest
+            wgpu_backend: dx12     # WARP is built in
+            require_adapter: "1"
+            software: "1"
+            shard: "4"
+          - os: windows-latest
+            wgpu_backend: dx12     # WARP is built in
+            require_adapter: "1"
+            software: "1"
+            shard: "5"
+          - os: windows-latest
+            wgpu_backend: dx12     # WARP is built in
+            require_adapter: "1"
+            software: "1"
+            shard: "6"
+          - os: windows-latest
+            wgpu_backend: dx12     # WARP is built in
+            require_adapter: "1"
+            software: "1"
+            shard: "7"
           - os: macos-latest
             wgpu_backend: metal
             require_adapter: ""
@@ -161,12 +197,21 @@ jobs:
         env:
           ARC_REQUIRE_ADAPTER: ${{ matrix.require_adapter }}
           ARC_SOFTWARE: ${{ matrix.software }}
-        run: cargo test -p village-demo --locked --test gpu_village -- --nocapture --test-threads=1
+        shell: bash
+        # WARP spends ~85 s a render, mostly single-threaded: one shard of the tests per Windows runner
+        # (scripts/village-shards.sh). The Linux job also checks that every test is in exactly one shard.
+        run: |
+          if [ -n "${{ matrix.shard }}" ]; then
+            bash scripts/village-shards.sh run ${{ matrix.shard }}
+          else
+            [ "$RUNNER_OS" = Linux ] && bash scripts/village-shards.sh check
+            cargo test -p village-demo --locked --test gpu_village -- --nocapture --test-threads=1
+          fi
       - name: Upload village pictures
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: village-${{ matrix.os }}
+          name: village-${{ matrix.os }}${{ matrix.shard && format('-{0}', matrix.shard) || '' }}
           path: target/image-diff/village/
           if-no-files-found: ignore
 

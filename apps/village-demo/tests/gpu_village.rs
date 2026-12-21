@@ -606,7 +606,7 @@ fn cloud_shadows_darken_the_valley_at_the_default_sun_and_wind_moves_the_crowns(
 }
 
 #[test]
-fn the_ground_cover_bends_with_the_wind_and_the_gallery_shots_draw() {
+fn the_ground_cover_bends_with_the_wind() {
     if !have_adapter("ground cover") {
         return;
     }
@@ -636,7 +636,14 @@ fn the_ground_cover_bends_with_the_wind_and_the_gallery_shots_draw() {
         share * 100.0
     );
     assert!(share > 0.004, "the grass moves: {share}");
-    // The new gallery framings all draw something: not a black or flat frame.
+}
+
+#[test]
+fn the_gallery_shots_draw() {
+    if !have_adapter("gallery") {
+        return;
+    }
+    // The gallery framings (v1.31) all draw something: not a black or flat frame.
     for shot in ["street-eye", "corner", "courtyard", "hilltop", "tower"] {
         let f = pic(Spec::new(shot).sun(38));
         let mean = mean_luma(&f);
