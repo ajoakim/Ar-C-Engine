@@ -233,7 +233,16 @@ pub struct LodBatch {
     /// The instances.
     pub items: Vec<InstanceTransform>,
     prev: Vec<u8>,
+    /// The last selection with the cell of the camera, the view and the item count it was made for.
+    cached: Option<(CacheKey, Vec<InstanceBatch>)>,
 }
+
+/// Side in metres of the cell the camera must leave before a batch selects its levels again
+/// (v1.32): a quarter of a metre is far inside the hysteresis band of any level switch, and the
+/// meadow's 25,000 tufts are then selected a few times a second, not every frame.
+pub const SELECT_CELL_M: f64 = 0.25;
+
+type CacheKey = ([i64; 3], [u32; 3], usize);
 
 impl LodBatch {
     /// Create a batch. `levels` must be non-empty and at most 8 long.
@@ -254,13 +263,36 @@ impl LodBatch {
             material,
             items,
             prev,
+            cached: None,
         })
     }
 
     /// Split the instances by level for a camera at `camera` (in the instances' own frame) and
     /// return the plain batches to draw (levels with no instance are left out). The selection
-    /// state is kept per instance, so the hysteresis holds from frame to frame.
+    /// state is kept per instance, so the hysteresis holds from frame to frame. The selection is
+    /// reused while the camera stays in one cell of `SELECT_CELL_M` with the same view and the
+    /// same number of instances.
     pub fn select(&mut self, camera: DVec3, v: &LodView) -> Vec<InstanceBatch> {
+        let key: CacheKey = (
+            [camera.x, camera.y, camera.z].map(|c| (c / SELECT_CELL_M).floor() as i64),
+            [
+                v.pixels_per_metre.to_bits(),
+                v.threshold_px.to_bits(),
+                v.hysteresis.to_bits(),
+            ],
+            self.items.len(),
+        );
+        if let Some((k, out)) = &self.cached
+            && *k == key
+        {
+            return out.clone();
+        }
+        let out = self.select_now(camera, v);
+        self.cached = Some((key, out.clone()));
+        out
+    }
+
+    fn select_now(&mut self, camera: DVec3, v: &LodView) -> Vec<InstanceBatch> {
         let errors: Vec<f32> = self.levels.iter().map(|l| l.error).collect();
         let mut buckets: Vec<Vec<InstanceTransform>> = vec![Vec::new(); self.levels.len()];
         for (i, t) in self.items.iter().enumerate() {

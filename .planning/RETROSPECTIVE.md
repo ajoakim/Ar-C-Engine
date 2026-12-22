@@ -556,6 +556,10 @@
 
 Looking at renders found two root causes no earlier pass saw: lawns inside the town terrace never grew (the placement mask), and the wall bake never ran with photographic sets (map sizes differed), so chipped plaster had not been drawn since v1.25. Fixing causes beat tuning: the first horizon ring was buried in navy hills and needed halving. Lesson: measure that a bake or mask runs at all before tuning its parameters.
 
+## Milestone: v1.32 Village photorealism, eighth pass
+
+The frosted firs were first suspected to be the v1.31 cyan sky and the haze; switching each off one at a time changed the firs by 2 levels, and zeroing the albedo still left a blue colour, which proved a reflection: roughness-aware Fresnel on a rough 0.7 foliage map. Lesson: when a colour does not move with the suspected input, zero the albedo and see what is left. A gallery run died once on a shot while another cargo job ran; it passed alone. The first plaster paint kept the photograph's grey cast, and the courtyard stayed grey until the paint was made warm enough to survive a blue ambient.
+
 ### Top Lessons (Verified Across Milestones)
 
 1. Accepting tech debt at close works only if it is written down; each milestone audit has carried items forward.

@@ -123,7 +123,7 @@ impl TownSpec {
     pub fn from_seed(seed: u32, width: f32, depth: f32, floors: u32) -> Self {
         let h = |k: u32| hash01(seed, k);
         let pick = |k: u32, n: usize| ((h(k) * n as f32) as usize).min(n - 1);
-        let plaster = Surface::PALETTE[pick(1, 7)];
+        let plaster = Surface::PALETTE[pick(1, Surface::PALETTE.len())];
         let roofing = [
             Surface::Tile,
             Surface::Tile,
@@ -658,9 +658,12 @@ fn wall_face(
             look.seed + tag + 99,
         );
     } else {
-        // Plain plaster: a light string course under the top edge and corner quoins.
-        out.on(Surface::Trim)
-            .cuboid(v(0.0, h - 0.2, -0.03), v(len, h - 0.04, 0.07), 1.0);
+        // Plain plaster: a stepped stone cornice under the top edge and corner quoins (v1.32).
+        {
+            let c = out.on(Surface::Ashlar);
+            c.cuboid(v(-0.04, h - 0.3, -0.03), v(len + 0.04, h - 0.2, 0.09), 1.0);
+            c.cuboid(v(-0.07, h - 0.2, -0.03), v(len + 0.07, h - 0.04, 0.16), 1.0);
+        }
         // Rain from the eave: streaks hanging from the roof edge at a few rafter ends.
         if hash01(look.seed + tag, 160) > 0.4 {
             let d = out.on(Surface::PlasterDamp);
@@ -674,9 +677,16 @@ fn wall_face(
                 d.cuboid(v(fx, h - 0.2 - drop, 0.0), v(fx + 0.1, h - 0.2, 0.012), 0.5);
             }
         }
+        // Quoins: dressed corner stones in courses of 0.4 m, long and short in turn.
         let q = out.on(Surface::Ashlar);
-        q.cuboid(v(0.0, 0.0, -0.03), v(0.35, h, 0.07), 1.0);
-        q.cuboid(v(len - 0.35, 0.0, -0.03), v(len, h, 0.07), 1.0);
+        let courses = (((h - 0.3) / 0.4) as u32).max(1);
+        let step = (h - 0.3) / courses as f32;
+        for j in 0..courses {
+            let (y0, y1) = (step * j as f32, step * (j + 1) as f32 - 0.02);
+            let w = if j % 2 == 0 { 0.5 } else { 0.3 };
+            q.cuboid(v(0.0, y0, -0.03), v(w, y1, 0.08), 1.0);
+            q.cuboid(v(len - w, y0, -0.03), v(len, y1, 0.08), 1.0);
+        }
     }
     for (k, s) in slots.iter().enumerate() {
         if s.door {

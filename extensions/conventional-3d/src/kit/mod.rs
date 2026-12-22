@@ -130,14 +130,19 @@ pub enum Surface {
 }
 
 impl Surface {
-    /// The plaster surfaces of the town palette.
-    pub const PALETTE: [Self; 7] = [
+    /// The plaster surfaces of the town palette, a house takes one by a hash. The saturated paints
+    /// (blue, ochre, red, orange) stand twice (v1.32) and the pale lime and the sage once, so a street
+    /// is mostly colour with a few quiet walls.
+    pub const PALETTE: [Self; 10] = [
         Self::Plaster,
         Self::PlasterOchre,
         Self::PlasterPeach,
         Self::PlasterBlue,
         Self::PlasterGreen,
         Self::PlasterCream,
+        Self::PlasterRose,
+        Self::PlasterBlue,
+        Self::PlasterOchre,
         Self::PlasterRose,
     ];
 }

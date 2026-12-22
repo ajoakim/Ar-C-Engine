@@ -242,7 +242,11 @@ pub fn horizon_height(x: f32, z: f32) -> f32 {
     let d = (x - PEAK_AT[0]).hypot(z - PEAK_AT[1])
         + 700.0 * (ground_noise(x, z, 900.0, 31) - 0.5)
         + 220.0 * (ground_noise(x, z, 260.0, 32) - 0.5);
-    let peak = PEAK_HEIGHT * (1.0 - smooth(0.0, 4200.0, d)).powf(1.6);
+    // Ridged (v1.32): a steeper cone whose upper part is cut by ridge lines (the creases of a
+    // noise), so the summit is a crest and faces, not a soft dome.
+    let t = 1.0 - smooth(0.0, 4200.0, d);
+    let ridge = 1.0 - (2.0 * ground_noise(x, z, 520.0, 33) - 1.0).abs();
+    let peak = PEAK_HEIGHT * t.powf(1.9) * (0.7 + 0.3 * ridge * t);
     base + near + far + peak
 }
 
@@ -1585,6 +1589,18 @@ mod horizon_tests {
         );
         let mid = horizon_tone(PEAK_AT[0], PEAK_AT[1], 1100.0);
         assert!((0.9..1.3).contains(&mid), "rock between: {mid}");
+        // The summit is ridged (v1.32): round the peak at 1.5 km the height swings with the ridge
+        // lines by more than a tenth of the peak, where a plain cone would hold it.
+        let ring: Vec<f32> = (0..72)
+            .map(|i| {
+                let a = i as f32 * std::f32::consts::TAU / 72.0;
+                horizon_height(PEAK_AT[0] + 1500.0 * a.cos(), PEAK_AT[1] + 1500.0 * a.sin())
+            })
+            .collect();
+        let (lo, hi) = ring
+            .iter()
+            .fold((f32::MAX, 0.0f32), |(l, h), y| (l.min(*y), h.max(*y)));
+        assert!(hi - lo > 0.1 * PEAK_HEIGHT, "ridge relief {}", hi - lo);
     }
 }
 

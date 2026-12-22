@@ -471,7 +471,7 @@ struct Wear {
     loss: f32,
     rim: f32,
     run: f32,
-    brick: [f32; 3],
+    stone: [f32; 3],
 }
 
 /// A plaster photograph baked into a lookup table of a whole wall (v1.25, ADR-0136): `src` is
@@ -480,21 +480,264 @@ struct Wear {
 /// `x / width` of `WALL_SPAN * period_m` along the wall (periodic) and row `y` is the height
 /// `(1 - y / height) * period_m` above the ground, so the ground is the bottom row. The mask is: a low-frequency tone, rising damp and moss near the ground (more where
 /// `shade` is 1: a north wall), rain streaks that grow stronger higher up, and patches where the
-/// plaster has fallen to show courses of brick with a darker rim of damp and a recessed edge in
-/// the normal map. Colours are relative to the photograph (they are multiplied by a surface
-/// tint afterwards), so a blue wall gets a bluish brick, not a different material. The same
-/// arguments give the same bits.
+/// plaster has fallen to show courses of rubble stone with a darker rim of damp and a recessed edge
+/// in the normal map. The colour is the photograph's (v1.32: `WallWear` paints it any colour
+/// and keeps the stone's own). The same arguments give the same bits.
 #[must_use]
 pub fn weathered_wall(src: &MaterialMaps, period_m: f32, shade: f32, seed: u32) -> MaterialMaps {
     bake_wall(src, period_m, shade, seed, false)
 }
 
-/// The same bake for a wall of stone (v1.26, ADR-0138): no plaster to fall, so no brick shows;
+/// The same bake for a wall of stone (v1.26, ADR-0138): no plaster to fall, so no stone shows under it;
 /// instead a stronger and larger-scale tone (courses laid from different beds), heavier damp and
 /// moss and darker streaks, so a castle of one photograph reads as old stone, not a flat block.
 #[must_use]
 pub fn weathered_stone(src: &MaterialMaps, period_m: f32, shade: f32, seed: u32) -> MaterialMaps {
     bake_wall(src, period_m, shade, seed, true)
+}
+
+/// How a wall bake takes its colour (v1.32, ADR-0145).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum WallPaint {
+    /// The photograph's own colour times a linear factor (stone walls).
+    Photo([f32; 3]),
+    /// Paint: only the photograph's light and dark (its grain, stains and dirt, at 90 percent) is
+    /// kept and the plaster takes this linear colour, so a blue wall is a saturated blue and not
+    /// the photograph's grey seen through a filter.
+    Paint([f32; 3]),
+}
+
+fn srgb_to_lin(c: f32) -> f32 {
+    if c <= 0.040_45 {
+        c / 12.92
+    } else {
+        ((c + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+fn lin_to_srgb(c: f32) -> f32 {
+    let c = c.clamp(0.0, 1.0);
+    if c <= 0.003_130_8 {
+        c * 12.92
+    } else {
+        1.055 * c.powf(1.0 / 2.4) - 0.055
+    }
+}
+
+/// The weathering of one wall bake: where the damp, the moss, the streaks and the fallen plaster
+/// are, and what shows under the plaster. It does not depend on the photograph or the paint, so
+/// walls of many colours share one.
+pub struct WallWear {
+    n: usize,
+    wide: usize,
+    size: usize,
+    stone: bool,
+    shade: f32,
+    wear: Vec<Wear>,
+}
+
+impl WallWear {
+    /// Draw the wear for a photograph of `n` x `n` texels (the bake is `WALL_SPAN * 2n` by `2n`).
+    #[must_use]
+    pub fn new(n: usize, period_m: f32, shade: f32, seed: u32, stone: bool) -> Self {
+        assert!(n > 0, "a photograph");
+        let size = 2 * n;
+        let wide = size * WALL_SPAN as usize;
+        // Lattice cells along the wall: the same size in metres whatever the span.
+        let k = WALL_SPAN as i32;
+        let bricks = (period_m / 0.215).round().max(1.0) * WALL_SPAN as f32;
+        let mut wear = vec![Wear::default(); wide * size];
+        for y in 0..size {
+            let v = (y as f32 + 0.5) / size as f32;
+            let hm = (1.0 - v) * period_m;
+            for x in 0..wide {
+                let u = (x as f32 + 0.5) / wide as f32;
+                let w = &mut wear[y * wide + x];
+                let grain = fbm(u, v, 24 * k, 24, 2, seed ^ 3);
+                w.tone = if stone {
+                    0.7 + 0.55 * fbm(u, v, 5 * k, 5, 4, seed)
+                        - 0.08 * fbm(u, v, 40 * k, 40, 2, seed ^ 23)
+                } else {
+                    0.78 + 0.42 * fbm(u, v, 3 * k, 3, 3, seed)
+                };
+                // Rising damp: an uneven line along the wall that is higher on a shaded wall.
+                let line = 0.35 + 0.5 * shade + 0.5 * vnoise(u, 0.0, 11 * k, 1, seed ^ 5);
+                w.damp = 1.0 - step(line - 0.15, line + 0.2, hm + 0.12 * grain);
+                // Moss and algae: blotches near the ground, reaching higher on a shaded wall.
+                let patch = fbm(u, v, 14 * k, 14, 3, seed ^ 7);
+                w.moss = step(0.6 - 0.2 * shade, 0.74 - 0.2 * shade, patch)
+                    * (1.0 - step(0.3, 1.0 + 1.6 * shade, hm + 0.15 * grain));
+                // Plaster that has fallen: mostly near the ground, where knocks and damp take it.
+                let bias = 0.05 * (1.0 - step(0.5, 3.0, hm));
+                // Patches (v1.32): the field's threshold has a soft edge four times as wide as
+                // before and a layer of fine noise ragged-edges it, so a chip is a smooth irregular
+                // outline at any distance, not a stair of texels; a second field of small chips
+                // (hand-sized) is added beside the large patches.
+                let ragged = 0.07 * (fbm(u, v, 36 * k, 36, 2, seed ^ 31) - 0.5);
+                let field = fbm(u, v, 9 * k, 9, 4, seed ^ 11) + bias + ragged;
+                let small = fbm(u, v, 30 * k, 30, 2, seed ^ 37) + 0.5 * bias + 0.5 * ragged;
+                let big = step(0.63, 0.685, field);
+                let little = step(0.76, 0.9, small);
+                w.loss = big.max(little);
+                w.rim = (step(0.595, 0.655, field).max(step(0.72, 0.86, small)) - w.loss).max(0.0);
+                if stone {
+                    (w.loss, w.rim) = (0.0, 0.0);
+                }
+                // Water running down from above: columns that fade up the wall.
+                w.run = step(0.6, 0.85, vnoise(u, v, 90 * k, 1, seed ^ 13))
+                    * step(0.4, 0.7, vnoise(u, v, 4 * k, 7, seed ^ 17))
+                    * (0.4 + 0.6 * step(1.0, 6.0, hm));
+                // Under the plaster, rubble stone in courses (v1.32: stone, not brick, and its
+                // own colour: grey and warm limestone and sandstone with pale mortar, not the
+                // paint's hue).
+                let course = (hm / 0.075).floor();
+                let (fy, xs) = (
+                    hm / 0.075 - course,
+                    u * bricks + 0.5 * (course as i32 & 1) as f32,
+                );
+                let cell = hash(xs.floor() as i32, course as i32, seed ^ 19);
+                let mortar = fy < 0.14 || xs - xs.floor() < 0.05;
+                w.stone = if mortar {
+                    [0.5, 0.47, 0.42]
+                } else if hash(xs.floor() as i32 / 3, course as i32 / 2, seed ^ 29) < 0.45 {
+                    scale([0.4, 0.31, 0.2], 0.75 + 0.5 * cell)
+                } else {
+                    scale([0.3, 0.285, 0.26], 0.7 + 0.6 * cell)
+                };
+            }
+        }
+        Self {
+            n,
+            wide,
+            size,
+            stone,
+            shade,
+            wear,
+        }
+    }
+
+    /// The albedo of the wall painted `paint` over the photograph `src`.
+    #[must_use]
+    pub fn albedo(&self, src: &MaterialMaps, paint: WallPaint) -> ImportedTexture {
+        let (n, size, wide, stone, shade) = (self.n, self.size, self.wide, self.stone, self.shade);
+        assert!(
+            src.albedo.width as usize == n && src.albedo.height as usize == n,
+            "a photograph of the size the wear was drawn for"
+        );
+        let luma = |p: &[u8]| {
+            (0.3 * f32::from(p[0]) + 0.59 * f32::from(p[1]) + 0.11 * f32::from(p[2])) / 255.0
+        };
+        let mean = src
+            .albedo
+            .rgba8
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|p| luma(p))
+            .sum::<f32>()
+            / (n * n) as f32;
+        // The factor from the weathered grey (or photograph) to linear light.
+        let k = match paint {
+            WallPaint::Photo(t) => t,
+            WallPaint::Paint(p) => {
+                let m = srgb_to_lin(mean).max(1e-3);
+                [p[0] / m, p[1] / m, p[2] / m]
+            }
+        };
+        let mut albedo = Vec::with_capacity(wide * size * 4);
+        for y in 0..size {
+            for x in 0..wide {
+                let w = self.wear[y * wide + x];
+                let s = ((y % n) * n + x % n) * 4;
+                let p = &src.albedo.rgba8[s..s + 4];
+                let mut c = match paint {
+                    WallPaint::Photo(_) => [
+                        f32::from(p[0]) / 255.0,
+                        f32::from(p[1]) / 255.0,
+                        f32::from(p[2]) / 255.0,
+                    ],
+                    WallPaint::Paint(_) => [mean + 0.9 * (luma(p) - mean); 3],
+                };
+                c = scale(c, w.tone);
+                c = mix(
+                    c,
+                    scale(c, 0.6),
+                    w.damp * (0.55 + 0.25 * shade) * if stone { 1.3 } else { 1.0 },
+                );
+                c = mix(
+                    c,
+                    [c[0] * 0.5, c[1] * 0.75, c[2] * 0.35],
+                    w.moss * if stone { 0.85 } else { 0.5 },
+                );
+                let run = (w.run * if stone { 1.0 } else { 0.6 }).min(0.5);
+                c = mix(c, [c[0] * 0.55, c[1] * 0.5, c[2] * 0.42], run);
+                c = scale(c, 1.0 - 0.3 * w.rim);
+                let plaster = [0, 1, 2].map(|i| (srgb_to_lin(c[i]) * k[i]).min(1.0));
+                // The stone is darker and damper at the foot and where the plaster edge shades it.
+                let under = scale(w.stone, (1.0 - 0.3 * w.damp) * w.tone);
+                let lin = mix(plaster, under, w.loss);
+                albedo.extend_from_slice(&[
+                    (lin_to_srgb(lin[0]) * 255.0).round() as u8,
+                    (lin_to_srgb(lin[1]) * 255.0).round() as u8,
+                    (lin_to_srgb(lin[2]) * 255.0).round() as u8,
+                    255,
+                ]);
+            }
+        }
+        ImportedTexture {
+            width: wide as u32,
+            height: size as u32,
+            rgba8: albedo,
+        }
+    }
+
+    /// The normal and the occlusion-roughness-metal maps of the wall: the photograph's, with the
+    /// plaster's recessed edge in the normal and a darker rim and floor in the occlusion.
+    #[must_use]
+    pub fn normal_orm(&self, src: &MaterialMaps) -> (ImportedTexture, ImportedTexture) {
+        let (n, size, wide) = (self.n, self.size, self.wide);
+        let byte = |c: f32| (c.clamp(0.0, 1.0) * 255.0).round() as u8;
+        let mut normal = Vec::with_capacity(wide * size * 4);
+        let mut orm = Vec::with_capacity(wide * size * 4);
+        for y in 0..size {
+            for x in 0..wide {
+                let w = self.wear[y * wide + x];
+                let s = ((y % n) * n + x % n) * 4;
+                let px = |t: &ImportedTexture, i: usize| f32::from(t.rgba8[s + i]) / 255.0;
+                // The plaster edge: height 1 on the plaster and 0.1 where it has fallen.
+                let h = |dx: usize, dy: usize| {
+                    1.0 - 0.9 * self.wear[((y + dy) % size) * wide + (x + dx) % wide].loss
+                };
+                let (gx, gy) = (
+                    (h(1, 0) - h(wide - 1, 0)) * 0.5 * 0.35,
+                    (h(0, 1) - h(0, size - 1)) * 0.5 * 0.35,
+                );
+                let d = |i: usize| f32::from(src.normal.rgba8[s + i]) / 255.0 * 2.0 - 1.0;
+                let (nx, ny, nz) = (d(0) - gx, d(1) - gy, d(2));
+                let len = (nx * nx + ny * ny + nz * nz).sqrt().max(1e-6);
+                let e = |c: f32| ((c * 0.5 + 0.5) * 255.0).round() as u8;
+                normal.extend_from_slice(&[
+                    e(nx / len),
+                    e(ny / len),
+                    e(nz / len),
+                    src.normal.rgba8[s + 3],
+                ]);
+                let ao = px(&src.orm, 0) * (1.0 - 0.45 * w.rim) * (1.0 - 0.2 * w.loss);
+                orm.extend_from_slice(&[
+                    byte(ao),
+                    src.orm.rgba8[s + 1],
+                    src.orm.rgba8[s + 2],
+                    src.orm.rgba8[s + 3],
+                ]);
+            }
+        }
+        let tex = |rgba8| ImportedTexture {
+            width: wide as u32,
+            height: size as u32,
+            rgba8,
+        };
+        (tex(normal), tex(orm))
+    }
 }
 
 fn bake_wall(
@@ -513,123 +756,12 @@ fn bake_wall(
             && src.albedo.height as usize == n,
         "square maps of one size"
     );
-    let size = 2 * n;
-    let wide = size * WALL_SPAN as usize;
-    // Lattice cells along the wall: the same size in metres whatever the span.
-    let k = WALL_SPAN as i32;
-    let bricks = (period_m / 0.215).round().max(1.0) * WALL_SPAN as f32;
-    let mut wear = vec![Wear::default(); wide * size];
-    for y in 0..size {
-        let v = (y as f32 + 0.5) / size as f32;
-        let hm = (1.0 - v) * period_m;
-        for x in 0..wide {
-            let u = (x as f32 + 0.5) / wide as f32;
-            let w = &mut wear[y * wide + x];
-            let grain = fbm(u, v, 24 * k, 24, 2, seed ^ 3);
-            w.tone = if stone {
-                0.7 + 0.55 * fbm(u, v, 5 * k, 5, 4, seed)
-                    - 0.08 * fbm(u, v, 40 * k, 40, 2, seed ^ 23)
-            } else {
-                0.86 + 0.26 * fbm(u, v, 3 * k, 3, 3, seed)
-            };
-            // Rising damp: an uneven line along the wall that is higher on a shaded wall.
-            let line = 0.35 + 0.5 * shade + 0.5 * vnoise(u, 0.0, 11 * k, 1, seed ^ 5);
-            w.damp = 1.0 - step(line - 0.15, line + 0.2, hm + 0.12 * grain);
-            // Moss and algae: blotches near the ground, reaching higher on a shaded wall.
-            let patch = fbm(u, v, 14 * k, 14, 3, seed ^ 7);
-            w.moss = step(0.6 - 0.2 * shade, 0.74 - 0.2 * shade, patch)
-                * (1.0 - step(0.3, 1.0 + 1.6 * shade, hm + 0.15 * grain));
-            // Plaster that has fallen: mostly near the ground, where knocks and damp take it.
-            let bias = 0.05 * (1.0 - step(0.5, 3.0, hm));
-            let field = fbm(u, v, 9 * k, 9, 4, seed ^ 11) + bias;
-            // Large patches (v1.31): the plaster of a painted wall falls in hand-sized to
-            // door-sized pieces, so the threshold sits well inside the field's range.
-            w.loss = step(0.625, 0.635, field);
-            w.rim = step(0.61, 0.625, field) - w.loss;
-            if stone {
-                (w.loss, w.rim) = (0.0, 0.0);
-            }
-            // Water running down from above: columns that fade up the wall.
-            w.run = step(0.6, 0.85, vnoise(u, v, 90 * k, 1, seed ^ 13))
-                * step(0.4, 0.7, vnoise(u, v, 4 * k, 7, seed ^ 17))
-                * (0.4 + 0.6 * step(1.0, 6.0, hm));
-            // Courses of brick under the fallen plaster, half a brick offset every other one.
-            let course = (hm / 0.075).floor();
-            let (fy, xs) = (
-                hm / 0.075 - course,
-                u * bricks + 0.5 * (course as i32 & 1) as f32,
-            );
-            let cell = hash(xs.floor() as i32, course as i32, seed ^ 19);
-            let mortar = fy < 0.14 || xs - xs.floor() < 0.05;
-            // What shows under the plaster: courses of brick, or of pale limestone laid among them.
-            w.brick = if mortar {
-                [0.82, 0.78, 0.72]
-            } else if hash(xs.floor() as i32 / 5, course as i32 / 4, seed ^ 29) < 0.4 {
-                scale([0.78, 0.72, 0.6], 0.8 + 0.4 * cell)
-            } else {
-                scale([0.6, 0.36, 0.3], 0.75 + 0.5 * cell)
-            };
-        }
-    }
-    let byte = |c: f32| (c.clamp(0.0, 1.0) * 255.0).round() as u8;
-    let mut albedo = Vec::with_capacity(wide * size * 4);
-    let mut normal = Vec::with_capacity(wide * size * 4);
-    let mut orm = Vec::with_capacity(wide * size * 4);
-    for y in 0..size {
-        for x in 0..wide {
-            let w = wear[y * wide + x];
-            let s = ((y % n) * n + x % n) * 4;
-            let px = |t: &ImportedTexture, i: usize| f32::from(t.rgba8[s + i]) / 255.0;
-            let mut c = [px(&src.albedo, 0), px(&src.albedo, 1), px(&src.albedo, 2)];
-            c = scale(c, w.tone);
-            c = mix(
-                c,
-                scale(c, 0.6),
-                w.damp * (0.55 + 0.25 * shade) * if stone { 1.3 } else { 1.0 },
-            );
-            c = mix(c, [c[0] * 0.5, c[1] * 0.75, c[2] * 0.35], w.moss * 0.85);
-            let run = (w.run * if stone { 1.0 } else { 0.6 }).min(0.5);
-            c = mix(c, [c[0] * 0.55, c[1] * 0.5, c[2] * 0.42], run);
-            c = scale(c, 1.0 - 0.3 * w.rim);
-            let b = [c[0] * w.brick[0], c[1] * w.brick[1], c[2] * w.brick[2]];
-            c = mix(c, b, w.loss);
-            albedo.extend_from_slice(&[byte(c[0]), byte(c[1]), byte(c[2]), 255]);
-            // The plaster edge: height 1 on the plaster and 0.1 where it has fallen.
-            let h = |dx: usize, dy: usize| {
-                1.0 - 0.9 * wear[((y + dy) % size) * wide + (x + dx) % wide].loss
-            };
-            let (gx, gy) = (
-                (h(1, 0) - h(wide - 1, 0)) * 0.5 * 0.35,
-                (h(0, 1) - h(0, size - 1)) * 0.5 * 0.35,
-            );
-            let d = |i: usize| f32::from(src.normal.rgba8[s + i]) / 255.0 * 2.0 - 1.0;
-            let (nx, ny, nz) = (d(0) - gx, d(1) - gy, d(2));
-            let len = (nx * nx + ny * ny + nz * nz).sqrt().max(1e-6);
-            let e = |c: f32| ((c * 0.5 + 0.5) * 255.0).round() as u8;
-            normal.extend_from_slice(&[
-                e(nx / len),
-                e(ny / len),
-                e(nz / len),
-                src.normal.rgba8[s + 3],
-            ]);
-            let ao = px(&src.orm, 0) * (1.0 - 0.45 * w.rim) * (1.0 - 0.2 * w.loss);
-            orm.extend_from_slice(&[
-                byte(ao),
-                src.orm.rgba8[s + 1],
-                src.orm.rgba8[s + 2],
-                src.orm.rgba8[s + 3],
-            ]);
-        }
-    }
-    let tex = |rgba8| ImportedTexture {
-        width: wide as u32,
-        height: size as u32,
-        rgba8,
-    };
+    let wear = WallWear::new(n, period_m, shade, seed, stone);
+    let (normal, orm) = wear.normal_orm(src);
     MaterialMaps {
-        albedo: tex(albedo),
-        normal: tex(normal),
-        orm: tex(orm),
+        albedo: wear.albedo(src, WallPaint::Photo([1.0; 3])),
+        normal,
+        orm,
     }
 }
 
@@ -898,17 +1030,17 @@ mod tests {
     }
 
     #[test]
-    fn fallen_plaster_shows_brick_with_a_recessed_edge() {
+    fn fallen_plaster_shows_warm_and_grey_stone_with_a_recessed_edge() {
         let src = flat_plaster(128);
         let w = weathered_wall(&src, WALL_PERIOD_M, 0.0, 3);
-        // Brick is redder than plaster; the edge tilts the normal off straight out.
+        // Warm stone is redder than plaster; the edge tilts the normal off straight out.
         let red = w
             .albedo
             .rgba8
             .chunks(4)
-            .filter(|p| f32::from(p[0]) > 1.35 * f32::from(p[2]))
+            .filter(|p| f32::from(p[0]) > 1.25 * f32::from(p[2]))
             .count();
-        assert!(red > 200, "{red} brick texels");
+        assert!(red > 200, "{red} stone texels");
         let tilted = w
             .normal
             .rgba8
@@ -916,26 +1048,48 @@ mod tests {
             .filter(|p| p[0] != 128 || p[1] != 128)
             .count();
         assert!(tilted > 100, "{tilted} edge texels");
-        // Higher up there is less brick than down at the foot.
+        // Higher up there is less stone than down at the foot.
         let reds = |lo, hi| band(&w.albedo, lo, hi, 0) - band(&w.albedo, lo, hi, 2);
         assert!(reds(0.0, 3.0) > reds(5.0, 8.0) - 6.0);
     }
 
     #[test]
-    fn the_plaster_falls_in_large_patches_over_a_tenth_of_the_wall() {
-        // Texels where the normal is tilted by the recessed edge outline a fallen patch; the
-        // brick and limestone inside it are far from the flat plaster's grey.
-        let w = weathered_wall(&flat_plaster(128), WALL_PERIOD_M, 0.0, 3);
-        let n = (w.albedo.width * w.albedo.height) as usize;
-        let shown = w
-            .albedo
-            .rgba8
-            .chunks(4)
-            .filter(|p| p[0].abs_diff(p[2]) > 40 || f32::from(p[0]) < 0.7 * f32::from(p[1]) + 20.0)
-            .count();
-        let share = shown as f32 / n as f32;
+    fn the_plaster_falls_in_patches_over_a_tenth_of_the_wall_with_soft_edges() {
+        let wear = WallWear::new(384, WALL_PERIOD_M, 0.0, 3, false);
+        let n = wear.wear.len();
+        let share = wear.wear.iter().filter(|w| w.loss > 0.5).count() as f32 / n as f32;
         println!("fallen plaster share {share}");
         assert!((0.05..0.5).contains(&share), "{share}");
+        // Soft edge (v1.32): no step of the mask between two neighbouring texels is more than
+        // two thirds of the range, so the edge is a ramp the texture filter smooths, not a stair.
+        let mut worst = 0.0f32;
+        for y in 0..wear.size {
+            for x in 0..wear.wide {
+                let l = |dx: usize| wear.wear[y * wear.wide + (x + dx) % wear.wide].loss;
+                worst = worst.max((l(1) - l(0)).abs());
+            }
+        }
+        assert!(worst < 0.65, "steepest step of the mask {worst}");
+    }
+
+    #[test]
+    fn paint_is_saturated_and_the_stone_under_it_is_not_paint_coloured() {
+        let src = flat_plaster(128);
+        let wear = WallWear::new(128, WALL_PERIOD_M, 0.0, 3, false);
+        let blue = [0.05, 0.28, 0.62];
+        let a = wear.albedo(&src, WallPaint::Paint(blue));
+        let (mut plaster, mut stone) = (0, 0);
+        for (px, w) in a.rgba8.chunks(4).zip(&wear.wear) {
+            let (r, b) = (f32::from(px[0]), f32::from(px[2]));
+            if w.loss < 0.01 && w.rim < 0.01 && w.moss < 0.01 && w.damp < 0.01 {
+                assert!(b > 1.8 * r, "plaster texel {px:?}");
+                plaster += 1;
+            } else if w.loss > 0.99 {
+                assert!(b < 1.15 * r, "stone texel {px:?} is blue");
+                stone += 1;
+            }
+        }
+        assert!(plaster > 1000 && stone > 1000, "{plaster} {stone}");
     }
 
     #[test]

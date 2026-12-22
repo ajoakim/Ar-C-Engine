@@ -1,5 +1,14 @@
 # Milestones
 
+## v1.32 Village photorealism, eighth pass (Shipped: 2026-12-21)
+
+**Delivered:** Conifers read green (the frost was sky specular at grazing angles on rough foliage: foliage maps are matt); saturated painted plaster (`WallWear` and `WallPaint`) with smooth irregular chips over grey and warm stone that is not paint coloured, stone quoins and a stepped cornice, a wider palette; the meadow's LOD selection measured (1.4 ms for 25 000 tufts, 2.5 to 3 ms for the whole village) and cached per 0.25 m camera cell; a ridged snow peak (ADR-0145).
+
+**Phases completed:** 4 phases (162-165), 3 of 4 requirements met, 1 met in part
+
+**Known gaps (tech debt):** no trellis arch with roses; the wall maps upload once per plaster surface (about twice the GPU memory); one stone set for all walls; quoins and cornice only on plain plaster faces; nothing pushed.
+
+---
 ## v1.31 Village photorealism, seventh pass (Shipped: 2026-12-20)
 
 **Delivered:** Ground cover with wind (a negative `sway` selects `wind_weight_low`, CPU twin and parity), meadow grass with LOD, flower clumps, ivy and roses on walls; per-stone cobble colour; the wall bake fixed so plaster finally chips, saturated tints; a cyan day sky and vivid grade; a far country of ridges and a snow peak; six new matching framings (ADR-0144).

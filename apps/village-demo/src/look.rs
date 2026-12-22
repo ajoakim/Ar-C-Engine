@@ -95,6 +95,17 @@ enum MapKind {
 /// Edge in texels of the generated maps (the cobbles are larger).
 const MAP_SIZE: u32 = 256;
 
+/// Foliage is matt: roughness 1 on every texel (v1.32, ADR-0145). The image-based lighting's
+/// roughness-aware Fresnel lets a surface of roughness 0.7 reflect up to 30 percent of the sky at a
+/// grazing angle; a conifer's albedo is about 0.05, so the cards seen edge-on were a pale cyan
+/// frost over the green.
+fn canopy(mut m: MaterialMaps) -> MaterialMaps {
+    for px in m.orm.rgba8.as_chunks_mut::<4>().0.iter_mut() {
+        px[1] = 255;
+    }
+    m
+}
+
 fn generate(k: MapKind, puddles: bool) -> MaterialMaps {
     match k {
         MapKind::Plaster => texgen::plaster(MAP_SIZE, 2),
@@ -104,12 +115,14 @@ fn generate(k: MapKind, puddles: bool) -> MaterialMaps {
         MapKind::Ashlar => texgen::ashlar(MAP_SIZE, 7),
         MapKind::Cobbles => texgen::cobbles(MAP_SIZE * 2, 9, 1, puddles),
         MapKind::Bark => texgen::bark(MAP_SIZE, 6),
-        MapKind::Leaf => texgen::leaves(MAP_SIZE, [0.2, 0.42, 0.1], 8),
-        MapKind::Needle => texgen::needles(MAP_SIZE, 9),
-        MapKind::CrownLeaf => {
-            texgen::graded_v(texgen::leaves(MAP_SIZE, [0.2, 0.42, 0.1], 8), 0.4, 1.25)
-        }
-        MapKind::CrownNeedle => texgen::graded_v(texgen::needles(MAP_SIZE, 9), 0.7, 2.1),
+        MapKind::Leaf => canopy(texgen::leaves(MAP_SIZE, [0.2, 0.42, 0.1], 8)),
+        MapKind::Needle => canopy(texgen::needles(MAP_SIZE, 9)),
+        MapKind::CrownLeaf => canopy(texgen::graded_v(
+            texgen::leaves(MAP_SIZE, [0.2, 0.42, 0.1], 8),
+            0.4,
+            1.25,
+        )),
+        MapKind::CrownNeedle => canopy(texgen::graded_v(texgen::needles(MAP_SIZE, 9), 0.7, 2.1)),
         MapKind::VineLeaf => {
             // Brighter, yellower green than the trees; the gaps between the leaves are cut away.
             let mut m = texgen::leaves(MAP_SIZE, [0.32, 0.52, 0.1], 8);
@@ -601,6 +614,23 @@ pub fn is_wall_plaster(s: Surface) -> bool {
     )
 }
 
+/// The paint of a plaster wall as a linear colour (v1.32, ADR-0145): saturated blue, orange, red
+/// and ochre limewash like a clear-day photograph of a painted old town, plus pale lime and soft
+/// green. `None` for the stone of the castle, which keeps the photograph's colour.
+#[must_use]
+pub fn wall_paint(s: Surface) -> Option<[f32; 3]> {
+    Some(match s {
+        Surface::Plaster => [0.8, 0.56, 0.3],
+        Surface::PlasterOchre => [0.68, 0.38, 0.06],
+        Surface::PlasterPeach => [0.64, 0.19, 0.03],
+        Surface::PlasterBlue => [0.04, 0.31, 0.68],
+        Surface::PlasterGreen => [0.2, 0.36, 0.14],
+        Surface::PlasterCream => [0.72, 0.56, 0.3],
+        Surface::PlasterRose => [0.4, 0.05, 0.025],
+        _ => return None,
+    })
+}
+
 /// How many tint variants of the tree leaf and needle materials there are; a tree takes one by
 /// where it stands (groves of one tone), so a hillside is not one green.
 pub const TREE_TINTS: usize = 4;
@@ -689,21 +719,35 @@ fn wall_tone(j: u8) -> [f32; 3] {
     [value * (1.0 + hue), value, value * (1.0 - hue)]
 }
 
-/// The weathered wall maps of a plaster photograph, shaded (a north wall) or not: the photograph
-/// at most 384 px, slightly desaturated, baked by `texgen::weathered_wall`. Cached, as the bake
-/// is the slow part and a test builds many villages. `None` when the set's maps differ in size.
+/// The three maps of a baked wall: the albedo is the wall's own, the normal and the occlusion-
+/// roughness-metal maps are shared by every paint over the same set (v1.32).
+struct Baked {
+    albedo: ImportedTexture,
+    normal: Arc<ImportedTexture>,
+    orm: Arc<ImportedTexture>,
+}
+
+/// The weathered wall maps of a plaster photograph, shaded (a north wall) or not, painted `paint`:
+/// the photograph at most 384 px, slightly desaturated, baked by `texgen::WallWear`. The wear is
+/// cached per photograph and the maps per paint, as the bake is the slow part and a test builds
+/// many villages. `None` when the set's maps differ in size.
 fn wall_bake(
     root: &Path,
     name: &str,
     maps: [&ImportedTexture; 3],
     shade: bool,
     stone: bool,
-) -> Option<Arc<MaterialMaps>> {
-    type Cache = BTreeMap<(PathBuf, String, bool, u32, bool), Arc<MaterialMaps>>;
+    paint: texgen::WallPaint,
+) -> Option<Arc<Baked>> {
+    type Part = (
+        Arc<texgen::WallWear>,
+        Arc<ImportedTexture>,
+        Arc<ImportedTexture>,
+    );
+    type Cache = BTreeMap<(PathBuf, String, bool, u32, bool, [u32; 4]), Arc<Baked>>;
     static CACHE: Mutex<Cache> = Mutex::new(BTreeMap::new());
-    let mut cache = CACHE
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    type PartKey = (PathBuf, String, bool, u32, bool);
+    static PARTS: Mutex<BTreeMap<PartKey, Part>> = Mutex::new(BTreeMap::new());
     // The albedo and the orm of a set are often twice the normal's size: bring the three to the
     // smallest square side (v1.31; a size mismatch used to skip the bake, so no wall was weathered).
     let src = maps.map(|t| shrink(t, 384));
@@ -712,15 +756,24 @@ fn wall_bake(
     }
     let side = src.iter().map(|t| t.width).min()?;
     let src = src.map(|t| resize_square(&t, side));
+    let (kind, c) = match paint {
+        texgen::WallPaint::Photo(c) => (0, c),
+        texgen::WallPaint::Paint(c) => (1, c),
+    };
+    let key = (
+        root.to_path_buf(),
+        name.to_owned(),
+        shade,
+        side,
+        stone,
+        [kind, c[0].to_bits(), c[1].to_bits(), c[2].to_bits()],
+    );
+    let mut cache = CACHE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     Some(
         cache
-            .entry((
-                root.to_path_buf(),
-                name.to_owned(),
-                shade,
-                src[0].width,
-                stone,
-            ))
+            .entry(key)
             .or_insert_with(|| {
                 let [mut albedo, normal, orm] = src;
                 for px in albedo.rgba8.as_chunks_mut::<4>().0.iter_mut() {
@@ -731,21 +784,33 @@ fn wall_bake(
                     }
                 }
                 let seed = name.len() as u32 * 131 + u32::from(name.as_bytes()[name.len() - 1]);
-                let bake = if stone {
-                    texgen::weathered_stone
-                } else {
-                    texgen::weathered_wall
+                let set = MaterialMaps {
+                    albedo,
+                    normal,
+                    orm,
                 };
-                Arc::new(bake(
-                    &MaterialMaps {
-                        albedo,
-                        normal,
-                        orm,
-                    },
-                    texgen::WALL_PERIOD_M,
-                    f32::from(u8::from(shade)),
-                    seed,
-                ))
+                let mut parts = PARTS
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                let (wear, normal, orm) = parts
+                    .entry((root.to_path_buf(), name.to_owned(), shade, side, stone))
+                    .or_insert_with(|| {
+                        let wear = texgen::WallWear::new(
+                            side as usize,
+                            texgen::WALL_PERIOD_M,
+                            f32::from(u8::from(shade)),
+                            seed,
+                            stone,
+                        );
+                        let (n, o) = wear.normal_orm(&set);
+                        (Arc::new(wear), Arc::new(n), Arc::new(o))
+                    })
+                    .clone();
+                Arc::new(Baked {
+                    albedo: wear.albedo(&set, paint),
+                    normal,
+                    orm,
+                })
             })
             .clone(),
     )
@@ -1169,12 +1234,25 @@ pub fn build(
                         wall_maps,
                         shade,
                         s == Surface::CastleStone,
+                        match wall_paint(s) {
+                            Some(c) => texgen::WallPaint::Paint([
+                                c[0] * tint[0],
+                                c[1] * tint[1],
+                                c[2] * tint[2],
+                            ]),
+                            None => texgen::WallPaint::Photo([
+                                d.tint[0] * tint[0],
+                                d.tint[1] * tint[1],
+                                d.tint[2] * tint[2],
+                            ]),
+                        },
                     ) else {
                         break;
                     };
                     let rough = (d.rough * rough_k).clamp(0.02, 1.0);
                     let key = (
                         wall_name,
+                        s,
                         shade,
                         rough.to_bits(),
                         d.normal_strength.to_bits(),
@@ -1189,7 +1267,7 @@ pub fn build(
                                 label: "village wall",
                                 base: map(&baked.albedo),
                                 normal: Some(map(&if bump {
-                                    baked.normal.clone()
+                                    (*baked.normal).clone()
                                 } else {
                                     flat_normal(&baked.normal)
                                 })),
@@ -1210,12 +1288,8 @@ pub fn build(
                     for j in 0..WALL_TONES {
                         let k = wall_tone(j);
                         let m = scene.add_material(Material {
-                            base_color: [
-                                d.tint[0] * tint[0] * k[0],
-                                d.tint[1] * tint[1] * k[1],
-                                d.tint[2] * tint[2] * k[2],
-                                1.0,
-                            ],
+                            // The paint is in the bake; only the tone of the building is here.
+                            base_color: [k[0], k[1], k[2], 1.0],
                             base_color_texture: Some(tex),
                             roughness: d.rough,
                             metallic: 0.0,
@@ -1387,6 +1461,41 @@ mod tests {
         let clear = m.albedo.rgba8.chunks(4).filter(|p| p[3] == 0).count();
         assert!(clear > n / 10 && clear < n * 6 / 10, "{clear} of {n} cut");
         assert!(m.albedo.rgba8.chunks(4).all(|p| p[3] == 0 || p[3] == 255));
+    }
+
+    #[test]
+    fn every_wall_plaster_but_the_castle_has_a_paint_and_the_saturated_ones_are_saturated() {
+        for s in ALL {
+            assert_eq!(
+                wall_paint(s).is_some(),
+                is_wall_plaster(s) && s != Surface::CastleStone,
+                "{s:?}"
+            );
+        }
+        let sat = |c: [f32; 3]| {
+            (c[0].max(c[1]).max(c[2]) - c[0].min(c[1]).min(c[2])) / c[0].max(c[1]).max(c[2])
+        };
+        for s in [
+            Surface::PlasterBlue,
+            Surface::PlasterOchre,
+            Surface::PlasterPeach,
+            Surface::PlasterRose,
+        ] {
+            assert!(sat(wall_paint(s).unwrap()) > 0.8, "{s:?}");
+        }
+    }
+
+    #[test]
+    fn foliage_maps_are_fully_matt() {
+        for k in [
+            MapKind::Leaf,
+            MapKind::Needle,
+            MapKind::CrownLeaf,
+            MapKind::CrownNeedle,
+        ] {
+            let m = generate(k, false);
+            assert!(m.orm.rgba8.chunks(4).all(|p| p[1] == 255), "{k:?}");
+        }
     }
 
     #[test]
