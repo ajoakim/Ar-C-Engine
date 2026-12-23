@@ -558,7 +558,7 @@ impl WallWear {
                     0.7 + 0.55 * fbm(u, v, 5 * k, 5, 4, seed)
                         - 0.08 * fbm(u, v, 40 * k, 40, 2, seed ^ 23)
                 } else {
-                    0.78 + 0.42 * fbm(u, v, 3 * k, 3, 3, seed)
+                    0.85 + 0.3 * fbm(u, v, 3 * k, 3, 3, seed)
                 };
                 // Rising damp: an uneven line along the wall that is higher on a shaded wall.
                 let line = 0.35 + 0.5 * shade + 0.5 * vnoise(u, 0.0, 11 * k, 1, seed ^ 5);
@@ -576,10 +576,10 @@ impl WallWear {
                 let ragged = 0.07 * (fbm(u, v, 36 * k, 36, 2, seed ^ 31) - 0.5);
                 let field = fbm(u, v, 9 * k, 9, 4, seed ^ 11) + bias + ragged;
                 let small = fbm(u, v, 30 * k, 30, 2, seed ^ 37) + 0.5 * bias + 0.5 * ragged;
-                let big = step(0.63, 0.685, field);
-                let little = step(0.76, 0.9, small);
+                let big = step(0.665, 0.72, field);
+                let little = step(0.79, 0.93, small);
                 w.loss = big.max(little);
-                w.rim = (step(0.595, 0.655, field).max(step(0.72, 0.86, small)) - w.loss).max(0.0);
+                w.rim = (step(0.635, 0.69, field).max(step(0.76, 0.89, small)) - w.loss).max(0.0);
                 if stone {
                     (w.loss, w.rim) = (0.0, 0.0);
                 }

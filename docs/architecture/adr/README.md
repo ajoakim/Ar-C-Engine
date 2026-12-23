@@ -146,5 +146,6 @@ To add an ADR, copy `0000-template.md` to the next free number (4-digit zero-pad
 | [0144](0144-ground-cover-wind-stone-cobbles-chipped-plaster-cyan-day-and-far-country.md) | Ground cover with wind, per-stone cobbles, saturated chipped plaster, a cyan day and the far country | accepted |
 | [0145](0145-matt-foliage-painted-walls-with-stone-quoins-and-cached-lod-selection.md) | Matt foliage, painted walls with their own stone, quoins and a cornice, cached LOD selection | accepted |
 | [0146](0146-stone-arch-staircase-pergola-jetty-and-reeds.md) | Stone arch with a walk, exterior staircase, rose pergola, jetty with a boat and reeds | accepted |
+| [0147](0147-stepped-street-worn-paths-rose-beds-moss-ridged-peak.md) | Stepped street, worn footpaths, rose beds, wall-foot moss, ridged peak, cleaner lime | accepted |
 
 The LOD transition technique (WS-05) is the combination of [ADR-0010](0010-terrain-lod-skirts-and-shared-border-sampling.md) (skirts, shared-border sampling) and [ADR-0014](0014-vertex-morph-attribute-geomorphing.md) (geomorphing), extended by [ADR-0031](0031-appearance-morph.md) (appearance morph).

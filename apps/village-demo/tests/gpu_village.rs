@@ -653,6 +653,7 @@ fn the_gallery_shots_draw() {
         "arch",
         "stairs",
         "waterside",
+        "steps",
     ] {
         let f = pic(Spec::new(shot).sun(38));
         let mean = mean_luma(&f);

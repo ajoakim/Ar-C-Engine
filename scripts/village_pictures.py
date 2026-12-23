@@ -24,7 +24,7 @@ def grid(path, tiles, cols):
 
 subprocess.run([EXE, "--shot", "all", "--out", OUT], check=True, stdout=subprocess.DEVNULL)
 # The valley shots are daylight (blue sky, clouds); the streets, the square and the interiors are blue hour.
-for name in ["aerial", "bridge", "mill", "stream", "vineyard", "vineyard-close", "barn", "castle", "abbey", "sky", "meadow", "street-eye", "corner", "courtyard", "hilltop", "tower", "arch", "stairs", "waterside"]:
+for name in ["aerial", "bridge", "mill", "stream", "vineyard", "vineyard-close", "barn", "castle", "abbey", "sky", "meadow", "street-eye", "corner", "courtyard", "hilltop", "tower", "arch", "stairs", "waterside", "steps", "footpath", "wallfoot"]:
     shot(name, OUT, "--sun", "38", size="1280x720").close()
 with tempfile.TemporaryDirectory() as t:
     shot("square", t, "--weather", "snow", size="1280x720").save(os.path.join(OUT, "square-snow.png"))

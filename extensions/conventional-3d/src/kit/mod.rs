@@ -33,10 +33,10 @@ pub use props::{
     skittle, stall, table, tankard, tavern_interior, well,
 };
 pub use structures::{
-    ARCH_DECK, ARCH_HALF, BALUSTRADE_H, balustrade, exterior_stair, jetty, lane_arch, pergola,
-    reeds, rowboat, stair_length,
+    ARCH_DECK, ARCH_HALF, BALUSTRADE_H, STEP_STREET_WIDTH, balustrade, exterior_stair, jetty,
+    lane_arch, pergola, reeds, rose_bed, rowboat, stair_length, stepped_street, wall_moss,
 };
-pub use terrain::{ribbon, tiled_terrain};
+pub use terrain::{ribbon, tiled_terrain, worn_path};
 pub use town::{
     Pattern, RoofShape, TownSpec, abbey_ruin, boulder, cafe_set, castle, clock_gate, flower_pot,
     fountain, hanging_lantern, hanging_sign, round_tower, stone_bridge, street_lamp, town_wall,

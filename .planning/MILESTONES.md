@@ -1,5 +1,15 @@
 # Milestones
 
+## v1.34 Village streets and ground (Shipped: 2026-12-23)
+
+**Delivered:** (ADR-0147) a stepped street found by walking the mill lane over the height field (`kit::stepped_street`, a `Kind` so the overlap and lens tests cover it), worn dirt footpaths with a dry verge and wandering edges, rose beds, wall-foot moss, a peak with crests and gullies, cleaner lime plaster; gallery shots `steps`, `footpath`, `wallfoot`.
+
+**Phases completed:** 3 phases (169-171), 1 of 3 goals met, 2 in part (path is dirt not sand, moss is clumps, peak snow by height only, plaster cleaner but chipped); tower scaffolding, reed tint and ripple banding not attempted
+
+**Known gaps (tech debt):** no landings or handrail on the stepped street; fixed footpath coordinates; no snow-by-face rule; nothing pushed.
+
+---
+
 ## v1.33 Village architecture and waterside (Shipped: 2026-12-23)
 
 **Delivered:** `kit/structures.rs` (ADR-0146): a stone arch over the mill lane with a turned-baluster balustrade walk, the exterior two-flight staircase with a landing up to it, a pergola with climbing roses, a timber jetty with steps and a moored rowing boat, reed clumps; world placement through `Kind` so the existing overlap and lens tests cover them; gallery shots `arch`, `stairs`, `waterside`, the `lane` shot moved through the pergola and arch.

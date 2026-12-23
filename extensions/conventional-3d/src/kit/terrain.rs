@@ -94,3 +94,72 @@ pub fn ribbon(
     }
     m
 }
+
+/// A worn footpath along `points` (x, z), `width` wide on average, draped on `height` plus `lift`,
+/// UV in metres over `tile`. The two edges wander independently by up to 35 percent of the width
+/// (smooth noise along the path, so the verge looks trodden, not ruled) and the ends taper, so a
+/// path laid under a slightly wider one of another ground reads as worn into the grass.
+#[must_use]
+pub fn worn_path(
+    points: &[[f32; 2]],
+    width: f32,
+    seed: u32,
+    tile: f32,
+    lift: f32,
+    height: &dyn Fn(f32, f32) -> f32,
+) -> MeshBuilder {
+    // Smooth 1D value noise: hashed lattice values, cosine-blended, one lattice cell per 2.5 m.
+    let noise = |s: f32, salt: u32| {
+        let (i, f) = (s.floor(), s - s.floor());
+        let h = |k: f32| super::hash01(seed.wrapping_mul(31).wrapping_add(salt), k as i32 as u32);
+        let t = 0.5 - 0.5 * (f * std::f32::consts::PI).cos();
+        h(i) + (h(i + 1.0) - h(i)) * t
+    };
+    let mut pts: Vec<([f32; 2], f32)> = Vec::new();
+    let mut along = 0.0f32;
+    for w in points.windows(2) {
+        let l = (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]);
+        let n = (l / 0.7).ceil().max(1.0) as u32;
+        for i in 0..n {
+            let t = i as f32 / n as f32;
+            pts.push((
+                [
+                    w[0][0] + (w[1][0] - w[0][0]) * t,
+                    w[0][1] + (w[1][1] - w[0][1]) * t,
+                ],
+                along + l * t,
+            ));
+        }
+        along += l;
+    }
+    if let Some(&last) = points.last() {
+        pts.push((last, along));
+    }
+    let mut m = MeshBuilder::new();
+    let mut rows: Vec<(Vec3, Vec3, f32)> = Vec::new();
+    for (k, &(p, a)) in pts.iter().enumerate() {
+        let (q, r) = (
+            pts[k.saturating_sub(1)].0,
+            pts[(k + 1).min(pts.len() - 1)].0,
+        );
+        let dir = Vec3::new(r[0] - q[0], 0.0, r[1] - q[1]).normalize_or_zero();
+        let side = Vec3::new(-dir.z, 0.0, dir.x);
+        let taper = ((a / 2.0).min((along - a) / 2.0)).clamp(0.25, 1.0);
+        let edge = |s: f32, salt: u32| {
+            let half = width * 0.5 * (0.65 + 0.7 * noise(a / 2.5, salt)) * taper;
+            let (x, z) = (p[0] + side.x * half * s, p[1] + side.z * half * s);
+            Vec3::new(x, height(x, z) + lift, z)
+        };
+        rows.push((edge(-1.0, 1), edge(1.0, 2), a));
+    }
+    for w in rows.windows(2) {
+        let ((l0, r0, a0), (l1, r1, a1)) = (w[0], w[1]);
+        let uv = |p: Vec3, a: f32| [p.x / tile, a / tile];
+        m.quad_uv(
+            [l0, r0, r1, l1],
+            Vec3::Y,
+            [uv(l0, a0), uv(r0, a0), uv(r1, a1), uv(l1, a1)],
+        );
+    }
+    m
+}

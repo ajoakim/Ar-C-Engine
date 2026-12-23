@@ -261,8 +261,11 @@ pub fn horizon_height(x: f32, z: f32) -> f32 {
     // Ridged (v1.32): a steeper cone whose upper part is cut by ridge lines (the creases of a
     // noise), so the summit is a crest and faces, not a soft dome.
     let t = 1.0 - smooth(0.0, 4200.0, d);
-    let ridge = 1.0 - (2.0 * ground_noise(x, z, 520.0, 33) - 1.0).abs();
-    let peak = PEAK_HEIGHT * t.powf(1.9) * (0.7 + 0.3 * ridge * t);
+    // (v1.34): two scales of crease, the coarse one cutting ridges down the flanks and the fine one
+    // gullies in them, both at least a mesh cell of the far ring across (about 400 m).
+    let crease = |scale: f32, seed: u32| 1.0 - (2.0 * ground_noise(x, z, scale, seed) - 1.0).abs();
+    let ridge = 0.65 * crease(900.0, 33).powi(2) + 0.35 * crease(430.0, 34).powi(2);
+    let peak = PEAK_HEIGHT * t.powf(1.9) * (0.5 + 0.5 * ridge * t.sqrt());
     base + near + far + peak
 }
 
@@ -305,6 +308,11 @@ pub enum Kind {
     Jetty(f32),
     /// A clump of reeds at the water's edge: the variation seed (v1.33).
     Reeds(u32),
+    /// A street that climbs the slope down to the mill in broad low steps between kerbs: its
+    /// length along local z (v1.34).
+    SteppedStreet(f32),
+    /// A bed of roses along local x: its length (v1.34).
+    RoseBed(f32),
 }
 
 /// A building at (x, z), turned by `yaw` about Y (front faces +z at yaw 0).
@@ -335,6 +343,8 @@ impl Placed {
             Kind::Pergola(len) => [*len * 0.5 + 0.2, 1.65],
             Kind::Jetty(len) => [1.7, *len * 0.5],
             Kind::Reeds(_) => [0.5, 0.5],
+            Kind::RoseBed(len) => [*len * 0.5 + 0.1, 0.8],
+            Kind::SteppedStreet(len) => [kit::STEP_STREET_WIDTH * 0.5 + 0.05, *len * 0.5],
         }
     }
 
@@ -648,15 +658,61 @@ pub fn buildings() -> Vec<Placed> {
     b
 }
 
-/// The points of the lane to the mill (the first three of its street).
-const MILL_LANE: [[f32; 2]; 3] = [[-12.0, 12.0], [-18.0, 25.0], [-23.0, 36.0]];
+/// The whole lane to the mill: it runs straight down the slope to the mill's gable, clear of the
+/// corner of the last house of the south-west lane.
+const MILL_LANE_FULL: [[f32; 2]; 5] = [
+    [-12.0, 12.0],
+    [-18.0, 25.0],
+    [-23.0, 36.0],
+    [-24.0, 44.0],
+    [-25.0, 52.5],
+];
 
 /// Where the lane is `t` of the way along its segment `i`, and the unit direction of the segment.
 fn lane_at(i: usize, t: f32) -> ([f32; 2], [f32; 2]) {
-    let (a, b) = (MILL_LANE[i], MILL_LANE[i + 1]);
+    let (a, b) = (MILL_LANE_FULL[i], MILL_LANE_FULL[i + 1]);
     let d = [b[0] - a[0], b[1] - a[1]];
     let l = d[0].hypot(d[1]);
     ([a[0] + d[0] * t, a[1] + d[1] * t], [d[0] / l, d[1] / l])
+}
+
+/// The stretch of the lane to the mill where the ground falls from the town's terrace to the mill's
+/// (v1.34), found by walking the lane over the height field: the stepped street covers it. Computed
+/// once, since `buildings()` is called per query.
+fn step_street() -> &'static Placed {
+    static CELL: std::sync::OnceLock<Placed> = std::sync::OnceLock::new();
+    CELL.get_or_init(|| {
+        let lane = MILL_LANE_FULL;
+        let (mut top, mut foot) = (None, None);
+        for w in lane.windows(2) {
+            let l = (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]);
+            for k in 0..(l * 4.0) as usize {
+                let t = k as f32 / (l * 4.0);
+                let p = [
+                    w[0][0] + (w[1][0] - w[0][0]) * t,
+                    w[0][1] + (w[1][1] - w[0][1]) * t,
+                ];
+                let h = height(p[0], p[1]);
+                // The last point still on the terrace is the head, the first on the mill's ground
+                // after it the foot.
+                if foot.is_none() && h > PLATEAU - 0.1 {
+                    top = Some(p);
+                } else if top.is_some() && foot.is_none() && h < MILL_GROUND + 0.1 {
+                    foot = Some(p);
+                }
+            }
+        }
+        let (a, b) = (
+            top.expect("the lane leaves the terrace"),
+            foot.expect("and reaches the mill"),
+        );
+        let (dx, dz) = (b[0] - a[0], b[1] - a[1]);
+        Placed {
+            kind: Kind::SteppedStreet(dx.hypot(dz)),
+            at: [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5],
+            yaw: dx.atan2(dz),
+        }
+    })
 }
 
 /// What stands on and over the lane to the mill and at the water (v1.33): the stone arch with its
@@ -693,6 +749,16 @@ fn lane_features(b: &mut Vec<Placed>) {
         at: [JETTY_AT[0], JETTY_AT[1] + JETTY_LEN * 0.5],
         yaw: 0.0,
     });
+    b.push(step_street().clone());
+    // Two beds of roses in the meadow beside the lane, 2.6 m east of its axis.
+    for t in [0.05, 0.65] {
+        let (p, d) = lane_at(2, t);
+        b.push(Placed {
+            kind: Kind::RoseBed(3.6),
+            at: [p[0] + d[1] * 2.6, p[1] - d[0] * 2.6],
+            yaw: (-d[1]).atan2(d[0]),
+        });
+    }
     for (i, p) in REEDS.iter().enumerate() {
         b.push(Placed {
             kind: Kind::Reeds(i as u32),
@@ -700,6 +766,33 @@ fn lane_features(b: &mut Vec<Placed>) {
             yaw: i as f32 * FRAC_PI_2,
         });
     }
+}
+
+/// The footpaths worn through the meadows (v1.34): dirt with a dry verge, from the foot of the
+/// stepped street to the jetty, and from the end of the north-east lane toward the abbey.
+#[must_use]
+pub fn footpaths() -> Vec<Street> {
+    let j = [JETTY_AT[0], JETTY_AT[1] - 0.3];
+    let f = step_street();
+    let Kind::SteppedStreet(len) = f.kind else {
+        unreachable!("step_street is a stepped street")
+    };
+    let (s, c) = f.yaw.sin_cos();
+    let foot = [f.at[0] + s * len * 0.5, f.at[1] + c * len * 0.5];
+    vec![
+        Street {
+            points: vec![
+                foot,
+                [(foot[0] + j[0]) * 0.5 - 0.6, (foot[1] + j[1]) * 0.5 + 0.3],
+                j,
+            ],
+            width: 1.3,
+        },
+        Street {
+            points: vec![[56.0, -27.0], [60.0, -32.0], [59.0, -38.0]],
+            width: 1.5,
+        },
+    ]
 }
 
 /// Street lamps (x, z): the square, then the streets.
@@ -1285,16 +1378,7 @@ pub fn streets() -> Vec<Street> {
         ),
         s(&[[0.0, 88.0], [1.0, 105.0], [8.0, 140.0]], 5.2),
         // The lane to the mill and the lanes behind the main streets.
-        s(
-            &[
-                [-12.0, 12.0],
-                [-18.0, 25.0],
-                [-23.0, 36.0],
-                [-24.0, 44.0],
-                [-28.0, 53.0],
-            ],
-            3.4,
-        ),
+        s(&MILL_LANE_FULL, 3.4),
         s(&[[-64.0, 36.0], [-23.0, 36.0]], 5.0),
         s(&[[14.0, 36.0], [56.0, 36.0]], 5.0),
         s(&[[18.0, -27.0], [56.0, -27.0]], 5.0),
@@ -1322,7 +1406,7 @@ pub fn built(x: f32, z: f32, margin: f32) -> bool {
     if buildings().iter().any(|b| b.contains(x, z, margin)) {
         return true;
     }
-    streets().iter().any(|s| {
+    streets().iter().chain(&footpaths()).any(|s| {
         s.points.windows(2).any(|w| {
             let (a, b) = (w[0], w[1]);
             let (ab, ap) = ([b[0] - a[0], b[1] - a[1]], [x - a[0], z - a[1]]);
@@ -1465,7 +1549,11 @@ mod tests {
             let (x, z) = (b.at[0], b.at[1]);
             if matches!(
                 b.kind,
-                Kind::Mill | Kind::Barn(_) | Kind::Jetty(_) | Kind::Reeds(_)
+                Kind::Mill
+                    | Kind::Barn(_)
+                    | Kind::Jetty(_)
+                    | Kind::Reeds(_)
+                    | Kind::SteppedStreet(_)
             ) {
                 continue;
             }
@@ -1517,6 +1605,40 @@ mod tests {
                         "building {i} is in the square"
                     );
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn the_stepped_street_covers_the_fall_from_the_terrace_to_the_mill() {
+        let p = step_street();
+        let Kind::SteppedStreet(len) = p.kind else {
+            panic!("a stepped street")
+        };
+        let (s, c) = p.yaw.sin_cos();
+        let end = |sign: f32| {
+            (
+                p.at[0] + sign * s * len * 0.5,
+                p.at[1] + sign * c * len * 0.5,
+            )
+        };
+        let (top, foot) = (end(-1.0), end(1.0));
+        assert!(height(top.0, top.1) > PLATEAU - 0.15, "head on the terrace");
+        assert!(
+            height(foot.0, foot.1) < MILL_GROUND + 0.15,
+            "foot on the mill's ground"
+        );
+        assert!((4.0..14.0).contains(&len), "{len} m");
+        // The footpaths are clear of every building (the first one starts at the stepped street).
+        for f in footpaths() {
+            for q in &f.points {
+                assert!(
+                    !buildings()
+                        .iter()
+                        .any(|b| !matches!(b.kind, Kind::SteppedStreet(_))
+                            && b.contains(q[0], q[1], 0.0)),
+                    "{q:?}"
+                );
             }
         }
     }

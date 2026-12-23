@@ -567,3 +567,7 @@ The first placement of the arch (13 m of wings, the stair on the east) was wrong
 ### Top Lessons (Verified Across Milestones)
 
 1. Accepting tech debt at close works only if it is written down; each milestone audit has carried items forward.
+
+## Milestone: v1.34 Village streets and ground
+
+The footprint test again paid for itself: it found that the existing mill lane already clipped a house corner, a fault no picture had shown. Finding the slope by walking the lane over the height field (cached, since `buildings()` runs per query) removed the coordinates the v1.33 jetty needed. Throwaway renders found two cameras inside houses before the gallery run. Moss as leaf patches reads as ivy clumps: the kit has no light green surface, and a real moss needs a surface of its own or a ground mask in the shader (a CPU twin and a parity row). A peak crease finer than the far ring's cell (about 400 m) cannot show; the first one at 520 m did not.

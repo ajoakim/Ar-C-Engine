@@ -1013,6 +1013,28 @@ pub fn assemble(
             RenderItem::new(mesh, WorldPos::new(root, DVec3::ZERO)?).with_material(*material),
         );
     }
+    // Footpaths (v1.34): a dry verge of the meadow's driest tone under a core of trodden earth, both
+    // with edges that wander along the path, so the dirt reads as worn into the grass.
+    let verge = looks.ground_tones[tones - 1];
+    for (n, p) in world::footpaths().iter().enumerate() {
+        for (extra, lift, material, name) in [
+            (1.1, 0.05, verge, "verge"),
+            (0.0, 0.08, looks.mud, "footpath"),
+        ] {
+            let m = kit::worn_path(
+                &p.points,
+                p.width + extra,
+                n as u32 * 2 + u32::from(extra == 0.0),
+                6.0 / looks.ground_uv,
+                lift,
+                &world::height,
+            );
+            let mesh = res.create_lit_mesh(name, &m.vertices, &m.indices)?;
+            scene.items.push(
+                RenderItem::new(mesh, WorldPos::new(root, DVec3::ZERO)?).with_material(material),
+            );
+        }
+    }
     // The bare rock: each triangle on its own vertices with UVs projected along its dominant axis
     // (the strata keep horizontal on a steep face, which the terrain's top-down UVs would smear),
     // grouped by tone.
@@ -1162,6 +1184,14 @@ pub fn assemble(
                     false,
                     snow,
                 );
+                add(
+                    &mut statics,
+                    &kit::wall_moss(*len, n as u32),
+                    b.yaw,
+                    at - rot * Vec3::new(*len * 0.5, 0.0, 0.0),
+                    false,
+                    snow,
+                );
             }
             Kind::LaneArch => add(
                 &mut statics,
@@ -1179,12 +1209,39 @@ pub fn assemble(
                 false,
                 snow,
             ),
+            Kind::RoseBed(len) => add(
+                &mut statics,
+                &kit::rose_bed(*len, n as u32),
+                b.yaw,
+                at,
+                false,
+                snow,
+            ),
             Kind::Pergola(len) => add(&mut statics, &kit::pergola(*len, 3), b.yaw, at, false, snow),
             Kind::Jetty(len) => {
                 // Its middle is the footprint's; it stands on the water line, not the bank.
                 let origin = at - rot * Vec3::new(0.0, 0.0, *len * 0.5);
                 let origin = Vec3::new(origin.x, WATER_LEVEL, origin.z);
                 add(&mut statics, &kit::jetty(*len), b.yaw, origin, false, snow);
+            }
+            Kind::SteppedStreet(len) => {
+                // Sampled from the terrain along its axis (cells of 0.5 m), relative to its middle.
+                let n = (*len / 0.5).ceil() as usize;
+                let cell = *len / n as f32;
+                let ground: Vec<f32> = (0..=n)
+                    .map(|i| {
+                        let p = at + rot * Vec3::new(0.0, 0.0, (i as f32 - n as f32 * 0.5) * cell);
+                        ground_at(p.x, p.z) - at.y
+                    })
+                    .collect();
+                add(
+                    &mut statics,
+                    &kit::stepped_street(&ground, cell),
+                    b.yaw,
+                    at,
+                    false,
+                    snow,
+                );
             }
             Kind::Reeds(seed) => add(&mut statics, &kit::reeds(*seed), b.yaw, at, false, snow),
             Kind::Mill => {

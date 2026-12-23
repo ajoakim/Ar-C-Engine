@@ -436,6 +436,163 @@ pub fn reeds(seed: u32) -> Parts {
     out
 }
 
+/// Width (x) of [`stepped_street`], kerbs included.
+pub const STEP_STREET_WIDTH: f32 = 3.4;
+
+/// A street that climbs a slope in broad shallow steps with a stone kerb on both sides. It runs
+/// along z, centred on the origin in plan, `cell` metres per sample; `ground[i]` is the terrain
+/// height (relative to the origin) at z = (i - n / 2) * cell, n = ground.len() - 1. Each cell is
+/// paved at the next multiple of 0.16 m above the higher of its two samples (never below the
+/// ground, so the step shows as a stone riser and the paving lies clear of the street ribbon),
+/// neighbouring cells of one level merge into one tread, and the block under it reaches 0.6 m below
+/// the lowest ground so no gap shows at the foot.
+#[must_use]
+pub fn stepped_street(ground: &[f32], cell: f32) -> Parts {
+    const RISER: f32 = 0.16;
+    let mut out = Parts::new();
+    let n = ground.len().saturating_sub(1);
+    if n == 0 {
+        return out;
+    }
+    let level = |i: usize| ((ground[i].max(ground[i + 1]) / RISER).ceil() * RISER) + 0.06;
+    let low = ground.iter().copied().fold(f32::INFINITY, f32::min) - 0.6;
+    let (hw, kerb) = (STEP_STREET_WIDTH * 0.5 - 0.3, 0.3);
+    let z0 = -(n as f32) * cell * 0.5;
+    // Runs of equal level: (first cell, one past the last, level).
+    let mut runs: Vec<(usize, usize, f32)> = Vec::new();
+    for i in 0..n {
+        let l = level(i);
+        match runs.last_mut() {
+            Some(r) if (r.2 - l).abs() < 1e-4 => r.1 = i + 1,
+            _ => runs.push((i, i + 1, l)),
+        }
+    }
+    for (a, b, l) in runs {
+        let (za, zb) = (z0 + a as f32 * cell, z0 + b as f32 * cell);
+        out.on(Surface::Ashlar)
+            .cuboid(v(-hw - kerb, low, za), v(hw + kerb, l - 0.04, zb), 1.6);
+        out.on(Surface::Paving)
+            .cuboid(v(-hw, l - 0.04, za), v(hw, l, zb), 1.6);
+        for s in [-1.0f32, 1.0] {
+            let (x0, x1) = if s < 0.0 {
+                (-hw - kerb, -hw)
+            } else {
+                (hw, hw + kerb)
+            };
+            out.on(Surface::Stone)
+                .cuboid(v(x0, l - 0.04, za), v(x1, l + 0.12, zb), 1.2);
+        }
+    }
+    out
+}
+
+/// A bed of roses along x, `len` metres long and 1.4 m wide: a low stone kerb round dark earth, and
+/// a bush every 0.9 m (leaf mounds with red and pink blooms), different in size. Deterministic for
+/// the seed (v1.34).
+#[must_use]
+pub fn rose_bed(len: f32, seed: u32) -> Parts {
+    let mut out = Parts::new();
+    let (hw, kerb) = (0.7f32, 0.12f32);
+    let s = out.on(Surface::Stone);
+    for z in [-hw, hw - kerb] {
+        s.cuboid(v(-len * 0.5, -0.1, z), v(len * 0.5, 0.2, z + kerb), 0.8);
+    }
+    for x in [-len * 0.5, len * 0.5 - kerb] {
+        s.cuboid(v(x, -0.1, -hw), v(x + kerb, 0.2, hw), 0.8);
+    }
+    // The earth, a little above the ground inside the kerb.
+    out.on(Surface::Bark).cuboid(
+        v(-len * 0.5 + kerb, -0.1, -hw + kerb),
+        v(len * 0.5 - kerb, 0.1, hw - kerb),
+        0.8,
+    );
+    let n = (len / 0.9).floor().max(1.0) as u32;
+    for i in 0..n {
+        let r = |j: u32| hash01(seed, i * 13 + j);
+        let c = v(
+            -len * 0.5 + (i as f32 + 0.5) * len / n as f32,
+            0.0,
+            (r(0) - 0.5) * 0.4,
+        );
+        let size = 0.38 + 0.18 * r(1);
+        let mut blob = MeshBuilder::new();
+        blob.revolve(
+            Vec3::ZERO,
+            &[
+                [0.0, 0.0],
+                [0.5, 0.15],
+                [0.62, 0.5],
+                [0.4, 0.95],
+                [0.0, 1.05],
+            ]
+            .map(|[a, b]| [a * size * 1.4, b * size * 1.5]),
+            7,
+            0.5,
+        );
+        out.on(Surface::Leaf).append_at(&blob, c + v(0.0, 0.1, 0.0));
+        for j in 0..7 {
+            let dir =
+                v(r(3 + j) - 0.5, 0.15 + 0.6 * r(10 + j), r(17 + j) - 0.5).normalize_or_zero();
+            let f = c + v(0.0, 0.1 + size * 0.7, 0.0) + dir * size * 0.85;
+            out.on(Surface::Flower)
+                .cuboid(f - Vec3::splat(0.05), f + Vec3::splat(0.05), 0.2);
+        }
+    }
+    out
+}
+
+/// Moss at the foot of a stone wall of `len` metres along x, thickness 1.2 (z = -0.6 to 0.6), on
+/// both faces: ragged patches on the ground beside it and creeping up its first half metre, thicker
+/// where the damp lingers. Deterministic for the seed (v1.34).
+#[must_use]
+pub fn wall_moss(len: f32, seed: u32) -> Parts {
+    let mut out = Parts::new();
+    let m = out.on(Surface::Leaf);
+    let n = (len / 0.6).floor().max(1.0) as u32;
+    for i in 0..n {
+        let r = |j: u32| hash01(seed, i * 7 + j);
+        let x = (i as f32 + 0.5) * len / n as f32;
+        for (k, side) in [-1.0f32, 1.0].into_iter().enumerate() {
+            let k = k as u32 * 3;
+            if r(k + 2) < 0.3 {
+                continue;
+            }
+            // On the face: u along the wall, w up; the normal is out of the wall.
+            let ru = 0.4 + 0.5 * r(k);
+            let rw = 0.2 + 0.25 * r(k + 1);
+            let (u, w) = (v(1.0, 0.0, 0.0), v(0.0, side, 0.0));
+            super::clutter::ragged_patch(
+                m,
+                v(x, 0.45 + 0.2 * r(k + 1), side * 0.61),
+                u,
+                w,
+                ru,
+                rw,
+                8,
+                seed + i * 5 + k,
+                1.0,
+            );
+            // On the ground: u along the wall, w away from it, up-facing.
+            super::clutter::ragged_patch(
+                m,
+                v(
+                    x + (r(k + 1) - 0.5) * 0.6,
+                    0.03,
+                    side * (0.6 + 0.25 + 0.2 * r(k)),
+                ),
+                v(1.0, 0.0, 0.0),
+                v(0.0, 0.0, -1.0),
+                ru * 1.1,
+                0.3 + 0.2 * r(k + 2),
+                8,
+                seed + i * 5 + k + 1,
+                1.0,
+            );
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -487,5 +644,45 @@ mod tests {
         let (n, _) = stair_steps(ARCH_DECK);
         assert!(ARCH_DECK / n as f32 <= 0.21);
         assert!(stair_length(ARCH_DECK) > 6.0 && stair_length(ARCH_DECK) < 8.0);
+    }
+    #[test]
+    fn a_stepped_street_follows_the_slope_without_sinking() {
+        // A slope falling 2.1 m over 8 m, sampled every 0.5 m.
+        let g: Vec<f32> = (0..=16).map(|i| 1.05 - 2.1 * i as f32 / 16.0).collect();
+        let st = stepped_street(&g, 0.5);
+        well_formed(&st);
+        let (lo, hi) = st.bounds();
+        assert!(
+            hi.y >= g[0] + 0.1,
+            "the top step is above the ground: {hi:?}"
+        );
+        assert!(lo.y < g[16] - 0.5);
+        assert!((hi.z - lo.z - 8.0).abs() < 1e-3 && (hi.x - lo.x - STEP_STREET_WIDTH).abs() < 1e-3);
+        assert!(
+            stepped_street(&[0.0], 1.0).bounds().0.x > 1e30,
+            "no cells, no geometry"
+        );
+    }
+
+    #[test]
+    fn rose_beds_moss_and_worn_paths_are_well_formed() {
+        well_formed(&rose_bed(3.6, 2));
+        assert_ne!(rose_bed(3.6, 2), rose_bed(3.6, 3));
+        let moss = wall_moss(36.0, 5);
+        well_formed(&moss);
+        let (lo, hi) = moss.bounds();
+        assert!(
+            lo.x >= -1.0 && hi.x <= 37.0 && hi.y < 1.2,
+            "moss stays at the foot: {lo:?} {hi:?}"
+        );
+        let flat = |_: f32, _: f32| 1.0;
+        let p = super::super::worn_path(&[[0.0, 0.0], [10.0, 0.0]], 1.4, 1, 3.0, 0.05, &flat);
+        assert!(!p.indices.is_empty());
+        // Wanders: the edge is not ruled, but stays within 35 percent of the width of the mean.
+        let zs: Vec<f32> = p.vertices.iter().map(|v| v.position[2].abs()).collect();
+        let (lo, hi) = zs
+            .iter()
+            .fold((f32::MAX, 0.0f32), |a, &z| (a.0.min(z), a.1.max(z)));
+        assert!(hi - lo > 0.1 && hi < 1.4 * 0.5 * 1.35 + 1e-3, "{lo} {hi}");
     }
 }

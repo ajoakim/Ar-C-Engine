@@ -1,0 +1,3 @@
+# Phase 171 summary
+
+Gate results on the final tree: gallery regenerated (`scripts/village_pictures.py`, EXIT 0) and every changed picture viewed at full size (new: steps, footpath, wallfoot; changed: arch, stairs, waterside, tower, courtyard and the plaster-affected street, square, tavern, wall and the rest); `cargo fmt --all --check` (0), `cargo clippy --workspace --all-targets -- -D warnings` (0), `cargo xtask check-deps` (OK, 29 packages), `scripts/village-shards.sh check` (all 13 village tests in exactly one of 8 shards), full `cargo test --workspace --no-fail-fast` (EXIT 0, 318 result lines, 2241 tests passed, 0 failed). Planet baseline hashes test passed unchanged; no engine, shader or planetary file changed, so no parity row or replay_dump was needed.
