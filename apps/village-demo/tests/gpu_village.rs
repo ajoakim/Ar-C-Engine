@@ -644,7 +644,16 @@ fn the_gallery_shots_draw() {
         return;
     }
     // The gallery framings (v1.31) all draw something: not a black or flat frame.
-    for shot in ["street-eye", "corner", "courtyard", "hilltop", "tower"] {
+    for shot in [
+        "street-eye",
+        "corner",
+        "courtyard",
+        "hilltop",
+        "tower",
+        "arch",
+        "stairs",
+        "waterside",
+    ] {
         let f = pic(Spec::new(shot).sun(38));
         let mean = mean_luma(&f);
         let spread = f

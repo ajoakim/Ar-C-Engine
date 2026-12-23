@@ -3,7 +3,7 @@
 //! between them, the gate, walls, bridge and church. CPU data only; nothing here knows the
 //! renderer.
 
-use conventional_3d::kit::{HouseSpec, RoofKind, Surface, TownSpec, hash01};
+use conventional_3d::kit::{self, HouseSpec, RoofKind, Surface, TownSpec, hash01};
 
 /// Height of the water plane (the river).
 pub const WATER_LEVEL: f32 = 0.0;
@@ -28,6 +28,22 @@ pub const MILL_AT: [f32; 2] = [-30.0, 56.0];
 pub const MILL_GROUND: f32 = 0.9;
 /// The road crosses the river here.
 pub const BRIDGE_X: f32 = 0.0;
+/// Depth along the lane of the arch over it.
+pub const LANE_ARCH_DEPTH: f32 = 2.4;
+/// Length of the jetty by the mill in metres.
+pub const JETTY_LEN: f32 = 5.5;
+/// Where the jetty leaves the bank (x, z): the ground is 0.4 m above the water there.
+pub const JETTY_AT: [f32; 2] = [-22.0, 55.9];
+/// Where the reeds grow, at the water's edge east of the mill (x, z).
+pub const REEDS: [[f32; 2]; 7] = [
+    [-19.6, 57.6],
+    [-18.4, 58.0],
+    [-17.4, 58.4],
+    [-16.2, 58.8],
+    [-15.0, 59.2],
+    [-13.8, 59.5],
+    [-12.6, 59.8],
+];
 /// Spans and span length of the bridge.
 pub const BRIDGE_SPANS: (u32, f32) = (4, 7.0);
 
@@ -278,6 +294,17 @@ pub enum Kind {
     Tower([f32; 3], bool),
     /// A stretch of wall along local x: length and height.
     Wall(f32, f32),
+    /// A stone arch over a lane, opening along local z, with a balustraded walk on top (v1.33).
+    LaneArch,
+    /// The exterior staircase up to the walk of the arch: its rise (v1.33).
+    Stair(f32),
+    /// A pergola of climbing roses along local x: its length (v1.33).
+    Pergola(f32),
+    /// A jetty from the bank along local +z with a moored boat: its length. Its footprint is the
+    /// whole of it, the bank end at the near edge; it stands on the water line (v1.33).
+    Jetty(f32),
+    /// A clump of reeds at the water's edge: the variation seed (v1.33).
+    Reeds(u32),
 }
 
 /// A building at (x, z), turned by `yaw` about Y (front faces +z at yaw 0).
@@ -303,6 +330,11 @@ impl Placed {
             Kind::Gate(g) => [g[0] * 0.5, g[1] * 0.5],
             Kind::Tower(t, _) => [t[0], t[0]],
             Kind::Wall(l, _) => [*l * 0.5, 0.7],
+            Kind::LaneArch => [kit::ARCH_HALF, LANE_ARCH_DEPTH * 0.5 + 0.1],
+            Kind::Stair(rise) => [kit::stair_length(*rise) * 0.5, 0.8],
+            Kind::Pergola(len) => [*len * 0.5 + 0.2, 1.65],
+            Kind::Jetty(len) => [1.7, *len * 0.5],
+            Kind::Reeds(_) => [0.5, 0.5],
         }
     }
 
@@ -612,7 +644,62 @@ pub fn buildings() -> Vec<Placed> {
         at: [72.0, 38.0],
         yaw: 0.5,
     });
+    lane_features(&mut b);
     b
+}
+
+/// The points of the lane to the mill (the first three of its street).
+const MILL_LANE: [[f32; 2]; 3] = [[-12.0, 12.0], [-18.0, 25.0], [-23.0, 36.0]];
+
+/// Where the lane is `t` of the way along its segment `i`, and the unit direction of the segment.
+fn lane_at(i: usize, t: f32) -> ([f32; 2], [f32; 2]) {
+    let (a, b) = (MILL_LANE[i], MILL_LANE[i + 1]);
+    let d = [b[0] - a[0], b[1] - a[1]];
+    let l = d[0].hypot(d[1]);
+    ([a[0] + d[0] * t, a[1] + d[1] * t], [d[0] / l, d[1] / l])
+}
+
+/// What stands on and over the lane to the mill and at the water (v1.33): the stone arch with its
+/// walk and the staircase up to it, a pergola of roses, the jetty with its boat, and reeds.
+fn lane_features(b: &mut Vec<Placed>) {
+    use std::f32::consts::FRAC_PI_2;
+    // The arch opens along the lane (its local z), so it is turned by the lane's heading.
+    let (at, d) = lane_at(1, 0.1);
+    let yaw = d[0].atan2(d[1]);
+    b.push(Placed {
+        kind: Kind::LaneArch,
+        at,
+        yaw,
+    });
+    // The staircase begins where the arch's wing ends (along its local -x) and climbs toward it.
+    let rise = kit::ARCH_DECK;
+    let off = kit::ARCH_HALF + kit::stair_length(rise) * 0.5;
+    let (s, c) = yaw.sin_cos();
+    b.push(Placed {
+        kind: Kind::Stair(rise),
+        // On the west side, in the meadow: the houses of the south road stand on the east side.
+        at: [at[0] - off * c, at[1] + off * s],
+        yaw: yaw + std::f32::consts::PI,
+    });
+    // The pergola runs along the lane (its local x) further up.
+    let (at, d) = lane_at(0, 0.78);
+    b.push(Placed {
+        kind: Kind::Pergola(3.5),
+        at,
+        yaw: (-d[1]).atan2(d[0]),
+    });
+    b.push(Placed {
+        kind: Kind::Jetty(JETTY_LEN),
+        at: [JETTY_AT[0], JETTY_AT[1] + JETTY_LEN * 0.5],
+        yaw: 0.0,
+    });
+    for (i, p) in REEDS.iter().enumerate() {
+        b.push(Placed {
+            kind: Kind::Reeds(i as u32),
+            at: *p,
+            yaw: i as f32 * FRAC_PI_2,
+        });
+    }
 }
 
 /// Street lamps (x, z): the square, then the streets.
@@ -1376,7 +1463,10 @@ mod tests {
     fn the_town_stands_on_the_dry_terrace_and_the_river_is_deep_and_wide() {
         for b in buildings() {
             let (x, z) = (b.at[0], b.at[1]);
-            if matches!(b.kind, Kind::Mill | Kind::Barn(_)) {
+            if matches!(
+                b.kind,
+                Kind::Mill | Kind::Barn(_) | Kind::Jetty(_) | Kind::Reeds(_)
+            ) {
                 continue;
             }
             assert!(
@@ -1607,6 +1697,46 @@ mod horizon_tests {
 #[cfg(test)]
 mod climber_tests {
     use super::*;
+
+    #[test]
+    fn the_lane_arch_carries_a_walk_the_stair_reaches_and_the_jetty_meets_the_bank() {
+        let b = buildings();
+        let arch = b.iter().find(|p| p.kind == Kind::LaneArch).expect("arch");
+        let stair = b
+            .iter()
+            .find(|p| matches!(p.kind, Kind::Stair(_)))
+            .expect("stair");
+        let Kind::Stair(rise) = stair.kind else {
+            unreachable!()
+        };
+        assert!(
+            (rise - kit::ARCH_DECK).abs() < 1e-6,
+            "the stair rises to the walk"
+        );
+        // The stair's top end touches the arch's end (along the arch's local x).
+        let half = kit::stair_length(rise) * 0.5;
+        let (s, c) = arch.yaw.sin_cos();
+        let (dx, dz) = (stair.at[0] - arch.at[0], stair.at[1] - arch.at[1]);
+        let local_x = c * dx - s * dz;
+        assert!(
+            (local_x.abs() - (kit::ARCH_HALF + half)).abs() < 0.05,
+            "{local_x}"
+        );
+        // The lane passes under the arch: its centre line is inside the opening (3.8 m).
+        assert!(arch.contains(arch.at[0], arch.at[1], 0.0));
+        // The jetty starts on the bank, a little above the water, and ends over deep water.
+        let [x, z] = JETTY_AT;
+        assert!((0.2..0.9).contains(&height(x, z)), "bank {}", height(x, z));
+        assert!(height(x, z + JETTY_LEN) < WATER_LEVEL - 1.0, "deep end");
+        // Reeds stand at the water's edge: wet or just dry, never up the bank.
+        for [x, z] in REEDS {
+            assert!(
+                (-0.8..0.6).contains(&height(x, z)),
+                "reeds at {x} {z}: {}",
+                height(x, z)
+            );
+        }
+    }
 
     #[test]
     fn climbers_stand_outside_every_building_on_a_free_face() {

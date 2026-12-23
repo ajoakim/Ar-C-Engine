@@ -132,6 +132,9 @@ pub const SHOTS: &[&str] = &[
     "courtyard",
     "hilltop",
     "tower",
+    "arch",
+    "stairs",
+    "waterside",
 ];
 
 /// Eye and target of a shot (`None` for an unknown name). The tavern shots need the tavern.
@@ -163,7 +166,7 @@ pub fn shot(name: &str, tavern: &build::Tavern) -> Option<(DVec3, DVec3)> {
         "aerial" => w([40.0, 28.0, 112.0], [-4.0, 22.0, 28.0]),
         "bridge" => r([-26.0, 2.5, 98.0], [12.0, 5.5, 58.0]),
         "stream" => r([-46.0, 1.8, 102.0], [-4.0, 5.0, 60.0]),
-        "lane" => r([-18.0, 1.7, 24.0], [-24.0, 4.0, 48.0]),
+        "lane" => r([-14.6, 1.7, 16.8], [-24.0, 4.0, 48.0]),
         "vineyard" => w([-14.0, 16.0, -52.0], [-26.0, 24.0, -112.0]),
         "vineyard-close" => r([12.0, 2.4, -70.0], [2.0, 1.2, -92.0]),
         "game" => t([1.2, 1.3, 1.0], [-3.8, 0.15, 3.3]),
@@ -184,6 +187,9 @@ pub fn shot(name: &str, tavern: &build::Tavern) -> Option<(DVec3, DVec3)> {
         "courtyard" => r([-19.0, 1.6, 44.0], [-27.0, 1.6, 47.0]),
         "hilltop" => r([-58.0, 1.7, -62.0], [-84.0, 7.0, -100.0]),
         "tower" => w([-58.0, 66.0, -76.0], [80.0, 42.0, 40.0]),
+        "arch" => r([-23.0, 1.7, 37.0], [-18.5, 3.2, 26.1]),
+        "stairs" => r([-30.0, 1.7, 15.0], [-23.5, 2.6, 24.0]),
+        "waterside" => r([-18.0, 3.4, 51.0], [-21.5, 0.2, 59.5]),
         "woods" => r([66.0, 1.7, -14.0], [96.0, 7.0, -44.0]),
         "roofs" => r([-30.0, 13.0, 9.0], [-36.0, 12.0, 4.0]),
         _ => return None,

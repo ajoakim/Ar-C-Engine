@@ -560,6 +560,10 @@ Looking at renders found two root causes no earlier pass saw: lawns inside the t
 
 The frosted firs were first suspected to be the v1.31 cyan sky and the haze; switching each off one at a time changed the firs by 2 levels, and zeroing the albedo still left a blue colour, which proved a reflection: roughness-aware Fresnel on a rough 0.7 foliage map. Lesson: when a colour does not move with the suspected input, zero the albedo and see what is left. A gallery run died once on a shot while another cargo job ran; it passed alone. The first plaster paint kept the photograph's grey cast, and the courtyard stayed grey until the paint was made warm enough to survive a blue ambient.
 
+## Milestone: v1.33 Village architecture and waterside
+
+The first placement of the arch (13 m of wings, the stair on the east) was wrong in a way no picture was needed to find: the existing footprint-overlap test named the two houses it hit, and the lens test named the camera it swallowed. Putting new structures in `world::buildings()` as `Kind` entries bought those tests for free; that is the pattern to keep. Solid cube clumps for roses rendered as black boxes at the first look; looking before the gallery run (three throwaway renders) cost a minute each and saved a full regeneration. Waiting for a 40 minute workspace test with only polling loops is expensive in calls; one monitor on the log's EXIT line is enough. Skipped by design: the brief listed twelve items and asked to finish fewer well, so ground detail, plaster, peak and scaffolding stay open.
+
 ### Top Lessons (Verified Across Milestones)
 
 1. Accepting tech debt at close works only if it is written down; each milestone audit has carried items forward.

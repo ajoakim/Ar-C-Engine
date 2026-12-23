@@ -1,5 +1,14 @@
 # Milestones
 
+## v1.33 Village architecture and waterside (Shipped: 2026-12-23)
+
+**Delivered:** `kit/structures.rs` (ADR-0146): a stone arch over the mill lane with a turned-baluster balustrade walk, the exterior two-flight staircase with a landing up to it, a pergola with climbing roses, a timber jetty with steps and a moored rowing boat, reed clumps; world placement through `Kind` so the existing overlap and lens tests cover them; gallery shots `arch`, `stairs`, `waterside`, the `lane` shot moved through the pergola and arch.
+
+**Phases completed:** 3 phases (166-168), 2 of 3 goals met, 1 in part (nothing in the ground, plaster, peak or scaffolding goals was attempted)
+
+**Known gaps (tech debt):** no sloped street with stepped kerbs, sand paths, ground rose beds, wall-foot moss, courtyard plaster tuning, snow-only-on-upward-faces peak or tower scaffolding; roses are blobs with cube blooms; `JETTY_AT` and `REEDS` are fixed coordinates; nothing pushed.
+
+---
 ## v1.32 Village photorealism, eighth pass (Shipped: 2026-12-21)
 
 **Delivered:** Conifers read green (the frost was sky specular at grazing angles on rough foliage: foliage maps are matt); saturated painted plaster (`WallWear` and `WallPaint`) with smooth irregular chips over grey and warm stone that is not paint coloured, stone quoins and a stepped cornice, a wider palette; the meadow's LOD selection measured (1.4 ms for 25 000 tufts, 2.5 to 3 ms for the whole village) and cached per 0.25 m camera cell; a ridged snow peak (ADR-0145).

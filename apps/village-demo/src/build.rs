@@ -1163,6 +1163,30 @@ pub fn assemble(
                     snow,
                 );
             }
+            Kind::LaneArch => add(
+                &mut statics,
+                &kit::lane_arch(3.8, world::LANE_ARCH_DEPTH),
+                b.yaw,
+                at,
+                false,
+                snow,
+            ),
+            Kind::Stair(rise) => add(
+                &mut statics,
+                &kit::exterior_stair(*rise, 1.6),
+                b.yaw,
+                at,
+                false,
+                snow,
+            ),
+            Kind::Pergola(len) => add(&mut statics, &kit::pergola(*len, 3), b.yaw, at, false, snow),
+            Kind::Jetty(len) => {
+                // Its middle is the footprint's; it stands on the water line, not the bank.
+                let origin = at - rot * Vec3::new(0.0, 0.0, *len * 0.5);
+                let origin = Vec3::new(origin.x, WATER_LEVEL, origin.z);
+                add(&mut statics, &kit::jetty(*len), b.yaw, origin, false, snow);
+            }
+            Kind::Reeds(seed) => add(&mut statics, &kit::reeds(*seed), b.yaw, at, false, snow),
             Kind::Mill => {
                 let (parts, axle) = kit::mill_house();
                 add(&mut statics, &parts, b.yaw, at, false, snow);

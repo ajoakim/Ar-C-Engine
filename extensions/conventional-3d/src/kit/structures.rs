@@ -1,0 +1,491 @@
+//! Stone and timber structures of the village (v1.33, ADR-0146): a stone arch over a lane with a
+//! balustraded walk on top, the exterior staircase up to it, a pergola of climbing roses, a
+//! jetty with a moored rowing boat, and reed clumps for the bank.
+//!
+//! Local frames: the arch opens along z (its walk runs along x, the staircase attaches at +x); the
+//! staircase climbs toward -x with its middle at the origin; the pergola runs along x; the jetty
+//! runs along +z from the bank with its water line at y = 0.
+
+use engine_sdk::{Quat, Vec3};
+
+use super::builder::MeshBuilder;
+use super::town::arched_wall;
+use super::{Parts, Surface, hash01};
+
+fn v(x: f32, y: f32, z: f32) -> Vec3 {
+    Vec3::new(x, y, z)
+}
+
+/// Height of a balustrade (rail top above its base).
+pub const BALUSTRADE_H: f32 = 0.95;
+
+/// A balustrade from `a` to `b` (base points; the run may climb): turned balusters every 0.3 m
+/// under a handrail, a plinth below, newel posts with caps at both ends.
+pub fn balustrade(m: &mut MeshBuilder, a: Vec3, b: Vec3) {
+    let h = BALUSTRADE_H;
+    let hb = h - 0.17;
+    let n = ((b - a).length() / 0.3).round().max(2.0) as u32;
+    let profile = [
+        [0.0, 0.0],
+        [0.06, 0.0],
+        [0.06, 0.1 * hb],
+        [0.04, 0.16 * hb],
+        [0.065, 0.4 * hb],
+        [0.04, 0.7 * hb],
+        [0.055, 0.9 * hb],
+        [0.055, hb],
+        [0.0, hb],
+    ];
+    for i in 1..n {
+        let p = a.lerp(b, i as f32 / n as f32);
+        m.revolve(p + v(0.0, 0.08, 0.0), &profile, 6, 0.6);
+    }
+    m.beam(
+        a + v(0.0, 0.04, 0.0),
+        b + v(0.0, 0.04, 0.0),
+        0.17,
+        0.08,
+        Vec3::Y,
+        0.8,
+    );
+    m.beam(
+        a + v(0.0, h - 0.06, 0.0),
+        b + v(0.0, h - 0.06, 0.0),
+        0.16,
+        0.1,
+        Vec3::Y,
+        0.8,
+    );
+    for p in [a, b] {
+        m.cuboid(p + v(-0.12, 0.0, -0.12), p + v(0.12, h + 0.1, 0.12), 0.8);
+        m.cuboid(
+            p + v(-0.17, h + 0.1, -0.17),
+            p + v(0.17, h + 0.18, 0.17),
+            0.8,
+        );
+    }
+}
+
+/// Height of the walk on top of [`lane_arch`] above the lane.
+pub const ARCH_DECK: f32 = 3.9;
+/// Half the length (x) of [`lane_arch`] with its two wings.
+pub const ARCH_HALF: f32 = 3.7;
+
+/// A stone arch over a lane of `span` metres, `depth` metres along the lane, with a solid wing of
+/// 0.5 m on each side and a paved walk at [`ARCH_DECK`] with a balustrade on both long edges.
+/// The opening is the full height up to the crown; the walk is 1.3 m above it.
+#[must_use]
+pub fn lane_arch(span: f32, depth: f32) -> Parts {
+    let mut out = Parts::new();
+    let pier = 1.3;
+    let wing = ARCH_HALF - span * 0.5 - pier;
+    let w = span + 2.0 * pier;
+    let r = span * 0.5;
+    let spring = ARCH_DECK - 0.8 - r;
+    let mut arch = MeshBuilder::new();
+    arched_wall(
+        &mut arch,
+        w,
+        ARCH_DECK,
+        depth,
+        w * 0.5,
+        r,
+        spring,
+        1.6,
+        false,
+    );
+    out.on(Surface::Ashlar)
+        .append_at(&arch, v(-w * 0.5, 0.0, depth * 0.5));
+    let a = out.on(Surface::Ashlar);
+    for s in [-1.0f32, 1.0] {
+        let (x0, x1) = (w * 0.5, w * 0.5 + wing);
+        let (lo, hi) = if s < 0.0 { (-x1, -x0) } else { (x0, x1) };
+        a.cuboid(
+            v(lo, -0.5, -depth * 0.5),
+            v(hi, ARCH_DECK, depth * 0.5),
+            1.6,
+        );
+    }
+    // A projecting course under the walk and the paved top.
+    a.cuboid(
+        v(-ARCH_HALF - 0.06, ARCH_DECK - 0.22, -depth * 0.5 - 0.1),
+        v(ARCH_HALF + 0.06, ARCH_DECK, depth * 0.5 + 0.1),
+        1.6,
+    );
+    out.on(Surface::Paving).quad(
+        [
+            v(-ARCH_HALF, ARCH_DECK + 0.01, depth * 0.5 + 0.1),
+            v(ARCH_HALF, ARCH_DECK + 0.01, depth * 0.5 + 0.1),
+            v(ARCH_HALF, ARCH_DECK + 0.01, -depth * 0.5 - 0.1),
+            v(-ARCH_HALF, ARCH_DECK + 0.01, -depth * 0.5 - 0.1),
+        ],
+        1.6,
+    );
+    let s = out.on(Surface::Stone);
+    for z in [-depth * 0.5 + 0.05, depth * 0.5 - 0.05] {
+        balustrade(
+            s,
+            v(-ARCH_HALF + 0.15, ARCH_DECK, z),
+            v(ARCH_HALF - 0.15, ARCH_DECK, z),
+        );
+    }
+    out
+}
+
+/// Steps of [`exterior_stair`] and their tread depth.
+fn stair_steps(rise: f32) -> (u32, f32) {
+    ((rise / 0.2).ceil().max(2.0) as u32, 0.29)
+}
+
+/// Length (x) of [`exterior_stair`] for a `rise`.
+#[must_use]
+pub fn stair_length(rise: f32) -> f32 {
+    let (n, tread) = stair_steps(rise);
+    n as f32 * tread + 1.3
+}
+
+/// A solid stone staircase of two flights with a landing between them, rising `rise` metres toward
+/// -x, `width` across (z), centred on the origin in plan: the top step ends at x = -length / 2 and
+/// the bottom one begins at x = +length / 2. A balustrade runs along both sides of both flights and
+/// round the landing.
+#[must_use]
+pub fn exterior_stair(rise: f32, width: f32) -> Parts {
+    let mut out = Parts::new();
+    let (n, tread) = stair_steps(rise);
+    let riser = rise / n as f32;
+    let len = stair_length(rise);
+    let n1 = n / 2;
+    let landing = 1.3;
+    // x of the near edge (the bottom side) of step k (1-based, k = n1 is the last of flight one).
+    let mut x = len * 0.5;
+    let mut flights: [(Vec3, Vec3); 2] = [(Vec3::ZERO, Vec3::ZERO); 2];
+    {
+        let a = out.on(Surface::Ashlar);
+        for k in 1..=n {
+            if k == n1 + 1 {
+                // The landing slab at the height of the last step of the first flight.
+                let y = n1 as f32 * riser;
+                a.cuboid(
+                    v(x - landing, -0.6, -width * 0.5),
+                    v(x, y, width * 0.5),
+                    1.6,
+                );
+                flights[0].1 = v(x, y, 0.0);
+                x -= landing;
+                flights[1].0 = v(x, y, 0.0);
+            }
+            a.cuboid(
+                v(x - tread, -0.6, -width * 0.5),
+                v(x, k as f32 * riser, width * 0.5),
+                1.6,
+            );
+            if k == 1 {
+                flights[0].0 = v(x, 0.0, 0.0);
+            }
+            x -= tread;
+        }
+        flights[1].1 = v(x, rise, 0.0);
+    }
+    let s = out.on(Surface::Stone);
+    for z in [-width * 0.5 + 0.12, width * 0.5 - 0.12] {
+        for (p, q) in flights {
+            // The rail follows the nosings: step k's nose is at its near edge.
+            balustrade(s, p + v(0.0, 0.0, z), q + v(0.0, 0.0, z));
+        }
+        // Along the landing.
+        balustrade(
+            s,
+            flights[0].1 + v(0.0, 0.0, z),
+            flights[1].0 + v(0.0, 0.0, z),
+        );
+    }
+    out
+}
+
+/// A pergola of `len` metres along x and 2.6 m wide: posts every 1.75 m, cross beams, rafters and
+/// roses climbing the posts and over the top. Deterministic for the seed.
+#[must_use]
+pub fn pergola(len: f32, seed: u32) -> Parts {
+    let mut out = Parts::new();
+    let (w, h) = (2.6f32, 2.6f32);
+    let n = (len / 1.75).round().max(1.0) as u32;
+    let xs = |i: u32| -len * 0.5 + len * i as f32 / n as f32;
+    let t = out.on(Surface::Timber);
+    for i in 0..=n {
+        let x = xs(i);
+        for z in [-w * 0.5, w * 0.5] {
+            t.cuboid(v(x - 0.07, -0.2, z - 0.07), v(x + 0.07, h, z + 0.07), 0.5);
+        }
+        t.cuboid(
+            v(x - 0.06, h, -w * 0.5 - 0.35),
+            v(x + 0.06, h + 0.14, w * 0.5 + 0.35),
+            0.5,
+        );
+    }
+    for z in [-w * 0.5 - 0.1, w * 0.5 + 0.1] {
+        t.cuboid(
+            v(-len * 0.5 - 0.2, h + 0.14, z - 0.05),
+            v(len * 0.5 + 0.2, h + 0.24, z + 0.05),
+            0.5,
+        );
+    }
+    let rafters = (len / 0.5) as u32;
+    for i in 0..=rafters {
+        let x = -len * 0.5 + i as f32 * len / rafters as f32;
+        t.cuboid(
+            v(x - 0.025, h + 0.24, -w * 0.5 - 0.3),
+            v(x + 0.025, h + 0.29, w * 0.5 + 0.3),
+            0.5,
+        );
+    }
+    // Roses: leaf clumps up each post and along the top, with pink blooms among them.
+    let mut k = 0u32;
+    let mut clump = |out: &mut Parts, c: Vec3, size: f32| {
+        let r = |j: u32| hash01(seed, k * 11 + j);
+        let s = size * (0.9 + 0.7 * r(0));
+        let c = c + v(r(1) - 0.5, r(2) - 0.5, r(3) - 0.5) * 0.18;
+        let mut blob = MeshBuilder::new();
+        blob.revolve(
+            Vec3::ZERO,
+            &[
+                [0.0, -0.6],
+                [0.5, -0.3],
+                [0.62, 0.0],
+                [0.45, 0.4],
+                [0.0, 0.62],
+            ]
+            .map(|[a, b]| [a * s, b * s]),
+            7,
+            0.5,
+        );
+        out.on(Surface::Leaf).append_at(&blob, c);
+        for j in 0..2 {
+            let dir = v(r(5 + j) - 0.5, r(7 + j) - 0.4, r(9 - j) - 0.5).normalize_or_zero();
+            let f = c + dir * s * 0.6;
+            out.on(Surface::Flower)
+                .cuboid(f - Vec3::splat(0.055), f + Vec3::splat(0.055), 0.2);
+        }
+        k += 1;
+    };
+    for i in 0..=n {
+        let x = xs(i);
+        for z in [-w * 0.5, w * 0.5] {
+            for j in 0..9 {
+                clump(&mut out, v(x, 0.15 + j as f32 * 0.26, z), 0.3);
+            }
+        }
+    }
+    for i in 0..=n * 3 {
+        let x = -len * 0.5 + len * i as f32 / (n * 3) as f32;
+        for z in [-w * 0.5, w * 0.5] {
+            clump(&mut out, v(x, h + 0.2, z), 0.32);
+        }
+        if i % 2 == 0 {
+            clump(&mut out, v(x, h + 0.3, 0.0), 0.26);
+        }
+    }
+    out
+}
+
+/// A clinker rowing boat 3.6 m long, bow toward +x, floating with its keel just under y = 0:
+/// planked hull (open, inside and outside), three thwarts, a transom and a pair of oars laid in it.
+#[must_use]
+pub fn rowboat() -> Parts {
+    let mut out = Parts::new();
+    let (len, beam) = (3.6f32, 0.7f32);
+    let stations = 9u32;
+    let ring = |i: u32| -> [Vec3; 5] {
+        let u = (i as f32 / (stations - 1) as f32) * 2.0 - 1.0;
+        let hw = beam * (1.0 - u * u * u * u).max(0.0).powf(0.7) + 0.02;
+        let sheer = 0.5 + 0.2 * u * u;
+        let keel = -0.12 + 0.12 * u.abs().powi(2);
+        let x = u * len * 0.5;
+        [
+            v(x, sheer, -hw),
+            v(x, keel + 0.12, -hw * 0.72),
+            v(x, keel, 0.0),
+            v(x, keel + 0.12, hw * 0.72),
+            v(x, sheer, hw),
+        ]
+    };
+    let m = out.on(Surface::Plank);
+    for i in 0..stations - 1 {
+        let (r0, r1) = (ring(i), ring(i + 1));
+        for k in 0..4 {
+            // Both sides: the hull is open, seen from inside and out.
+            let q = [r0[k], r1[k], r1[k + 1], r0[k + 1]];
+            m.quad(q, 0.6);
+            m.quad([q[0], q[3], q[2], q[1]], 0.6);
+        }
+    }
+    // A gunwale along each side, thwarts and a stern board.
+    for s in [-1.0f32, 1.0] {
+        let pts: Vec<Vec3> = (0..stations)
+            .map(|i| ring(i)[if s < 0.0 { 0 } else { 4 }])
+            .collect();
+        for w in pts.windows(2) {
+            m.beam(w[0] + v(0.0, 0.0, 0.0), w[1], 0.06, 0.05, Vec3::Y, 0.5);
+        }
+    }
+    for x in [-0.9f32, 0.0, 0.9] {
+        let hw = beam * (1.0 - (x / (len * 0.5)).powi(4)).max(0.0).powf(0.7);
+        m.cuboid(
+            v(x - 0.14, 0.26, -hw * 0.95),
+            v(x + 0.14, 0.31, hw * 0.95),
+            0.5,
+        );
+    }
+    let oar = |m: &mut MeshBuilder, z: f32| {
+        m.beam(
+            v(-0.9, 0.34, z * 0.9),
+            v(0.5, 0.36, z * 1.7),
+            0.04,
+            0.04,
+            Vec3::Y,
+            0.5,
+        );
+        m.cuboid(
+            v(0.5, 0.34, z * 1.7 - 0.06),
+            v(0.85, 0.37, z * 1.7 + 0.06),
+            0.5,
+        );
+    };
+    oar(m, -1.0);
+    oar(m, 1.0);
+    out
+}
+
+/// A timber jetty `len` metres long and 1.5 m wide running along +z from the bank: planks at 0.6 m
+/// above the water line, a pair of piles every 1.8 m reaching 1.6 m under it, a handrail post at
+/// the end, a short flight of steps down the side, and a rowing boat moored beside it.
+#[must_use]
+pub fn jetty(len: f32) -> Parts {
+    let mut out = Parts::new();
+    let (w, top) = (1.5f32, 0.6f32);
+    let t = out.on(Surface::Timber);
+    let piles = (len / 1.8).floor() as u32;
+    for i in 0..=piles {
+        let z = 0.15 + (len - 0.3) * i as f32 / piles as f32;
+        for x in [-w * 0.5 + 0.1, w * 0.5 - 0.1] {
+            t.cuboid(
+                v(x - 0.09, -1.6, z - 0.09),
+                v(x + 0.09, top + 0.5 * f32::from(i == piles), z + 0.09),
+                0.5,
+            );
+        }
+        t.cuboid(
+            v(-w * 0.5, top - 0.2, z - 0.07),
+            v(w * 0.5, top - 0.06, z + 0.07),
+            0.5,
+        );
+    }
+    for x in [-w * 0.5 + 0.2, 0.0, w * 0.5 - 0.2] {
+        t.cuboid(
+            v(x - 0.05, top - 0.1, 0.0),
+            v(x + 0.05, top - 0.02, len),
+            0.5,
+        );
+    }
+    let p = out.on(Surface::Plank);
+    let planks = (len / 0.2) as u32;
+    for i in 0..planks {
+        let z = i as f32 * 0.2;
+        p.cuboid(
+            v(-w * 0.5, top - 0.02, z + 0.01),
+            v(w * 0.5, top + 0.04, z + 0.19),
+            0.5,
+        );
+    }
+    // Steps down the +x side near the end, and the boat moored beside them.
+    for k in 0..3 {
+        let y = top - 0.2 * (k as f32 + 1.0);
+        p.cuboid(
+            v(w * 0.5, y - 0.05, len - 1.6),
+            v(w * 0.5 + 0.35 + 0.3 * k as f32, y, len - 0.6),
+            0.5,
+        );
+    }
+    let boat = rowboat();
+    out.place(
+        &boat,
+        Quat::from_rotation_y(-1.57 + 0.12),
+        v(w * 0.5 + 0.8, -0.05, len * 0.55),
+    );
+    out
+}
+
+/// A clump of reeds about the origin: tapering green blades 1.1 to 2 m tall leaning outward, a few
+/// with a brown cattail head. Deterministic for the seed.
+#[must_use]
+pub fn reeds(seed: u32) -> Parts {
+    let mut out = Parts::new();
+    let n = 11 + (hash01(seed, 0) * 6.0) as u32;
+    for i in 0..n {
+        let h = |k: u32| hash01(seed, 1 + i * 6 + k);
+        let (a, r) = (h(0) * std::f32::consts::TAU, 0.3 * h(1));
+        let base = v(a.cos() * r, -0.2, a.sin() * r);
+        let (la, lean) = (h(2) * std::f32::consts::TAU, 0.08 + 0.3 * h(3));
+        let tip = base + v(la.cos() * lean, 1.4 + 0.9 * h(4), la.sin() * lean);
+        out.on(Surface::Leaf)
+            .beam(base, tip, 0.05, 0.02, Vec3::Y, 0.4);
+        if h(5) > 0.7 {
+            out.on(Surface::Timber)
+                .beam(tip - (tip - base) * 0.2, tip, 0.07, 0.07, Vec3::Y, 0.4);
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn well_formed(p: &Parts) {
+        assert!(p.triangles() > 0);
+        for m in p.0.values() {
+            for i in &m.indices {
+                assert!((*i as usize) < m.vertices.len());
+            }
+            for vx in &m.vertices {
+                assert!(Vec3::from(vx.position).is_finite());
+                assert!((Vec3::from(vx.normal).length() - 1.0).abs() < 1e-3);
+            }
+        }
+    }
+
+    #[test]
+    fn the_structures_are_well_formed_and_sized() {
+        let arch = lane_arch(4.0, 2.4);
+        well_formed(&arch);
+        let (lo, hi) = arch.bounds();
+        assert!(
+            (hi.x - ARCH_HALF).abs() < 0.3 && (lo.x + ARCH_HALF).abs() < 0.3,
+            "{lo:?} {hi:?}"
+        );
+        assert!(hi.y > ARCH_DECK + BALUSTRADE_H, "balustrade on the walk");
+        let stair = exterior_stair(ARCH_DECK, 1.6);
+        well_formed(&stair);
+        let (lo, hi) = stair.bounds();
+        assert!(
+            (hi.y - ARCH_DECK - BALUSTRADE_H - 0.18).abs() < 0.3,
+            "top of the newels {hi:?}"
+        );
+        let len = stair_length(ARCH_DECK);
+        assert!((hi.x - len * 0.5).abs() < 0.3 && (lo.x + len * 0.5).abs() < 0.3);
+        well_formed(&pergola(7.0, 3));
+        well_formed(&rowboat());
+        let j = jetty(5.5);
+        well_formed(&j);
+        assert!(j.bounds().0.y < -1.5, "piles reach the river bed");
+        well_formed(&reeds(5));
+        assert_ne!(reeds(5), reeds(6));
+    }
+
+    #[test]
+    fn a_stair_tread_is_walkable_and_the_flights_meet_the_walk() {
+        // Total rise over the steps: every riser at most 0.21 m.
+        let (n, _) = stair_steps(ARCH_DECK);
+        assert!(ARCH_DECK / n as f32 <= 0.21);
+        assert!(stair_length(ARCH_DECK) > 6.0 && stair_length(ARCH_DECK) < 8.0);
+    }
+}

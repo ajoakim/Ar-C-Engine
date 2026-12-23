@@ -329,7 +329,7 @@ fn arch_crown(spring: f32, r: f32, pointed: bool) -> f32 {
 /// projected on the wall plane (one texture across all the slivers, so courses run straight
 /// through the spandrel) and the soffit is laid out along the arch (v1.23).
 #[allow(clippy::too_many_arguments)]
-fn arched_wall(
+pub(super) fn arched_wall(
     m: &mut MeshBuilder,
     w: f32,
     h: f32,

@@ -11,6 +11,7 @@ mod builder;
 mod buildings;
 mod clutter;
 mod props;
+mod structures;
 mod terrain;
 mod town;
 mod trees;
@@ -30,6 +31,10 @@ pub use clutter::{
 pub use props::{
     Hearth, barrel, bench, bottle, bucket, crate_box, fence, hay_bale, lantern_post, sign_board,
     skittle, stall, table, tankard, tavern_interior, well,
+};
+pub use structures::{
+    ARCH_DECK, ARCH_HALF, BALUSTRADE_H, balustrade, exterior_stair, jetty, lane_arch, pergola,
+    reeds, rowboat, stair_length,
 };
 pub use terrain::{ribbon, tiled_terrain};
 pub use town::{
