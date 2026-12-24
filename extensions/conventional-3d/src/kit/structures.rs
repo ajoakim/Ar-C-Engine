@@ -414,20 +414,21 @@ pub fn jetty(len: f32) -> Parts {
     out
 }
 
-/// A clump of reeds about the origin: tapering green blades 1.1 to 2 m tall leaning outward, a few
+/// A clump of reeds about the origin: tapering light green blades (v1.35: the moss surface, wider
+/// and more of them, since the dark leaf map went black at a distance) 1.1 to 2 m tall leaning outward, a few
 /// with a brown cattail head. Deterministic for the seed.
 #[must_use]
 pub fn reeds(seed: u32) -> Parts {
     let mut out = Parts::new();
-    let n = 11 + (hash01(seed, 0) * 6.0) as u32;
+    let n = 16 + (hash01(seed, 0) * 8.0) as u32;
     for i in 0..n {
         let h = |k: u32| hash01(seed, 1 + i * 6 + k);
         let (a, r) = (h(0) * std::f32::consts::TAU, 0.3 * h(1));
         let base = v(a.cos() * r, -0.2, a.sin() * r);
         let (la, lean) = (h(2) * std::f32::consts::TAU, 0.08 + 0.3 * h(3));
         let tip = base + v(la.cos() * lean, 1.4 + 0.9 * h(4), la.sin() * lean);
-        out.on(Surface::Leaf)
-            .beam(base, tip, 0.05, 0.02, Vec3::Y, 0.4);
+        out.on(Surface::Moss)
+            .beam(base, tip, 0.07, 0.03, Vec3::Y, 0.4);
         if h(5) > 0.7 {
             out.on(Surface::Timber)
                 .beam(tip - (tip - base) * 0.2, tip, 0.07, 0.07, Vec3::Y, 0.4);
@@ -508,7 +509,7 @@ pub fn rose_bed(len: f32, seed: u32) -> Parts {
     );
     let n = (len / 0.9).floor().max(1.0) as u32;
     for i in 0..n {
-        let r = |j: u32| hash01(seed, i * 13 + j);
+        let r = |j: u32| hash01(seed, i * 64 + j);
         let c = v(
             -len * 0.5 + (i as f32 + 0.5) * len / n as f32,
             0.0,
@@ -530,62 +531,88 @@ pub fn rose_bed(len: f32, seed: u32) -> Parts {
             0.5,
         );
         out.on(Surface::Leaf).append_at(&blob, c + v(0.0, 0.1, 0.0));
-        for j in 0..7 {
+        for j in 0..12 {
             let dir =
                 v(r(3 + j) - 0.5, 0.15 + 0.6 * r(10 + j), r(17 + j) - 0.5).normalize_or_zero();
             let f = c + v(0.0, 0.1 + size * 0.7, 0.0) + dir * size * 0.85;
-            out.on(Surface::Flower)
-                .cuboid(f - Vec3::splat(0.05), f + Vec3::splat(0.05), 0.2);
+            // A bloom is a cup of petal cards facing out of the bush, not a block.
+            bloom(out.on(Surface::Flower), f, dir, 0.06 + 0.03 * r(24 + j));
         }
     }
     out
 }
 
+/// A bloom: five petal cards round `n` at `centre`, each a two-sided quad that leaves the middle
+/// narrow and opens outward and up the axis, so it reads as a cup from every side (v1.35).
+fn bloom(m: &mut MeshBuilder, centre: Vec3, n: Vec3, r: f32) {
+    let n = if n == Vec3::ZERO { Vec3::Y } else { n };
+    let a = n.any_orthonormal_vector();
+    let b = n.cross(a);
+    for k in 0..5 {
+        let ang = std::f32::consts::TAU * k as f32 / 5.0;
+        let t = a * ang.cos() + b * ang.sin();
+        let side = n.cross(t);
+        let base = centre - n * r * 0.1;
+        let tip = centre + t * r * 0.85 + n * r * 0.45;
+        super::clutter::two_sided(
+            m,
+            [
+                base - side * r * 0.18,
+                base + side * r * 0.18,
+                tip + side * r * 0.42,
+                tip - side * r * 0.42,
+            ],
+            0.2,
+        );
+    }
+}
+
 /// Moss at the foot of a stone wall of `len` metres along x, thickness 1.2 (z = -0.6 to 0.6), on
-/// both faces: ragged patches on the ground beside it and creeping up its first half metre, thicker
-/// where the damp lingers. Deterministic for the seed (v1.34).
+/// both faces: one continuous band, 0.3 m columns whose height (0.1 to 0.5 m on the face) and
+/// width (0.15 to 0.45 m on the ground beside it) follow smooth noise, thicker where the damp
+/// lingers. Deterministic for the seed (v1.35; v1.34 had separate patches).
 #[must_use]
 pub fn wall_moss(len: f32, seed: u32) -> Parts {
     let mut out = Parts::new();
-    let m = out.on(Surface::Leaf);
-    let n = (len / 0.6).floor().max(1.0) as u32;
-    for i in 0..n {
-        let r = |j: u32| hash01(seed, i * 7 + j);
-        let x = (i as f32 + 0.5) * len / n as f32;
-        for (k, side) in [-1.0f32, 1.0].into_iter().enumerate() {
-            let k = k as u32 * 3;
-            if r(k + 2) < 0.3 {
-                continue;
-            }
-            // On the face: u along the wall, w up; the normal is out of the wall.
-            let ru = 0.4 + 0.5 * r(k);
-            let rw = 0.2 + 0.25 * r(k + 1);
-            let (u, w) = (v(1.0, 0.0, 0.0), v(0.0, side, 0.0));
-            super::clutter::ragged_patch(
+    let m = out.on(Surface::Moss);
+    let n = (len / 0.3).ceil().max(1.0) as u32;
+    // Smooth noise along the wall: a hash per 1.5 m lerped with a smoothstep, plus a little jitter.
+    let noise = |k: u32, x: f32| {
+        let (c, f) = ((x / 1.5).floor(), (x / 1.5).fract());
+        let c = c as i32 as u32;
+        let (a, b) = (hash01(k, c), hash01(k, c.wrapping_add(1)));
+        a + (b - a) * f * f * (3.0 - 2.0 * f)
+    };
+    for side in [-1.0f32, 1.0] {
+        let k = seed.wrapping_mul(2) + u32::from(side > 0.0);
+        let col = |i: u32| {
+            let x = len * i as f32 / n as f32;
+            let jitter = hash01(k + 77, i);
+            let h = 0.1 + 0.4 * (0.75 * noise(k, x) + 0.25 * jitter);
+            let w = 0.15 + 0.3 * (0.75 * noise(k + 9, x) + 0.25 * jitter);
+            (x, h, w)
+        };
+        for i in 0..n {
+            let ((x0, h0, w0), (x1, h1, w1)) = (col(i), col(i + 1));
+            // On the face, up from the ground; on the ground, out from the wall.
+            super::clutter::two_sided(
                 m,
-                v(x, 0.45 + 0.2 * r(k + 1), side * 0.61),
-                u,
-                w,
-                ru,
-                rw,
-                8,
-                seed + i * 5 + k,
+                [
+                    v(x0, 0.0, side * 0.61),
+                    v(x1, 0.0, side * 0.61),
+                    v(x1, h1, side * 0.61),
+                    v(x0, h0, side * 0.61),
+                ],
                 1.0,
             );
-            // On the ground: u along the wall, w away from it, up-facing.
-            super::clutter::ragged_patch(
+            super::clutter::two_sided(
                 m,
-                v(
-                    x + (r(k + 1) - 0.5) * 0.6,
-                    0.03,
-                    side * (0.6 + 0.25 + 0.2 * r(k)),
-                ),
-                v(1.0, 0.0, 0.0),
-                v(0.0, 0.0, -1.0),
-                ru * 1.1,
-                0.3 + 0.2 * r(k + 2),
-                8,
-                seed + i * 5 + k + 1,
+                [
+                    v(x0, 0.03, side * 0.6),
+                    v(x1, 0.03, side * 0.6),
+                    v(x1, 0.03, side * (0.6 + w1)),
+                    v(x0, 0.03, side * (0.6 + w0)),
+                ],
                 1.0,
             );
         }
@@ -674,6 +701,23 @@ mod tests {
         assert!(
             lo.x >= -1.0 && hi.x <= 37.0 && hi.y < 1.2,
             "moss stays at the foot: {lo:?} {hi:?}"
+        );
+        // One continuous band (v1.35): on a face, every column's top is at least 0.1 m up, and the
+        // columns are 0.3 m apart along the whole wall.
+        let mut xs: Vec<f32> = moss.0[&Surface::Moss]
+            .vertices
+            .iter()
+            .filter(|p| (p.position[2] - 0.61).abs() < 1e-4 && p.position[1] > 0.0)
+            .map(|p| {
+                assert!(p.position[1] >= 0.1 - 1e-4, "{p:?}");
+                p.position[0]
+            })
+            .collect();
+        xs.sort_by(f32::total_cmp);
+        xs.dedup_by(|a, b| (*a - *b).abs() < 1e-4);
+        assert!(
+            xs.windows(2).all(|w| w[1] - w[0] < 0.31),
+            "gaps in the band"
         );
         let flat = |_: f32, _: f32| 1.0;
         let p = super::super::worn_path(&[[0.0, 0.0], [10.0, 0.0]], 1.4, 1, 3.0, 0.05, &flat);

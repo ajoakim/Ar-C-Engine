@@ -271,11 +271,23 @@ pub fn horizon_height(x: f32, z: f32) -> f32 {
 
 /// Palette index along the colour run for the far country at height `h` (v1.31): 0 forest, 1 rock,
 /// 2 snow, as a continuous value so a triangle blends them: forest below about 700 m, rock to the
-/// snow line near 1500 m (moved about by noise), snow above.
+/// snow line near 1500 m (moved about by noise), snow above. `up` is the y of the surface normal
+/// over a few hundred metres (v1.35, ADR-0148): snow settles on faces that look up, the snow line
+/// drops by 500 m on flat ground and rises as the face tilts, and a face steeper than about 50
+/// degrees stays bare rock.
 #[must_use]
-pub fn horizon_tone(x: f32, z: f32, h: f32) -> f32 {
-    let line = 1500.0 + 260.0 * (ground_noise(x, z, 380.0, 41) - 0.5);
-    smooth(500.0, 900.0, h) + smooth(line - 160.0, line + 160.0, h)
+pub fn horizon_tone(x: f32, z: f32, h: f32, up: f32) -> f32 {
+    let line = 1500.0 + 260.0 * (ground_noise(x, z, 380.0, 41) - 0.5) + 900.0 * (0.9 - up);
+    let snow = smooth(line - 160.0, line + 160.0, h) * smooth(0.55, 0.8, up);
+    smooth(500.0, 900.0, h) + snow
+}
+
+/// The y of the surface normal of [`horizon_height`] at (x, z), from differences over `e` metres.
+#[must_use]
+pub fn horizon_up(x: f32, z: f32, e: f32) -> f32 {
+    let dx = horizon_height(x + e, z) - horizon_height(x - e, z);
+    let dz = horizon_height(x, z + e) - horizon_height(x, z - e);
+    2.0 * e / (dx * dx + dz * dz + 4.0 * e * e).sqrt()
 }
 
 /// A building to place.
@@ -1418,6 +1430,15 @@ pub fn built(x: f32, z: f32, margin: f32) -> bool {
     })
 }
 
+/// Whether (x, z) is within `margin` of a stone wall's footprint: the strip along its foot that the
+/// meadow leaves bare, so the moss at the foot shows (v1.35).
+#[must_use]
+pub fn at_wall_foot(x: f32, z: f32, margin: f32) -> bool {
+    buildings()
+        .iter()
+        .any(|b| matches!(b.kind, Kind::Wall(..)) && b.contains(x, z, margin))
+}
+
 /// Whether (x, z) is in the river (water) with `margin` around.
 #[must_use]
 pub fn in_water(x: f32, z: f32, margin: f32) -> bool {
@@ -1794,13 +1815,34 @@ mod horizon_tests {
             .map(|i| horizon_height(-6000.0 + i as f32 * 40.0, -7000.0))
             .fold(0.0f32, f32::max);
         assert!(ridge > 100.0, "{ridge}");
-        assert!(horizon_tone(0.0, 0.0, 30.0) < 0.01, "forest on the plain");
         assert!(
-            horizon_tone(PEAK_AT[0], PEAK_AT[1], top) > 1.95,
+            horizon_tone(0.0, 0.0, 30.0, 1.0) < 0.01,
+            "forest on the plain"
+        );
+        assert!(
+            horizon_tone(PEAK_AT[0], PEAK_AT[1], top, 1.0) > 1.95,
             "snow on the peak"
         );
-        let mid = horizon_tone(PEAK_AT[0], PEAK_AT[1], 1100.0);
+        let mid = horizon_tone(PEAK_AT[0], PEAK_AT[1], 1100.0, 0.9);
         assert!((0.9..1.3).contains(&mid), "rock between: {mid}");
+        // Snow by face (v1.35): at one height an up-facing slope is snow and a steep face is rock.
+        let (flat, steep) = (
+            horizon_tone(PEAK_AT[0], PEAK_AT[1], 1900.0, 0.95),
+            horizon_tone(PEAK_AT[0], PEAK_AT[1], 1900.0, 0.45),
+        );
+        assert!(flat > 1.9 && steep < 1.1, "{flat} {steep}");
+        // The peak has both: its steepest tenth is not snow-white, its flattest upper part is.
+        let ups: Vec<f32> = (0..200)
+            .map(|i| {
+                let a = i as f32 * 0.7;
+                let r = 300.0 + 20.0 * i as f32;
+                horizon_up(PEAK_AT[0] + r * a.cos(), PEAK_AT[1] + r * a.sin(), 150.0)
+            })
+            .collect();
+        let (lo, hi) = ups
+            .iter()
+            .fold((1.0f32, 0.0f32), |(l, h), u| (l.min(*u), h.max(*u)));
+        assert!(lo < 0.8 && hi > 0.95, "faces range {lo} {hi}");
         // The summit is ridged (v1.32): round the peak at 1.5 km the height swings with the ridge
         // lines by more than a tenth of the peak, where a plain cone would hold it.
         let ring: Vec<f32> = (0..72)

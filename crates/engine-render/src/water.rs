@@ -9,7 +9,16 @@ use glam::Vec3;
 use crate::error::RenderError;
 
 /// Directions (radians in the xz plane), relative wavelengths and relative amplitudes of the waves.
-const WAVES: [(f32, f32, f32); 3] = [(0.0, 1.0, 1.0), (0.9, 0.55, 0.6), (-1.7, 0.31, 0.35)];
+/// Five waves from scattered directions (ADR-0148): three parallel-looking sinusoids read as
+/// regular stripes at close range; the steepness (amplitude over wavelength) falls for the short
+/// ones, as in a sea spectrum.
+const WAVES: [(f32, f32, f32); 5] = [
+    (0.0, 1.0, 1.0),
+    (0.9, 0.55, 0.4),
+    (-1.7, 0.31, 0.2),
+    (2.4, 0.8, 0.5),
+    (-0.75, 0.43, 0.22),
+];
 const GRAVITY: f32 = 9.81;
 /// Reflectance of water at normal incidence.
 const F0: f32 = 0.02;
@@ -47,6 +56,10 @@ pub struct WaterSettings {
     pub sun_dir: [f32; 3],
     pub sun_color: [f32; 3],
     pub sun_sharpness: f32,
+    /// Band-limit the waves by the pixel footprint on the plane (0 = off, the default; above 0 =
+    /// on). A wave whose wavelength spans fewer than about two to eight footprints fades to a flat
+    /// surface, so distant water does not alias into bands and moire (ADR-0148).
+    pub band_limit: f32,
 }
 
 impl Default for WaterSettings {
@@ -67,6 +80,7 @@ impl Default for WaterSettings {
             sun_dir: [0.5, 0.6, 0.62],
             sun_color: [3.0, 2.6, 2.0],
             sun_sharpness: 400.0,
+            band_limit: 0.0,
         }
     }
 }
@@ -93,7 +107,8 @@ impl WaterSettings {
             && (0.0..=8.0).contains(&self.foam)
             && self.sun_dir.iter().all(|v| v.is_finite())
             && Vec3::from(self.sun_dir).length_squared() > 0.5
-            && (1.0..=10_000.0).contains(&self.sun_sharpness);
+            && (1.0..=10_000.0).contains(&self.sun_sharpness)
+            && (0.0..=1.0).contains(&self.band_limit);
         if ok {
             Ok(())
         } else {
@@ -120,14 +135,42 @@ pub fn water_hit(s: &WaterSettings, dir: Vec3, scene_dist: f32) -> Option<f32> {
     (t < scene_dist).then_some(t)
 }
 
+/// Weight of a wave of wavelength `wave_m` for a pixel that covers `footprint_m` on the plane:
+/// 0 below two footprints, 1 above eight, a smoothstep between (the sea's rule in `lit_textured.wgsl`). Always 1 when off.
+fn band_weight(s: &WaterSettings, wave_m: f32, footprint_m: f32) -> f32 {
+    if s.band_limit <= 0.0 {
+        return 1.0;
+    }
+    let u = ((wave_m - 2.0 * footprint_m) / (6.0 * footprint_m).max(1.0e-6)).clamp(0.0, 1.0);
+    u * u * (3.0 - 2.0 * u)
+}
+
+/// Size in metres of a pixel on the plane: the larger step to the plane point of the ray one
+/// pixel across (`dir_x`) or down (`dir_y`) from `dir`.
+pub fn water_footprint(s: &WaterSettings, dir: Vec3, dir_x: Vec3, dir_y: Vec3) -> f32 {
+    let at = |d: Vec3| {
+        let t = s.camera_above_m / (-d.y).max(1.0e-4);
+        [d.x * t, d.z * t]
+    };
+    let (a, b, c) = (at(dir), at(dir_x), at(dir_y));
+    let len = |q: [f32; 2]| ((q[0] - a[0]) * (q[0] - a[0]) + (q[1] - a[1]) * (q[1] - a[1])).sqrt();
+    len(b).max(len(c))
+}
+
 /// Normal of the wave surface at the horizontal position `p` (world metres).
 pub fn water_normal(s: &WaterSettings, p: [f32; 2]) -> Vec3 {
+    water_normal_at(s, p, 0.0)
+}
+
+/// [`water_normal`] with the waves band-limited for a pixel of `footprint_m` metres.
+pub fn water_normal_at(s: &WaterSettings, p: [f32; 2], footprint_m: f32) -> Vec3 {
     let (mut dx, mut dz) = (0.0f32, 0.0f32);
     for (angle, len, amp) in WAVES {
         let k = std::f32::consts::TAU / (s.wave_length_m * len);
+        let band = band_weight(s, s.wave_length_m * len, footprint_m);
         let (cx, cz) = (angle.cos(), angle.sin());
         let phase = k * (cx * p[0] + cz * p[1]) - (GRAVITY * k).sqrt() * s.time_s;
-        let slope = s.wave_amplitude_m * amp * k * phase.cos();
+        let slope = s.wave_amplitude_m * amp * band * k * phase.cos();
         dx += slope * cx;
         dz += slope * cz;
     }
@@ -149,6 +192,7 @@ fn reflection(s: &WaterSettings, r: Vec3) -> Vec3 {
 }
 
 /// Colour of the water at a pixel whose view ray `dir` hits the plane at distance `t`.
+/// `footprint_m` is [`water_footprint`] (ignored unless `band_limit` is on).
 /// `centre` is the background behind the pixel, `offset` the one at `refraction_offset_px`; an
 /// offset tap in front of the plane (a bank or a post) is not used, the centre one is.
 pub fn water_shade(
@@ -157,9 +201,10 @@ pub fn water_shade(
     t: f32,
     centre: WaterTap,
     offset: WaterTap,
+    footprint_m: f32,
 ) -> [f32; 3] {
     let p = [s.camera_xz[0] + dir.x * t, s.camera_xz[1] + dir.z * t];
-    let n = water_normal(s, p);
+    let n = water_normal_at(s, p, footprint_m);
     let cos_i = (-dir.dot(n)).clamp(0.0, 1.0);
     let fresnel = F0 + (1.0 - F0) * (1.0 - cos_i).powi(5);
     let mut r = dir - 2.0 * dir.dot(n) * n;
@@ -221,8 +266,8 @@ mod tests {
         let bottom = tap(0.5, 14.0);
         let steep = Vec3::new(0.0, -1.0, 0.0);
         let graze = Vec3::new(0.0, -0.03, 1.0).normalize();
-        let a = water_shade(&s, steep, 2.0, bottom, bottom);
-        let b = water_shade(&s, graze, s.camera_above_m / 0.03, bottom, bottom);
+        let a = water_shade(&s, steep, 2.0, bottom, bottom, 0.0);
+        let b = water_shade(&s, graze, s.camera_above_m / 0.03, bottom, bottom, 0.0);
         // Looking down the colour is the refracted bottom (absorbed, a little reflection) and at a
         // grazing angle it is nearly the horizon sky.
         assert!(a[0] < 0.1 && a[0] < a[1] && a[1] < a[2], "{a:?}");
@@ -236,11 +281,11 @@ mod tests {
             ..WaterSettings::default()
         };
         let d = Vec3::new(0.0, -1.0, 0.0);
-        let shallow = water_shade(&s, d, 2.0, tap(0.8, 2.1), tap(0.8, 2.1));
-        let deep = water_shade(&s, d, 2.0, tap(0.8, 12.0), tap(0.8, 12.0));
+        let shallow = water_shade(&s, d, 2.0, tap(0.8, 2.1), tap(0.8, 2.1), 0.0);
+        let deep = water_shade(&s, d, 2.0, tap(0.8, 12.0), tap(0.8, 12.0), 0.0);
         assert!(shallow[0] > deep[0] + 0.2, "{shallow:?} {deep:?}");
-        let on_shore = water_shade(&s, d, 2.0, tap(0.8, 2.0), tap(0.8, 2.0));
-        let off_shore = water_shade(&s, d, 2.0, tap(0.8, 2.5), tap(0.8, 2.5));
+        let on_shore = water_shade(&s, d, 2.0, tap(0.8, 2.0), tap(0.8, 2.0), 0.0);
+        let off_shore = water_shade(&s, d, 2.0, tap(0.8, 2.5), tap(0.8, 2.5), 0.0);
         assert!(
             on_shore[2] > off_shore[2] + 0.3,
             "{on_shore:?} {off_shore:?}"
@@ -264,9 +309,27 @@ mod tests {
         let centre = tap(0.8, 12.0);
         let front = tap(0.1, 1.0);
         assert_eq!(
-            water_shade(&s, d, 2.0, centre, front),
-            water_shade(&s, d, 2.0, centre, centre)
+            water_shade(&s, d, 2.0, centre, front, 0.0),
+            water_shade(&s, d, 2.0, centre, centre, 0.0)
         );
         assert!(WaterSettings { foam: -1.0, ..s }.validate().is_err());
+    }
+
+    #[test]
+    fn band_limit_flattens_waves_a_pixel_cannot_resolve_and_is_inert_when_off() {
+        let on = WaterSettings {
+            band_limit: 1.0,
+            ..WaterSettings::default()
+        };
+        let off = WaterSettings::default();
+        let p = [3.0, 1.0];
+        // A footprint of 10 m flattens waves of 3 m and shorter; 1 cm leaves them.
+        assert_eq!(water_normal_at(&on, p, 10.0), Vec3::Y);
+        assert_eq!(water_normal_at(&on, p, 0.01), water_normal(&off, p));
+        // Off: the footprint is ignored.
+        assert_eq!(water_normal_at(&off, p, 10.0), water_normal(&off, p));
+        let d = Vec3::new(0.0, -1.0, 0.0);
+        let f = water_footprint(&on, d, Vec3::new(0.1, -1.0, 0.0), Vec3::new(0.0, -1.0, 0.2));
+        assert!((f - 0.4).abs() < 1e-3, "{f}");
     }
 }

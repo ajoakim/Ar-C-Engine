@@ -106,7 +106,7 @@ fn every_milestone_kernel_has_a_row() {
         "shadow_mask.wgsl", // CPU twin: engine-render alpha_test_passes, conventional-3d tests/gpu_alpha.rs
         "unlit_vertex_color.wgsl",
         "atmo_lut.wgsl",
-        "water.wgsl", // CPU twin: engine-render water_shade, tests/water_gpu.rs
+        "water.wgsl", // CPU twin: engine-render water_shade (band limit: water_footprint), tests/water_gpu.rs
         "text.wgsl",  // CPU twin: engine-render text rasteriser, tests/text_gpu.rs
     ];
     let dir = root().join("crates/engine-render-wgpu/src/shaders");

@@ -1,5 +1,15 @@
 # Milestones
 
+## v1.35 Village water, snow and ground (Shipped: 2026-12-23)
+
+**Delivered:** (ADR-0148) water without stripes (five scattered waves, a pixel-footprint band limit `WaterSettings::band_limit` with CPU twin and parity), snow on the horizon peak by face direction, sand footpaths, petal-card rose blooms, a continuous textured moss band at the wall foot (`Surface::Moss`, a bare meadow strip), lighter reeds, rarer plaster chips.
+
+**Phases completed:** 3 phases (172-174), 2 of 3 goals met, 1 in part (plaster still chipped); tower scaffolding not attempted
+
+**Known gaps (tech debt):** no scaffolding; snow cannot show features finer than the far ring's cell; the sand tone is by eye; nothing pushed.
+
+---
+
 ## v1.34 Village streets and ground (Shipped: 2026-12-23)
 
 **Delivered:** (ADR-0147) a stepped street found by walking the mill lane over the height field (`kit::stepped_street`, a `Kind` so the overlap and lens tests cover it), worn dirt footpaths with a dry verge and wandering edges, rose beds, wall-foot moss, a peak with crests and gullies, cleaner lime plaster; gallery shots `steps`, `footpath`, `wallfoot`.

@@ -12,7 +12,7 @@ struct WaterU {
   zenith: vec4<f32>,
   sun_dir: vec4<f32>,
   sun_col: vec4<f32>,
-  screen: vec4<f32>,    // width, height
+  screen: vec4<f32>,    // width, height, band limit (0 = off)
 };
 @group(0) @binding(0) var<uniform> u: WaterU;
 @group(0) @binding(1) var scene_tex: texture_2d<f32>;
@@ -30,21 +30,32 @@ const GRAVITY: f32 = 9.81;
 const F0: f32 = 0.02;
 const TAU: f32 = 6.28318530718;
 
-// Direction angle, relative wavelength, relative amplitude.
+// Direction angle, relative wavelength, relative amplitude (twin: WAVES).
 fn wave(i: i32) -> vec3<f32> {
   if (i == 0) { return vec3<f32>(0.0, 1.0, 1.0); }
-  if (i == 1) { return vec3<f32>(0.9, 0.55, 0.6); }
-  return vec3<f32>(-1.7, 0.31, 0.35);
+  if (i == 1) { return vec3<f32>(0.9, 0.55, 0.4); }
+  if (i == 2) { return vec3<f32>(-1.7, 0.31, 0.2); }
+  if (i == 3) { return vec3<f32>(2.4, 0.8, 0.5); }
+  return vec3<f32>(-0.75, 0.43, 0.22);
 }
 
-fn water_normal(p: vec2<f32>) -> vec3<f32> {
+// Weight of a wave of wavelength `wave_m` for a pixel that covers `fp` metres of the plane: 0 below
+// two footprints, 1 above eight (twin: band_weight). 1 when the band limit is off.
+fn band_weight(wave_m: f32, fp: f32) -> f32 {
+  if (u.screen.z <= 0.0) { return 1.0; }
+  let x = clamp((wave_m - 2.0 * fp) / max(6.0 * fp, 1.0e-6), 0.0, 1.0);
+  return x * x * (3.0 - 2.0 * x);
+}
+
+fn water_normal(p: vec2<f32>, fp: f32) -> vec3<f32> {
   var d = vec2<f32>(0.0);
-  for (var i = 0; i < 3; i = i + 1) {
+  for (var i = 0; i < 5; i = i + 1) {
     let w = wave(i);
     let k = TAU / (u.absorb.w * w.y);
+    let band = band_weight(u.absorb.w * w.y, fp);
     let c = vec2<f32>(cos(w.x), sin(w.x));
     let phase = k * dot(c, p) - sqrt(GRAVITY * k) * u.cam.w;
-    d = d + c * (u.body.w * w.z * k * cos(phase));
+    d = d + c * (u.body.w * w.z * band * k * cos(phase));
   }
   return normalize(vec3<f32>(-d.x, 1.0, -d.y));
 }
@@ -72,6 +83,17 @@ fn reflection(r: vec3<f32>) -> vec3<f32> {
   return sky + u.sun_col.xyz * glint;
 }
 
+// Size of a pixel on the plane in metres (twin: water_footprint); 0 when the band limit is off.
+fn footprint(ip: vec2<i32>, dir: vec3<f32>) -> f32 {
+  if (u.screen.z <= 0.0) { return 0.0; }
+  let dx = view_ray(ip + vec2<i32>(1, 0));
+  let dy = view_ray(ip + vec2<i32>(0, 1));
+  let a = dir.xz * (u.cam.x / max(-dir.y, 1.0e-4));
+  let b = dx.xz * (u.cam.x / max(-dx.y, 1.0e-4));
+  let c = dy.xz * (u.cam.x / max(-dy.y, 1.0e-4));
+  return max(length(b - a), length(c - a));
+}
+
 @fragment fn fs_water(i: VsOut) -> @location(0) vec4<f32> {
   let ip = vec2<i32>(i.pos.xy);
   let dir = view_ray(ip);
@@ -80,7 +102,7 @@ fn reflection(r: vec3<f32>) -> vec3<f32> {
   let t = u.cam.x / -dir.y;
   if (t >= sd) { discard; }
   let p = vec2<f32>(u.cam.y + dir.x * t, u.cam.z + dir.z * t);
-  let n = water_normal(p);
+  let n = water_normal(p, footprint(ip, dir));
   let cos_i = clamp(-dot(dir, n), 0.0, 1.0);
   let fresnel = F0 + (1.0 - F0) * pow(1.0 - cos_i, 5.0);
   var r = dir - 2.0 * dot(dir, n) * n;

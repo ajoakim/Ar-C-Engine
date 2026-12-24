@@ -109,6 +109,8 @@ pub enum Surface {
     TreeNeedle,
     /// Flowers in boxes and pots.
     Flower,
+    /// Moss: a matt light green felt for the foot of stone walls (v1.35).
+    Moss,
     /// Brass: clock faces, sign ornaments.
     Brass,
     /// Fired brick showing where the plaster has fallen (v1.24).

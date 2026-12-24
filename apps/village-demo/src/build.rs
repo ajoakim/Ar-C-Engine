@@ -572,6 +572,7 @@ fn foliage_layers(
     let open_ground = move |x: f64, z: f64| {
         (wooded(x, z, clear)
             || (!world::built(x as f32, z as f32, 0.4)
+                && !world::at_wall_foot(x as f32, z as f32, 1.1)
                 && !world::in_water(x as f32, z as f32, 0.3)))
         .then(|| f64::from(ground_at(x as f32, z as f32)))
         .filter(|h| *h > f64::from(WATER_LEVEL) + 0.3)
@@ -841,7 +842,8 @@ fn horizon_ring(
             );
             let n = Vec3::new(-dx, 2.0 * e, -dz).normalize();
             // The colour run is the uv: forest, rock and snow along the palette.
-            let u = (world::horizon_tone(x, z, y) + 0.5) / foliage::PALETTE_LEN as f32;
+            let u = (world::horizon_tone(x, z, y, world::horizon_up(x, z, 150.0)) + 0.5)
+                / foliage::PALETTE_LEN as f32;
             vertices.push(engine_sdk::VertexPosNormalUv {
                 position: [x, y, z],
                 normal: n.to_array(),

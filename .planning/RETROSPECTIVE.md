@@ -571,3 +571,7 @@ The first placement of the arch (13 m of wings, the stair on the east) was wrong
 ## Milestone: v1.34 Village streets and ground
 
 The footprint test again paid for itself: it found that the existing mill lane already clipped a house corner, a fault no picture had shown. Finding the slope by walking the lane over the height field (cached, since `buildings()` runs per query) removed the coordinates the v1.33 jetty needed. Throwaway renders found two cameras inside houses before the gallery run. Moss as leaf patches reads as ivy clumps: the kit has no light green surface, and a real moss needs a surface of its own or a ground mask in the shader (a CPU twin and a parity row). A peak crease finer than the far ring's cell (about 400 m) cannot show; the first one at 520 m did not.
+
+## Milestone: v1.35 Village water, snow and ground
+
+The water stripes were assumed to be aliasing; the first fix, a footprint band limit, changed nothing in the picture, and arithmetic (a 0.9 m wave over 0.1 m pixels) showed the waves were resolved: the spectrum, three near-equal slopes, was the cause. Lesson: compute whether the signal is resolvable before adding a filter. The band limit stayed (off by default, twinned) because far water does need it. Moss needed three things at once (a surface of its own, a continuous mesh, and a grass-free strip), each found by looking; the first moss view was inside the grass. Snow by face needed no shader because the horizon colour is vertex data.

@@ -266,6 +266,7 @@ fn def(s: Surface) -> Def {
             [2.6, 1.25, 0.42],
         ),
         Surface::Cloth => d("cloth", Src::Flat, [0.5, 0.1, 0.08], 0.95, 0.0, [0.0; 3]),
+        Surface::Moss => d("plaster", Src::Flat, [0.1, 0.2, 0.04], 0.97, 0.0, [0.0; 3]),
         Surface::Snow => d("plaster", Src::Flat, [0.9, 0.93, 1.0], 0.9, 0.0, [0.0; 3]),
         Surface::Fire => d(
             "wood",
@@ -535,6 +536,7 @@ fn photo(s: Surface) -> Option<Ph> {
         Surface::Ashlar => deep(p("stone_ashlar", [0.85, 0.8, 0.74], 1.5, 1.0, None), 0.015),
         Surface::Paving => deep(p("cobble_a", [1.0; 3], 0.8, 1.2, dirt), 0.03),
         Surface::Iron => p("iron_rust", [0.16, 0.15, 0.14], 1.0, 1.0, None),
+        Surface::Moss => p("ground_meadow", [0.42, 0.82, 0.26], 0.6, 1.5, None),
         Surface::Bark => p("bark_oak", [0.8, 0.75, 0.7], 1.0, 1.2, None),
         _ => None,
     }
@@ -906,7 +908,7 @@ fn wet_gloss(orm: &ImportedTexture) -> ImportedTexture {
 }
 
 /// Every surface the town draws.
-pub const ALL: [Surface; 42] = [
+pub const ALL: [Surface; 43] = [
     Surface::Plaster,
     Surface::PlasterOchre,
     Surface::PlasterPeach,
@@ -939,6 +941,7 @@ pub const ALL: [Surface; 42] = [
     Surface::TreeLeaf,
     Surface::TreeNeedle,
     Surface::Flower,
+    Surface::Moss,
     Surface::Brick,
     Surface::CanvasBlue,
     Surface::CanvasWhite,
@@ -1407,14 +1410,22 @@ pub fn build(
             })
         })
         .collect::<Result<Vec<_>, _>>()?;
+    // The footpaths are sand (v1.35): the dirt photograph keeps its grain and its relief, and its
+    // colour is replaced by a sand tone at the same mean brightness (a map without a sand
+    // photograph in the library).
     let mud_photo = photo_set("ground_dirt");
+    let mud_sand = mud_photo.as_ref().map(|p| {
+        let mut t = p.albedo.clone();
+        sandify(&mut t.rgba8, [200, 160, 104]);
+        t
+    });
     let mud_tex = noise_texture(64, [70, 52, 36], 20);
     let mid = res.create_pbr_material(&PbrMaterialDesc {
         alpha_cutoff: 0.0,
         parallax: 0.0,
         sway: 0.0,
         label: "mud",
-        base: map(mud_photo.as_ref().map_or(&mud_tex, |p| &p.albedo)),
+        base: map(mud_sand.as_ref().unwrap_or(&mud_tex)),
         normal: mud_photo.as_ref().map(|p| map(&p.normal)),
         orm: mud_photo.as_ref().map(|p| map(&p.orm)),
         roughness: 0.9 * gr,
@@ -1450,9 +1461,33 @@ pub fn build(
     })
 }
 
+/// Recolour sRGB `rgba8` pixels to `sand` keeping the relative brightness: each pixel's luminance
+/// over the mean luminance scales the sand colour.
+fn sandify(rgba8: &mut [u8], sand: [u8; 3]) {
+    let lum = |p: &[u8; 4]| 0.3 * f32::from(p[0]) + 0.59 * f32::from(p[1]) + 0.11 * f32::from(p[2]);
+    let px = rgba8.as_chunks_mut::<4>().0;
+    let n = px.len().max(1) as f32;
+    let mean = (px.iter().map(lum).sum::<f32>() / n).max(1.0);
+    for p in px {
+        let k = (lum(p) / mean).clamp(0.3, 1.6);
+        for c in 0..3 {
+            p[c] = (f32::from(sand[c]) * k).min(255.0) as u8;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sandify_keeps_the_mean_brightness_ratio_and_the_hue() {
+        let mut px = [60u8, 50, 40, 255, 120, 100, 80, 255];
+        sandify(&mut px, [200, 180, 140]);
+        // The brighter pixel stays brighter and both are warm (red over green over blue).
+        assert!(px[4] > px[0] && px[0] > px[1] && px[1] > px[2], "{px:?}");
+        assert_eq!((px[3], px[7]), (255, 255));
+    }
 
     #[test]
     fn the_vine_leaf_map_cuts_the_gaps_and_keeps_the_leaves() {

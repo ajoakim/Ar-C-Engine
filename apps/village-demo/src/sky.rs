@@ -288,7 +288,7 @@ pub fn refresh(
         time_s,
         body: [0.02, 0.05, 0.06],
         absorption: [0.5, 0.2, 0.15],
-        wave_amplitude_m: 0.03,
+        wave_amplitude_m: 0.014,
         foam_width_m: 0.08,
         foam: 0.12,
         sky_horizon: pal.horizon.to_array(),
@@ -300,6 +300,7 @@ pub fn refresh(
             0.5 * pal.water_sun,
         ],
         sun_sharpness: 300.0,
+        band_limit: 1.0,
         ..WaterSettings::default()
     });
 }

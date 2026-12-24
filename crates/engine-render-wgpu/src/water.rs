@@ -174,7 +174,7 @@ impl WaterState {
             zenith: v4(s.sky_zenith, 0.0),
             sun_dir: v4(s.sun_dir, 0.0),
             sun_col: v4(s.sun_color, 0.0),
-            screen: [size.0 as f32, size.1 as f32, 0.0, 0.0],
+            screen: [size.0 as f32, size.1 as f32, s.band_limit, 0.0],
         };
         queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&u));
         let group = device.create_bind_group(&wgpu::BindGroupDescriptor {

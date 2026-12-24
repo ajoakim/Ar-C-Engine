@@ -176,6 +176,7 @@ pub use tile_payload::{
     decode_tile_payload, encode_tile_payload, parse_tile_payload, tile_decode_tolerance,
 };
 pub use water::{
-    WaterSettings, WaterTap, refraction_offset_px, water_hit, water_normal, water_shade,
+    WaterSettings, WaterTap, refraction_offset_px, water_footprint, water_hit, water_normal,
+    water_normal_at, water_shade,
 };
 pub use wind::{WIND_DIR, WIND_PERIOD_S, WindSettings, wind_offset, wind_weight, wind_weight_low};
