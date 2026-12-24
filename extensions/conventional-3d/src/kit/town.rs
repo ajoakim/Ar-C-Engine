@@ -225,23 +225,75 @@ impl TownSpec {
 /// A closed slab under the polygon `top` (3 or 4 points, counter-clockwise seen from outside),
 /// `thick` metres deep.
 fn slab(m: &mut MeshBuilder, top: &[Vec3], thick: f32, tile: f32) {
+    slab_with(m, top, thick, tile, false);
+}
+
+/// Roofing proud of the slab: course pitch (m up the slope) and the height of a course's butt.
+const COURSE: f32 = 0.22;
+const COURSE_RISE: f32 = 0.045;
+
+/// [`slab`], with the top face drawn as courses of tiles when `courses` (v1.38): each course
+/// starts `COURSE_RISE` proud at its butt and tapers flush under the next, so the roof has a
+/// stepped relief that catches the light and throws the shade of every butt (the slab's top face
+/// is replaced, not covered, so no overdraw is added).
+fn slab_with(m: &mut MeshBuilder, top: &[Vec3], thick: f32, tile: f32, courses: bool) {
     let n = (top[1] - top[0])
         .cross(top[top.len() - 1] - top[0])
         .normalize_or_zero();
     let down = -n * thick;
-    if top.len() == 4 {
+    if courses {
+        tile_courses(m, top, n, tile);
+    } else if top.len() == 4 {
         m.quad([top[0], top[1], top[2], top[3]], tile);
+    } else {
+        m.tri([top[0], top[1], top[2]], tile);
+    }
+    if top.len() == 4 {
         m.quad(
             [top[3] + down, top[2] + down, top[1] + down, top[0] + down],
             tile,
         );
     } else {
-        m.tri([top[0], top[1], top[2]], tile);
         m.tri([top[2] + down, top[1] + down, top[0] + down], tile);
     }
     for i in 0..top.len() {
         let (a, b) = (top[i], top[(i + 1) % top.len()]);
         m.quad([a + down, b + down, b, a], 0.6);
+    }
+}
+
+/// The courses of a roof slope: `top[0]`-`top[1]` is the eave, the rest is the ridge (a quad) or
+/// the apex (a triangle). `n` is the unit normal of the slope.
+fn tile_courses(m: &mut MeshBuilder, top: &[Vec3], n: Vec3, tile: f32) {
+    let (l0, r0) = (top[0], top[1]);
+    let (l1, r1) = if top.len() == 4 {
+        (top[3], top[2])
+    } else {
+        (top[2], top[2])
+    };
+    let slope = (l1 - l0 + r1 - r0) * 0.5;
+    let (u_axis, v_axis) = ((r0 - l0).normalize_or_zero(), slope.normalize_or_zero());
+    if v_axis == Vec3::ZERO || u_axis == Vec3::ZERO {
+        return;
+    }
+    let k = ((slope.length() / COURSE).round() as u32).max(1);
+    let c = slope.length() / k as f32;
+    let uv = |q: Vec3| {
+        let d = q - l0;
+        [d.dot(u_axis) / tile, -d.dot(v_axis) / tile]
+    };
+    let ramp_n = (n + v_axis * (COURSE_RISE / c)).normalize();
+    for i in 0..k {
+        let (s0, s1) = (i as f32 / k as f32, (i + 1) as f32 / k as f32);
+        let a0 = l0 + (l1 - l0) * s0 + n * COURSE_RISE;
+        let a1 = r0 + (r1 - r0) * s0 + n * COURSE_RISE;
+        let b0 = l0 + (l1 - l0) * s1;
+        let b1 = r0 + (r1 - r0) * s1;
+        m.quad_uv([a0, a1, b1, b0], ramp_n, [uv(a0), uv(a1), uv(b1), uv(b0)]);
+        if i + 1 < k {
+            let (c0, c1) = (b0 + n * COURSE_RISE, b1 + n * COURSE_RISE);
+            m.quad_uv([b0, b1, c1, c0], -v_axis, [uv(b0), uv(b1), uv(c1), uv(c0)]);
+        }
     }
 }
 
@@ -795,6 +847,31 @@ fn wall_face(
             f.cuboid(v(x0 - 0.1, y1, -0.03), v(x1 + 0.1, y1 + 0.12, 0.09), 0.8);
             f.cuboid(v(x0 - 0.14, y0 - 0.08, -0.03), v(x1 + 0.14, y0, 0.15), 0.8);
         }
+        // A second step around the frame and a projecting lintel with its cornice on the plain plaster windows (v1.38): the
+        // opening reads as cut into a thick wall.
+        if !timbered {
+            let st = out.on(Surface::Ashlar);
+            st.cuboid(
+                v(x0 - 0.2, y0 - 0.02, -0.03),
+                v(x0 - 0.1, y1 + 0.12, 0.035),
+                0.8,
+            );
+            st.cuboid(
+                v(x1 + 0.1, y0 - 0.02, -0.03),
+                v(x1 + 0.2, y1 + 0.12, 0.035),
+                0.8,
+            );
+            st.cuboid(
+                v(x0 - 0.2, y1 + 0.12, -0.03),
+                v(x1 + 0.2, y1 + 0.2, 0.12),
+                0.8,
+            );
+            st.cuboid(
+                v(x0 - 0.26, y1 + 0.2, -0.03),
+                v(x1 + 0.26, y1 + 0.26, 0.18),
+                0.8,
+            );
+        }
         let lit = hash01(look.seed + tag, 40 + k as u32) > 0.28;
         let glass = if lit {
             Surface::Window
@@ -902,6 +979,7 @@ fn roof(out: &mut Parts, s: &RoofSpec) {
         RoofShape::HalfHip => (s.w * 0.5 - s.d * 0.22).max(0.0),
     };
     let tile = 1.6;
+    let courses = s.surface != Surface::Thatch;
     let wall_top_y = |z: f32| top_wall + (s.d * 0.5 - z.abs()) * s.pitch;
     {
         let m = out.on(s.surface);
@@ -909,7 +987,7 @@ fn roof(out: &mut Parts, s: &RoofSpec) {
             let hl = s.w * 0.5 + og;
             {
                 let b = &mut *m;
-                slab(
+                slab_with(
                     b,
                     &[
                         v(-hl, y_eave, hd),
@@ -919,8 +997,9 @@ fn roof(out: &mut Parts, s: &RoofSpec) {
                     ],
                     th,
                     tile,
+                    courses,
                 );
-                slab(
+                slab_with(
                     b,
                     &[
                         v(hl, y_eave, -hd),
@@ -930,6 +1009,7 @@ fn roof(out: &mut Parts, s: &RoofSpec) {
                     ],
                     th,
                     tile,
+                    courses,
                 );
                 // Ridge cap.
                 b.beam(
@@ -945,7 +1025,7 @@ fn roof(out: &mut Parts, s: &RoofSpec) {
             let xe = s.w * 0.5 + oe;
             let rl = rl_hip;
             let b = &mut *m;
-            slab(
+            slab_with(
                 b,
                 &[
                     v(-xe, y_eave, hd),
@@ -955,8 +1035,9 @@ fn roof(out: &mut Parts, s: &RoofSpec) {
                 ],
                 th,
                 tile,
+                courses,
             );
-            slab(
+            slab_with(
                 b,
                 &[
                     v(xe, y_eave, -hd),
@@ -966,18 +1047,21 @@ fn roof(out: &mut Parts, s: &RoofSpec) {
                 ],
                 th,
                 tile,
+                courses,
             );
-            slab(
+            slab_with(
                 b,
                 &[v(xe, y_eave, hd), v(xe, y_eave, -hd), v(rl, ridge, 0.0)],
                 th,
                 tile,
+                courses,
             );
-            slab(
+            slab_with(
                 b,
                 &[v(-xe, y_eave, -hd), v(-xe, y_eave, hd), v(-rl, ridge, 0.0)],
                 th,
                 tile,
+                courses,
             );
             if rl > 0.1 {
                 b.beam(
@@ -1011,6 +1095,39 @@ fn roof(out: &mut Parts, s: &RoofSpec) {
                     Vec3::X,
                     0.5,
                 );
+            }
+        }
+    }
+    // Fascia boards along the eaves and, on a gable, bargeboards along both rakes: real timber
+    // standing proud of the roofing, so the edge of the roof has a thickness (v1.38).
+    if s.surface != Surface::Thatch {
+        let t = out.on(Surface::Timber);
+        let half = if s.shape == RoofShape::Gable {
+            s.w * 0.5 + og
+        } else {
+            s.w * 0.5 + oe
+        };
+        let (fy0, fy1) = (y_eave - th - 0.05, y_eave + COURSE_RISE + 0.03);
+        for sz in [-1.0f32, 1.0] {
+            let (za, zb) = (sz * hd, sz * (hd + 0.04));
+            t.cuboid(v(-half, fy0, za.min(zb)), v(half, fy1, za.max(zb)), 0.6);
+        }
+        for sx in [-1.0f32, 1.0] {
+            if s.shape == RoofShape::Gable {
+                for sz in [-1.0f32, 1.0] {
+                    let x = sx * (half + 0.03);
+                    t.beam(
+                        v(x, y_eave - 0.04, sz * hd),
+                        v(x, ridge - 0.04, 0.0),
+                        0.24,
+                        0.06,
+                        Vec3::X,
+                        0.6,
+                    );
+                }
+            } else {
+                let (xa, xb) = (sx * half, sx * (half + 0.04));
+                t.cuboid(v(xa.min(xb), fy0, -hd), v(xa.max(xb), fy1, hd), 0.6);
             }
         }
     }
@@ -2826,6 +2943,67 @@ mod tests {
                 assert!((n.length() - 1.0).abs() < 1e-3, "{n:?}");
             }
         }
+    }
+
+    #[test]
+    fn a_tiled_slope_is_courses_whose_butts_face_down_the_slope_and_the_slab_is_otherwise_the_same()
+    {
+        // A 4 m x 2.2 m slope rising 1 m: eave along x at z = 2, ridge at z = 0.
+        let top = [
+            v(0.0, 0.0, 2.0),
+            v(4.0, 0.0, 2.0),
+            v(4.0, 1.0, 0.0),
+            v(0.0, 1.0, 0.0),
+        ];
+        let (mut plain, mut tiled) = (MeshBuilder::new(), MeshBuilder::new());
+        slab_with(&mut plain, &top, 0.16, 1.6, false);
+        slab_with(&mut tiled, &top, 0.16, 1.6, true);
+        let len = top[3].distance(top[0]);
+        let k = (len / COURSE).round() as usize;
+        // Per course a ramp and (but the last) a step: 2 quads, so 4 triangles.
+        assert_eq!(tiled.triangles(), plain.triangles() - 2 + 4 * k - 2);
+        let down = (top[0] - top[3]).normalize();
+        let mut steps = 0;
+        for vx in tiled.vertices.chunks(4) {
+            let n = Vec3::from(vx[0].normal);
+            // A step faces down the slope; a ramp does not
+            // (the slab's eave edge faces that way too, but is `thick` high).
+            let h = (Vec3::from(vx[3].position) - Vec3::from(vx[0].position)).length();
+            if n.dot(down) > 0.99 && (h - COURSE_RISE).abs() < 1e-5 {
+                steps += 1;
+            }
+        }
+        assert_eq!(steps, k - 1);
+        // Triangular hip ends close their last course at the apex without a NaN.
+        let mut hip = MeshBuilder::new();
+        slab_with(
+            &mut hip,
+            &[top[0], top[1], v(2.0, 1.0, 0.0)],
+            0.16,
+            1.6,
+            true,
+        );
+        assert!(
+            hip.vertices
+                .iter()
+                .all(|x| Vec3::from(x.position).is_finite())
+        );
+    }
+
+    #[test]
+    fn a_tiled_house_roof_has_relief_and_a_thatched_one_does_not() {
+        let tris = |roofing| {
+            let mut spec = TownSpec::from_seed(7, 7.0, 8.0, 2);
+            spec.roofing = roofing;
+            let (p, _) = townhouse(&spec);
+            p.0.get(&roofing).map_or(0, MeshBuilder::triangles)
+        };
+        assert!(
+            tris(Surface::Tile) > 250,
+            "{} tile triangles",
+            tris(Surface::Tile)
+        );
+        assert!(tris(Surface::Thatch) < tris(Surface::Tile) / 2);
     }
 
     #[test]

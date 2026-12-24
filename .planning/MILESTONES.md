@@ -638,3 +638,7 @@ Known deferred items at close: 1 (the visual feedback todo, kept in `.planning/t
 ## v1.37 Frame budget and anti-tiling (shipped 2026-12-24)
 
 Phases 178 to 180, ADR-0150. Village tour on the Arc B580 at 1080p: 37.7 to 65.2 fps sustained (cached far cascades and light tiles, exact shader early-outs, parallel instance extraction), hex anti-tiling with CPU twin and parity row; planets byte-identical. Not locked at 60 (10 per cent of frames over 16.7 ms GPU); building geometry detail not attempted.
+
+## v1.38 Building relief and contact light (shipped 2026-12-24)
+
+Phases 181 to 183, ADR-0151. Roof courses, fascia and bargeboards, stepped window surrounds, village ambient occlusion on by default (`--ao`), a cheaper AO denoise (0.46 to 0.10 ms, identical results), a warm sunlit ground in the environment. Tour on the B580 at 1080p: 65 to about 61 fps. Planets byte-identical. Bevelled corners, deeper reveals, a spatial bounce and silhouette variety not done.

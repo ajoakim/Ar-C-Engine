@@ -55,6 +55,9 @@ pub struct Options {
     /// Screen-space reflections: strength of the ray-marched reflection over the sky probe
     /// (0 off, at most 1, default 1).
     pub ssr: f32,
+    /// Ambient occlusion strength (the exponent of the visibility, 0 off, at most 2, default 1.5; v1.38):
+    /// contact shadows under eaves, in corners, at the wall foot and in window reveals.
+    pub ao: f32,
     /// Light shafts from the sun: strength (0 off, at most 2). They fade in over the first three
     /// degrees of sun elevation and are off for a sun below the horizon.
     pub shafts: f32,
@@ -99,6 +102,7 @@ impl Default for Options {
             pom: 1.0,
             dof: 2.0,
             ssr: 1.0,
+            ao: 1.5,
             shafts: 0.0,
             cloud_shadow_km: 6.0,
             wind: 1.0,
@@ -419,6 +423,15 @@ impl App for Village {
         }
         self.sky_ibl = scene.ibl.intensity;
         self.sky_ambient = scene.light.ambient;
+        if self.opts.ao > 0.0 {
+            scene.ao = engine_sdk::AoSettings {
+                enabled: true,
+                intensity: self.opts.ao,
+                radius: 0.9,
+                denoise_radius: 1,
+                ..engine_sdk::AoSettings::default()
+            };
+        }
         scene.instancing.gpu_cull = true;
         scene.instancing.shadow_cull = self.opts.cull;
         scene.instancing.draw_cull = self.opts.cull;

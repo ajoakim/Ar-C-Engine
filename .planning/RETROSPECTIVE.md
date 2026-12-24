@@ -583,3 +583,7 @@ Five milestones had dressed the village without once measuring a frame; the firs
 ## Milestone: v1.37 Frame budget and anti-tiling
 
 The first re-profile of v1.36 was invalid: a dev build costs 51 ms of wgpu submit alone, and the recorded numbers were release. Shader bisection (skipping whole stages) found the cost in light evaluation, not the sun shadow, and caches of static shadow layers gave the biggest single gains (cascades 10.8 to 3 ms, 2800 local-tile draws). Lesson: build the baseline in the profile the numbers came from, and bisect by removing stages before optimising any. Anti-tiling needed little code once the hex read was explicit-gradient; a viewed before/after pair is what showed it worked.
+
+## Milestone: v1.38 Building relief and contact light
+
+The engine's AO pass had been in the engine for twelve milestones and the village never turned it on; the first picture with it did more for the walls than any geometry. A fixed-cost loop (49 unrolled denoise taps whatever the radius) hid 0.36 ms: the profile row, not the picture, found it. Relief of a few centimetres reads as texture at street distance, so form needs depth in the tens of centimetres, which this milestone did not attempt. Lesson: check which existing engine features a demo has left off before building new ones, and judge geometry at the distance the viewer sees it.

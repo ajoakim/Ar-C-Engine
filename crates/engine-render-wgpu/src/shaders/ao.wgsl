@@ -150,12 +150,16 @@ fn side_update(px: vec2<i32>, off: vec2<f32>, side: f32, pc: vec3<f32>, view: ve
 
 // One denoise tap: (visibility * weight, weight) of the pixel at offset `d`.
 fn tap(px: vec2<i32>, d: vec2<i32>, zc: f32, r: i32) -> vec2<f32> {
+  // A tap outside the radius has weight 0: skip its two loads (r is uniform, so the branch is
+  // too). The sums are the same numbers, the 49 unrolled taps cost only the radius in use.
+  if (abs(d.x) > r || abs(d.y) > r) {
+    return vec2<f32>(0.0);
+  }
   let q = clamp(px + d, vec2<i32>(0), size_i() - vec2<i32>(1));
   let v = textureLoad(tex_a, q, 0).x;
   let z = textureLoad(tex_b, q, 0).x;
   let w0 = select(0.0, max(1.0 - abs(z - zc) / (ao.denoise.y * zc), 0.0), z > 0.0);
-  let w = select(0.0, w0, abs(d.x) <= r && abs(d.y) <= r);
-  return vec2<f32>(v * w, w);
+  return vec2<f32>(v * w0, w0);
 }
 
 // Pass `ao-denoise`: tex_a = raw visibility, tex_b = distance image. Depth-aware box filter.
