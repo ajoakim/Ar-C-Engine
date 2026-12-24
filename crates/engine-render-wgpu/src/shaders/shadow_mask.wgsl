@@ -13,6 +13,7 @@ struct PbrParams { a: vec4<f32>, b: vec4<f32>, c: vec4<f32>, d: vec4<f32> };
 @group(2) @binding(4) var<uniform> pbr: PbrParams;
 @group(2) @binding(5) var pbr_smp: sampler;
 @group(3) @binding(0) var<storage, read> inst_models: array<mat4x4<f32>>;
+@group(3) @binding(1) var<storage, read> inst_visible: array<u32>;
 struct VsIn { @location(0) pos: vec3<f32>, @location(2) uv: vec2<f32> };
 struct VsOut { @builtin(position) clip: vec4<f32>, @location(0) uv: vec2<f32> };
 @vertex fn vs_shadow_masked(i: VsIn) -> VsOut {
@@ -23,7 +24,7 @@ struct VsOut { @builtin(position) clip: vec4<f32>, @location(0) uv: vec2<f32> };
 }
 @vertex fn vs_shadow_masked_instanced(i: VsIn, @builtin(instance_index) ii: u32) -> VsOut {
   var o: VsOut;
-  o.clip = cascade.vp * (inst_models[ii] * vec4<f32>(i.pos, 1.0));
+  o.clip = cascade.vp * (inst_models[inst_visible[ii]] * vec4<f32>(i.pos, 1.0));
   o.uv = i.uv;
   return o;
 }

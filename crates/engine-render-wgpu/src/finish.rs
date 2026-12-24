@@ -2,6 +2,7 @@
 //! resolve and upscaler later. Built lazily on the first frame that needs it, so an app that
 //! asks for none of it never creates a pipeline or a target and its frame is untouched.
 
+use crate::frame_counters::QueueCounted as _;
 use engine_render::{ColorLut, DepthOfField, GradeSettings};
 
 const SHADER_GRADE: &str = include_str!("shaders/grade.wgsl");
@@ -380,7 +381,7 @@ impl FinishChain {
     ) {
         let format = self.format;
         let pass = self.dof.get_or_insert_with(|| DofPass::new(device, format));
-        queue.write_buffer(
+        queue.write_buffer_counted(
             &pass.uniform,
             0,
             bytemuck::bytes_of(&[dof.focus_m, dof.radius_px, z_near, 0.0_f32]),
@@ -450,7 +451,7 @@ impl FinishChain {
         if let Some(lut) = grade.lut.as_ref().filter(|_| grade.lut_strength > 0.0) {
             pass.upload_lut(device, queue, lut);
         }
-        queue.write_buffer(
+        queue.write_buffer_counted(
             &pass.uniform,
             0,
             bytemuck::bytes_of(&GradeUniform::of(grade)),

@@ -5,6 +5,7 @@
 #![allow(clippy::result_large_err)]
 
 pub mod anim;
+pub mod bench;
 pub mod build;
 pub mod headless;
 pub mod look;

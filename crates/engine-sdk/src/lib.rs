@@ -15,6 +15,7 @@ mod console;
 mod error;
 #[cfg(feature = "egui-overlay")]
 mod overlay;
+mod profile;
 mod report;
 mod run;
 mod runtime;
@@ -111,6 +112,7 @@ pub use engine_world::{
 pub use error::SdkError;
 #[cfg(feature = "egui-overlay")]
 pub use overlay::OverlayHost;
+pub use profile::{FrameProfiler, Stat};
 pub use report::gpu_report;
 pub use run::{
     AppConfig, FrameLatency, PresentConfig, PresentInfo, PresentModeSetting,

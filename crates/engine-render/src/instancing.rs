@@ -97,6 +97,14 @@ pub struct InstanceSettings {
     pub max_distance: f32,
     /// Two-phase occlusion culling against a depth pyramid (needs `gpu_cull`; default off).
     pub occlusion: bool,
+    /// Cull the shadow casters of every shadow layer (cascade or light face) against that
+    /// layer's own frustum on the GPU, so a layer draws only the instances it can shade (needs
+    /// `gpu_cull` and indirect first-instance support; default off, which draws every instance
+    /// into every layer).
+    pub shadow_cull: bool,
+    /// Skip the non-instanced draws whose mesh bounds (`RenderBackend::set_mesh_bounds`) lie
+    /// outside the camera frustum in the scene pass (default off: every draw is recorded).
+    pub draw_cull: bool,
 }
 
 impl Default for InstanceSettings {
@@ -106,6 +114,8 @@ impl Default for InstanceSettings {
             gpu_cull: false,
             max_distance: 0.0,
             occlusion: false,
+            shadow_cull: false,
+            draw_cull: false,
         }
     }
 }

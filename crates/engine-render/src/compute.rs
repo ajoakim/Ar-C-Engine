@@ -588,7 +588,15 @@ pub struct KernelParityRow {
 }
 
 /// Parity rows of the kernels the engine core owns (no planet types).
-pub const CORE_KERNEL_PARITY: [KernelParityRow; 11] = [
+pub const CORE_KERNEL_PARITY: [KernelParityRow; 12] = [
+    KernelParityRow {
+        kernel: "shadow-instanced-cull",
+        shader: "crates/engine-render-wgpu/src/shaders/shadow.wgsl",
+        cpu_twin: "the uncovered path: every instance drawn into every layer (the cull itself is instance_cull.wgsl with instance_visible, per layer frustum)",
+        tolerance: "exact: the picture with shadow and draw culling on is bit identical to the picture with both off",
+        adapters: "Intel Arc B580 (Vulkan); skips on software and paravirtual adapters",
+        test: "crates/engine-sdk/tests/shadow_cull_gpu.rs",
+    },
     KernelParityRow {
         kernel: "cull",
         shader: "crates/engine-render-wgpu/src/shaders/cull.wgsl",

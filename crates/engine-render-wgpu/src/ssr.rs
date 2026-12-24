@@ -3,6 +3,7 @@
 //! probe (`ssr.wgsl`, twin: `engine_render::ScreenSpaceReflections::apply_image`). Built on the
 //! first frame that asks for it.
 
+use crate::frame_counters::QueueCounted as _;
 use engine_render::{ScreenSpaceReflections, SsrFrame};
 
 const SHADER: &str = include_str!("shaders/ssr.wgsl");
@@ -184,7 +185,7 @@ impl SsrState {
                 s.max_roughness,
             ],
         };
-        queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&u));
+        queue.write_buffer_counted(&self.uniform, 0, bytemuck::bytes_of(&u));
         let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("ssr"),
             layout: &self.layout,
@@ -320,7 +321,7 @@ mod tests {
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        queue.write_buffer(&ibl, 0, bytemuck::cast_slice(&env.gpu_words()));
+        queue.write_buffer_counted(&ibl, 0, bytemuck::cast_slice(&env.gpu_words()));
         let mut enc = device.create_command_encoder(&Default::default());
         let depth = depth_view(device, queue, &mut enc, &i.depth);
         SsrState::new(device, F::Rgba32Float).record(

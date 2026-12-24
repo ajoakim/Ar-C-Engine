@@ -17,7 +17,7 @@ SHARDS=(
   "the_village_is_a_dusk snow_brightens"
   "the_tavern_is_lit the_wheel_the_sign the_picture_does_not_depend"
   "the_tour_moves_the_camera wet_cobbles_reflect"
-  "light_shafts_brighten"
+  "light_shafts_brighten the_culled_village"
 )
 
 check() {

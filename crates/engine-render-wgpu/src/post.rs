@@ -7,6 +7,7 @@
 //! adapters included).
 
 use crate::denoise::{BLUE_SIZE, Denoiser, blue_noise_64};
+use crate::frame_counters::QueueCounted as _;
 use crate::gpu_timing::Stamps;
 use engine_render::{
     AtmosphereSettings, GlarePsf, MULTISCATTER_SIZE, PostSettings, TRANSMITTANCE_SIZE,
@@ -1325,7 +1326,7 @@ impl PostChain {
         let pu = PostUniform::from_settings(post, self.size, ctx.rt.is_some());
         let glare_n = pu.glare_levels().min(self.glare.len());
         ctx.queue
-            .write_buffer(&self.uniform, 0, bytemuck::bytes_of(&pu));
+            .write_buffer_counted(&self.uniform, 0, bytemuck::bytes_of(&pu));
         self.bloom_on = post.bloom_strength > 0.0;
         self.clouds_on = post.atmosphere.as_ref().is_some_and(|a| a.clouds.is_some());
         let denoise = ctx.rt.is_some() && post.ray_tracing.is_some_and(|r| r.any() && r.denoise);
@@ -1442,7 +1443,7 @@ impl PostChain {
         };
         let pu = PostUniform::from_settings(ctx.post, self.size, false);
         ctx.queue
-            .write_buffer(&self.uniform, 0, bytemuck::bytes_of(&pu));
+            .write_buffer_counted(&self.uniform, 0, bytemuck::bytes_of(&pu));
         self.ensure_clouds(ctx.device, ctx.queue, encoder, c);
         let ug = self.uniform_group(ctx.device);
         let pg = ctx.device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -1963,7 +1964,7 @@ mod tests {
             post.atmosphere = Some(a);
             let mut chain = PostChain::new(&device, (64, 64), wgpu::TextureFormat::Rgba8Unorm);
             let (tex, view, params) = cloud_shadow_mask(&device);
-            queue.write_buffer(
+            queue.write_buffer_counted(
                 &params,
                 0,
                 bytemuck::cast_slice(&cloud_shadow_window(&post)),

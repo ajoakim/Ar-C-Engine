@@ -1,5 +1,6 @@
 //! `WgpuBackend`: the wgpu implementation of the engine `RenderBackend` trait.
 
+use crate::frame_counters::QueueCounted as _;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
@@ -337,6 +338,12 @@ pub struct WgpuBackend {
     size: (u32, u32),
     table: ResourceTable,
     buffers: HashMap<BufferId, wgpu::Buffer>,
+    /// Local bounding sphere per vertex buffer (`RenderBackend::set_mesh_bounds`).
+    mesh_bounds: HashMap<BufferId, ([f32; 3], f32)>,
+    /// Shadow layers skip draws outside their frustum (`InstanceSettings::shadow_cull`).
+    shadow_cull_items: bool,
+    /// Camera view-projection while scene-pass draws are frustum culled (`InstanceSettings::draw_cull`).
+    draw_cull_vp: Option<engine_render::Mat4>,
     pipelines: HashMap<PipelineId, PipelineEntry>,
     post: Option<PostSettings>,
     post_chain: Option<PostChain>,
@@ -428,6 +435,8 @@ pub struct WgpuBackend {
     frame_graph: FrameGraph,
     /// CPU time per stage of the last submit.
     cpu_timings: BackendTimings,
+    /// View-projection of every local shadow tile of the frame (the shadow caster cull).
+    local_tile_vps: Vec<engine_render::Mat4>,
     /// Negotiated adapter capabilities.
     caps: GpuCapabilities,
     /// The culling kernel, built when the adapter can run it.
@@ -860,6 +869,9 @@ impl WgpuBackend {
             size,
             table: ResourceTable::new(),
             buffers: HashMap::new(),
+            mesh_bounds: HashMap::new(),
+            shadow_cull_items: false,
+            draw_cull_vp: None,
             pipelines: HashMap::new(),
             post: None,
             post_chain: None,
@@ -916,6 +928,7 @@ impl WgpuBackend {
             frame_ts,
             frame_graph: FrameGraph::default(),
             cpu_timings: BackendTimings::default(),
+            local_tile_vps: Vec::new(),
             caps,
             culler,
             kernels,
@@ -993,7 +1006,7 @@ impl WgpuBackend {
         let mut cluster_cells = None;
         let mut local_tiles = 0usize;
         if use_pool {
-            self.queue.write_buffer(
+            self.queue.write_buffer_counted(
                 &self.lights_buffer,
                 0,
                 bytemuck::bytes_of(&LightsUniform::from_lights(&[])),
@@ -1008,13 +1021,13 @@ impl WgpuBackend {
                 state.ensure_local(&self.device, l.settings.resolution, l.tiles.len() as u32);
                 if let Some(map) = state.local.as_ref() {
                     for (i, m) in l.tiles.iter().take(map.layers as usize).enumerate() {
-                        self.queue.write_buffer(
+                        self.queue.write_buffer_counted(
                             &map.cascade_buffer,
                             i as u64 * CASCADE_STRIDE,
                             bytemuck::bytes_of(&m.to_cols_array_2d()),
                         );
                     }
-                    self.queue.write_buffer(
+                    self.queue.write_buffer_counted(
                         &self.lighting_buffers.local_vp,
                         0,
                         bytemuck::cast_slice(
@@ -1025,6 +1038,8 @@ impl WgpuBackend {
                         ),
                     );
                     local_tiles = l.tiles.len().min(map.layers as usize);
+                    self.local_tile_vps.clear();
+                    self.local_tile_vps.extend(l.tiles.iter().take(local_tiles));
                     ext.local = [
                         l.slots.len() as f32,
                         1.0 / l.settings.resolution as f32,
@@ -1058,15 +1073,18 @@ impl WgpuBackend {
                 }
             }
             if !gpu.is_empty() {
-                self.queue
-                    .write_buffer(&self.lighting_buffers.pool, 0, bytemuck::cast_slice(&gpu));
+                self.queue.write_buffer_counted(
+                    &self.lighting_buffers.pool,
+                    0,
+                    bytemuck::cast_slice(&gpu),
+                );
             }
             if let (Some(cf), Some(_)) = (lighting.cluster.as_ref(), self.cluster_culler.as_ref()) {
                 ext.set_cluster(cf);
                 cluster_cells = Some(cf.settings.cell_count() as u32);
             }
         } else {
-            self.queue.write_buffer(
+            self.queue.write_buffer_counted(
                 &self.lights_buffer,
                 0,
                 bytemuck::bytes_of(&LightsUniform::from_lights(lights)),
@@ -1083,7 +1101,7 @@ impl WgpuBackend {
                         std::array::from_fn(|i| if i % 4 < 3 { sh[i / 4][i % 4] } else { 0.0 })
                     })
                     .collect();
-                self.queue.write_buffer(
+                self.queue.write_buffer_counted(
                     &self.lighting_buffers.probes,
                     0,
                     bytemuck::cast_slice(&words),
@@ -1099,7 +1117,7 @@ impl WgpuBackend {
         if let Some(ibl) = lighting.ibl.as_ref() {
             self.ibl_intensity = ibl.intensity;
             if self.ibl_uploaded != ibl.env.id() {
-                self.queue.write_buffer(
+                self.queue.write_buffer_counted(
                     &self.lighting_buffers.ibl,
                     0,
                     bytemuck::cast_slice(&ibl.env.gpu_words()),
@@ -1109,7 +1127,7 @@ impl WgpuBackend {
             ext.probe_params[1] = ibl.intensity;
         }
         self.queue
-            .write_buffer(&self.lighting_buffers.ext, 0, bytemuck::bytes_of(&ext));
+            .write_buffer_counted(&self.lighting_buffers.ext, 0, bytemuck::bytes_of(&ext));
         let mut uniform = <ShadowUniform as bytemuck::Zeroable>::zeroed();
         let mut active = false;
         if let Some(f) = frame.filter(|f| f.settings.enabled && !f.cascades.is_empty()) {
@@ -1119,7 +1137,7 @@ impl WgpuBackend {
             state.ensure_map(&self.device, f.settings.resolution, f.cascades.len() as u32);
             if let Some(map) = state.map.as_ref() {
                 for (i, c) in f.cascades.iter().take(map.layers as usize).enumerate() {
-                    self.queue.write_buffer(
+                    self.queue.write_buffer_counted(
                         &map.cascade_buffer,
                         i as u64 * CASCADE_STRIDE,
                         bytemuck::bytes_of(&c.view_proj.to_cols_array_2d()),
@@ -1131,7 +1149,7 @@ impl WgpuBackend {
         }
         self.rebuild_frame_group();
         self.queue
-            .write_buffer(&self.shadow_buffer, 0, bytemuck::bytes_of(&uniform));
+            .write_buffer_counted(&self.shadow_buffer, 0, bytemuck::bytes_of(&uniform));
         (active, cluster_cells, local_tiles)
     }
 
@@ -1161,7 +1179,7 @@ impl WgpuBackend {
             screen: [w as f32, h as f32, 1.0 / w as f32, 1.0 / h as f32],
         };
         self.queue
-            .write_buffer(&state.uniform, 0, bytemuck::bytes_of(&uniform));
+            .write_buffer_counted(&state.uniform, 0, bytemuck::bytes_of(&uniform));
         let (view, format) = match (&self.post_chain, hdr) {
             (Some(chain), true) => (chain.scene_view(), HDR_FORMAT),
             _ => (color_view, self.color_format),
@@ -1250,6 +1268,8 @@ impl WgpuBackend {
         state: &ShadowState,
         packet: &FramePacket,
         inst: Option<&InstFrame>,
+        layer: Option<usize>,
+        frame: Option<&engine_render::InstanceCullFrame>,
     ) {
         let caster = |entry: &PipelineEntry, layout| {
             (entry.desc.shader == ShaderId::LitTextured)
@@ -1264,6 +1284,12 @@ impl WgpuBackend {
             .flat_map(|p| p.draws.iter())
             .enumerate()
         {
+            // A draw whose bounding sphere is outside the layer's frustum shades nothing there.
+            if let (Some(fr), Some((c, r))) = (frame, self.mesh_bounds.get(&d.mesh.vertex_buffer))
+                && !engine_render::instance_visible(fr, (*c).into(), *r, &d.model)
+            {
+                continue;
+            }
             let Some(entry) = self.pipelines.get(&d.pipeline) else {
                 continue;
             };
@@ -1305,14 +1331,30 @@ impl WgpuBackend {
                         rp.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
                         last_index_buffer = Some(ix.buffer);
                     }
-                    rp.draw_indexed(ix.first..ix.first + ix.count, 0, 0..1);
+                    {
+                        crate::frame_counters::draw(ix.count, 1);
+                        rp.draw_indexed(ix.first..ix.first + ix.count, 0, 0..1)
+                    };
                 }
-                None => rp.draw(0..d.mesh.vertex_count, 0..1),
+                None => {
+                    crate::frame_counters::draw(d.mesh.vertex_count, 1);
+                    rp.draw(0..d.mesh.vertex_count, 0..1)
+                }
             }
         }
         if let Some(inst) = inst {
             let mut last: Option<CasterKind> = None;
             for (k, b) in inst.draws.iter().enumerate() {
+                if let Some(fr) = frame
+                    && !engine_render::instance_visible(
+                        fr,
+                        b.bound.0.into(),
+                        b.bound.1,
+                        &engine_render::Mat4::IDENTITY,
+                    )
+                {
+                    continue;
+                }
                 let masked = self.is_masked(b.texture);
                 let kind = if masked {
                     CasterKind::MaskedInstanced
@@ -1326,6 +1368,10 @@ impl WgpuBackend {
                     rp.set_pipeline(pipeline);
                     last = Some(kind);
                 }
+                // The layer's own cull result, or every instance in order.
+                let group = layer
+                    .and_then(|l| self.inst.shadow_group(l))
+                    .unwrap_or(&self.inst.identity_group);
                 if masked {
                     let Some(t) = b.texture.and_then(|t| self.textures.get(&t)) else {
                         continue;
@@ -1336,9 +1382,9 @@ impl WgpuBackend {
                         &[(k as u64 * DRAW_UNIFORM_STRIDE) as u32],
                     );
                     rp.set_bind_group(2, &t.bind_group, &[]);
-                    rp.set_bind_group(3, &self.inst.draw_group, &[]);
+                    rp.set_bind_group(3, group, &[]);
                 } else {
-                    rp.set_bind_group(2, &self.inst.draw_group, &[]);
+                    rp.set_bind_group(2, group, &[]);
                 }
                 let Some(ix) = b.mesh.index else { continue };
                 let (Some(vb), Some(ib)) = (
@@ -1349,19 +1395,39 @@ impl WgpuBackend {
                 };
                 rp.set_vertex_buffer(0, vb.slice(..));
                 rp.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
-                rp.draw_indexed(ix.first..ix.first + ix.count, 0, b.start..b.start + b.count);
+                match (layer, self.inst.shadow_args()) {
+                    // Triangles of a culled layer are not counted: the count stays on the GPU.
+                    (Some(l), Some(args)) if self.inst.shadow_group(l).is_some() => {
+                        crate::frame_counters::draw(ix.count, 0);
+                        rp.draw_indexed_indirect(
+                            args,
+                            l as u64 * crate::instancing::ARGS_STRIDE
+                                + k as u64 * crate::compute::INDIRECT_ARGS_BYTES,
+                        );
+                    }
+                    _ => {
+                        crate::frame_counters::draw(ix.count, b.count);
+                        rp.draw_indexed(
+                            ix.first..ix.first + ix.count,
+                            0,
+                            b.start..b.start + b.count,
+                        );
+                    }
+                }
             }
         }
     }
 
     /// One depth-only pass per layer of `map` (`n` layers from `first`), each over every caster.
     /// The stamps bracket the whole group as one graph pass named by `pass_ts`.
+    #[allow(clippy::too_many_arguments, clippy::needless_range_loop)]
     fn record_layers(
         &self,
         local: bool,
-        n: usize,
+        vps: &[engine_render::Mat4],
         packet: &FramePacket,
         inst: Option<&InstFrame>,
+        culled: bool,
         encoder: &mut wgpu::CommandEncoder,
         pass_ts: Option<&PassTs>,
     ) {
@@ -1375,7 +1441,7 @@ impl WgpuBackend {
         }) else {
             return;
         };
-        let n = n.min(map.layers as usize);
+        let n = vps.len().min(map.layers as usize);
         for c in 0..n {
             let mut rp = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some(if local {
@@ -1404,7 +1470,17 @@ impl WgpuBackend {
             });
             let offset = (c as u64 * CASCADE_STRIDE) as u32;
             rp.set_bind_group(0, &map.cascade_group, &[offset]);
-            self.draw_casters(&mut rp, state, packet, inst);
+            let frame = self
+                .shadow_cull_items
+                .then(|| engine_render::InstanceCullFrame::new(&vps[c], 0.0));
+            self.draw_casters(
+                &mut rp,
+                state,
+                packet,
+                inst,
+                culled.then_some(c),
+                frame.as_ref(),
+            );
         }
     }
 
@@ -1422,16 +1498,36 @@ impl WgpuBackend {
         if f.cascades.is_empty() || self.shadow.as_ref().is_none_or(|s| s.map.is_none()) {
             return Ok(());
         }
+        let vps: Vec<engine_render::Mat4> = f.cascades.iter().map(|c| c.view_proj).collect();
+        let culled = self.cull_shadow_casters(&vps, inst, encoder, stamps);
         let pass_ts = stamps.pass(frame_graph::SHADOW);
-        self.record_layers(
-            false,
-            f.cascades.len(),
-            packet,
-            inst,
-            encoder,
-            pass_ts.as_ref(),
-        );
+        self.record_layers(false, &vps, packet, inst, culled, encoder, pass_ts.as_ref());
         Ok(())
+    }
+
+    /// Cull the instances against each shadow layer's frustum (timed as `shadow-cull`); `true`
+    /// when the layers then draw their own visible lists.
+    fn cull_shadow_casters(
+        &mut self,
+        vps: &[engine_render::Mat4],
+        inst: Option<&InstFrame>,
+        encoder: &mut wgpu::CommandEncoder,
+        stamps: &mut Stamps,
+    ) -> bool {
+        let Some(f) = inst.filter(|f| f.shadow_cull) else {
+            return false;
+        };
+        let ts = stamps.pass("shadow-cull");
+        if let Some(t) = &ts {
+            t.stamp_begin(encoder);
+        }
+        let on =
+            self.inst
+                .record_shadow_cull(&self.device, &self.queue, &self.layouts, f, vps, encoder);
+        if let Some(t) = &ts {
+            t.stamp_end(encoder);
+        }
+        on
     }
 
     /// Pass `local-shadows`: one depth-only pass per atlas tile of the shadowed point and spot
@@ -1448,8 +1544,11 @@ impl WgpuBackend {
         if tiles == 0 || self.shadow.as_ref().is_none_or(|s| s.local.is_none()) {
             return Ok(());
         }
+        let vps: Vec<engine_render::Mat4> =
+            self.local_tile_vps.iter().take(tiles).copied().collect();
+        let culled = self.cull_shadow_casters(&vps, inst, encoder, stamps);
         let pass_ts = stamps.pass(frame_graph::LOCAL_SHADOW);
-        self.record_layers(true, tiles, packet, inst, encoder, pass_ts.as_ref());
+        self.record_layers(true, &vps, packet, inst, culled, encoder, pass_ts.as_ref());
         Ok(())
     }
 
@@ -1966,7 +2065,7 @@ impl WgpuBackend {
         };
         let t_uniforms = std::time::Instant::now();
         let mut draw_index = 0usize;
-        self.queue.write_buffer(
+        self.queue.write_buffer_counted(
             &self.frame_buffer,
             0,
             bytemuck::bytes_of(&{
@@ -2002,7 +2101,7 @@ impl WgpuBackend {
             }
             if total > 0 {
                 self.queue
-                    .write_buffer(&self.uniform_buffer, 0, &self.uniform_staging);
+                    .write_buffer_counted(&self.uniform_buffer, 0, &self.uniform_staging);
             }
         } else {
             for d in packet
@@ -2011,7 +2110,7 @@ impl WgpuBackend {
                 .flat_map(|p| p.draws.iter())
                 .chain(transparent.iter())
             {
-                self.queue.write_buffer(
+                self.queue.write_buffer_counted(
                     &self.uniform_buffer,
                     draw_uniform_offset(draw_index),
                     bytemuck::bytes_of(&DrawUniform::from_draw_jittered(d, jitter.as_ref())),
@@ -2048,7 +2147,7 @@ impl WgpuBackend {
             _ => [0.0; 8],
         };
         self.queue
-            .write_buffer(&self.cloud_mask.2, 0, bytemuck::cast_slice(&window));
+            .write_buffer_counted(&self.cloud_mask.2, 0, bytemuck::cast_slice(&window));
         // Froxel fog (Phase 28): needs the HDR chain and compute; otherwise it is skipped.
         let fog_cfg: Option<engine_render::FogSettings> =
             self.post.as_ref().and_then(|p| p.fog.clone()).filter(|f| {
@@ -2407,7 +2506,17 @@ impl WgpuBackend {
                         let mut last_pipeline: Option<PipelineId> = None;
                         let mut last_texture: Option<Option<TextureId>> = None;
                         let mut last_index_buffer: Option<BufferId> = None;
+                        let camera_cull = self
+                            .draw_cull_vp
+                            .map(|vp| engine_render::InstanceCullFrame::new(&vp, 0.0));
                         for d in &pass.draws {
+                            if let (Some(fr), Some((c, r))) =
+                                (&camera_cull, self.mesh_bounds.get(&d.mesh.vertex_buffer))
+                                && !engine_render::instance_visible(fr, (*c).into(), *r, &d.model)
+                            {
+                                index += 1;
+                                continue;
+                            }
                             let entry = self
                                 .pipelines
                                 .get(&d.pipeline)
@@ -2463,16 +2572,23 @@ impl WgpuBackend {
                                         last_index_buffer = Some(ix.buffer);
                                     }
                                     match args {
-                                        Some(a) => rp.draw_indexed_indirect(
-                                            a,
-                                            index as u64 * INDIRECT_ARGS_BYTES,
-                                        ),
+                                        Some(a) => {
+                                            crate::frame_counters::draw(ix.count, 1);
+                                            rp.draw_indexed_indirect(
+                                                a,
+                                                index as u64 * INDIRECT_ARGS_BYTES,
+                                            )
+                                        }
                                         None => {
+                                            crate::frame_counters::draw(ix.count, 1);
                                             rp.draw_indexed(ix.first..ix.first + ix.count, 0, 0..1)
                                         }
                                     }
                                 }
-                                None => rp.draw(0..d.mesh.vertex_count, 0..1),
+                                None => {
+                                    crate::frame_counters::draw(d.mesh.vertex_count, 1);
+                                    rp.draw(0..d.mesh.vertex_count, 0..1)
+                                }
                             }
                             index += 1;
                         }
@@ -2661,9 +2777,19 @@ impl WgpuBackend {
                                                 ib.slice(..),
                                                 wgpu::IndexFormat::Uint32,
                                             );
-                                            rp.draw_indexed(ix.first..ix.first + ix.count, 0, 0..1);
+                                            {
+                                                crate::frame_counters::draw(ix.count, 1);
+                                                rp.draw_indexed(
+                                                    ix.first..ix.first + ix.count,
+                                                    0,
+                                                    0..1,
+                                                )
+                                            };
                                         }
-                                        None => rp.draw(0..d.mesh.vertex_count, 0..1),
+                                        None => {
+                                            crate::frame_counters::draw(d.mesh.vertex_count, 1);
+                                            rp.draw(0..d.mesh.vertex_count, 0..1)
+                                        }
                                     }
                                 }
                             }
@@ -2771,9 +2897,15 @@ impl WgpuBackend {
                                         continue;
                                     };
                                     rp.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
-                                    rp.draw_indexed(ix.first..ix.first + ix.count, 0, 0..1);
+                                    {
+                                        crate::frame_counters::draw(ix.count, 1);
+                                        rp.draw_indexed(ix.first..ix.first + ix.count, 0, 0..1)
+                                    };
                                 }
-                                None => rp.draw(0..d.mesh.vertex_count, 0..1),
+                                None => {
+                                    crate::frame_counters::draw(d.mesh.vertex_count, 1);
+                                    rp.draw(0..d.mesh.vertex_count, 0..1)
+                                }
                             }
                         }
                     }
@@ -3098,6 +3230,12 @@ impl WgpuBackend {
         }
         self.inst.start_readback();
         let acquire_present_ms = self.cpu_timings.acquire_present_ms;
+        (
+            timings.draw_calls,
+            timings.triangles,
+            timings.uploads,
+            timings.upload_bytes,
+        ) = crate::frame_counters::take();
         self.cpu_timings = timings;
         self.cpu_timings.acquire_present_ms = acquire_present_ms;
         Ok(())
@@ -3159,6 +3297,7 @@ impl RenderBackend for WgpuBackend {
 
     fn destroy_buffer(&mut self, id: BufferId) -> Result<(), RenderError> {
         self.table.remove_buffer(id)?;
+        self.mesh_bounds.remove(&id);
         if let Some(rt) = &mut self.rt {
             rt.scene.forget_buffer(id);
         }
@@ -3340,8 +3479,14 @@ impl RenderBackend for WgpuBackend {
         self.caps.clone()
     }
 
+    fn set_mesh_bounds(&mut self, vertex_buffer: BufferId, center: [f32; 3], radius: f32) {
+        self.mesh_bounds.insert(vertex_buffer, (center, radius));
+    }
+
     fn set_instances(&mut self, batches: &[ExtractedBatch], settings: &InstanceSettings) {
         self.inst_frame = None;
+        self.shadow_cull_items = settings.shadow_cull;
+        self.draw_cull_vp = settings.draw_cull.then_some(settings.view_proj);
         if batches.is_empty() {
             return;
         }
@@ -3677,6 +3822,11 @@ impl WgpuBackend {
             rp.set_vertex_buffer(0, vb.slice(..));
             rp.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
             if f.gpu {
+                for o in &f.draws[k..k + run] {
+                    if let Some(i) = o.mesh.index {
+                        crate::frame_counters::draw(i.count, o.count);
+                    }
+                }
                 let slot = phase as u64 * buckets + k as u64;
                 if run > 1 {
                     rp.multi_draw_indexed_indirect(
@@ -3688,6 +3838,7 @@ impl WgpuBackend {
                     rp.draw_indexed_indirect(&self.inst.args, slot * INDIRECT_ARGS_BYTES);
                 }
             } else {
+                crate::frame_counters::draw(ix.count, d.visible);
                 rp.draw_indexed(
                     ix.first..ix.first + ix.count,
                     0,
@@ -4403,10 +4554,13 @@ impl WgpuBackend {
         ext.mode = [MODE_POOL, gpu.len() as u32, n_dir as u32, 0];
         ext.set_cluster(frame);
         self.queue
-            .write_buffer(&self.lighting_buffers.ext, 0, bytemuck::bytes_of(&ext));
+            .write_buffer_counted(&self.lighting_buffers.ext, 0, bytemuck::bytes_of(&ext));
         if !gpu.is_empty() {
-            self.queue
-                .write_buffer(&self.lighting_buffers.pool, 0, bytemuck::cast_slice(&gpu));
+            self.queue.write_buffer_counted(
+                &self.lighting_buffers.pool,
+                0,
+                bytemuck::cast_slice(&gpu),
+            );
         }
         let cells = frame.settings.cell_count();
         let bytes = (cells * (MAX_PER_CLUSTER + 1) * 4) as u64;

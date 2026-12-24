@@ -12,6 +12,7 @@
 //! The reflection hit texture is never accumulated over time (a hit distance cannot be averaged).
 //! Blue noise: void-and-cluster (Ulichney 1993), generated once in code.
 
+use crate::frame_counters::QueueCounted as _;
 use crate::post::PostUniform;
 use crate::rt::{REFL_FORMAT, RtTrace};
 use engine_render::PostSettings;
@@ -454,7 +455,7 @@ impl Denoiser {
             ],
             params: [f32::from(u8::from(reset)), 0.0, 0.0, 0.0],
         };
-        queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&u));
+        queue.write_buffer_counted(&self.uniform, 0, bytemuck::bytes_of(&u));
         self.prev_view_proj = Some(pu.view_proj);
         self.prev_lights = Some(lights);
         let (prev, cur) = self.hist.parity();

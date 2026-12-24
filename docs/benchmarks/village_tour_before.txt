@@ -1,0 +1,45 @@
+village benchmark: 3000 frames of the tour at 1920x1080 on adapter Intel(R) Arc(TM) B580 Graphics (Vulkan, DiscreteGpu) driver `Intel Corporation` `101.6790`
+features Features { features_wgpu: FeaturesWGPU(MULTI_DRAW_INDIRECT_COUNT | SUBGROUP), features_webgpu: FeaturesWebGPU(TEXTURE_COMPRESSION_BC | TIMESTAMP_QUERY | INDIRECT_FIRST_INSTANCE | FLOAT32_BLENDABLE) }
+oit accumulators not built yet
+record time 63.7 ms/frame, sustained (including the GPU finishing) 63.75 ms/frame = 15.7 fps
+item triangles 2093320 (largest: 608400, 211320, 176684, 142944, 129792, 105144, 89712, 56160); scene at the end: 325 items, 143 instance buckets, 89052 instances, 18777703 instance              triangles (largest: 10467 x 112 = 1172304; 11267 x 96 = 1081632; 34828 x 24 = 835872; 1965 x 384 = 754560; 7437 x 96 = 713952; 1785 x 384 = 685440; 1781 x 384 = 683904; 5775 x 96 = 554400)
+units: ms except draw calls, triangles, uploads, upload KiB and instances; `gpu` rows are timestamp-query times of the pass, `cpu` rows are recording times
+
+series                      n        min        avg        p95        max
+frame wall               3000      8.206     11.566     15.401     43.402
+cpu update               3000      0.625      1.881      3.468      5.272
+cpu tick                 3000      0.001      0.002      0.003      0.015
+cpu gpu_frame            3000      0.000      0.000      0.001      0.007
+cpu extract              3000      0.015      0.023      0.037      0.151
+cpu packet               3000      0.030      0.053      0.093      0.249
+cpu submit               3000      4.022      5.319      7.401     33.500
+cpu uniforms upload      3000      0.021      0.030      0.044      0.163
+cpu scene encode         3000      0.718      0.993      1.406      3.849
+cpu post encode          3000      0.158      0.291      0.750      1.710
+cpu queue submit         3000      2.984      3.834      5.418     31.340
+cpu acquire+present      3000      0.000      0.000      0.000      0.000
+draw calls               3000   5209.000   5305.288   5430.000   5464.000
+triangles                3000 327619445.000 372059253.052 382440025.000 382446825.000
+uploads                  3000    175.000    176.605    181.000    183.000
+upload KiB               3000   5694.047   5695.501   5697.414   5697.961
+instances                3000  89052.000  89052.000  89052.000  89052.000
+instances drawn          3000     89.000  24198.899  54218.000  56238.000
+gpu instance-cull         380      0.043      0.047      0.048      0.227
+gpu cluster-cull          380      0.016      0.017      0.018      0.020
+gpu shadow-cascades       380     14.715     17.352     19.232     20.409
+gpu local-shadows         380     29.481     34.425     37.452     39.918
+gpu scene                 380      2.007      4.325      5.885      7.974
+gpu instance-draw         380      0.044      2.662     14.318     17.510
+gpu fog-inject            380      0.004      0.005      0.005      0.006
+gpu fog-light             380      0.035      0.060      0.066      0.363
+gpu fog-integrate         380      0.010      0.012      0.011      0.218
+gpu sky                   380      0.281      0.312      0.377      0.514
+gpu ssr                   380      0.071      0.281      0.541      0.578
+gpu water                 380      0.030      0.035      0.054      0.060
+gpu fog-apply             380      0.063      0.079      0.082      0.085
+gpu oit-accum             380      0.012      0.028      0.087      0.106
+gpu oit-resolve           380      0.022      0.024      0.026      0.037
+gpu bloom                 380      0.090      0.100      0.101      0.341
+gpu composite             380      0.030      0.036      0.037      0.050
+gpu grade                 380      0.075      0.079      0.080      0.090
+gpu total                 380     53.033     59.879     73.513     77.185

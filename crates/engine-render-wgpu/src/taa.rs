@@ -2,6 +2,7 @@
 //! The maths is `engine_render::taa_resolve` and the reprojection described in
 //! `shaders/velocity.wgsl`. Built lazily on the first frame with `PostSettings::taa`.
 
+use crate::frame_counters::QueueCounted as _;
 use std::collections::HashMap;
 
 use engine_render::{HistoryTracker, Mat4, TaaSettings};
@@ -345,7 +346,7 @@ impl TaaState {
             return;
         };
         let (w, h) = (inp.size.0.max(1) as f32, inp.size.1.max(1) as f32);
-        queue.write_buffer(
+        queue.write_buffer_counted(
             &self.static_uniform,
             0,
             bytemuck::bytes_of(&VelocityUniform {
@@ -394,7 +395,7 @@ impl TaaState {
     /// Upload the uniforms of the moving draws (one per `OBJ_STRIDE`).
     pub(crate) fn write_objects(&self, queue: &wgpu::Queue, objs: &[ObjUniform]) {
         for (i, o) in objs.iter().take(MAX_MOVING).enumerate() {
-            queue.write_buffer(
+            queue.write_buffer_counted(
                 &self.obj_buffer,
                 i as u64 * OBJ_STRIDE,
                 bytemuck::bytes_of(o),
@@ -489,7 +490,7 @@ impl TaaState {
         };
         let (internal, display) = sizes;
         let f = |v: u32| v.max(1) as f32;
-        queue.write_buffer(
+        queue.write_buffer_counted(
             &self.resolve_uniform,
             0,
             bytemuck::bytes_of(&TaaUniform {

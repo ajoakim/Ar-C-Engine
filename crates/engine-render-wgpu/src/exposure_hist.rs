@@ -4,6 +4,7 @@
 //! `engine_render::build_histogram` / `histogram_mean_luminance` (the CPU twin). Built lazily on
 //! the first frame that asks for it.
 
+use crate::frame_counters::QueueCounted as _;
 use std::sync::Arc;
 
 use engine_render::{
@@ -219,7 +220,7 @@ impl HistState {
             ],
             pct: [HIST_LOW_PERCENTILE, HIST_HIGH_PERCENTILE, HIST_MIN_LIT, 0.0],
         };
-        queue.write_buffer(&self.params, 0, bytemuck::bytes_of(&p));
+        queue.write_buffer_counted(&self.params, 0, bytemuck::bytes_of(&p));
         encoder.clear_buffer(&self.bins, 0, None);
         let group = self.hist.bind_resources(
             device,
@@ -251,7 +252,7 @@ impl HistState {
         auto: &AutoExposure,
         ts: Option<(&wgpu::QuerySet, Option<u32>, Option<u32>)>,
     ) {
-        queue.write_buffer(
+        queue.write_buffer_counted(
             &self.state_uniform,
             0,
             bytemuck::bytes_of(&StateUniform {

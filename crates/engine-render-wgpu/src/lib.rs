@@ -17,6 +17,7 @@ mod denoise;
 mod exposure_hist;
 mod finish;
 mod fog;
+mod frame_counters;
 mod frame_graph;
 mod gpu_timing;
 mod instancing;

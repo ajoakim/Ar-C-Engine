@@ -2,6 +2,7 @@
 //! writes it back with the radial sun march added (`shafts.wgsl`, twin:
 //! `engine_render::LightShafts::apply_image`). Built on the first frame that asks for it.
 
+use crate::frame_counters::QueueCounted as _;
 use engine_render::LightShafts;
 
 const SHADER: &str = include_str!("shaders/shafts.wgsl");
@@ -163,7 +164,7 @@ impl ShaftsState {
             color: [s.color[0], s.color[1], s.color[2], s.intensity],
             p: [s.decay, w, h, 0.0],
         };
-        queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&u));
+        queue.write_buffer_counted(&self.uniform, 0, bytemuck::bytes_of(&u));
         let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("shafts"),
             layout: &self.layout,

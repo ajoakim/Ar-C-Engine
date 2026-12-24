@@ -668,3 +668,48 @@ fn the_gallery_shots_draw() {
         assert!(mean > 20.0 && spread > 8.0, "{shot} is flat or dark");
     }
 }
+
+/// Culling is an optimisation: the square drawn with the shadow and view culling and the big
+/// meshes in cells is the picture drawn without them (ADR-0149). The benchmark flies the tour on
+/// a hardware adapter and reports the series the profiler collects.
+#[test]
+fn the_culled_village_matches_the_uncovered_one_and_the_benchmark_reports() {
+    if !have_adapter("culled_village") {
+        return;
+    }
+    let spec = Spec::new("square");
+    let (_, culled) = render(spec.options(), frames(), 1.0 / 60.0).expect("culled");
+    let (_, plain) = render(
+        Options {
+            cull: false,
+            ..spec.options()
+        },
+        frames(),
+        1.0 / 60.0,
+    )
+    .expect("plain");
+    assert_same(&culled, &plain, "culled_square");
+    if software() {
+        println!("SKIP benchmark: the benchmark needs a hardware adapter");
+        return;
+    }
+    let report = village_demo::bench::run(spec.options(), 12).expect("benchmark");
+    for series in [
+        "frame wall",
+        "cpu update",
+        "draw calls",
+        "triangles",
+        "instances",
+    ] {
+        assert!(
+            report.contains(series),
+            "no `{series}` row in
+{report}"
+        );
+    }
+    assert!(
+        report.contains("gpu shadow-cascades") || report.contains("timing"),
+        "no GPU pass rows in
+{report}"
+    );
+}

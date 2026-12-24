@@ -5,6 +5,7 @@
 //! the same code with either build. The maths is `engine_render::atmosphere_ref` (the CPU twin).
 //! Built lazily on the first frame that asks for it.
 
+use crate::frame_counters::QueueCounted as _;
 use std::sync::Arc;
 
 use engine_render::{AtmosphereSettings, MULTISCATTER_SIZE, SKYVIEW_SIZE, TRANSMITTANCE_SIZE};
@@ -228,7 +229,7 @@ impl AtmoCompute {
         trans_tex: &wgpu::Texture,
         ms_tex: &wgpu::Texture,
     ) {
-        queue.write_buffer(
+        queue.write_buffer_counted(
             &self.params,
             0,
             bytemuck::bytes_of(&Params::new(a, [0.0; 2])),
@@ -290,7 +291,7 @@ impl AtmoCompute {
         if self.sv_key.as_ref() == Some(&key) {
             return false;
         }
-        queue.write_buffer(
+        queue.write_buffer_counted(
             &self.sv_params,
             0,
             bytemuck::bytes_of(&Params::new(a, [r_km, mu_s])),

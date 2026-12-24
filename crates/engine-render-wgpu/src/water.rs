@@ -2,6 +2,7 @@
 //! fullscreen pass writes the shaded water where the plane lies in front of the scene
 //! (`water.wgsl`, twin: `engine_render::water_shade`). Built on the first frame that asks for it.
 
+use crate::frame_counters::QueueCounted as _;
 use engine_render::{PostSettings, WaterSettings};
 
 const SHADER: &str = include_str!("shaders/water.wgsl");
@@ -176,7 +177,7 @@ impl WaterState {
             sun_col: v4(s.sun_color, 0.0),
             screen: [size.0 as f32, size.1 as f32, s.band_limit, 0.0],
         };
-        queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&u));
+        queue.write_buffer_counted(&self.uniform, 0, bytemuck::bytes_of(&u));
         let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("water"),
             layout: &self.layout,

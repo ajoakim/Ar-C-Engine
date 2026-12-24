@@ -295,6 +295,9 @@ impl Resources<'_> {
                 return Err(e.into());
             }
         };
+        let (centre, radius) = engine_render::bounding_sphere(vertices.iter().map(|v| v.position));
+        self.backend
+            .set_mesh_bounds(vertex_buffer, centre.to_array(), radius);
         Ok(
             MeshHandle::new(VertexLayout::PosNormalUv, vertex_buffer, vertex_count)
                 .with_indices(index_buffer, index_count),

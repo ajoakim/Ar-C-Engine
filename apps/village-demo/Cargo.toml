@@ -10,7 +10,7 @@ description = "Demonstration scene: a small German village at dusk with a tavern
 [dependencies]
 conventional-3d.workspace = true
 engine-render-wgpu.workspace = true
-engine-sdk.workspace = true
+engine-sdk = { workspace = true, features = ["egui-overlay"] }
 physics-core.workspace = true
 physics-materials.workspace = true
 png.workspace = true

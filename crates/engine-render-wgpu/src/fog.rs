@@ -4,6 +4,7 @@
 //! maths of the integration is `engine_render::fog_integrate_ray` (the CPU twin). Built lazily on
 //! the first frame that asks for it.
 
+use crate::frame_counters::QueueCounted as _;
 use std::sync::Arc;
 
 use engine_render::{FogSettings, MAX_FOG_LAYERS, PostSettings};
@@ -327,8 +328,8 @@ impl FogState {
             layers,
             counts: [fog.layers.len() as u32, 0, 0, 0],
         };
-        queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&u));
-        queue.write_buffer(
+        queue.write_buffer_counted(&self.uniform, 0, bytemuck::bytes_of(&u));
+        queue.write_buffer_counted(
             &self.apply_uniform,
             0,
             bytemuck::bytes_of(&ApplyU {

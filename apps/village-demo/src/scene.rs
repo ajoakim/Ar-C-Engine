@@ -68,6 +68,10 @@ pub struct Options {
     /// Street clutter density: carts, stacks of crates and barrels, sacks, firewood, hay, benches,
     /// signs, stalls, washing lines and banners (0 bare streets, 1 full, default 1; v1.24).
     pub props: f32,
+    /// Collect the frame profiler and draw its rows as the overlay (`--profile`).
+    pub profile: bool,
+    /// Cull draws against the camera and every shadow layer's frustum (`--no-cull` draws all).
+    pub cull: bool,
 }
 
 impl Default for Options {
@@ -95,6 +99,8 @@ impl Default for Options {
             cloud_shadow_km: 6.0,
             wind: 1.0,
             props: 1.0,
+            profile: false,
+            cull: true,
         }
     }
 }
@@ -236,12 +242,14 @@ pub struct Village {
     quit: bool,
     /// Triangles of the static village (for reports).
     pub static_triangles: usize,
+    profiler: Option<engine_sdk::FrameProfiler>,
 }
 
 impl Village {
     /// A village that builds itself in `setup`.
     #[must_use]
     pub fn new(opts: Options) -> Self {
+        let opts_profile = opts.profile;
         Self {
             time_s: opts.start_s,
             opts,
@@ -258,6 +266,7 @@ impl Village {
             sky_ambient: [0.0; 3],
             quit: false,
             static_triangles: 0,
+            profiler: opts_profile.then(|| engine_sdk::FrameProfiler::new(240)),
         }
     }
 
@@ -368,6 +377,7 @@ impl App for Village {
                 wet: self.opts.weather == Weather::Wet,
                 props: self.opts.props,
                 view,
+                cells: self.opts.cull,
             },
             night,
             clear,
@@ -405,6 +415,8 @@ impl App for Village {
         self.sky_ibl = scene.ibl.intensity;
         self.sky_ambient = scene.light.ambient;
         scene.instancing.gpu_cull = true;
+        scene.instancing.shadow_cull = self.opts.cull;
+        scene.instancing.draw_cull = self.opts.cull;
         scene.instances = built.plain.clone();
         let (eye, target) = shot(&self.opts.shot, &built.tavern).ok_or_else(|| {
             SdkError::App(format!(
@@ -463,6 +475,12 @@ impl App for Village {
         Ok(())
     }
 
+    fn overlay_frame(&mut self) -> Option<engine_sdk::DiagnosticsSnapshot> {
+        self.profiler
+            .as_ref()
+            .map(engine_sdk::FrameProfiler::snapshot)
+    }
+
     fn input(&mut self, event: &InputEvent, _scene: &mut SceneState) {
         if let InputEvent::KeyPressed {
             key: KeyCode::Escape,
@@ -477,6 +495,15 @@ impl App for Village {
     }
 
     fn update(&mut self, dt: f64, scene: &mut SceneState) -> AppControl {
+        if let Some(p) = self.profiler.as_mut() {
+            // The previous frame's numbers; the first frame has none.
+            if scene.timings.submit_ms > 0.0 {
+                p.record_frame(dt * 1.0e3, &scene.timings);
+                if p.frames() % 240 == 0 {
+                    println!("{}", p.text());
+                }
+            }
+        }
         self.time_s += dt as f32;
         if let (Some(t), Some(b)) = (&self.tour, &self.built) {
             let (e, g) = t.at(f64::from(self.time_s), &b.tavern);

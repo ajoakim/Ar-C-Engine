@@ -2,6 +2,7 @@
 //! denoise, multiply onto the lit colour. The maths is `engine_render::gtao_pixel` and
 //! `bilateral_pixel` (`shaders/ao.wgsl`).
 
+use crate::frame_counters::QueueCounted as _;
 use engine_render::AoFrame;
 
 const SHADER: &str = include_str!("shaders/ao.wgsl");
@@ -191,7 +192,7 @@ impl AoState {
     }
 
     pub(crate) fn write(&self, queue: &wgpu::Queue, frame: &AoFrame) {
-        queue.write_buffer(
+        queue.write_buffer_counted(
             &self.uniform,
             0,
             bytemuck::bytes_of(&AoUniform::of(frame, self.size.0, self.size.1)),

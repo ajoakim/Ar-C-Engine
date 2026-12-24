@@ -492,12 +492,24 @@ pub struct BackendTimings {
     pub kernel_resident_bytes: u64,
     /// Blocking GPU waits the backend performed (tool APIs only; 0 on the render path).
     pub blocking_waits: u64,
+    /// Draw calls recorded this frame in every pass (shadows, scene, instanced buckets, motion).
+    pub draw_calls: u32,
+    /// Triangles those calls submit, before any GPU culling (instances counted as submitted).
+    pub triangles: u64,
+    /// `queue.write_*` calls the frame made and the bytes they copied.
+    pub uploads: u32,
+    /// See `uploads`.
+    pub upload_bytes: u64,
 }
 
 /// Backend-agnostic rendering interface over engine-owned handles.
 pub trait RenderBackend {
     /// Create a buffer with initial data.
     fn create_buffer(&mut self, desc: &BufferDesc, data: &[u8]) -> Result<BufferId, RenderError>;
+    /// Local bounding sphere of the positions in vertex buffer `vertex_buffer`, so a backend can
+    /// skip draws that cannot reach a shadow layer (`InstanceSettings::shadow_cull`). Optional:
+    /// a buffer without bounds is always drawn. Default: ignored.
+    fn set_mesh_bounds(&mut self, _vertex_buffer: BufferId, _center: [f32; 3], _radius: f32) {}
     /// Destroy a buffer.
     fn destroy_buffer(&mut self, id: BufferId) -> Result<(), RenderError>;
     /// Create a sampled RGBA8 (sRGB) texture; `rgba8.len()` must equal width*height*4.

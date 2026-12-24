@@ -2,7 +2,7 @@
 //! `--live` it opens a window.
 //!
 //! `village [--shot <name|all>] [--out <dir>] [--size <w>x<h>] [--weather dry|wet|snow]
-//! [--sun <degrees>] [--azimuth <degrees>] [--time <seconds>] [--frames <n>] [--assets <dir>] [--script <file.rhai>] [--tour <file.ron>] [--no-bump] [--tonemap aces|filmic|neutral|reinhard] [--grain <0..0.5>] [--aberration <0..0.05>] [--dof <0..12>] [--ssr <0..1>] [--pom <0..4>] [--shafts <0..2>] [--cloud-shadow <km 0..20>] [--wind <0..2>] [--props <0..1>] [--procedural-textures] [--photo-assets <dir>] [--model <file.glb> [--model-yaw <degrees>] [--model-dist <metres>] [--model-max-tex <pixels>] [--model-hide <name,name>] [--model-metallic <0..1>] [--model-exposure <stops>]] [--live]`
+//! [--sun <degrees>] [--azimuth <degrees>] [--time <seconds>] [--frames <n>] [--assets <dir>] [--script <file.rhai>] [--tour <file.ron>] [--no-bump] [--tonemap aces|filmic|neutral|reinhard] [--grain <0..0.5>] [--aberration <0..0.05>] [--dof <0..12>] [--ssr <0..1>] [--pom <0..4>] [--shafts <0..2>] [--cloud-shadow <km 0..20>] [--wind <0..2>] [--props <0..1>] [--procedural-textures] [--photo-assets <dir>] [--model <file.glb> [--model-yaw <degrees>] [--model-dist <metres>] [--model-max-tex <pixels>] [--model-hide <name,name>] [--model-metallic <0..1>] [--model-exposure <stops>]] [--live] [--profile] [--no-cull] [--bench <file> [--bench-frames <n>]]`
 #![allow(clippy::result_large_err)]
 
 use std::path::{Path, PathBuf};
@@ -12,7 +12,7 @@ use village_demo::headless::{render, write_png};
 use village_demo::look::Weather;
 use village_demo::scene::{Options, SHOTS, Village};
 
-const USAGE: &str = "usage: village [--shot <name|all>] [--out <dir>] [--size <w>x<h>] [--weather dry|wet|snow] [--sun <degrees>] [--azimuth <degrees>] [--time <seconds>] [--frames <n>] [--assets <dir>] [--no-bump] [--tonemap aces|filmic|neutral|reinhard] [--grain <0..0.5>] [--aberration <0..0.05>] [--dof <0..12>] [--ssr <0..1>] [--pom <0..4>] [--shafts <0..2>] [--cloud-shadow <km 0..20>] [--wind <0..2>] [--props <0..1>] [--procedural-textures] [--photo-assets <dir>] [--model <file.glb> [--model-yaw <degrees>] [--model-dist <metres>] [--model-max-tex <pixels>] [--model-hide <name,name>] [--model-metallic <0..1>] [--model-exposure <stops>]] [--live]";
+const USAGE: &str = "usage: village [--shot <name|all>] [--out <dir>] [--size <w>x<h>] [--weather dry|wet|snow] [--sun <degrees>] [--azimuth <degrees>] [--time <seconds>] [--frames <n>] [--assets <dir>] [--no-bump] [--tonemap aces|filmic|neutral|reinhard] [--grain <0..0.5>] [--aberration <0..0.05>] [--dof <0..12>] [--ssr <0..1>] [--pom <0..4>] [--shafts <0..2>] [--cloud-shadow <km 0..20>] [--wind <0..2>] [--props <0..1>] [--procedural-textures] [--photo-assets <dir>] [--model <file.glb> [--model-yaw <degrees>] [--model-dist <metres>] [--model-max-tex <pixels>] [--model-hide <name,name>] [--model-metallic <0..1>] [--model-exposure <stops>]] [--live] [--profile] [--no-cull] [--bench <file> [--bench-frames <n>]]";
 
 fn default_model() -> village_demo::modelview::ModelOptions {
     village_demo::modelview::ModelOptions {
@@ -36,10 +36,19 @@ fn run() -> Result<(), String> {
         (PathBuf::from("docs/images/village"), false, 3_u32, false);
     let mut model: Option<village_demo::modelview::ModelOptions> = None;
     let mut shot_given = false;
+    let (mut bench, mut bench_frames): (Option<PathBuf>, u32) = (None, 3000);
     let mut args = std::env::args().skip(1);
     while let Some(flag) = args.next() {
         if flag == "--live" {
             live = true;
+            continue;
+        }
+        if flag == "--profile" {
+            opts.profile = true;
+            continue;
+        }
+        if flag == "--no-cull" {
+            opts.cull = false;
             continue;
         }
         if flag == "--no-bump" {
@@ -108,6 +117,8 @@ fn run() -> Result<(), String> {
                     .ok_or(USAGE)?;
             }
             "--out" => out = PathBuf::from(v),
+            "--bench" => bench = Some(PathBuf::from(v)),
+            "--bench-frames" => bench_frames = v.parse().ok().filter(|n| *n >= 1).ok_or(USAGE)?,
             "--size" => {
                 let (w, h) = v.split_once('x').ok_or(USAGE)?;
                 opts.size = (
@@ -217,6 +228,16 @@ fn run() -> Result<(), String> {
             _ => return Err(USAGE.into()),
         }
     }
+    if let Some(path) = bench {
+        let text =
+            village_demo::bench::run_to(opts, bench_frames, &path).map_err(|e| e.to_string())?;
+        println!(
+            "{text}
+written to {}",
+            path.display()
+        );
+        return Ok(());
+    }
     if let Some(m) = model {
         if m.path.as_os_str().is_empty() {
             return Err(USAGE.into());
@@ -248,6 +269,15 @@ fn run() -> Result<(), String> {
             window: WindowConfig {
                 title: "village".into(),
                 ..WindowConfig::default()
+            },
+            // A profile is read against the real frame time, so it must not wait for the vsync.
+            present: engine_sdk::PresentConfig {
+                mode: if opts.profile {
+                    engine_sdk::PresentModeSetting::Immediate
+                } else {
+                    engine_sdk::PresentModeSetting::default()
+                },
+                ..engine_sdk::PresentConfig::default()
             },
             ..AppConfig::default()
         };

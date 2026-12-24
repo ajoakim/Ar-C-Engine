@@ -5,6 +5,7 @@
 //! `engine_render::rasterize_rgba8` byte for byte on a non-sRGB target. On an sRGB target the
 //! colours are decoded on the CPU first, so the hardware encode returns the same bytes.
 
+use crate::frame_counters::QueueCounted as _;
 use engine_render::{
     ATLAS_CELL, ATLAS_COLS, ATLAS_ROWS, GLYPH_H, GLYPH_W, GlyphQuad, TextBatch, atlas_bytes,
 };
@@ -264,8 +265,8 @@ impl TextState {
         }
         let srgb = format.is_srgb();
         let verts: Vec<Vertex> = quads.iter().flat_map(|q| quad_vertices(q, srgb)).collect();
-        queue.write_buffer(&p.vertices, 0, bytemuck::cast_slice(&verts));
-        queue.write_buffer(
+        queue.write_buffer_counted(&p.vertices, 0, bytemuck::cast_slice(&verts));
+        queue.write_buffer_counted(
             &p.uniform,
             0,
             bytemuck::cast_slice(&[size.0 as f32, size.1 as f32, 0.0, 0.0]),

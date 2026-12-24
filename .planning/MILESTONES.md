@@ -1,5 +1,14 @@
 # Milestones
 
+## v1.36 Frame profiler and culling (Shipped: 2026-12-23)
+
+**Delivered:** (ADR-0149) a frame profiler (`FrameProfiler`, draw-call, triangle and upload counters, `village --profile` with overlay, `village --bench` over the tour) and the fixes it pointed to: per-layer GPU culling of shadow casters, bounding-sphere culling of shadow and scene draws, the village's big meshes in 64 m cells. On an Intel Arc B580 at 1080p the tour went from 59.9 to 21.3 ms of GPU time per frame (15.7 to 38.7 fps sustained), submitted triangles 372 M to 36 M.
+
+**Phases completed:** 3 phases (175-177), goal 1 met, goal 2 partly (60 fps not reached), goal 3 (anti-tiling) not attempted
+
+**Known gaps (tech debt):** shadow cascades still about 11 ms; main passes fragment bound; 4900 draw calls; per-frame instance upload; textures still tile; nothing pushed.
+
+---
 ## v1.35 Village water, snow and ground (Shipped: 2026-12-23)
 
 **Delivered:** (ADR-0148) water without stripes (five scattered waves, a pixel-footprint band limit `WaterSettings::band_limit` with CPU twin and parity), snow on the horizon peak by face direction, sand footpaths, petal-card rose blooms, a continuous textured moss band at the wall foot (`Surface::Moss`, a bare meadow strip), lighter reeds, rarer plaster chips.

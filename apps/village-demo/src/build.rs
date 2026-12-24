@@ -18,6 +18,65 @@ use engine_sdk::{
 use crate::look::{self, Looks};
 use crate::world::{self, Kind, Thing, WATER_LEVEL};
 
+/// Width of a ground cell in metres: big static meshes are uploaded as one item per cell, so the
+/// camera and every shadow layer skip the cells they cannot see (a merged village or terrain mesh
+/// has a bounding sphere that no view ever misses).
+const CELL_M: f32 = 64.0;
+
+/// Meshes below this many triangles stay one item (every item is a draw, and a frame has a cap).
+const SPLIT_FROM_TRIANGLES: usize = 20_000;
+
+/// Upload `vertices` and `indices` as one item per ground cell (by the cell of each triangle's
+/// centre), each with its own bounding sphere.
+fn push_cells(
+    res: &mut Resources<'_>,
+    scene: &mut SceneState,
+    label: &'static str,
+    vertices: &[VertexPosNormalUv],
+    indices: &[u32],
+    material: MaterialId,
+    cells: bool,
+) -> Result<(), SdkError> {
+    let root = scene.frames.root();
+    if !cells || indices.len() / 3 < SPLIT_FROM_TRIANGLES {
+        let mesh = res.create_lit_mesh(label, vertices, indices)?;
+        scene
+            .items
+            .push(RenderItem::new(mesh, WorldPos::new(root, DVec3::ZERO)?).with_material(material));
+        return Ok(());
+    }
+    let mut cells: BTreeMap<(i32, i32), Vec<u32>> = BTreeMap::new();
+    for t in indices.as_chunks::<3>().0 {
+        let p = t.map(|i| vertices[i as usize].position);
+        let (x, z) = (
+            (p[0][0] + p[1][0] + p[2][0]) / 3.0,
+            (p[0][2] + p[1][2] + p[2][2]) / 3.0,
+        );
+        cells
+            .entry(((x / CELL_M).floor() as i32, (z / CELL_M).floor() as i32))
+            .or_default()
+            .extend_from_slice(t);
+    }
+    for tris in cells.into_values() {
+        let mut remap = BTreeMap::new();
+        let mut vs = Vec::new();
+        let is: Vec<u32> = tris
+            .iter()
+            .map(|&i| {
+                *remap.entry(i).or_insert_with(|| {
+                    vs.push(vertices[i as usize]);
+                    vs.len() as u32 - 1
+                })
+            })
+            .collect();
+        let mesh = res.create_lit_mesh(label, &vs, &is)?;
+        scene
+            .items
+            .push(RenderItem::new(mesh, WorldPos::new(root, DVec3::ZERO)?).with_material(material));
+    }
+    Ok(())
+}
+
 /// A mesh set that moves: item indices in `scene.items`, the pivot and the rest orientation.
 #[derive(Debug, Clone)]
 pub struct Mover {
@@ -75,6 +134,8 @@ pub struct Dressing {
     /// Direction (x, z, unit) the camera first looks in, zero when unknown: clutter keeps out of
     /// the way of that view.
     pub view: [f32; 2],
+    /// Upload big static meshes as one item per ground cell (`--no-cull` keeps them whole).
+    pub cells: bool,
 }
 
 /// What `assemble` made besides the static items.
@@ -1010,10 +1071,15 @@ pub fn assemble(
                 *slot
             })
             .collect();
-        let mesh = res.create_lit_mesh("terrain", &vertices, &indices)?;
-        scene.items.push(
-            RenderItem::new(mesh, WorldPos::new(root, DVec3::ZERO)?).with_material(*material),
-        );
+        push_cells(
+            res,
+            scene,
+            "terrain",
+            &vertices,
+            &indices,
+            *material,
+            dress.cells,
+        )?;
     }
     // Footpaths (v1.34): a dry verge of the meadow's driest tone under a core of trodden earth, both
     // with edges that wander along the path, so the dirt reads as worn into the grass.
@@ -1067,10 +1133,15 @@ pub fn assemble(
             }
         }
         let indices: Vec<u32> = (0..vertices.len() as u32).collect();
-        let mesh = res.create_lit_mesh("crag", &vertices, &indices)?;
-        scene.items.push(
-            RenderItem::new(mesh, WorldPos::new(root, DVec3::ZERO)?).with_material(looks.rock[j]),
-        );
+        push_cells(
+            res,
+            scene,
+            "crag",
+            &vertices,
+            &indices,
+            looks.rock[j],
+            dress.cells,
+        )?;
     }
     // Cobbles: the square and the streets.
     let mut paving = MeshBuilder::new();
@@ -1532,10 +1603,15 @@ pub fn assemble(
             continue;
         }
         out.triangles += m.triangles();
-        let mesh = res.create_lit_mesh("boulders", &m.vertices, &m.indices)?;
-        scene.items.push(
-            RenderItem::new(mesh, WorldPos::new(root, DVec3::ZERO)?).with_material(*material),
-        );
+        push_cells(
+            res,
+            scene,
+            "boulders",
+            &m.vertices,
+            &m.indices,
+            *material,
+            dress.cells,
+        )?;
     }
     for (i, (x, z, yaw, _row)) in world::vine_rows().into_iter().enumerate() {
         add(
@@ -1571,10 +1647,15 @@ pub fn assemble(
             Variant::Burnt => looks.burnt.get(&s).copied().unwrap_or(looks.surface[&s]),
             Variant::Wall(tone, shade) => looks.walls[&(s, tone, shade)],
         };
-        let mesh = res.create_lit_mesh("village", &m.vertices, &m.indices)?;
-        scene
-            .items
-            .push(RenderItem::new(mesh, WorldPos::new(root, DVec3::ZERO)?).with_material(mat));
+        push_cells(
+            res,
+            scene,
+            "village",
+            &m.vertices,
+            &m.indices,
+            mat,
+            dress.cells,
+        )?;
     }
     // The wheel and the sign: parts that move.
     if let Some(p) = wheel_at {
