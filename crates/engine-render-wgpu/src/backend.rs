@@ -321,6 +321,9 @@ pub(crate) fn instance_descriptor(software: bool) -> wgpu::InstanceDescriptor {
     d
 }
 
+/// Frames the CPU may record ahead of the GPU before it waits for the oldest one.
+const MAX_FRAMES_IN_FLIGHT: usize = 3;
+
 /// wgpu-backed renderer. Its public API exposes no wgpu types.
 pub struct WgpuBackend {
     instance: wgpu::Instance,
@@ -439,6 +442,8 @@ pub struct WgpuBackend {
     local_tile_vps: Vec<engine_render::Mat4>,
     /// Which of `local_tile_vps` are drawn this frame (the others keep their last map).
     local_redraw: Vec<bool>,
+    /// Submissions of the last frames not yet waited for (see [`MAX_FRAMES_IN_FLIGHT`]).
+    in_flight: std::collections::VecDeque<wgpu::SubmissionIndex>,
     /// Negotiated adapter capabilities.
     caps: GpuCapabilities,
     /// The culling kernel, built when the adapter can run it.
@@ -932,6 +937,7 @@ impl WgpuBackend {
             cpu_timings: BackendTimings::default(),
             local_tile_vps: Vec::new(),
             local_redraw: Vec::new(),
+            in_flight: std::collections::VecDeque::new(),
             caps,
             culler,
             kernels,
@@ -3285,9 +3291,22 @@ impl WgpuBackend {
             _ => false,
         };
         let t_submit = std::time::Instant::now();
-        self.queue
+        let submitted = self
+            .queue
             .submit(extra_buffers.into_iter().chain(Some(encoder.finish())));
         timings.queue_submit_ms = ms_since(t_submit);
+        // An offscreen target has no present to pace the CPU: without this bound a fast CPU
+        // queues frames far ahead of a slow adapter and every GPU readback (visible counts,
+        // timestamps) arrives only after the whole backlog.
+        self.in_flight.push_back(submitted);
+        if self.in_flight.len() > MAX_FRAMES_IN_FLIGHT
+            && let Some(oldest) = self.in_flight.pop_front()
+        {
+            let _ = self.device.poll(wgpu::PollType::Wait {
+                submission_index: Some(oldest),
+                timeout: None,
+            });
+        }
         if let (Some(t), Some(i), true) = (self.frame_ts.as_mut(), frame_slot, stamped) {
             t.after_submit(i);
         }
