@@ -717,6 +717,12 @@ fn the_culled_village_matches_the_uncovered_one_and_the_benchmark_reports() {
 {report}"
         );
     }
+    // GPU pass rows need timestamp queries, which an adapter may not offer (the macOS CI virtual
+    // GPU does not); the report lists the adapter's features, so read the capability from it.
+    if !report.contains("TIMESTAMP_QUERY") {
+        println!("SKIP gpu rows: the adapter has no timestamp queries");
+        return;
+    }
     assert!(
         report.contains("gpu shadow-cascades") || report.contains("timing"),
         "no GPU pass rows in
