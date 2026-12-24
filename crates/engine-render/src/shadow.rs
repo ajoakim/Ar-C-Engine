@@ -41,6 +41,16 @@ pub struct ShadowSettings {
     pub strength: f32,
     /// Tint pixels by cascade index (red, green, blue, yellow) for inspection.
     pub debug_tint: bool,
+    /// First cascade whose map is kept between frames (v1.37, ADR-0150): a cascade from this index
+    /// on is fitted with `cache_margin` of extra radius and drawn again only when the camera's
+    /// slice no longer fits it or it is `cache_max_age` frames old. [`MAX_CASCADES`] (the default)
+    /// caches nothing, so every cascade is drawn every frame.
+    pub cache_from: u32,
+    /// Extra radius of a cached cascade as a fraction of the slice's own, 0 to 1.
+    pub cache_margin: f32,
+    /// Frames a cached cascade is kept at most (later cascades get one more each, so they do not
+    /// all refresh in the same frame); 0 redraws every frame.
+    pub cache_max_age: u32,
 }
 
 impl Default for ShadowSettings {
@@ -57,6 +67,9 @@ impl Default for ShadowSettings {
             blend_fraction: 0.1,
             strength: 1.0,
             debug_tint: false,
+            cache_from: MAX_CASCADES as u32,
+            cache_margin: 0.0,
+            cache_max_age: 0,
         }
     }
 }
@@ -83,6 +96,11 @@ impl ShadowSettings {
         if !unit(self.split_lambda) || !unit(self.blend_fraction) || !unit(self.strength) {
             return Err(RenderError::InvalidLight(
                 "shadow lambda, blend and strength must be in [0, 1]",
+            ));
+        }
+        if !unit(self.cache_margin) || self.cache_from > MAX_CASCADES as u32 {
+            return Err(RenderError::InvalidLight(
+                "shadow cache margin must be in [0, 1] and cache_from at most 4",
             ));
         }
         if !pos(self.caster_distance) || !pos(self.normal_bias) || !pos(self.depth_bias) {
@@ -219,16 +237,66 @@ impl CameraFrustum {
     }
 }
 
-/// Fit one cascade to the frustum slice `[slice_near, slice_far]`.
+/// Where a cascade sits in the world: everything of its matrix except the camera's own position.
+/// Reusing an anchor on a later frame draws the same shadow map texels (a cached cascade).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CascadeAnchor {
+    /// Light-space axes (right, up, direction).
+    axes: [DVec3; 3],
+    /// Snapped centre of the sphere in light space (x, y), and the world position of the centre.
+    cx: f64,
+    cy: f64,
+    centre_world: DVec3,
+    /// Light-space depth of the near plane.
+    z_near: f64,
+    /// Radius of the sphere in metres and the depth range in metres.
+    radius: f32,
+    range: f64,
+    /// Light travel direction, resolution and caster distance the anchor was made for.
+    light_dir: Vec3,
+    resolution: u32,
+    caster_distance: f32,
+}
+
+impl CascadeAnchor {
+    /// World size of one shadow texel in metres.
+    #[must_use]
+    pub fn world_texel(&self) -> f32 {
+        (2.0 * f64::from(self.radius) / f64::from(self.resolution)) as f32
+    }
+
+    /// Whether a sphere of `radius` around `centre` (world) lies inside this cascade's sphere with
+    /// `slack` metres to spare, and the anchor was made for the same light and map.
+    #[must_use]
+    pub fn contains(
+        &self,
+        centre: DVec3,
+        radius: f32,
+        slack: f32,
+        light_dir: Vec3,
+        resolution: u32,
+        caster_distance: f32,
+    ) -> bool {
+        self.light_dir == light_dir
+            && self.resolution == resolution
+            && self.caster_distance == caster_distance
+            && (centre - self.centre_world).length() + f64::from(radius) + f64::from(slack)
+                <= f64::from(self.radius)
+    }
+}
+
+/// The anchor of the cascade for the frustum slice `[slice_near, slice_far]`, its sphere grown by
+/// `margin` (a fraction of the radius; 0 is the tight fit).
 #[must_use]
-pub fn fit_cascade(
+pub fn anchor_cascade(
     cam: &CameraFrustum,
     slice_near: f32,
     slice_far: f32,
     light_dir: Vec3,
     resolution: u32,
     caster_distance: f32,
-) -> Cascade {
+    margin: f32,
+) -> CascadeAnchor {
     // Smallest sphere on the view axis that holds the slice (centre depth from equal distances
     // to the near and far corners, kept inside the slice).
     let k = cam.tan_half_fov_y * cam.tan_half_fov_y * (1.0 + cam.aspect * cam.aspect);
@@ -239,6 +307,9 @@ pub fn fit_cascade(
         for (sx, sy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
             radius = radius.max((cam.corner(d, sx, sy) - centre).length());
         }
+    }
+    if margin > 0.0 {
+        radius *= 1.0 + margin;
     }
     // Round up to 1/16 m so tiny changes of the lens do not change the texel size.
     let radius = ((radius * 16.0).ceil() / 16.0).max(1.0 / 16.0);
@@ -255,11 +326,30 @@ pub fn fit_cascade(
     let cy = snap(axes[1].dot(centre_world));
     let range = f64::from(2.0 * radius + caster_distance);
     let z_near = axes[2].dot(centre_world) - f64::from(radius) - f64::from(caster_distance);
+    CascadeAnchor {
+        axes,
+        cx,
+        cy,
+        centre_world,
+        z_near,
+        radius,
+        range,
+        light_dir,
+        resolution,
+        caster_distance,
+    }
+}
+
+/// The cascade of `anchor` seen from the camera at world position `cam_position`.
+#[must_use]
+pub fn cascade_at(anchor: &CascadeAnchor, cam_position: DVec3) -> Cascade {
+    let axes = anchor.axes;
     // Offsets of the camera from the cascade origin in light space (small, camera-relative).
-    let tx = axes[0].dot(cam.position) - cx;
-    let ty = axes[1].dot(cam.position) - cy;
-    let tz = axes[2].dot(cam.position) - z_near;
-    let r = f64::from(radius);
+    let tx = axes[0].dot(cam_position) - anchor.cx;
+    let ty = axes[1].dot(cam_position) - anchor.cy;
+    let tz = axes[2].dot(cam_position) - anchor.z_near;
+    let r = f64::from(anchor.radius);
+    let range = anchor.range;
     let row = |axis: DVec3, scale: f64, off: f64| {
         let a = axis * scale;
         glam::Vec4::new(a.x as f32, a.y as f32, a.z as f32, (off * scale) as f32)
@@ -270,12 +360,44 @@ pub fn fit_cascade(
         row(axes[2], 1.0 / range, tz),
         glam::Vec4::new(0.0, 0.0, 0.0, 1.0),
     ];
+    let texel = 2.0 * r / f64::from(anchor.resolution);
     Cascade {
         view_proj: Mat4::from_cols(rows[0], rows[1], rows[2], rows[3]).transpose(),
         world_texel: texel as f32,
         depth_range: range as f32,
-        radius,
+        radius: anchor.radius,
     }
+}
+
+/// Fit one cascade to the frustum slice `[slice_near, slice_far]`.
+#[must_use]
+pub fn fit_cascade(
+    cam: &CameraFrustum,
+    slice_near: f32,
+    slice_far: f32,
+    light_dir: Vec3,
+    resolution: u32,
+    caster_distance: f32,
+) -> Cascade {
+    cascade_at(
+        &anchor_cascade(
+            cam,
+            slice_near,
+            slice_far,
+            light_dir,
+            resolution,
+            caster_distance,
+            0.0,
+        ),
+        cam.position,
+    )
+}
+
+/// The cascades kept between frames (see [`ShadowSettings::cache_from`]): the anchor of each and
+/// how many frames it has been in use. Owned by whoever builds the frames.
+#[derive(Debug, Clone, Default)]
+pub struct ShadowCache {
+    slots: [Option<(CascadeAnchor, u32)>; MAX_CASCADES],
 }
 
 /// Everything the backend needs to render and sample the cascades of one frame.
@@ -295,6 +417,9 @@ pub struct ShadowFrame {
     pub light_dir: Vec3,
     /// Camera-relative view-projection (contact shadows reproject with it).
     pub view_proj: Mat4,
+    /// Whether each cascade's map must be drawn this frame; `false` keeps the map of the frame
+    /// the cascade was last drawn in (a cached cascade, [`ShadowSettings::cache_from`]).
+    pub redraw: [bool; MAX_CASCADES],
 }
 
 /// Build the frame's cascades. `settings` is validated here.
@@ -302,6 +427,36 @@ pub struct ShadowFrame {
 /// # Errors
 /// Invalid settings or a zero light direction.
 pub fn build_shadow_frame(
+    settings: &ShadowSettings,
+    contact: &ContactShadowSettings,
+    camera: &Camera,
+    camera_world: DVec3,
+    aspect: f32,
+    light_dir: Vec3,
+    view_proj: Mat4,
+) -> Result<ShadowFrame, RenderError> {
+    build_shadow_frame_cached(
+        &mut ShadowCache::default(),
+        settings,
+        contact,
+        camera,
+        camera_world,
+        aspect,
+        light_dir,
+        view_proj,
+    )
+}
+
+/// [`build_shadow_frame`] keeping the cascades from [`ShadowSettings::cache_from`] on in `cache`
+/// between calls: such a cascade keeps its anchor (and so its map texels) while the camera's slice
+/// still fits inside it and it is younger than `cache_max_age` frames, and is refitted with
+/// `cache_margin` of extra radius, and flagged in [`ShadowFrame::redraw`], when not.
+///
+/// # Errors
+/// Invalid settings or a zero light direction.
+#[allow(clippy::too_many_arguments)]
+pub fn build_shadow_frame_cached(
+    cache: &mut ShadowCache,
     settings: &ShadowSettings,
     contact: &ContactShadowSettings,
     camera: &Camera,
@@ -319,16 +474,54 @@ pub fn build_shadow_frame(
     let cam = CameraFrustum::of(camera, camera_world, aspect);
     let far = settings.max_distance.max(camera.z_near * 2.0);
     let splits = cascade_splits(camera.z_near, far, settings.cascades, settings.split_lambda);
+    let mut redraw = [true; MAX_CASCADES];
     let cascades = (0..settings.cascades as usize)
         .map(|i| {
-            fit_cascade(
-                &cam,
-                splits[i],
-                splits[i + 1],
-                light_dir,
-                settings.resolution,
-                settings.caster_distance,
-            )
+            let fit = |margin: f32| {
+                anchor_cascade(
+                    &cam,
+                    splits[i],
+                    splits[i + 1],
+                    light_dir,
+                    settings.resolution,
+                    settings.caster_distance,
+                    margin,
+                )
+            };
+            if (i as u32) < settings.cache_from || settings.cache_max_age == 0 {
+                cache.slots[i] = None;
+                return fit_cascade(
+                    &cam,
+                    splits[i],
+                    splits[i + 1],
+                    light_dir,
+                    settings.resolution,
+                    settings.caster_distance,
+                );
+            }
+            let need = fit(0.0);
+            let max_age = settings.cache_max_age + (i as u32 - settings.cache_from);
+            let kept = cache.slots[i].filter(|(a, age)| {
+                *age < max_age
+                    && a.contains(
+                        need.centre_world,
+                        need.radius,
+                        // Two texels of the cached map: the filter's reach.
+                        2.0 * a.world_texel(),
+                        light_dir,
+                        settings.resolution,
+                        settings.caster_distance,
+                    )
+            });
+            let (anchor, age) = match kept {
+                Some((a, age)) => {
+                    redraw[i] = false;
+                    (a, age + 1)
+                }
+                None => (fit(settings.cache_margin), 0),
+            };
+            cache.slots[i] = Some((anchor, age));
+            cascade_at(&anchor, cam.position)
         })
         .collect();
     Ok(ShadowFrame {
@@ -339,7 +532,16 @@ pub fn build_shadow_frame(
         camera_forward: cam.forward,
         light_dir,
         view_proj,
+        redraw,
     })
+}
+
+impl ShadowSettings {
+    #[cfg(test)]
+    fn with_far(mut self, d: f32) -> Self {
+        self.max_distance = d;
+        self
+    }
 }
 
 #[cfg(test)]
@@ -496,5 +698,114 @@ mod tests {
             ..ContactShadowSettings::default()
         };
         assert!(c.validate().is_err());
+    }
+
+    fn frame_of(
+        cache: &mut ShadowCache,
+        settings: &ShadowSettings,
+        pos: DVec3,
+        yaw: f32,
+    ) -> ShadowFrame {
+        let mut cam = Camera::new(
+            engine_math::WorldPos::from_xyz(
+                engine_math::FrameRegistry::new().root(),
+                0.0,
+                0.0,
+                0.0,
+            )
+            .unwrap(),
+        );
+        cam.orientation = glam::Quat::from_rotation_y(yaw) * glam::Quat::from_rotation_x(-0.3);
+        build_shadow_frame_cached(
+            cache,
+            settings,
+            &ContactShadowSettings::default(),
+            &cam,
+            pos,
+            16.0 / 9.0,
+            Vec3::new(-0.4, -1.0, -0.3),
+            Mat4::IDENTITY,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn a_cached_cascade_is_kept_while_the_slice_fits_and_refitted_when_it_does_not() {
+        let settings = ShadowSettings {
+            enabled: true,
+            max_distance: 180.0,
+            cache_from: 2,
+            cache_margin: 0.2,
+            cache_max_age: 8,
+            ..ShadowSettings::default()
+        };
+        let mut cache = ShadowCache::default();
+        let first = frame_of(&mut cache, &settings, DVec3::new(100.0, 2.0, 50.0), 0.3);
+        assert_eq!(
+            first.redraw, [true; MAX_CASCADES],
+            "everything is drawn at first"
+        );
+        // A step of 0.5 m: the near cascades follow the camera, the far ones stay.
+        let next = frame_of(&mut cache, &settings, DVec3::new(100.5, 2.0, 50.0), 0.3);
+        assert_eq!(next.redraw, [true, true, false, false]);
+        // A kept cascade keeps its texel size and its world mapping: the camera-relative matrix
+        // moves by exactly the camera's step.
+        assert_eq!(next.cascades[3].radius, first.cascades[3].radius);
+        let p = Vec3::new(3.0, 1.0, -7.0);
+        let q = |c: &Cascade, shift: f32| {
+            let v = c.view_proj * (p + Vec3::new(shift, 0.0, 0.0)).extend(1.0);
+            v.truncate() / v.w
+        };
+        let (a, b) = (q(&first.cascades[3], 0.5), q(&next.cascades[3], 0.0));
+        assert!((a - b).length() < 1e-4, "{a} {b}");
+        // The cache has a margin: the far cascade is larger than the tight fit.
+        let tight = build_shadow_frame(
+            &ShadowSettings::default().with_far(180.0),
+            &ContactShadowSettings::default(),
+            &Camera::new(
+                engine_math::WorldPos::from_xyz(
+                    engine_math::FrameRegistry::new().root(),
+                    0.0,
+                    0.0,
+                    0.0,
+                )
+                .unwrap(),
+            ),
+            DVec3::ZERO,
+            16.0 / 9.0,
+            Vec3::new(-0.4, -1.0, -0.3),
+            Mat4::IDENTITY,
+        )
+        .unwrap();
+        assert!(first.cascades[3].radius > tight.cascades[3].radius);
+        // A jump of 80 m leaves the cached sphere: refitted and redrawn.
+        let far = frame_of(&mut cache, &settings, DVec3::new(180.0, 2.0, 50.0), 0.3);
+        assert!(far.redraw[3], "{:?}", far.redraw);
+        // Old cascades are redrawn at their age limit.
+        let mut cache = ShadowCache::default();
+        let _ = frame_of(&mut cache, &settings, DVec3::ZERO, 0.0);
+        let mut redraws = 0;
+        for _ in 0..40 {
+            redraws += usize::from(frame_of(&mut cache, &settings, DVec3::ZERO, 0.0).redraw[2]);
+        }
+        assert!((4..=5).contains(&redraws), "{redraws}");
+    }
+
+    #[test]
+    fn without_a_cache_setting_the_frame_is_the_plain_fit() {
+        let settings = ShadowSettings {
+            enabled: true,
+            ..ShadowSettings::default()
+        };
+        let mut cache = ShadowCache::default();
+        for step in 0..3 {
+            let f = frame_of(
+                &mut cache,
+                &settings,
+                DVec3::new(step as f64, 0.0, 0.0),
+                0.7,
+            );
+            assert_eq!(f.redraw, [true; MAX_CASCADES]);
+        }
     }
 }

@@ -81,6 +81,7 @@ impl FrameProfiler {
             ("cpu gpu_frame", t.gpu_frame_ms),
             ("cpu extract", t.extract_ms),
             ("cpu packet", t.packet_ms),
+            ("cpu instances", t.instances_ms),
             ("cpu submit", t.submit_ms),
             ("cpu uniforms upload", b.uniforms_ms),
             ("cpu scene encode", b.scene_encode_ms),

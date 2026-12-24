@@ -90,6 +90,11 @@ pub(crate) struct ShadowState {
     masked_instanced_layout: wgpu::PipelineLayout,
     pipelines: HashMap<CasterKind, wgpu::RenderPipeline>,
     pub(crate) map: Option<ShadowMap>,
+    /// Which cascade layers hold a drawn map (cleared when the map is reallocated); a cached
+    /// cascade is skipped only once its layer has been drawn.
+    pub(crate) drawn: [bool; MAX_CASCADES],
+    /// The same for the layers of the local atlas.
+    pub(crate) local_drawn: Vec<bool>,
     /// The local light atlas: one layer per tile (Phase 26).
     pub(crate) local: Option<ShadowMap>,
 }
@@ -157,6 +162,8 @@ impl ShadowState {
             masked_instanced_layout,
             pipelines: HashMap::new(),
             map: None,
+            drawn: [false; MAX_CASCADES],
+            local_drawn: Vec::new(),
             local: None,
         }
     }
@@ -177,6 +184,7 @@ impl ShadowState {
             return false;
         }
         self.map = Some(self.build_map(device, "shadow-map", resolution, layers));
+        self.drawn = [false; MAX_CASCADES];
         true
     }
 
@@ -196,6 +204,7 @@ impl ShadowState {
             return false;
         }
         self.local = Some(self.build_map(device, "local-shadow-atlas", resolution, layers));
+        self.local_drawn.clear();
         true
     }
 

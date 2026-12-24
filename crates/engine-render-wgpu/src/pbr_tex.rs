@@ -262,7 +262,7 @@ pub(crate) fn uniform_bytes(d: &PbrMaterialDesc<'_>) -> [u8; PBR_UNIFORM_BYTES a
         d.reflectance,
         d.normal_strength,
         d.occlusion_strength,
-        1.0,
+        1.0 + d.anti_tile.clamp(0.0, 1.0),
         if d.normal.is_some() { 1.0 } else { 0.0 },
         if d.orm.is_some() { 1.0 } else { 0.0 },
         d.alpha_cutoff,
@@ -320,6 +320,7 @@ mod tests {
             alpha_cutoff: 0.0,
             parallax: 0.0,
             sway: 0.0,
+            anti_tile: 0.0,
             label: "t",
             base: PbrMap {
                 width: 1,

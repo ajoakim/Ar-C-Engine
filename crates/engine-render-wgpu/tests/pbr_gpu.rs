@@ -225,6 +225,7 @@ fn desc() -> PbrMaterialDesc<'static> {
         alpha_cutoff: 0.0,
         parallax: 0.0,
         sway: 0.0,
+        anti_tile: 0.0,
         label: "pbr-test",
         base: PbrMap {
             width: 1,
@@ -517,4 +518,76 @@ fn parallax_occlusion_mapping_matches_the_twin() {
     }
     assert!(checked >= 12, "{checked} pixels compared");
     assert!(shifted >= 4, "only {shifted} pixels moved by the parallax");
+}
+
+/// Anti-tiling re-reads the maps through the hex tiling and scales the albedo by the large-scale
+/// mask: on a textured quad the picture changes, stays lit (mean within 25 per cent) and a
+/// material with `anti_tile` 0 is untouched (the other tests in this file match the twin).
+#[test]
+fn anti_tiling_changes_a_textured_quad_without_darkening_it() {
+    const T: u32 = 64;
+    let render = |anti: f32| -> Option<Vec<u8>> {
+        let mut b = support::any_or_skip(N, N, "pbr_gpu_anti_tile")?;
+        let mesh = quad(&mut b);
+        let pipeline = b
+            .create_pipeline(&PipelineDesc {
+                double_sided: false,
+                label: "lit",
+                shader: ShaderId::LitTextured,
+                vertex_layout: VertexLayout::PosNormalUv,
+            })
+            .unwrap();
+        let mut base = Vec::new();
+        for y in 0..T {
+            for x in 0..T {
+                base.extend([(x * 4) as u8, (y * 4) as u8, 90, 255]);
+            }
+        }
+        let mut d = desc();
+        d.base = PbrMap {
+            width: T,
+            height: T,
+            rgba8: &base,
+        };
+        d.anti_tile = anti;
+        let tex = b.create_pbr_material(&d).unwrap();
+        let packet = FramePacket {
+            frame_index: 0,
+            light: SUN,
+            fog: DistanceFog::default(),
+            passes: vec![PassPacket {
+                name: "main".into(),
+                color_target: TextureId::BACKBUFFER,
+                depth_target: Some(TextureId::DEPTH),
+                clear_color: [0.0, 0.0, 0.0, 1.0],
+                clear_depth: 0.0,
+                draws: vec![DrawCommand {
+                    blend: false,
+                    pipeline,
+                    mesh,
+                    mvp: Mat4::IDENTITY,
+                    model: Mat4::IDENTITY,
+                    normal: Mat3::IDENTITY,
+                    base_color: [1.0; 4],
+                    texture: Some(tex),
+                    morph: 0.0,
+                }],
+            }],
+            ..Default::default()
+        };
+        b.set_lights(&[]);
+        b.submit(&packet).unwrap();
+        Some(b.read_offscreen_rgba8().unwrap())
+    };
+    let (Some(off), Some(on)) = (render(0.0), render(1.0)) else {
+        return;
+    };
+    let mean = |p: &[u8]| p.iter().map(|v| f64::from(*v)).sum::<f64>() / p.len() as f64;
+    let changed = off.iter().zip(&on).filter(|(a, b)| a != b).count();
+    assert!(
+        changed * 4 > off.len(),
+        "anti-tiling changed {changed} channels"
+    );
+    let (a, b) = (mean(&off), mean(&on));
+    assert!((b / a - 1.0).abs() < 0.25, "mean {a} against {b}");
 }

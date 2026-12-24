@@ -282,6 +282,12 @@ pub struct PbrMaterialDesc<'a> {
     /// ADR-0144): the amplitude is its magnitude and the weight reaches 1 at a third of a metre
     /// instead of 12 m. 0 (the default) never moves a vertex.
     pub sway: f32,
+    /// Anti-tiling strength (v1.37, ADR-0150), 0 to 1, 0 (the default) off: the three maps are read
+    /// through a hex tiling that gives every patch of the surface its own random offset into the
+    /// tile (see [`hex_tile`]), and the albedo is varied by a large-scale mask ([`macro_gain`]) so
+    /// a texture that repeats every few metres does not show its period. Costs up to three reads
+    /// per map where two patches blend.
+    pub anti_tile: f32,
 }
 
 /// Layers of the parallax march (the shader's `POM_STEPS` is the same).
@@ -376,7 +382,10 @@ impl PbrMaterialDesc<'_> {
             self.parallax,
         ];
         // A negative sway is ground cover (v1.31): only a non-finite one is refused.
-        if !f.iter().all(|x| x.is_finite() && *x >= 0.0) || !self.sway.is_finite() {
+        if !f.iter().all(|x| x.is_finite() && *x >= 0.0)
+            || !self.sway.is_finite()
+            || !(0.0..=1.0).contains(&self.anti_tile)
+        {
             return Err(crate::RenderError::InvalidLight(
                 "pbr factor not finite or negative",
             ));
@@ -547,6 +556,7 @@ mod tests {
             alpha_cutoff: 0.0,
             parallax: 0.0,
             sway,
+            anti_tile: 0.0,
         };
         assert!(desc(-0.1).validate().is_ok() && desc(0.2).validate().is_ok());
         assert!(desc(f32::NAN).validate().is_err() && desc(f32::INFINITY).validate().is_err());

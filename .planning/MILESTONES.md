@@ -634,3 +634,7 @@ Known deferred items at close: 1 (the visual feedback todo, kept in `.planning/t
 **Archives:** [v1.0-ROADMAP.md](milestones/v1.0-ROADMAP.md), [v1.0-REQUIREMENTS.md](milestones/v1.0-REQUIREMENTS.md), [v1.0-MILESTONE-AUDIT.md](v1.0-MILESTONE-AUDIT.md)
 
 ---
+
+## v1.37 Frame budget and anti-tiling (shipped 2026-12-24)
+
+Phases 178 to 180, ADR-0150. Village tour on the Arc B580 at 1080p: 37.7 to 65.2 fps sustained (cached far cascades and light tiles, exact shader early-outs, parallel instance extraction), hex anti-tiling with CPU twin and parity row; planets byte-identical. Not locked at 60 (10 per cent of frames over 16.7 ms GPU); building geometry detail not attempted.

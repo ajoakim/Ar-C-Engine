@@ -422,6 +422,7 @@ fn cover_material(
         alpha_cutoff: 0.0,
         parallax: 0.0,
         sway: -sway,
+        anti_tile: 0.0,
         label: "cover",
         base: PbrMap {
             width: foliage::PALETTE_LEN * PALETTE_SPAN as u32,

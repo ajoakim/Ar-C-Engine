@@ -419,6 +419,7 @@ fn pbr(
         alpha_cutoff: 0.0,
         parallax: 0.0,
         sway: 0.0,
+        anti_tile: 0.0,
         label,
         base: map(&maps.base),
         normal: maps.normal.as_ref().map(map),

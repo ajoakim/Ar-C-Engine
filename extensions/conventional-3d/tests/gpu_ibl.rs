@@ -38,6 +38,7 @@ impl App for Sheet {
                     alpha_cutoff: 0.0,
                     parallax: 0.0,
                     sway: 0.0,
+                    anti_tile: 0.0,
                     label: "sheet",
                     base: PbrMap {
                         width: 4,

@@ -1,0 +1,23 @@
+# ADR-0150: Cached far shadows, cheaper lights, parallel instance extraction and hex anti-tiling
+
+Status: accepted (v1.37)
+
+## Context
+
+v1.36 left the village at 15.7 to 38.7 fps sustained on an Intel Arc B580 at 1080p (GPU 21 ms), short of 60. The user also reported textures that visibly repeat. Re-profiled with `village --bench` (release build; a dev build is 3x slower in wgpu submit and must not be compared): cascades 10.8 ms, local shadow tiles about 2800 of 4900 draw calls, scene and instanced draw fragment bound, CPU submit 9 ms, instance extraction about 3 ms.
+
+## Decision
+
+- Shadow cache (`ShadowSettings::cache_from, cache_margin, cache_max_age`; `LocalShadowSettings::cache_max_age`). `fit_cascade` is split into `anchor_cascade` and `cascade_at`; a far cascade fitted with a margin is kept while the camera's slice sphere stays inside it, and is flagged in `ShadowFrame::redraw` otherwise or at its age limit. Texel snapping is kept, so a kept map is exact for static casters. Point-light tiles are keyed by world light position and the tile matrix, refreshed every `cache_max_age` frames and staggered. The backend skips the layers that are not flagged (`ShadowState::drawn`, `local_drawn` force the first draw and reallocation) including their cull kernel. Defaults are off (bit-identical to v1.36); the village turns it on (`--no-shadow-cache` turns it off): cascades 2 and 3, margin 0.2, age 12 (+1 per later cascade), local tiles age 4. Cost: a moving caster in a kept layer shows up to that many frames late.
+- Lit shader early-outs, all exact: alpha test before lighting, a pool light out of range returns before its specular term, only occupied shadowed-light slots are evaluated, the second sun cascade is read only in the blend band. The village cluster grid reaches 400 m instead of 120 m (far lights were dropped to ambient).
+- CPU: instance matrices are built on up to four threads from 8192 instances (order kept, same arithmetic), and the per-bucket draw uniforms are one buffer write instead of one per bucket. `FrameTimings::instances_ms` (profiler row `cpu instances`) measures it.
+- Anti-tiling (`PbrMaterialDesc::anti_tile`, 0 to 1, default 0): hex tiling of the base, normal and orm reads (three random offsets per hex cell, weights the seventh power of the barycentric coordinates, `textureSampleGrad` with the screen derivatives of the original uv, a corner under 5 per cent skipped) plus a large-scale albedo mask (two octaves of value noise, up to 20 per cent at strength 1). The flag rides in `pbr.b.w` (1 + strength), so the uniform layout is unchanged. Kernel `anti_tile.wgsl` is embedded verbatim in `lit_textured.wgsl`; CPU twins in `engine_render::anti_tile`; parity row `anti-tiling` and a compute test (offsets bit-exact, weights within 1.4e-4 on the B580 and exact on WARP). Parallax occlusion mapping marches through the same reads. The village uses 1.0 on paving, tile, slate, moss and ground, 0.8 on stone, ashlar, brick and footpaths, 0.6 on plaster, none on rock or baked walls.
+- Planets: `anti_tile` is 0 for every non-village material, so the shared shader takes the old branch. `replay_dump` of `flight.path` (480x270, every frame, 3150 files) is byte-identical against the stashed tree.
+
+## Consequences
+
+- Result (3000-frame tour, B580, 1080p, release, `docs/benchmarks/village_tour_v136_rerun.txt` against `village_tour_v137.txt`): sustained 26.5 to 15.3 ms/frame (37.7 to 65.2 fps; two runs gave 66.2 and 65.2), GPU 21.4 to 10.7 ms average, cascades 10.8 to 3.0 ms, draw calls 4920 to 2060, CPU submit 9.3 to 5.4 ms. Windowed `--live --profile`: frame wall about 11 ms average (about 90 fps), p95 about 14 to 16 ms, GPU p95 13 to 16 ms.
+- Not fully solved: GPU total exceeds 16.7 ms in about 10 per cent of frames (298 of 3000), nearly all in the aerial view of the tour (seconds 45 to 50, fragment lighting bound) and the first seconds while cascades fill; 89 of 3000 frames exceed 16.7 ms wall and there is one 280 ms stall (first-frame pipeline work). Average 60 fps is met, a locked 60 is not.
+- Anti-tiling costs about 0.2 ms of GPU in the village (measured 16.6 against 16.9 ms/frame while tuning). Picture check: the repeating red-stone clusters in the paving are gone, the thatch and clay roofs show mossy patches; midground paving is slightly softer because of the blend.
+- Limits: caches show late caster motion; the cache ignores light direction changes only through the anchor (a sun that moves refits through the age limit and `contains`, tested with a fixed sun); extraction threads are plain `std::thread::scope` per frame.
+- Not done: building geometry detail, depth pre-pass, lower-LOD far foliage, a persistent instance buffer.

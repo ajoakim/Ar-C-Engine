@@ -137,31 +137,73 @@ pub fn extract_instances(
             max: MAX_INSTANCE_BATCHES,
         });
     }
-    batches
-        .iter()
-        .map(|b| {
-            let material = materials.get(b.material)?;
-            let mut models = Vec::with_capacity(b.items.len());
-            for t in &b.items {
-                let rel = frames.camera_relative_f32(t.position, camera.position)?;
-                let m = Mat4::from_scale_rotation_translation(t.scale, t.rotation, rel);
-                if !m.is_finite() {
-                    return Err(RenderError::NonFiniteTransform);
-                }
-                models.push(m);
+    let one = |b: &InstanceBatch| -> Result<ExtractedBatch, RenderError> {
+        let material = materials.get(b.material)?;
+        let mut models = Vec::with_capacity(b.items.len());
+        for t in &b.items {
+            let rel = frames.camera_relative_f32(t.position, camera.position)?;
+            let m = Mat4::from_scale_rotation_translation(t.scale, t.rotation, rel);
+            if !m.is_finite() {
+                return Err(RenderError::NonFiniteTransform);
             }
-            Ok(ExtractedBatch {
-                mesh: b.mesh,
-                pipeline,
-                base_color: material.base_color,
-                texture: material.base_color_texture,
-                bound_center: b.bound_center,
-                bound_radius: b.bound_radius,
-                models,
-            })
+            models.push(m);
+        }
+        Ok(ExtractedBatch {
+            mesh: b.mesh,
+            pipeline,
+            base_color: material.base_color,
+            texture: material.base_color_texture,
+            bound_center: b.bound_center,
+            bound_radius: b.bound_radius,
+            models,
         })
-        .collect()
+    };
+    // One matrix per instance per frame is the largest CPU cost of a crowded scene (89 000
+    // instances took 3 ms): the buckets are split over a few threads, in order (v1.37, ADR-0150).
+    let total: usize = batches.iter().map(|b| b.items.len()).sum();
+    let threads = std::thread::available_parallelism()
+        .map_or(1, usize::from)
+        .min(4);
+    if total < PARALLEL_EXTRACT_MIN || threads < 2 {
+        return batches.iter().map(one).collect();
+    }
+    // Chunks of about equal instance count, never splitting a bucket.
+    let mut cuts = vec![0usize];
+    let mut acc = 0usize;
+    for (i, b) in batches.iter().enumerate() {
+        acc += b.items.len();
+        if acc * threads >= total * cuts.len() && i + 1 < batches.len() {
+            cuts.push(i + 1);
+        }
+    }
+    cuts.push(batches.len());
+    let parts: Vec<Result<Vec<ExtractedBatch>, RenderError>> = std::thread::scope(|s| {
+        let handles: Vec<_> = cuts
+            .windows(2)
+            .map(|w| {
+                let chunk = &batches[w[0]..w[1]];
+                let one = &one;
+                s.spawn(move || chunk.iter().map(one).collect::<Result<Vec<_>, _>>())
+            })
+            .collect();
+        handles
+            .into_iter()
+            .map(|h| {
+                h.join().unwrap_or_else(|_| {
+                    Err(RenderError::Backend("instance extraction panicked".into()))
+                })
+            })
+            .collect()
+    });
+    let mut out = Vec::with_capacity(batches.len());
+    for p in parts {
+        out.extend(p?);
+    }
+    Ok(out)
 }
+
+/// Fewest instances in a frame for which the extraction is split over threads.
+const PARALLEL_EXTRACT_MIN: usize = 8192;
 
 /// Frame inputs of the instance cull: six inward view planes (camera-relative, normalised) and
 /// the distance limit.

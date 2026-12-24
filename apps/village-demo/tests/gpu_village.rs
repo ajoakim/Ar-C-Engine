@@ -678,10 +678,20 @@ fn the_culled_village_matches_the_uncovered_one_and_the_benchmark_reports() {
         return;
     }
     let spec = Spec::new("square");
-    let (_, culled) = render(spec.options(), frames(), 1.0 / 60.0).expect("culled");
+    // The cascade cache re-fits the far cascades with a margin: it is a different picture by design.
+    let (_, culled) = render(
+        Options {
+            shadow_cache: false,
+            ..spec.options()
+        },
+        frames(),
+        1.0 / 60.0,
+    )
+    .expect("culled");
     let (_, plain) = render(
         Options {
             cull: false,
+            shadow_cache: false,
             ..spec.options()
         },
         frames(),

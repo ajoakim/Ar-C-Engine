@@ -66,6 +66,7 @@ impl App for Cube {
                     alpha_cutoff: 0.0,
                     parallax: 0.0,
                     sway: 0.0,
+                    anti_tile: 0.0,
                     label: "hand",
                     base: pbr_map(&base),
                     normal: Some(pbr_map(&normal)),

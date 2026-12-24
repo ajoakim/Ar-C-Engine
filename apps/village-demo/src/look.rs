@@ -600,6 +600,17 @@ fn age_plaster(t: &mut ImportedTexture, seed: u32) {
     }
 }
 
+/// How strongly a village surface is anti-tiled (v1.37, ADR-0150): the surfaces whose photograph
+/// repeats every few metres over large areas.
+fn anti_tile_of(s: Surface) -> f32 {
+    match s {
+        Surface::Paving | Surface::Tile | Surface::Slate | Surface::Moss => 1.0,
+        Surface::Stone | Surface::CastleStone | Surface::Ashlar | Surface::Brick => 0.8,
+        s if is_wall_plaster(s) => 0.6,
+        _ => 0.0,
+    }
+}
+
 /// The plaster surfaces whose walls are drawn from a weathered wall bake (v1.25, ADR-0136).
 #[must_use]
 pub fn is_wall_plaster(s: Surface) -> bool {
@@ -1164,6 +1175,7 @@ pub fn build(
                 alpha_cutoff: if s == Surface::VineLeaf { 0.5 } else { 0.0 },
                 parallax: if heightened.is_some() { relief } else { 0.0 },
                 sway: sway_of(s) * wind,
+                anti_tile: anti_tile_of(s),
                 label: "village",
                 base: map(base),
                 normal: normal.as_ref().map(map),
@@ -1267,6 +1279,7 @@ pub fn build(
                                 alpha_cutoff: 0.0,
                                 parallax: 0.0,
                                 sway: 0.0,
+                                anti_tile: 0.0,
                                 label: "village wall",
                                 base: map(&baked.albedo),
                                 normal: Some(map(&if bump {
@@ -1331,6 +1344,7 @@ pub fn build(
         alpha_cutoff: 0.0,
         parallax: 0.0,
         sway: 0.0,
+        anti_tile: 1.0,
         label: "ground",
         base: map(&g.base),
         normal: g.normal.as_ref().map(map),
@@ -1378,6 +1392,7 @@ pub fn build(
         alpha_cutoff: 0.0,
         parallax: 0.0,
         sway: 0.0,
+        anti_tile: 0.0,
         label: "rock",
         base: map(&rock_maps.albedo),
         normal: Some(map(&if bump {
@@ -1424,6 +1439,7 @@ pub fn build(
         alpha_cutoff: 0.0,
         parallax: 0.0,
         sway: 0.0,
+        anti_tile: 0.8,
         label: "mud",
         base: map(mud_sand.as_ref().unwrap_or(&mud_tex)),
         normal: mud_photo.as_ref().map(|p| map(&p.normal)),

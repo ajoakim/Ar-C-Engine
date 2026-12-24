@@ -72,6 +72,10 @@ pub struct Options {
     pub profile: bool,
     /// Cull draws against the camera and every shadow layer's frustum (`--no-cull` draws all).
     pub cull: bool,
+    /// Keep the two far shadow cascades and the point-light shadow tiles between frames and draw
+    /// them again only when the camera outruns them (v1.37; `--no-shadow-cache` draws every one
+    /// every frame). Needs `cull`.
+    pub shadow_cache: bool,
 }
 
 impl Default for Options {
@@ -101,6 +105,7 @@ impl Default for Options {
             props: 1.0,
             profile: false,
             cull: true,
+            shadow_cache: true,
         }
     }
 }
@@ -417,6 +422,13 @@ impl App for Village {
         scene.instancing.gpu_cull = true;
         scene.instancing.shadow_cull = self.opts.cull;
         scene.instancing.draw_cull = self.opts.cull;
+        if self.opts.cull && self.opts.shadow_cache {
+            // The two far cascades are drawn again only when the camera outruns them (ADR-0150).
+            scene.shadows.cache_from = 2;
+            scene.shadows.cache_margin = 0.2;
+            scene.shadows.cache_max_age = 12;
+            scene.local_shadows.cache_max_age = 4;
+        }
         scene.instances = built.plain.clone();
         let (eye, target) = shot(&self.opts.shot, &built.tavern).ok_or_else(|| {
             SdkError::App(format!(

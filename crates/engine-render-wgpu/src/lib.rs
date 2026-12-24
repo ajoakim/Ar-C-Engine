@@ -4,6 +4,8 @@
 //! `docs/architecture/dependency-direction.md`.
 //! No other crate may depend on wgpu.
 
+#[cfg(test)]
+mod anti_tile;
 mod ao;
 mod atmo_compute;
 mod backend;

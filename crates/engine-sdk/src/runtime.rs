@@ -5,7 +5,7 @@ use engine_math::{FrameRegistry, WorldPos};
 use engine_platform::InputEvent;
 use engine_render::{
     CompiledGraph, PipelineDesc, PipelineId, PipelineSet, RenderBackend, RenderError, RenderGraph,
-    ShaderId, VertexLayout, build_shadow_frame, extract, extract_instances, extract_lights,
+    ShaderId, VertexLayout, build_shadow_frame_cached, extract, extract_instances, extract_lights,
 };
 
 use crate::app::{App, AppControl, FrameTimings, Resources, SceneState, StartupInfo};
@@ -27,6 +27,8 @@ pub struct Runtime<B: RenderBackend> {
     /// Camera position and backend size of the previous frame (post history reprojection).
     prev_camera: Option<(WorldPos, (u32, u32))>,
     prev_view_proj: Option<engine_render::Mat4>,
+    shadow_cache: engine_render::ShadowCache,
+    local_shadow_cache: engine_render::LocalShadowCache,
 }
 
 /// Movement of the camera since the previous frame (subtracted in f64, then cast) and whether
@@ -112,6 +114,8 @@ impl<B: RenderBackend> Runtime<B> {
             frame_index: 0,
             prev_camera: None,
             prev_view_proj: None,
+            shadow_cache: engine_render::ShadowCache::default(),
+            local_shadow_cache: engine_render::LocalShadowCache::default(),
         })
     }
 
@@ -316,7 +320,8 @@ impl<B: RenderBackend> Runtime<B> {
         self.backend.set_text(&text);
         self.backend.set_lights(&scene.lights);
         let shadows = if self.scene.shadows.enabled || self.scene.contact_shadows.enabled {
-            Some(build_shadow_frame(
+            Some(build_shadow_frame_cached(
+                &mut self.shadow_cache,
                 &self.scene.shadows,
                 &self.scene.contact_shadows,
                 &self.scene.camera,
@@ -362,9 +367,11 @@ impl<B: RenderBackend> Runtime<B> {
                 None
             },
             local_shadows: if self.scene.local_shadows.enabled {
-                Some(engine_render::build_local_shadow_frame(
+                Some(engine_render::build_local_shadow_frame_cached(
+                    &mut self.local_shadow_cache,
                     &self.scene.local_shadows,
                     &scene.lights,
+                    self.scene.camera.position.local(),
                 )?)
             } else {
                 None
@@ -392,6 +399,7 @@ impl<B: RenderBackend> Runtime<B> {
                 })
                 .ok();
         }
+        let t = std::time::Instant::now();
         match self.instanced.filter(|_| !self.scene.instances.is_empty()) {
             Some(pipeline) => {
                 let batches = extract_instances(
@@ -409,6 +417,7 @@ impl<B: RenderBackend> Runtime<B> {
             }
             None => self.backend.set_instances(&[], &self.scene.instancing),
         }
+        let instances_ms = ms(t);
         before_submit(&mut self.backend, app);
         let t = std::time::Instant::now();
         engine_diagnostics::tracing::info_span!("submit")
@@ -421,6 +430,7 @@ impl<B: RenderBackend> Runtime<B> {
             tick_ms,
             gpu_frame_ms,
             extract_ms,
+            instances_ms,
             packet_ms,
             submit_ms,
             backend: self.backend.timings(),

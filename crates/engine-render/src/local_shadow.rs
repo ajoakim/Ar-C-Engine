@@ -5,6 +5,7 @@
 //! tiles (+x, -x, +y, -y, +z, -z in world axes). Tiles are layers of one depth array (the atlas).
 //! At most [`MAX_LOCAL_SHADOWED`] lights cast shadows, chosen by [`importance`].
 
+use engine_math::DVec3;
 use glam::{Mat4, Vec3, Vec4};
 
 use crate::error::RenderError;
@@ -35,6 +36,11 @@ pub struct LocalShadowSettings {
     pub normal_bias: f32,
     /// How much of a shadowed light is removed in shadow, 0 to 1.
     pub strength: f32,
+    /// Frames a tile's map is kept at most (v1.37, ADR-0150): a tile whose light has not moved is
+    /// drawn again only when this many frames old (its first redraws are spread over the next
+    /// frames, so the tiles do not all refresh together); casters that move show up in the
+    /// shadow up to this many frames late. 0 (the default) draws every tile every frame.
+    pub cache_max_age: u32,
 }
 
 impl Default for LocalShadowSettings {
@@ -46,6 +52,7 @@ impl Default for LocalShadowSettings {
             depth_bias: 2.0,
             normal_bias: 1.5,
             strength: 1.0,
+            cache_max_age: 0,
         }
     }
 }
@@ -176,6 +183,26 @@ pub struct LocalShadowFrame {
     pub slots: Vec<LocalShadowSlot>,
     /// Camera-relative view-projection of every tile (`slots[i].first_tile ..`).
     pub tiles: Vec<Mat4>,
+    /// Whether each tile's map must be drawn this frame (see
+    /// [`LocalShadowSettings::cache_max_age`]); a tile that is not keeps its last map.
+    pub redraw: Vec<bool>,
+}
+
+/// What a tile's map was drawn for: the light's world position and the tile's matrix without its
+/// translation (direction, field of view, range).
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct TileKey {
+    position: DVec3,
+    linear: [f32; 12],
+    due: u64,
+}
+
+/// The tiles kept between frames (see [`LocalShadowSettings::cache_max_age`]). Owned by whoever
+/// builds the frames.
+#[derive(Debug, Clone, Default)]
+pub struct LocalShadowCache {
+    tiles: Vec<Option<TileKey>>,
+    frame: u64,
 }
 
 /// Select the shadowed lights and build their tiles. `lights` is the camera-relative extraction.
@@ -185,6 +212,26 @@ pub struct LocalShadowFrame {
 pub fn build_local_shadow_frame(
     settings: &LocalShadowSettings,
     lights: &[ExtractedLight],
+) -> Result<LocalShadowFrame, RenderError> {
+    build_local_shadow_frame_cached(
+        &mut LocalShadowCache::default(),
+        settings,
+        lights,
+        DVec3::ZERO,
+    )
+}
+
+/// [`build_local_shadow_frame`] keeping tiles between calls in `cache` (see
+/// [`LocalShadowSettings::cache_max_age`]); `camera_world` is the camera's world position, which
+/// the camera-relative lights are added to to tell whether a light has moved.
+///
+/// # Errors
+/// Invalid settings.
+pub fn build_local_shadow_frame_cached(
+    cache: &mut LocalShadowCache,
+    settings: &LocalShadowSettings,
+    lights: &[ExtractedLight],
+    camera_world: DVec3,
 ) -> Result<LocalShadowFrame, RenderError> {
     settings.validate()?;
     let mut slots = Vec::new();
@@ -215,10 +262,46 @@ pub fn build_local_shadow_frame(
             tan_half,
         });
     }
+    let age = u64::from(settings.cache_max_age);
+    cache.frame += 1;
+    cache.tiles.resize(tiles.len(), None);
+    let mut redraw = vec![true; tiles.len()];
+    for slot in &slots {
+        let position = camera_world + lights[slot.light].position.as_dvec3();
+        for t in slot.first_tile as usize..(slot.first_tile + slot.tiles) as usize {
+            let m = tiles[t].to_cols_array();
+            let mut linear = [0.0; 12];
+            linear.copy_from_slice(&m[..12]);
+            // The matrices are camera-relative, so only the linear part (rotation, lens, range)
+            // is the same from frame to frame; the position is compared in the world.
+            let kept = cache.tiles[t].filter(|k| {
+                age > 0
+                    && k.linear == linear
+                    && (k.position - position).length() < 1.0e-3
+                    && cache.frame < k.due
+            });
+            if kept.is_some() {
+                redraw[t] = false;
+            } else {
+                let due = match cache.tiles[t] {
+                    Some(k) if k.linear == linear && (k.position - position).length() < 1.0e-3 => {
+                        cache.frame + age
+                    }
+                    _ => cache.frame + 1 + t as u64 % age.max(1),
+                };
+                cache.tiles[t] = Some(TileKey {
+                    position,
+                    linear,
+                    due,
+                });
+            }
+        }
+    }
     Ok(LocalShadowFrame {
         settings: *settings,
         slots,
         tiles,
+        redraw,
     })
 }
 
@@ -329,6 +412,47 @@ mod tests {
             },
         ] {
             assert!(bad.validate().is_err());
+        }
+    }
+
+    #[test]
+    fn a_cached_tile_is_redrawn_when_its_light_moves_or_it_is_old() {
+        let settings = LocalShadowSettings {
+            enabled: true,
+            max_lights: 1,
+            cache_max_age: 4,
+            ..LocalShadowSettings::default()
+        };
+        let at = |x: f32| vec![light(LightKind::Point, Vec3::new(x, 2.0, 1.0), 5.0, 8.0)];
+        let mut cache = LocalShadowCache::default();
+        let cam = DVec3::new(1000.0, 0.0, 0.0);
+        // The same world light seen from a camera that moves: camera-relative positions change.
+        let f0 = build_local_shadow_frame_cached(&mut cache, &settings, &at(-1000.0), cam).unwrap();
+        assert!(f0.redraw.iter().all(|r| *r), "first frame draws all six");
+        let mut drawn = vec![0usize; 6];
+        for k in 1..=40 {
+            let cam = DVec3::new(1000.0 + k as f64 * 0.1, 0.0, 0.0);
+            let rel = -1000.0 - k as f32 * 0.1;
+            let f = build_local_shadow_frame_cached(&mut cache, &settings, &at(rel), cam).unwrap();
+            for (t, r) in f.redraw.iter().enumerate() {
+                drawn[t] += usize::from(*r);
+            }
+        }
+        // Each tile is redrawn about every fourth frame, not all in the same frame.
+        assert!(drawn.iter().all(|n| (9..=11).contains(n)), "{drawn:?}");
+        // A light that moves is redrawn at once.
+        let f = build_local_shadow_frame_cached(&mut cache, &settings, &at(-990.0), cam).unwrap();
+        assert!(f.redraw.iter().all(|r| *r));
+        // Off by default: every frame draws every tile.
+        let plain = LocalShadowSettings {
+            cache_max_age: 0,
+            ..settings
+        };
+        let mut c2 = LocalShadowCache::default();
+        for _ in 0..3 {
+            let f =
+                build_local_shadow_frame_cached(&mut c2, &plain, &at(0.0), DVec3::ZERO).unwrap();
+            assert!(f.redraw.iter().all(|r| *r));
         }
     }
 }

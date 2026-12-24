@@ -41,6 +41,13 @@ pub fn run(mut opts: Options, frames: u32) -> Result<String, SdkError> {
     let mut rt = Runtime::new(Engine::new(EngineConfig::default()), backend)?;
     rt.setup(&mut village)?;
     let mut prof = FrameProfiler::new(frames as usize);
+    // `ARC_BENCH_CSV=<file>`: one line per frame (tour second, wall ms, draw calls, GPU ms of the
+    // newest readback and of the shadow cascades, the scene and the instanced draw), to find
+    // where in the tour the slow frames are.
+    let mut csv = String::from(
+        "frame,tour_s,wall_ms,draws,gpu_total,cascades,local,scene,instance_draw
+",
+    );
     let mut started = Instant::now();
     for i in 0..WARMUP + frames {
         if i == WARMUP {
@@ -51,6 +58,27 @@ pub fn run(mut opts: Options, frames: u32) -> Result<String, SdkError> {
         let wall = t.elapsed().as_secs_f64() * 1.0e3;
         if i >= WARMUP {
             prof.record_frame(wall, &rt.scene().timings);
+            if let Some(g) = rt.scene().timings.backend.gpu {
+                let ms = |n: &str| {
+                    g.passes
+                        .as_slice()
+                        .iter()
+                        .find(|(k, _)| *k == n)
+                        .map_or(0.0, |p| p.1)
+                };
+                let total: f64 = g.passes.as_slice().iter().map(|p| p.1).sum();
+                csv.push_str(&format!(
+                    "{},{:.2},{wall:.2},{},{total:.2},{:.2},{:.2},{:.2},{:.2}
+",
+                    i - WARMUP,
+                    f64::from(i - WARMUP) * STEP_S,
+                    rt.scene().timings.backend.draw_calls,
+                    ms("shadow-cascades"),
+                    ms("local-shadows"),
+                    ms("scene"),
+                    ms("instance-draw")
+                ));
+            }
         }
         if i % SYNC_EVERY == SYNC_EVERY - 1 {
             // Bound the queue (a GPU slower than the recording would otherwise run out of memory);
@@ -61,6 +89,9 @@ pub fn run(mut opts: Options, frames: u32) -> Result<String, SdkError> {
         }
     }
     let queued = started.elapsed().as_secs_f64();
+    if let Ok(path) = std::env::var("ARC_BENCH_CSV") {
+        std::fs::write(&path, &csv).map_err(|e| SdkError::App(format!("{path}: {e}")))?;
+    }
     rt.backend()
         .read_offscreen_rgba8()
         .map_err(|e| SdkError::App(e.to_string()))?;

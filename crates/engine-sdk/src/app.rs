@@ -50,6 +50,9 @@ pub struct FrameTimings {
     pub extract_ms: f64,
     /// Frame packet build from the render graph.
     pub packet_ms: f64,
+    /// Camera-relative extraction of the instance buckets and their upload and cull set-up
+    /// (`RenderBackend::set_instances`).
+    pub instances_ms: f64,
     /// `RenderBackend::submit` including present.
     pub submit_ms: f64,
     /// Backend stage timings and newest GPU pass timings.

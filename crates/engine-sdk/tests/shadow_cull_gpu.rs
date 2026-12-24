@@ -19,6 +19,10 @@ const H: u32 = 240;
 struct Yard {
     shadow: bool,
     draw: bool,
+    /// Cached far cascades and light tiles: `(cache_margin, max age)`.
+    cache: Option<(f32, u32)>,
+    /// Metres the camera moves along x each frame.
+    drift: f64,
 }
 
 fn cube_mesh() -> (Vec<VertexPosNormalUv>, Vec<u32>) {
@@ -126,11 +130,15 @@ impl App for Yard {
             enabled: true,
             resolution: 1024,
             max_distance: 120.0,
+            cache_from: if self.cache.is_some() { 2 } else { 4 },
+            cache_margin: self.cache.map_or(0.0, |c| c.0),
+            cache_max_age: self.cache.map_or(0, |c| c.1),
             ..ShadowSettings::default()
         };
         scene.local_shadows = LocalShadowSettings {
             enabled: true,
             max_lights: 1,
+            cache_max_age: self.cache.map_or(0, |c| c.1),
             ..LocalShadowSettings::default()
         };
         scene.clear_color = [0.45, 0.6, 0.8, 1.0];
@@ -140,7 +148,11 @@ impl App for Yard {
         Ok(())
     }
 
-    fn update(&mut self, _dt: f64, _s: &mut SceneState) -> AppControl {
+    fn update(&mut self, _dt: f64, s: &mut SceneState) -> AppControl {
+        let p = s.camera.position;
+        if let Ok(q) = WorldPos::new(p.frame(), p.local() + DVec3::new(self.drift, 0.0, 0.0)) {
+            s.camera.position = q;
+        }
         AppControl::Continue
     }
 }
@@ -153,7 +165,22 @@ struct Shot {
 }
 
 fn render(backend: WgpuBackend, shadow: bool, draw: bool) -> Shot {
-    let mut app = Yard { shadow, draw };
+    render_with(backend, shadow, draw, None, 0.0)
+}
+
+fn render_with(
+    backend: WgpuBackend,
+    shadow: bool,
+    draw: bool,
+    cache: Option<(f32, u32)>,
+    drift: f64,
+) -> Shot {
+    let mut app = Yard {
+        shadow,
+        draw,
+        cache,
+        drift,
+    };
     let mut rt = Runtime::new(Engine::new(EngineConfig::default()), backend).expect("runtime");
     rt.setup(&mut app).expect("setup");
     for _ in 0..8 {
@@ -272,4 +299,38 @@ fn culled_shadows_and_draws_leave_the_picture_unchanged() {
             on.passes
         );
     }
+}
+
+/// A cached far cascade and light tile are a saving, not a change: with no margin and a camera that
+/// stands still the picture is bit identical and the draw calls fall; with a margin and a camera
+/// that moves it stays within a few texels of the picture that draws everything every frame.
+#[test]
+fn cached_cascades_and_tiles_keep_the_picture() {
+    let (Some(b0), Some(b1), Some(b2), Some(b3)) = (backend(), backend(), backend(), backend())
+    else {
+        return;
+    };
+    let fresh = render_with(b0, true, true, None, 0.0);
+    let kept = render_with(b1, true, true, Some((0.0, 100)), 0.0);
+    assert_eq!(
+        diff(&fresh.rgba, &kept.rgba),
+        (0, 0.0),
+        "a cached cascade must draw the same texels"
+    );
+    assert!(
+        kept.draw_calls < fresh.draw_calls,
+        "caching must skip draws ({} against {})",
+        kept.draw_calls,
+        fresh.draw_calls
+    );
+    let moving = render_with(b2, true, true, None, 0.25);
+    let moving_cached = render_with(b3, true, true, Some((0.2, 12)), 0.25);
+    save("shadow_cache_fresh", &moving.rgba, (W, H));
+    save("shadow_cache_kept", &moving_cached.rgba, (W, H));
+    let (max, bad) = diff(&moving.rgba, &moving_cached.rgba);
+    println!(
+        "moving camera: fresh {} draws, cached {} draws; max {max} bad {bad}",
+        moving.draw_calls, moving_cached.draw_calls
+    );
+    assert!(bad < 0.02, "the cached picture drifted: {bad} of channels");
 }

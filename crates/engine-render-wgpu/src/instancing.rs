@@ -505,6 +505,8 @@ impl Instancer {
         let mut draws = Vec::with_capacity(batches.len());
         let mut table = Vec::with_capacity(batches.len());
         let mut args = vec![0u32; batches.len() * 5];
+        // One write for the draw uniforms of every bucket (a write per bucket cost 1.5 ms).
+        let mut uniforms = vec![0u8; batches.len() * DRAW_UNIFORM_STRIDE as usize];
         let mut start = 0u32;
         for (i, b) in batches.iter().enumerate() {
             let count = b.models.len() as u32;
@@ -541,11 +543,9 @@ impl Instancer {
             // The draws are jittered for TAA; the culling above and below uses the exact matrix.
             let draw_vp = jitter.map_or(settings.view_proj, |j| *j * settings.view_proj);
             let uniform = DrawUniform::batch(&draw_vp, b.base_color, base);
-            queue.write_buffer_counted(
-                &self.batch_uniform,
-                i as u64 * DRAW_UNIFORM_STRIDE,
-                bytemuck::bytes_of(&uniform),
-            );
+            let at = i * DRAW_UNIFORM_STRIDE as usize;
+            uniforms[at..at + std::mem::size_of::<DrawUniform>()]
+                .copy_from_slice(bytemuck::bytes_of(&uniform));
             draws.push(BatchDraw {
                 mesh: b.mesh,
                 pipeline: b.pipeline,
@@ -558,6 +558,7 @@ impl Instancer {
             });
             start += count;
         }
+        queue.write_buffer_counted(&self.batch_uniform, 0, &uniforms);
         if gpu {
             queue.write_buffer_counted(&self.batch_tab, 0, bytemuck::cast_slice(&table));
             // Phase 2 arguments follow phase 1's.
@@ -649,6 +650,7 @@ impl Instancer {
     /// the models are), one compute pass per layer with the same kernel as the camera cull: the
     /// layer's visible list and arguments land in its own slice of the shadow buffers. Returns
     /// `false` (draw everything) when the frame did not ask for it or the kernel is missing.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn record_shadow_cull(
         &mut self,
         device: &wgpu::Device,
@@ -656,6 +658,7 @@ impl Instancer {
         layouts: &BindGroupLayouts,
         f: &InstFrame,
         vps: &[engine_render::Mat4],
+        draw: &[bool],
         encoder: &mut wgpu::CommandEncoder,
     ) -> bool {
         let (true, Some(kernel), Some(scan), Some(scatter)) = (
@@ -747,7 +750,7 @@ impl Instancer {
         }
         queue.write_buffer_counted(&sh.frames, u64::from(slot0) * FRAME_STRIDE, &frames);
         let groups = [f.total.div_ceil(INSTANCE_CULL_WORKGROUP), 1, 1];
-        for l in 0..u64::from(layers) {
+        for l in (0..u64::from(layers)).filter(|&l| draw.get(l as usize).copied().unwrap_or(true)) {
             // The bucket table with every instance count; the kernel overwrites the counts.
             encoder.copy_buffer_to_buffer(
                 &self.args,

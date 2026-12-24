@@ -221,7 +221,7 @@ pub fn setup(
     scene.contact_shadows = ContactShadowSettings::default();
     scene.clusters = ClusterSettings {
         enabled: true,
-        max_distance: 120.0,
+        max_distance: 400.0,
         ..ClusterSettings::default()
     };
     scene.local_shadows = LocalShadowSettings {

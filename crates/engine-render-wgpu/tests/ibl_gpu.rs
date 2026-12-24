@@ -189,6 +189,7 @@ fn run(case: &Case) -> Option<f32> {
         alpha_cutoff: 0.0,
         parallax: 0.0,
         sway: 0.0,
+        anti_tile: 0.0,
         label: "ibl-test",
         base: map(&base),
         normal: normal.as_deref().map(map),

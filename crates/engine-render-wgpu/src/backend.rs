@@ -437,6 +437,8 @@ pub struct WgpuBackend {
     cpu_timings: BackendTimings,
     /// View-projection of every local shadow tile of the frame (the shadow caster cull).
     local_tile_vps: Vec<engine_render::Mat4>,
+    /// Which of `local_tile_vps` are drawn this frame (the others keep their last map).
+    local_redraw: Vec<bool>,
     /// Negotiated adapter capabilities.
     caps: GpuCapabilities,
     /// The culling kernel, built when the adapter can run it.
@@ -929,6 +931,7 @@ impl WgpuBackend {
             frame_graph: FrameGraph::default(),
             cpu_timings: BackendTimings::default(),
             local_tile_vps: Vec::new(),
+            local_redraw: Vec::new(),
             caps,
             culler,
             kernels,
@@ -1040,6 +1043,8 @@ impl WgpuBackend {
                     local_tiles = l.tiles.len().min(map.layers as usize);
                     self.local_tile_vps.clear();
                     self.local_tile_vps.extend(l.tiles.iter().take(local_tiles));
+                    self.local_redraw.clear();
+                    self.local_redraw.extend(l.redraw.iter().take(local_tiles));
                     ext.local = [
                         l.slots.len() as f32,
                         1.0 / l.settings.resolution as f32,
@@ -1428,6 +1433,7 @@ impl WgpuBackend {
         packet: &FramePacket,
         inst: Option<&InstFrame>,
         culled: bool,
+        draw: &[bool],
         encoder: &mut wgpu::CommandEncoder,
         pass_ts: Option<&PassTs>,
     ) {
@@ -1442,7 +1448,16 @@ impl WgpuBackend {
             return;
         };
         let n = vps.len().min(map.layers as usize);
-        for c in 0..n {
+        let on = |c: usize| draw.get(c).copied().unwrap_or(true);
+        // The stamps bracket the layers that are drawn; with none drawn they are written alone.
+        let (first, last) = ((0..n).find(|&c| on(c)), (0..n).rev().find(|&c| on(c)));
+        if first.is_none()
+            && let Some(t) = pass_ts
+        {
+            t.stamp_begin(encoder);
+            t.stamp_end(encoder);
+        }
+        for c in (0..n).filter(|&c| on(c)) {
             let mut rp = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some(if local {
                     "local-shadow-tile"
@@ -1458,13 +1473,13 @@ impl WgpuBackend {
                     }),
                     stencil_ops: None,
                 }),
-                timestamp_writes: pass_ts.and_then(|t| t.writes(c == 0, c == n - 1)).map(
-                    |(set, b, e)| wgpu::RenderPassTimestampWrites {
+                timestamp_writes: pass_ts
+                    .and_then(|t| t.writes(Some(c) == first, Some(c) == last))
+                    .map(|(set, b, e)| wgpu::RenderPassTimestampWrites {
                         query_set: set,
                         beginning_of_pass_write_index: b,
                         end_of_pass_write_index: e,
-                    },
-                ),
+                    }),
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
@@ -1499,9 +1514,30 @@ impl WgpuBackend {
             return Ok(());
         }
         let vps: Vec<engine_render::Mat4> = f.cascades.iter().map(|c| c.view_proj).collect();
-        let culled = self.cull_shadow_casters(&vps, inst, encoder, stamps);
+        // A cached cascade is skipped once its layer holds a drawn map.
+        let draw: Vec<bool> = {
+            let drawn = self.shadow.as_ref().map(|s| s.drawn);
+            (0..vps.len())
+                .map(|c| f.redraw[c] || !drawn.is_some_and(|d| d[c]))
+                .collect()
+        };
+        let culled = self.cull_shadow_casters(&vps, &draw, inst, encoder, stamps);
         let pass_ts = stamps.pass(frame_graph::SHADOW);
-        self.record_layers(false, &vps, packet, inst, culled, encoder, pass_ts.as_ref());
+        self.record_layers(
+            false,
+            &vps,
+            packet,
+            inst,
+            culled,
+            &draw,
+            encoder,
+            pass_ts.as_ref(),
+        );
+        if let Some(s) = self.shadow.as_mut() {
+            for (c, d) in draw.iter().enumerate() {
+                s.drawn[c] |= *d;
+            }
+        }
         Ok(())
     }
 
@@ -1510,6 +1546,7 @@ impl WgpuBackend {
     fn cull_shadow_casters(
         &mut self,
         vps: &[engine_render::Mat4],
+        draw: &[bool],
         inst: Option<&InstFrame>,
         encoder: &mut wgpu::CommandEncoder,
         stamps: &mut Stamps,
@@ -1521,9 +1558,15 @@ impl WgpuBackend {
         if let Some(t) = &ts {
             t.stamp_begin(encoder);
         }
-        let on =
-            self.inst
-                .record_shadow_cull(&self.device, &self.queue, &self.layouts, f, vps, encoder);
+        let on = self.inst.record_shadow_cull(
+            &self.device,
+            &self.queue,
+            &self.layouts,
+            f,
+            vps,
+            draw,
+            encoder,
+        );
         if let Some(t) = &ts {
             t.stamp_end(encoder);
         }
@@ -1546,9 +1589,32 @@ impl WgpuBackend {
         }
         let vps: Vec<engine_render::Mat4> =
             self.local_tile_vps.iter().take(tiles).copied().collect();
-        let culled = self.cull_shadow_casters(&vps, inst, encoder, stamps);
+        // A cached tile is skipped once its layer holds a drawn map.
+        let draw: Vec<bool> = (0..vps.len())
+            .map(|t| {
+                let drawn = self.shadow.as_ref().map(|s| &s.local_drawn);
+                self.local_redraw.get(t).copied().unwrap_or(true)
+                    || !drawn.is_some_and(|d| d.get(t).copied().unwrap_or(false))
+            })
+            .collect();
+        let culled = self.cull_shadow_casters(&vps, &draw, inst, encoder, stamps);
         let pass_ts = stamps.pass(frame_graph::LOCAL_SHADOW);
-        self.record_layers(true, &vps, packet, inst, culled, encoder, pass_ts.as_ref());
+        self.record_layers(
+            true,
+            &vps,
+            packet,
+            inst,
+            culled,
+            &draw,
+            encoder,
+            pass_ts.as_ref(),
+        );
+        if let Some(s) = self.shadow.as_mut() {
+            s.local_drawn.resize(draw.len(), false);
+            for (t, d) in draw.iter().enumerate() {
+                s.local_drawn[t] |= *d;
+            }
+        }
         Ok(())
     }
 

@@ -3,6 +3,7 @@
 //! Tier 3 crate. Allowed dependencies and layering rules are documented in
 //! `docs/architecture/dependency-direction.md`.
 
+mod anti_tile;
 mod ao;
 mod atmosphere;
 mod atmosphere_ref;
@@ -43,6 +44,7 @@ mod tile_payload;
 mod water;
 mod wind;
 
+pub use anti_tile::{HexTile, hex_offset, hex_tile, macro_gain, macro_mask};
 pub use ao::{
     AO_MAX_DENOISE, AO_SLICES, AO_STEPS, AoFrame, AoSettings, DepthImage, ao_factor,
     bilateral_pixel, gtao_pixel, linear_depth,
@@ -113,9 +115,9 @@ pub use light::{
 };
 pub use lighting::LightingFrame;
 pub use local_shadow::{
-    LOCAL_SHADOW_NEAR, LocalShadowFrame, LocalShadowSettings, LocalShadowSlot, MAX_LOCAL_SHADOWED,
-    MAX_LOCAL_TILES, build_local_shadow_frame, importance, point_face, select_shadowed_lights,
-    tile_matrix,
+    LOCAL_SHADOW_NEAR, LocalShadowCache, LocalShadowFrame, LocalShadowSettings, LocalShadowSlot,
+    MAX_LOCAL_SHADOWED, MAX_LOCAL_TILES, build_local_shadow_frame, build_local_shadow_frame_cached,
+    importance, point_face, select_shadowed_lights, tile_matrix,
 };
 pub use material::{
     DirectionalLight, DistanceFog, MAX_MATERIALS, MAX_TEXTURE_DIMENSION, Material, MaterialId,
@@ -150,8 +152,9 @@ pub use residency::{Granted, SlotConfig, SlotDenied, SlotId, SlotTable};
 pub use resources::{BufferInfo, ResourceTable, TextureInfo, validate_texture_data};
 pub use scene::{DrawItem, RenderItem, RenderScene, extract};
 pub use shadow::{
-    CameraFrustum, Cascade, ContactShadowSettings, MAX_CASCADES, ShadowFrame, ShadowSettings,
-    build_shadow_frame, cascade_splits, fit_cascade, light_basis,
+    CameraFrustum, Cascade, CascadeAnchor, ContactShadowSettings, MAX_CASCADES, ShadowCache,
+    ShadowFrame, ShadowSettings, anchor_cascade, build_shadow_frame, build_shadow_frame_cached,
+    cascade_at, cascade_splits, fit_cascade, light_basis,
 };
 pub use shafts::{LightShafts, SHAFT_SAMPLES, ShaftFrame};
 pub use ssr::{

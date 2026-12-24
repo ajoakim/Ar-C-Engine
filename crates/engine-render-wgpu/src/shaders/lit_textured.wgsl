@@ -149,6 +149,101 @@ fn wind_offset(pos: vec3<f32>, phase: f32, ph: f32, amp: f32, weight: f32) -> ve
   let s = (sin(a) * 0.65 + sin(b) * 0.35 + 0.35) * amp * weight;
   return vec3<f32>(0.8 * s, 0.0, 0.6 * s);
 }
+
+// Anti-tiling (v1.37, ADR-0150): hex tiling of a repeating texture and a large-scale variation mask,
+// embedded verbatim in the lit shader (a test compares the two). The CPU twins are
+// `engine_render::hex_tile`, `hex_offset`, `macro_mask` and `macro_gain`.
+//
+// `hex_tile`: the plane is cut into triangles of a hexagonal grid; the three corners of the
+// triangle holding `uv` each own a random offset into the texture, and the three offset reads are
+// blended with weights that fall off with the seventh power of the barycentric coordinate, so
+// nearly every point shows one patch and the patches meet in narrow bands. No loop, only integer
+// hashing and `+ - * /` and `floor`, so the CPU twin is exact apart from float rounding.
+struct HexTile { o0: vec2<f32>, o1: vec2<f32>, o2: vec2<f32>, w: vec3<f32> };
+fn at_pcg(v: u32) -> u32 {
+  let s = v * 747796405u + 2891336453u;
+  let w = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u;
+  return (w >> 22u) ^ w;
+}
+// A random offset in [0, 1) squared for a corner of the hex grid.
+fn hex_offset(v: vec2<i32>) -> vec2<f32> {
+  let h = at_pcg((bitcast<u32>(v.x) * 0x9E3779B1u) ^ at_pcg(bitcast<u32>(v.y) + 0x85EBCA6Bu));
+  let g = at_pcg(h + 0x68E31DA4u);
+  return vec2<f32>(f32(h >> 8u), f32(g >> 8u)) * (1.0 / 16777216.0);
+}
+fn hex_tile(uv: vec2<f32>) -> HexTile {
+  let st = uv * 3.4641016;
+  let sk = vec2<f32>(st.x, 1.15470054 * st.y - 0.57735027 * st.x);
+  let base = floor(sk);
+  let fr = sk - base;
+  let z = 1.0 - fr.x - fr.y;
+  let s = select(0.0, 1.0, z <= 0.0);
+  let s2 = 2.0 * s - 1.0;
+  let w1 = -z * s2;
+  let w2 = s - fr.y * s2;
+  let w3 = s - fr.x * s2;
+  let b = vec2<i32>(base);
+  let si = i32(s);
+  var t: HexTile;
+  t.o0 = hex_offset(b + vec2<i32>(si, si));
+  t.o1 = hex_offset(b + vec2<i32>(si, 1 - si));
+  t.o2 = hex_offset(b + vec2<i32>(1 - si, si));
+  let a1 = w1 * w1;
+  let a2 = w2 * w2;
+  let a3 = w3 * w3;
+  let p1 = a1 * a1 * a1 * w1;
+  let p2 = a2 * a2 * a2 * w2;
+  let p3 = a3 * a3 * a3 * w3;
+  t.w = vec3<f32>(p1, p2, p3) / (p1 + p2 + p3);
+  return t;
+}
+// Large-scale variation: smooth value noise in [0, 1] over `uv` in two octaves (wavelengths of
+// about 11 and 4 texture repeats), the same for every material that asks for it.
+fn macro_cell(c: vec2<i32>, salt: u32) -> f32 {
+  let h = at_pcg((bitcast<u32>(c.x) * 0x9E3779B1u) ^ at_pcg(bitcast<u32>(c.y) + salt));
+  return f32(h >> 8u) * (1.0 / 16777216.0);
+}
+fn macro_noise(p: vec2<f32>, salt: u32) -> f32 {
+  let i = floor(p);
+  let f = p - i;
+  let u = f * f * (3.0 - 2.0 * f);
+  let c = vec2<i32>(i);
+  let a = macro_cell(c, salt);
+  let b = macro_cell(c + vec2<i32>(1, 0), salt);
+  let d = macro_cell(c + vec2<i32>(0, 1), salt);
+  let e = macro_cell(c + vec2<i32>(1, 1), salt);
+  return mix(mix(a, b, u.x), mix(d, e, u.x), u.y);
+}
+fn macro_mask(uv: vec2<f32>) -> f32 {
+  return 0.65 * macro_noise(uv * 0.09, 0x1234u) + 0.35 * macro_noise(uv * 0.25, 0x5678u);
+}
+// The albedo factor of a mask value for strength `k` (0 to 1): up to 20 percent darker or lighter.
+fn macro_gain(m: f32, k: f32) -> f32 {
+  return 1.0 + 0.2 * k * (2.0 * m - 1.0);
+}
+
+// Hex-tiled reads of one map (v1.37, ADR-0150): the corners whose weight is above 5 percent, blended
+// and renormalised. Explicit gradients (of the unshifted uv), so the mip level does not depend on
+// the offset and the reads may sit in non-uniform control flow.
+var<private> g_hex: HexTile;
+var<private> g_hex_on: bool = false;
+fn hex_read(tex: texture_2d<f32>, uv: vec2<f32>, gx: vec2<f32>, gy: vec2<f32>) -> vec4<f32> {
+  var acc = vec4<f32>(0.0);
+  var wsum = 0.0;
+  if (g_hex.w.x > 0.05) {
+    acc = acc + textureSampleGrad(tex, pbr_smp, uv + g_hex.o0, gx, gy) * g_hex.w.x;
+    wsum = wsum + g_hex.w.x;
+  }
+  if (g_hex.w.y > 0.05) {
+    acc = acc + textureSampleGrad(tex, pbr_smp, uv + g_hex.o1, gx, gy) * g_hex.w.y;
+    wsum = wsum + g_hex.w.y;
+  }
+  if (g_hex.w.z > 0.05) {
+    acc = acc + textureSampleGrad(tex, pbr_smp, uv + g_hex.o2, gx, gy) * g_hex.w.z;
+    wsum = wsum + g_hex.w.z;
+  }
+  return acc / wsum;
+}
 struct VsIn { @location(0) pos: vec3<f32>, @location(1) nrm: vec3<f32>, @location(2) uv: vec2<f32> };
 struct VsMorphIn { @location(0) pos: vec3<f32>, @location(1) nrm: vec3<f32>, @location(2) uv: vec2<f32>, @location(3) mpos: vec3<f32>, @location(4) muv: vec2<f32>, @location(5) mnrm: vec4<f32> };
 struct VsOut { @builtin(position) clip: vec4<f32>, @location(0) nrm: vec3<f32>, @location(1) uv: vec2<f32>, @location(2) rel: vec3<f32> };
@@ -258,6 +353,11 @@ fn pool_light(l: Light, rel: vec3<f32>, n: vec3<f32>, v: vec3<f32>) -> vec3<f32>
       let span = max(l.cone.x - l.cone.y, 1.0e-6);
       let t = clamp((dot(-to_l, l.dir_range.xyz) - l.cone.y) / span, 0.0, 1.0);
       s = s * (t * t * (3.0 - 2.0 * t));
+    }
+    // Out of range or outside the cone: every term below is a product with `s`, so it adds 0. A
+    // cluster's list holds the lights that reach the cluster, not the pixel (v1.37, ADR-0150).
+    if (s <= 0.0) {
+      return vec3<f32>(0.0);
     }
   }
   let ndl = max(dot(n, to_l), 0.0);
@@ -372,8 +472,19 @@ fn pool_lights(rel: vec3<f32>, n: vec3<f32>, v: vec3<f32>) -> vec3<f32> {
       sum = sum + pool_light(light_pool[cluster_data[base + 1u + j]], rel, n, v);
     }
   }
-  if (ext.local.x > 0.5) {
-    sum = sum + slot_term(0, rel, n, v) + slot_term(1, rel, n, v) + slot_term(2, rel, n, v) + slot_term(3, rel, n, v);
+  // Only the slots that hold a light: a dead slot adds exactly 0 (v1.37, ADR-0150).
+  let slots = i32(ext.local.x + 0.5);
+  if (slots > 0) {
+    sum = sum + slot_term(0, rel, n, v);
+  }
+  if (slots > 1) {
+    sum = sum + slot_term(1, rel, n, v);
+  }
+  if (slots > 2) {
+    sum = sum + slot_term(2, rel, n, v);
+  }
+  if (slots > 3) {
+    sum = sum + slot_term(3, rel, n, v);
   }
   return sum;
 }
@@ -450,8 +561,10 @@ fn sun_visibility(rel: vec3<f32>, n: vec3<f32>, ndl: f32) -> f32 {
   let band = max(shadow.params.z * (hi - lo), 1.0e-4);
   let t = select(0.0, clamp((depth - (hi - band)) / band, 0.0, 1.0), c + 1 < cnt);
   let v1 = shadow_tap(c, rel, n, ndl);
-  let v2 = shadow_tap(c2, rel, n, ndl);
-  return mix(v1, v2, t);
+  if (t <= 0.0) {
+    return v1;
+  }
+  return mix(v1, shadow_tap(c2, rel, n, ndl), t);
 }
 
 fn shadow_tint(depth: f32) -> vec3<f32> {
@@ -670,6 +783,9 @@ fn pbr_perturb(f: Tbn, ng: vec3<f32>, ts: vec3<f32>) -> vec3<f32> {
 const POM_STEPS: i32 = 16;
 const POM_MIN_COS: f32 = 0.12;
 fn pom_depth(uv: vec2<f32>, gx: vec2<f32>, gy: vec2<f32>) -> f32 {
+  if (g_hex_on) {
+    return 1.0 - hex_read(orm_tex, uv, gx, gy).w;
+  }
   return 1.0 - textureSampleGrad(orm_tex, pbr_smp, uv, gx, gy).w;
 }
 fn pom_uv(uv: vec2<f32>, view_ts: vec3<f32>, depth: f32) -> vec2<f32> {
@@ -703,23 +819,54 @@ fn main_pbr(i: VsOut) -> vec4<f32> {
   var n = ng;
   var uv = i.uv;
   let fr_ts = pbr_frame(ng, i.rel, i.uv);
+  // Anti-tiling: `pbr.b.w` is 1 plus the strength.
+  let anti = pbr.b.w - 1.0;
+  let gx = dpdx(i.uv);
+  let gy = dpdy(i.uv);
+  g_hex_on = anti > 0.0;
+  if (g_hex_on) {
+    g_hex = hex_tile(i.uv);
+  }
   if (pbr.c.w > 0.0 && pbr.c.y > 0.5) {
     let e = -normalize(i.rel);
     uv = pom_uv(i.uv, vec3<f32>(dot(e, fr_ts.t), dot(e, fr_ts.b), dot(e, ng)), pbr.c.w);
   }
   if (pbr.c.x > 0.5) {
-    let t = textureSample(normal_tex, pbr_smp, uv).xyz * 2.0 - 1.0;
+    var t = vec3<f32>(0.0);
+    if (anti > 0.0) {
+      t = hex_read(normal_tex, uv, gx, gy).xyz * 2.0 - 1.0;
+    } else {
+      t = textureSample(normal_tex, pbr_smp, uv).xyz * 2.0 - 1.0;
+    }
     n = pbr_perturb(fr_ts, ng, vec3<f32>(t.xy * pbr.b.y, t.z));
   }
-  let tex = textureSample(base_tex, pbr_smp, uv) * draw.base_color;
+  var tex = vec4<f32>(0.0);
+  if (anti > 0.0) {
+    let b = hex_read(base_tex, uv, gx, gy);
+    tex = vec4<f32>(b.rgb * macro_gain(macro_mask(i.uv), anti), b.a) * draw.base_color;
+  } else {
+    tex = textureSample(base_tex, pbr_smp, uv) * draw.base_color;
+  }
   var rough = pbr.a.x;
   var metal = pbr.a.y;
   var occl = 1.0;
   if (pbr.c.y > 0.5) {
-    let o = textureSample(orm_tex, pbr_smp, uv).xyz;
+    var o = vec3<f32>(0.0);
+    if (anti > 0.0) {
+      o = hex_read(orm_tex, uv, gx, gy).xyz;
+    } else {
+      o = textureSample(orm_tex, pbr_smp, uv).xyz;
+    }
     occl = mix(1.0, o.x, pbr.b.z);
     rough = rough * o.y;
     metal = metal * o.z;
+  }
+  // Alpha test (glTF `MASK`): `pbr.c.z` is the cutoff, 0 for none. After every derivative use (the
+  // frame, the three map reads), so the discarded fragment still took part in them, and before the
+  // lighting, so a cut-out leaf does not pay for shading it never shows (v1.37, ADR-0150). The CPU
+  // twin is `engine_render::alpha_test_passes`.
+  if (pbr.c.z > 0.0 && tex.a < pbr.c.z) {
+    discard;
   }
   let refl = pbr.b.x;
   g_f0 = vec3<f32>(0.16 * refl * refl * (1.0 - metal)) + tex.rgb * metal;
@@ -765,11 +912,6 @@ fn main_pbr(i: VsOut) -> vec4<f32> {
   var color = vec4<f32>(base * (1.0 - g_coat_k * fcv) + g_coat + env_coat * (g_coat_k * fcv * occl), tex.a);
   if (shadow.params.x > 0.5 && shadow.bias.z > 0.5) {
     color = vec4<f32>(color.rgb * shadow_tint(dot(i.rel, shadow.cam_fwd.xyz)), color.a);
-  }
-  // Alpha test (glTF `MASK`): `pbr.c.z` is the cutoff, 0 for none. After every derivative use, so the
-  // discarded fragment still took part in them; the CPU twin is `engine_render::alpha_test_passes`.
-  if (pbr.c.z > 0.0 && tex.a < pbr.c.z) {
-    discard;
   }
   // Phase 86 (ADR-0102): the emissive factor of the material, added before the fog.
   color = vec4<f32>(color.rgb + pbr.d.xyz, color.a);
