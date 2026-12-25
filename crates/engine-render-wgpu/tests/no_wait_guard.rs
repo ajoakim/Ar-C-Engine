@@ -9,7 +9,7 @@ use std::path::Path;
 /// setup paths. None is called by the `ComputeHost` methods or by `gpu_frame`.
 const PINNED: &[(&str, usize)] = &[
     ("ao.rs", 1),
-    ("backend.rs", 8),
+    ("backend.rs", 9), // one is the frame pacer: waits for the submission 3 frames back, never the current one
     ("cloud_shape.rs", 1), // test readback
     ("instancing.rs", 1),
     ("post.rs", 1), // test readback of the cloud-shadow mask
