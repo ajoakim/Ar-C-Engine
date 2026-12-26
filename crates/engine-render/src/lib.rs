@@ -8,6 +8,7 @@ mod ao;
 mod atmosphere;
 mod atmosphere_ref;
 mod backend;
+mod bounce;
 mod camera;
 mod cluster;
 mod compute;
@@ -69,6 +70,7 @@ pub use backend::{
     encode_lit_morph_color_vertices, encode_lit_morph_vertices, encode_lit_vertices,
     encode_vertices, pack_snorm16_normal, validate_indices,
 };
+pub use bounce::{BounceBox, BounceLight, BounceScene, bake_bounce_volume};
 pub use camera::Camera;
 pub use cluster::{
     ClusterFrame, ClusterLists, ClusterSettings, MAX_CLUSTERS, MAX_PER_CLUSTER, assign_lights,

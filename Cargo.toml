@@ -118,6 +118,10 @@ opt-level = 2
 [profile.dev.package.village-demo]
 opt-level = 2
 
+# The village bakes its bounce-light volume at start (ADR-0152): 6700 probes of 96 rays.
+[profile.dev.package.engine-render]
+opt-level = 2
+
 [profile.dev.package.image]
 opt-level = 3
 

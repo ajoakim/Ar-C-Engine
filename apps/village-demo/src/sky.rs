@@ -142,13 +142,15 @@ pub const CLOUD_PHASE_S: f32 = 450_000.0;
 
 /// Radiance of the ground the environment sees below the horizon (v1.38): the cobbles' warm
 /// albedo lit by the sun, so a shaded wall (whose normal is level) takes the warm bounce of the
-/// sunlit street in its ambient term; at the blue hour a dim warm glow of the lamps stands in.
-fn ground_bounce(elevation_deg: f32, sun: [f32; 3]) -> Vec3 {
+/// sunlit street in its ambient term; at the blue hour a dim warm glow of the lamps stands in. With
+/// the baked bounce volume (v1.39) the streets' own sunlit cobbles and walls come from the volume,
+/// so the environment keeps 0.35 of the lit term for the open country.
+fn ground_bounce(elevation_deg: f32, sun: [f32; 3], volume: bool) -> Vec3 {
     let albedo = Vec3::new(0.34, 0.26, 0.18);
     let lit = elevation_deg.to_radians().sin().max(0.0);
     let day = 1.0 - night(elevation_deg);
     Vec3::new(0.05, 0.045, 0.04) * (1.0 + 4.0 * day)
-        + albedo * Vec3::from(sun) * (lit * 0.9)
+        + albedo * Vec3::from(sun) * (lit * if volume { 0.35 } else { 0.9 })
         + Vec3::new(0.07, 0.045, 0.02) * night(elevation_deg)
 }
 
@@ -158,6 +160,7 @@ pub fn setup(
     elevation_deg: f32,
     azimuth_deg: f32,
     snow: bool,
+    bounce_volume: bool,
 ) -> Result<(), SdkError> {
     let pal = palette(elevation_deg);
     let mut a =
@@ -209,7 +212,7 @@ pub fn setup(
     let sky = SkyGradient {
         zenith: pal.zenith,
         horizon: pal.horizon,
-        ground: ground_bounce(elevation_deg, sun.color),
+        ground: ground_bounce(elevation_deg, sun.color, bounce_volume),
         sun_dir: to_sun,
         sun: Vec3::new(sun.color[0], sun.color[1], sun.color[2]) * 2.0,
         sun_sharpness: 6.0,

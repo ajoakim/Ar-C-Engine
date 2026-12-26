@@ -335,11 +335,16 @@ mod tests {
         for seed in 1..40 {
             let spec = TownSpec::from_seed(seed, 7.0, 9.0, 3);
             let (parts, _) = townhouse(&spec);
-            // The glass of the front wall sits behind the wall plane, which is at depth / 2.
+            // The glass of the front wall sits behind the wall plane, which is at depth / 2. The
+            // bulge (v1.39) moves the wall itself by up to 0.2 m, so the plane is the unbulged one.
+            let (straight, _) = townhouse(&TownSpec {
+                bulge: 0.0,
+                ..spec.clone()
+            });
             let front = spec.depth * 0.5;
             let glass: Vec<f32> = [Surface::Window, Surface::Ceramic]
                 .iter()
-                .filter_map(|s| parts.0.get(s))
+                .filter_map(|s| straight.0.get(s))
                 .flat_map(|m| m.vertices.iter())
                 .filter(|v| (v.position[2] - front).abs() < 0.4 && v.position[1] < spec.ground)
                 .map(|v| v.position[2] - front)

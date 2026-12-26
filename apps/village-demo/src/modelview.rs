@@ -142,7 +142,13 @@ impl App for ModelView {
                 yaw.cos() * pitch.cos(),
             ) * dist;
 
-        sky::setup(scene, self.opts.sun_deg, self.opts.azimuth_deg, false)?;
+        sky::setup(
+            scene,
+            self.opts.sun_deg,
+            self.opts.azimuth_deg,
+            false,
+            false,
+        )?;
         scene.instancing.gpu_cull = true;
         scene.oit.enabled = true;
         // Sky lighting and shadows reach as far as the model is big, not the village's 180 m.

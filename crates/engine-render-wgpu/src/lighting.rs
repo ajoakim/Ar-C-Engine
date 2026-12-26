@@ -18,7 +18,7 @@ pub(crate) const EXT_BYTES: u64 = 272;
 /// Most shadow atlas tiles (four point lights of six faces).
 pub(crate) const MAX_LOCAL_TILES: u64 = 24;
 /// Most probes of a volume.
-pub(crate) const MAX_PROBES: u64 = 4096;
+pub(crate) const MAX_PROBES: u64 = 8192;
 
 /// Shader mode: the old uniform loop (at most 16 lights).
 pub(crate) const MODE_UNIFORM: u32 = 0;
@@ -49,7 +49,8 @@ pub(crate) struct ExtUniform {
     /// Probe volume origin (camera-relative) and spacing.
     pub probe_origin: [f32; 4],
     pub probe_dims: [u32; 4],
-    /// x probe strength, y image-based lighting intensity (0 = off).
+    /// x probe strength, y image-based lighting intensity (0 = off), z probe fade distance (0 =
+    /// the volume replaces the ambient).
     pub probe_params: [f32; 4],
     /// x normal bias in texels, y tile resolution.
     pub local2: [f32; 4],

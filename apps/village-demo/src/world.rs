@@ -3,7 +3,7 @@
 //! between them, the gate, walls, bridge and church. CPU data only; nothing here knows the
 //! renderer.
 
-use conventional_3d::kit::{self, HouseSpec, RoofKind, Surface, TownSpec, hash01};
+use conventional_3d::kit::{self, HouseSpec, RoofKind, RoofShape, Surface, TownSpec, hash01};
 
 /// Height of the water plane (the river).
 pub const WATER_LEVEL: f32 = 0.0;
@@ -455,7 +455,7 @@ pub fn tavern_spec() -> HouseSpec {
 /// The tavern's outside in the town kit: the same walls, door and storeys as `tavern_spec`.
 #[must_use]
 pub fn tavern_town_spec() -> TownSpec {
-    use conventional_3d::kit::{Pattern, RoofShape};
+    use conventional_3d::kit::Pattern;
     let mut s = TownSpec::from_seed(31, 12.0, 9.0, 2);
     s.ground = 3.0;
     s.storey = 3.0;
@@ -485,6 +485,8 @@ pub fn tavern_town_spec() -> TownSpec {
     s.shed = false;
     s.skew = 0.0;
     s.eave = 0.5;
+    s.bay = None;
+    s.bulge = 0.0;
     s
 }
 
@@ -527,6 +529,35 @@ fn row(
         if (i == 0 || i + 1 == widths.len()) && hash01(hs, 9) > 0.55 && w > 5.0 {
             spec.turret = Some(if i == 0 { -1 } else { 1 });
         }
+        // Larger forms (v1.39): a fifth of the houses are hipped (the hip toward the street), a
+        // tenth half-hipped, and the wide upper-storey houses without a wing or a turret often
+        // carry a canted timber bay on corbels instead of an oriel.
+        let form = hash01(hs, 50);
+        if form < 0.32 {
+            spec.roof = if form < 0.21 {
+                RoofShape::Hip
+            } else {
+                RoofShape::HalfHip
+            };
+            // The ridge runs the long way, so the hips are at the ends.
+            spec.gable_front = depth >= spec.width;
+            spec.wing = None;
+            spec.skew = 0.0;
+            if spec.gable_front {
+                spec.dormers = 0;
+            }
+        }
+        if nf > 1
+            && w >= 5.8
+            && spec.wing.is_none()
+            && spec.turret.is_none()
+            && hash01(hs, 51) > 0.45
+        {
+            let room = w * 0.5 - 1.5 - 0.5;
+            spec.bay = Some(room * (2.0 * hash01(hs, 52) - 1.0));
+            spec.oriel = None;
+            spec.balcony = false;
+        }
         // Less boxy (v1.21): steeper roofs, deeper jetties, more dormers, oriels and chimneys,
         // and a setback that breaks the line of the street.
         spec.pitch *= 1.0 + 0.45 * hash01(hs, 40);
@@ -540,7 +571,7 @@ fn row(
         if !spec.gable_front {
             spec.dormers = 1 + (hash01(hs, 43) * 2.9) as u32;
         }
-        if nf > 1 && w > 5.5 && spec.oriel.is_none() && hash01(hs, 44) > 0.6 {
+        if nf > 1 && w > 5.5 && spec.oriel.is_none() && spec.bay.is_none() && hash01(hs, 44) > 0.6 {
             spec.oriel = Some(w * (hash01(hs, 45) - 0.5) * 0.5);
         }
         if spec.chimney.is_none() && hash01(hs, 46) > 0.4 {
@@ -1628,6 +1659,32 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_third_of_the_houses_differ_from_the_plain_gabled_box_in_silhouette() {
+        let houses: Vec<_> = buildings()
+            .into_iter()
+            .filter_map(|p| match p.kind {
+                Kind::House(s) => Some(s),
+                _ => None,
+            })
+            .collect();
+        let differs = |s: &TownSpec| {
+            s.roof != RoofShape::Gable || s.bay.is_some() || s.wing.is_some() || s.turret.is_some()
+        };
+        let n = houses.iter().filter(|s| differs(s)).count();
+        let hips = houses.iter().filter(|s| s.roof != RoofShape::Gable).count();
+        let bays = houses.iter().filter(|s| s.bay.is_some()).count();
+        println!(
+            "{n} of {} houses differ ({hips} hipped, {bays} with a bay)",
+            houses.len()
+        );
+        assert!(
+            n * 3 >= houses.len() && hips >= 8 && bays >= 8,
+            "{n} of {} ({hips} hipped, {bays} bays)",
+            houses.len()
+        );
     }
 
     #[test]

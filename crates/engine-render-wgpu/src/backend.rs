@@ -1119,10 +1119,11 @@ impl WgpuBackend {
                 );
                 self.probes_uploaded = v.id;
             }
-            ext.mode[3] = 1;
+            // 1: the volume replaces the ambient; 2: it is added to it and fades outside the grid.
+            ext.mode[3] = if p.fade > 0.0 { 2 } else { 1 };
             ext.probe_origin = [p.origin_rel.x, p.origin_rel.y, p.origin_rel.z, v.spacing];
             ext.probe_dims = [v.dims[0], v.dims[1], v.dims[2], 0];
-            ext.probe_params = [p.strength, 0.0, 0.0, 0.0];
+            ext.probe_params = [p.strength, 0.0, p.fade, 0.0];
         }
         self.ibl_intensity = 0.0;
         if let Some(ibl) = lighting.ibl.as_ref() {

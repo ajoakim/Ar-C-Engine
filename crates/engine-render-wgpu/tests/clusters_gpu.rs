@@ -438,6 +438,7 @@ fn local_shadow_check(mut b: WgpuBackend) {
         &engine_render::ProbeSettings {
             enabled: true,
             strength: 1.0,
+            fade: 0.0,
         },
     )
     .unwrap();

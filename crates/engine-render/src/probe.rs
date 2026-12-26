@@ -15,7 +15,7 @@ use glam::{DVec3, Vec3};
 use crate::error::RenderError;
 
 /// Most probes in one volume.
-pub const MAX_PROBES: usize = 4096;
+pub const MAX_PROBES: usize = 8192;
 const Y00: f32 = 0.282_094_8;
 const Y1: f32 = 0.488_602_5;
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
@@ -30,6 +30,10 @@ pub struct ProbeSettings {
     pub enabled: bool,
     /// Scale of the probe ambient.
     pub strength: f32,
+    /// 0 (default): the volume replaces the ambient and clamps at its edge. Above 0 the volume is
+    /// *added* to the ambient (the environment or the constant) and fades to nothing over this
+    /// many metres outside the grid (v1.39: baked bounce light, see `bake_bounce_volume`).
+    pub fade: f32,
 }
 
 impl Default for ProbeSettings {
@@ -37,6 +41,7 @@ impl Default for ProbeSettings {
         Self {
             enabled: false,
             strength: 1.0,
+            fade: 0.0,
         }
     }
 }
@@ -128,6 +133,23 @@ impl ProbeVolume {
         std::array::from_fn(|c| {
             (sh[0][c] + sh[1][c] * n.y + sh[2][c] * n.z + sh[3][c] * n.x).max(0.0)
         })
+    }
+}
+
+impl ProbeVolume {
+    /// The additive form of [`evaluate`](Self::evaluate): the ambient of the volume times a weight
+    /// that is 1 inside the grid and falls smoothly to 0 over `fade` metres outside it. The CPU
+    /// twin of the shader's additive mode (`ProbeSettings::fade > 0`).
+    #[must_use]
+    pub fn evaluate_added(&self, p: Vec3, n: Vec3, fade: f32) -> [f32; 3] {
+        let top = Vec3::new(
+            (self.dims[0] - 1) as f32,
+            (self.dims[1] - 1) as f32,
+            (self.dims[2] - 1) as f32,
+        ) * self.spacing;
+        let t = (1.0 - (p - p.clamp(Vec3::ZERO, top)).length() / fade).clamp(0.0, 1.0);
+        let w = t * t * (3.0 - 2.0 * t);
+        self.evaluate(p, n).map(|c| c * w)
     }
 }
 
@@ -229,6 +251,8 @@ pub struct ProbeFrame {
     pub origin_rel: Vec3,
     /// Scale of the probe ambient.
     pub strength: f32,
+    /// Fade distance of the additive mode (0 = the volume replaces the ambient).
+    pub fade: f32,
 }
 
 impl ProbeFrame {
@@ -244,10 +268,14 @@ impl ProbeFrame {
         if !(settings.strength.is_finite() && (0.0..=16.0).contains(&settings.strength)) {
             return Err(RenderError::InvalidLight("probe strength out of range"));
         }
+        if !(settings.fade.is_finite() && (0.0..=1.0e3).contains(&settings.fade)) {
+            return Err(RenderError::InvalidLight("probe fade out of range"));
+        }
         Ok(Self {
             volume: volume.clone(),
             origin_rel: (volume.origin - camera_local).as_vec3(),
             strength: settings.strength,
+            fade: settings.fade,
         })
     }
 }
@@ -305,6 +333,6 @@ mod tests {
         assert!((vol.evaluate(Vec3::new(9.0, 0.0, 0.0), Vec3::Y)[0] - 1.0).abs() < 1e-6);
         assert!(ProbeVolume::new(DVec3::ZERO, 1.0, [2, 1, 1], vec![a]).is_err());
         assert!(ProbeVolume::new(DVec3::ZERO, 0.0, [1, 1, 1], vec![a]).is_err());
-        assert!(ProbeVolume::new(DVec3::ZERO, 1.0, [17, 17, 17], vec![a; 4913]).is_err());
+        assert!(ProbeVolume::new(DVec3::ZERO, 1.0, [26, 26, 26], vec![a; 17576]).is_err());
     }
 }

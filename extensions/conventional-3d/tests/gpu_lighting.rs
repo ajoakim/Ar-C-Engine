@@ -645,3 +645,68 @@ fn a_baked_probe_volume_replaces_the_constant_ambient_and_matches_its_cpu_twin()
         "GPU probe ambient differs from the CPU twin by {worst}"
     );
 }
+
+fn bounce_volume() -> ProbeVolume {
+    let mut sh = [[0.0f32; 3]; 4];
+    sh[0] = [0.3, 0.1, 0.0];
+    sh[2] = [0.0, 0.05, 0.1];
+    ProbeVolume::new(
+        BASE + DVec3::new(-1.0, 0.5, 0.0),
+        2.0,
+        [2, 2, 2],
+        vec![sh; 8],
+    )
+    .expect("volume")
+}
+
+#[test]
+fn an_added_probe_volume_fades_out_and_matches_its_cpu_twin() {
+    let mut shot = probe_scene();
+    shot.boxes.clear();
+    shot.tweak = |s| {
+        s.probes = Some(bounce_volume());
+        s.probe_settings.enabled = true;
+        s.probe_settings.fade = 4.0;
+    };
+    let Some(off) = render(&probe_scene_open(), "bounce_off") else {
+        return;
+    };
+    let on = render(&shot, "bounce_on").expect("adapter");
+    let vol = bounce_volume();
+    let mut worst = 0.0f32;
+    // Inside the grid, half way through the fade, and far outside (the constant ambient only).
+    for p in [
+        DVec3::new(0.0, 0.0, 1.0),
+        DVec3::new(3.0, 0.0, 1.0),
+        DVec3::new(-7.0, 0.0, 3.0),
+    ] {
+        let (px, py) = on.project(p).expect("on screen");
+        let got = on.pixel(px, py);
+        let amb = vol.evaluate_added((BASE + p - vol.origin).as_vec3(), Vec3::Y, 4.0);
+        for c in 0..3 {
+            let want = encode_srgb(0.6 * (0.3 + amb[c])) * 255.0;
+            worst = worst.max((want - f32::from(got[c])).abs());
+        }
+    }
+    println!("added probe volume vs CPU twin: worst channel difference {worst:.2}/255");
+    assert!(
+        worst < 3.0,
+        "GPU additive probe differs from the CPU twin by {worst}"
+    );
+    // The far point is the same with and without the volume; the point inside is brighter.
+    let (far, near) = (DVec3::new(-7.0, 0.0, 3.0), DVec3::new(0.0, 0.0, 1.0));
+    assert!(
+        (on.luma(far) - off.luma(far)).abs() < 1.0,
+        "the volume leaks outside its fade"
+    );
+    assert!(
+        on.luma(near) > off.luma(near) + 8.0,
+        "the volume adds nothing inside"
+    );
+}
+
+fn probe_scene_open() -> Shot {
+    let mut s = probe_scene();
+    s.boxes.clear();
+    s
+}

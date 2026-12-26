@@ -2,7 +2,7 @@
 //! `--live` it opens a window.
 //!
 //! `village [--shot <name|all>] [--out <dir>] [--size <w>x<h>] [--weather dry|wet|snow]
-//! [--sun <degrees>] [--azimuth <degrees>] [--time <seconds>] [--frames <n>] [--assets <dir>] [--script <file.rhai>] [--tour <file.ron>] [--no-bump] [--tonemap aces|filmic|neutral|reinhard] [--grain <0..0.5>] [--aberration <0..0.05>] [--dof <0..12>] [--ssr <0..1>] [--pom <0..4>] [--ao <0..2>] [--shafts <0..2>] [--cloud-shadow <km 0..20>] [--wind <0..2>] [--props <0..1>] [--procedural-textures] [--photo-assets <dir>] [--model <file.glb> [--model-yaw <degrees>] [--model-dist <metres>] [--model-max-tex <pixels>] [--model-hide <name,name>] [--model-metallic <0..1>] [--model-exposure <stops>]] [--live] [--profile] [--no-cull] [--no-shadow-cache] [--bench <file> [--bench-frames <n>]]`
+//! [--sun <degrees>] [--azimuth <degrees>] [--time <seconds>] [--frames <n>] [--assets <dir>] [--script <file.rhai>] [--tour <file.ron>] [--no-bump] [--tonemap aces|filmic|neutral|reinhard] [--grain <0..0.5>] [--aberration <0..0.05>] [--dof <0..12>] [--ssr <0..1>] [--pom <0..4>] [--ao <0..2>] [--bounce <0..2>] [--shafts <0..2>] [--cloud-shadow <km 0..20>] [--wind <0..2>] [--props <0..1>] [--procedural-textures] [--photo-assets <dir>] [--model <file.glb> [--model-yaw <degrees>] [--model-dist <metres>] [--model-max-tex <pixels>] [--model-hide <name,name>] [--model-metallic <0..1>] [--model-exposure <stops>]] [--live] [--profile] [--no-cull] [--no-shadow-cache] [--bench <file> [--bench-frames <n>]]`
 #![allow(clippy::result_large_err)]
 
 use std::path::{Path, PathBuf};
@@ -12,7 +12,7 @@ use village_demo::headless::{render, write_png};
 use village_demo::look::Weather;
 use village_demo::scene::{Options, SHOTS, Village};
 
-const USAGE: &str = "usage: village [--shot <name|all>] [--out <dir>] [--size <w>x<h>] [--weather dry|wet|snow] [--sun <degrees>] [--azimuth <degrees>] [--time <seconds>] [--frames <n>] [--assets <dir>] [--no-bump] [--tonemap aces|filmic|neutral|reinhard] [--grain <0..0.5>] [--aberration <0..0.05>] [--dof <0..12>] [--ssr <0..1>] [--pom <0..4>] [--shafts <0..2>] [--cloud-shadow <km 0..20>] [--wind <0..2>] [--props <0..1>] [--procedural-textures] [--photo-assets <dir>] [--model <file.glb> [--model-yaw <degrees>] [--model-dist <metres>] [--model-max-tex <pixels>] [--model-hide <name,name>] [--model-metallic <0..1>] [--model-exposure <stops>]] [--live] [--profile] [--no-cull] [--no-shadow-cache] [--bench <file> [--bench-frames <n>]]";
+const USAGE: &str = "usage: village [--shot <name|all>] [--out <dir>] [--size <w>x<h>] [--weather dry|wet|snow] [--sun <degrees>] [--azimuth <degrees>] [--time <seconds>] [--frames <n>] [--assets <dir>] [--no-bump] [--tonemap aces|filmic|neutral|reinhard] [--grain <0..0.5>] [--aberration <0..0.05>] [--dof <0..12>] [--ssr <0..1>] [--pom <0..4>] [--ao <0..2>] [--bounce <0..2>] [--shafts <0..2>] [--cloud-shadow <km 0..20>] [--wind <0..2>] [--props <0..1>] [--procedural-textures] [--photo-assets <dir>] [--model <file.glb> [--model-yaw <degrees>] [--model-dist <metres>] [--model-max-tex <pixels>] [--model-hide <name,name>] [--model-metallic <0..1>] [--model-exposure <stops>]] [--live] [--profile] [--no-cull] [--no-shadow-cache] [--bench <file> [--bench-frames <n>]]";
 
 fn default_model() -> village_demo::modelview::ModelOptions {
     village_demo::modelview::ModelOptions {
@@ -185,6 +185,13 @@ fn run() -> Result<(), String> {
             }
             "--ao" => {
                 opts.ao = v
+                    .parse()
+                    .ok()
+                    .filter(|g| (0.0..=2.0).contains(g))
+                    .ok_or(USAGE)?;
+            }
+            "--bounce" => {
+                opts.bounce = v
                     .parse()
                     .ok()
                     .filter(|g| (0.0..=2.0).contains(g))

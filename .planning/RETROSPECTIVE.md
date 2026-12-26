@@ -587,3 +587,7 @@ The first re-profile of v1.36 was invalid: a dev build costs 51 ms of wgpu submi
 ## Milestone: v1.38 Building relief and contact light
 
 The engine's AO pass had been in the engine for twelve milestones and the village never turned it on; the first picture with it did more for the walls than any geometry. A fixed-cost loop (49 unrolled denoise taps whatever the radius) hid 0.36 ms: the profile row, not the picture, found it. Relief of a few centimetres reads as texture at street distance, so form needs depth in the tens of centimetres, which this milestone did not attempt. Lesson: check which existing engine features a demo has left off before building new ones, and judge geometry at the distance the viewer sees it.
+
+## Milestone: v1.39 Bay windows, hips, bulging walls and bounce light
+
+Two earlier "not done" notes turned out to be one-line causes: the kit already had hips, dormers, oriels and a warp, but chosen for a tenth of the houses, and the warp could not bow a wall because a wall quad has four vertices; the probe volume was ADR-0151's reason for no bounce and each objection was a small change (an additive mode with a fade, a higher cap, a baker that sees surfaces). Cutting the mesh at its edges by length alone keeps faces that meet joined without a shared index. A physically right bounce is a few per cent of the sky: the strength default is a taste setting and the audit says so. Lesson: before listing a feature as missing, look at what the kit already builds and why it is rare, and measure an effect's size before promising it.

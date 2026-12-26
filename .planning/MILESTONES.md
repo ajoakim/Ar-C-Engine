@@ -642,3 +642,7 @@ Phases 178 to 180, ADR-0150. Village tour on the Arc B580 at 1080p: 37.7 to 65.2
 ## v1.38 Building relief and contact light (shipped 2026-12-24)
 
 Phases 181 to 183, ADR-0151. Roof courses, fascia and bargeboards, stepped window surrounds, village ambient occlusion on by default (`--ao`), a cheaper AO denoise (0.46 to 0.10 ms, identical results), a warm sunlit ground in the environment. Tour on the B580 at 1080p: 65 to about 61 fps. Planets byte-identical. Bevelled corners, deeper reveals, a spatial bounce and silhouette variety not done.
+
+## v1.39 Bay windows, hips, bulging walls and bounce light (shipped 2026-12-25)
+
+Phases 184 to 186, ADR-0152. Canted timber bays on corbels, hipped dormers, hipped and half-hipped village roofs (48 of 65 houses differ in silhouette), walls that pillow by up to 20 cm with turned normals; a baked bounce-light probe volume (`bake_bounce_volume`, additive `ProbeSettings::fade`, shader mode 2, CPU twin and GPU parity test, `village --bounce`). Tour on the B580 at 1080p: 69.9 and 68.5 fps (v1.38 tree) against 69.2 and 65.5, same session. Planets byte-identical. The bounce is a few levels; Zwerchhaus, a second bounce and a rebake for a moving sun not done.

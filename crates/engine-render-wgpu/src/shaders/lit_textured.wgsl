@@ -621,6 +621,16 @@ fn probe_ambient(rel: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
   return max(sh0 + sh1 * n.y + sh2 * n.z + sh3 * n.x, vec3<f32>(0.0)) * ext.probe_params.x;
 }
 
+// Additive mode (`ext.mode.w == 2`): the volume's weight is 1 inside the grid and falls
+// smoothly to 0 over `probe_params.z` metres outside it (`ProbeVolume::evaluate_added`).
+fn probe_fade(rel: vec3<f32>) -> f32 {
+  let lo = ext.probe_origin.xyz;
+  let hi = lo + (vec3<f32>(ext.probe_dims.xyz) - vec3<f32>(1.0)) * ext.probe_origin.w;
+  let out = rel - clamp(rel, lo, hi);
+  let t = clamp(1.0 - length(out) / ext.probe_params.z, 0.0, 1.0);
+  return t * t * (3.0 - 2.0 * t);
+}
+
 // ---- Phase 85: image-based lighting (the CPU twin is `engine_render::ibl`) --------------------
 fn ibl_irradiance(n: vec3<f32>) -> vec3<f32> {
   var out = ibl[0].xyz * 0.282095;
@@ -702,13 +712,20 @@ fn ibl_specular(d: vec3<f32>, roughness: f32) -> vec3<f32> {
 // The ambient term: the baked probe volume when one is bound, else the image-based environment,
 // else the constant of the frame.
 fn ambient_at(rel: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
-  if (ext.mode.w != 0u) {
+  if (ext.mode.w == 1u) {
     return probe_ambient(rel, n);
   }
+  var base = frame.ambient.xyz;
   if (ext.probe_params.y > 0.0) {
-    return ibl_irradiance(n);
+    base = ibl_irradiance(n);
   }
-  return frame.ambient.xyz;
+  if (ext.mode.w == 2u) {
+    let w = probe_fade(rel);
+    if (w > 0.0) {
+      base = base + probe_ambient(rel, n) * w;
+    }
+  }
+  return base;
 }
 
 // ---- Phase 64: PBR (the CPU twin is `engine_render::pbr`) -------------------------------------

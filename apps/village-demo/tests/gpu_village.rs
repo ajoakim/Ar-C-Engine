@@ -729,3 +729,55 @@ fn the_culled_village_matches_the_uncovered_one_and_the_benchmark_reports() {
 {report}"
     );
 }
+
+#[test]
+fn the_culled_village_takes_bounce_light_into_the_shade_and_it_varies_across_the_picture() {
+    if !have_adapter("bounce") {
+        return;
+    }
+    // The market square at a 35 degree sun with and without the baked bounce volume: the volume
+    // adds light (warm: the cobbles and the painted walls are red-heavy), and it adds more in
+    // some places than in others (a shaded wall facing a lit one against the open sky).
+    let spec = Spec::new("square").sun(35);
+    let draw = |bounce: f32| {
+        let mut o = spec.options();
+        o.azimuth_deg = 235.0;
+        o.bounce = bounce;
+        render_with(o, frames(), 1.0 / 60.0, |_| {})
+            .expect("render")
+            .1
+    };
+    let (on, off) = (draw(1.0), draw(0.0));
+    let n = (on.rgba.len() / 4) as f32;
+    let gain = |c: usize| {
+        on.rgba
+            .chunks(4)
+            .zip(off.rgba.chunks(4))
+            .map(|(a, b)| f32::from(a[c]) - f32::from(b[c]))
+            .sum::<f32>()
+            / n
+    };
+    let (red, blue) = (gain(0), gain(2));
+    println!("bounce adds {red:.2} red and {blue:.2} blue levels");
+    assert!(red > 1.0, "the bounce adds light: {red}");
+    assert!(red > blue + 0.3, "the bounce is warm: {red} vs {blue}");
+    // Gain per 16 x 16 block: the lit and shaded parts differ.
+    let (w, h) = on.size;
+    let mut tiles = Vec::new();
+    for ty in (0..h - 16).step_by(16) {
+        for tx in (0..w - 16).step_by(16) {
+            let mut sum = 0.0;
+            for y in 0..16 {
+                for x in 0..16 {
+                    let i = (((ty + y) * w + tx + x) * 4) as usize;
+                    sum += luma(&on.rgba[i..i + 4]) - luma(&off.rgba[i..i + 4]);
+                }
+            }
+            tiles.push(sum / 256.0);
+        }
+    }
+    tiles.sort_by(f32::total_cmp);
+    let (lo, hi) = (tiles[tiles.len() / 10], tiles[tiles.len() * 9 / 10]);
+    println!("bounce gain by block: 10th percentile {lo:.2}, 90th {hi:.2} levels");
+    assert!(hi > lo + 1.5, "the bounce is not uniform: {lo} to {hi}");
+}

@@ -6,6 +6,7 @@
 
 pub mod anim;
 pub mod bench;
+pub mod bounce;
 pub mod build;
 pub mod headless;
 pub mod look;

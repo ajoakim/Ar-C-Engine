@@ -58,6 +58,9 @@ pub struct Options {
     /// Ambient occlusion strength (the exponent of the visibility, 0 off, at most 2, default 1.5; v1.38):
     /// contact shadows under eaves, in corners, at the wall foot and in window reveals.
     pub ao: f32,
+    /// Bounce light (v1.39): the strength of the baked probe volume that carries the sunlit
+    /// walls' and cobbles' light into the shade (0 off, at most 2, default 1.5).
+    pub bounce: f32,
     /// Light shafts from the sun: strength (0 off, at most 2). They fade in over the first three
     /// degrees of sun elevation and are off for a sun below the horizon.
     pub shafts: f32,
@@ -103,6 +106,7 @@ impl Default for Options {
             dof: 2.0,
             ssr: 1.0,
             ao: 1.5,
+            bounce: 1.5,
             shafts: 0.0,
             cloud_shadow_km: 6.0,
             wind: 1.0,
@@ -392,7 +396,13 @@ impl App for Village {
             clear,
         )?;
         self.static_triangles = built.triangles;
-        sky::setup(scene, self.opts.sun_deg, self.opts.azimuth_deg, snow)?;
+        sky::setup(
+            scene,
+            self.opts.sun_deg,
+            self.opts.azimuth_deg,
+            snow,
+            self.opts.bounce > 0.0,
+        )?;
         if let Some(c) = scene
             .post
             .as_mut()
@@ -423,6 +433,21 @@ impl App for Village {
         }
         self.sky_ibl = scene.ibl.intensity;
         self.sky_ambient = scene.light.ambient;
+        if self.opts.bounce > 0.0 {
+            let l = &scene.light;
+            let light = engine_sdk::BounceLight {
+                to_sun: sky::sun_dir(self.opts.sun_deg, self.opts.azimuth_deg),
+                sun: l.color.map(|c| c * l.intensity),
+                fill: l.ambient,
+            };
+            scene.probes =
+                Some(crate::bounce::bake(light).map_err(|e| SdkError::App(e.to_string()))?);
+            scene.probe_settings = engine_sdk::ProbeSettings {
+                enabled: true,
+                strength: self.opts.bounce,
+                fade: crate::bounce::FADE,
+            };
+        }
         if self.opts.ao > 0.0 {
             scene.ao = engine_sdk::AoSettings {
                 enabled: true,
@@ -574,6 +599,7 @@ impl App for Village {
             let dim = 1.0 - 0.85 * k;
             scene.ibl.intensity = self.sky_ibl * dim;
             scene.light.ambient = self.sky_ambient.map(|a| a * dim);
+            scene.probe_settings.strength = self.opts.bounce * dim;
         }
         scene.lights = self.lights(scene);
         if let Some(b) = self.built.as_mut() {

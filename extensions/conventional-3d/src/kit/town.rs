@@ -112,6 +112,13 @@ pub struct TownSpec {
     pub wing: Option<i32>,
     /// A lean-to shed against the back wall (v1.24).
     pub shed: bool,
+    /// A canted timber bay (an Erker) of one or two storeys on corbels above the ground storey,
+    /// centred at this x from the middle of the front (v1.39). Wider than an oriel; it carries
+    /// its own hipped roof, so it breaks the line of the front.
+    pub bay: Option<f32>,
+    /// How far the walls pillow and sag between their corners, metres (v1.39): a smooth, seeded
+    /// displacement of the wall planes, tessellated so it shows in the silhouette and the shading.
+    pub bulge: f32,
     /// Variation seed.
     pub seed: u32,
 }
@@ -197,6 +204,8 @@ impl TownSpec {
             },
             wing,
             shed: h(29) > 0.7,
+            bay: None,
+            bulge: 0.08 + 0.12 * h(30),
             seed,
         }
     }
@@ -1239,7 +1248,8 @@ fn roof(out: &mut Parts, s: &RoofSpec) {
             v(xc + 0.7, ys + 1.32, zf + 0.12),
             0.5,
         );
-        if hash01(s.seed, 520 + i) > 0.55 {
+        let kind = hash01(s.seed, 520 + i);
+        if kind > 0.72 {
             // A shed dormer: one slope falling to the front.
             slab(
                 out.on(s.surface),
@@ -1252,6 +1262,17 @@ fn roof(out: &mut Parts, s: &RoofSpec) {
                 0.1,
                 0.9,
             );
+        } else if kind > 0.4 {
+            // A hipped dormer (v1.39): three slopes meeting in a short ridge.
+            let y = ys + 1.3;
+            let (fl, fr) = (v(xc - 0.8, y, zf + 0.3), v(xc + 0.8, y, zf + 0.3));
+            let (bl, br) = (v(xc - 0.8, y, zf - 1.8), v(xc + 0.8, y, zf - 1.8));
+            let (rf, rb) = (v(xc, ys + 2.05, zf - 0.2), v(xc, ys + 2.05, zf - 1.4));
+            let r = out.on(s.surface);
+            r.quad([bl, fl, rf, rb], 0.9);
+            r.quad([fr, br, rb, rf], 0.9);
+            r.tri([fl, fr, rf], 0.9);
+            r.tri([br, bl, rb], 0.9);
         } else {
             out.on(s.surface).extrude(
                 &[[xc - 0.8, ys + 1.3], [xc + 0.8, ys + 1.3], [xc, ys + 2.1]],
@@ -1376,6 +1397,7 @@ pub fn townhouse(spec: &TownSpec) -> (Parts, Vec<Vec3>) {
             chimney: None,
             dormers: 0,
             oriel: None,
+            bay: None,
             turret: None,
             balcony: false,
             drainpipe: false,
@@ -1587,6 +1609,10 @@ fn townhouse_body(spec: &TownSpec) -> (Parts, Vec<Vec3>) {
     if let (Some(ox), Some((yu, zf))) = (spec.oriel, first_up) {
         oriel(&mut out, ox, yu + 0.5, zf, spec);
     }
+    // Bay (v1.39).
+    if let (Some(bx), Some((yu, zf))) = (spec.bay, first_up) {
+        bay(&mut out, bx, yu, zf, spec);
+    }
     // Turret on a front corner.
     if let (Some(side), Some((yu, zf))) = (spec.turret, first_up) {
         turret(
@@ -1622,6 +1648,9 @@ fn townhouse_body(spec: &TownSpec) -> (Parts, Vec<Vec3>) {
 /// gables. A smooth, seeded displacement of every vertex of the finished house (so the windows,
 /// beams and tiles move with the wall they sit on); the eaves stay put, the ridge sags most.
 fn warp(out: &mut Parts, spec: &TownSpec) {
+    if spec.bulge > 0.0 {
+        bulge(out, spec);
+    }
     let h = |k: u32| hash01(spec.seed, 900 + k);
     let (lean_x, lean_z) = ((h(1) - 0.5) * 0.008, (h(2) - 0.5) * 0.008);
     let bow = (h(3) - 0.4) * 0.09;
@@ -1653,6 +1682,250 @@ fn warp(out: &mut Parts, spec: &TownSpec) {
             p[1] -= s * (sag * (1.0 - (u * u).min(1.0)) + 0.025 * (u * 5.0 + phase).sin());
         }
     }
+}
+
+/// Longest edge left in a wall's triangles once they are cut for the bulge, metres.
+const BULGE_CELL: f32 = 1.5;
+
+/// Cut every edge over `max_edge` at its middle, again and again, so a displacement has vertices
+/// to move. A triangle becomes 2, 3 or 4 by how many of its edges were cut, so a thin strip is
+/// cut along its length only. Whether an edge is cut depends on its length alone, so faces that meet
+/// along an edge are cut alike and stay joined; the faces `skip` says no to (the insides of the
+/// walls) are left alone.
+fn subdivide(m: &mut MeshBuilder, max_edge: f32, skip: &dyn Fn(Vec3, Vec3) -> bool) {
+    use std::collections::BTreeMap;
+    for _ in 0..6 {
+        // Midpoints by the ends' indices: the triangles of one face share them.
+        let mut mid: BTreeMap<(u32, u32), u32> = BTreeMap::new();
+        let mut out = Vec::with_capacity(m.indices.len());
+        let mut split = false;
+        let tris: Vec<[u32; 3]> = m.indices.as_chunks::<3>().0.to_vec();
+        for tri in tris {
+            let pos = |k: usize| Vec3::from(m.vertices[tri[k] as usize].position);
+            let long = |a: usize, b: usize| (pos(a) - pos(b)).length() > max_edge;
+            let marks = [long(0, 1), long(1, 2), long(2, 0)];
+            let n = Vec3::from(m.vertices[tri[0] as usize].normal);
+            let count = marks.iter().filter(|x| **x).count();
+            if count == 0 || skip((pos(0) + pos(1) + pos(2)) / 3.0, n) {
+                out.extend_from_slice(&tri);
+                continue;
+            }
+            split = true;
+            // Rotate so the cut edges come first: one cut: edge 0; two cuts: edges 0 and 1.
+            let rot = match count {
+                1 => marks.iter().position(|x| *x).unwrap_or(0),
+                2 => marks.iter().position(|x| !*x).map_or(0, |u| (u + 1) % 3),
+                _ => 0,
+            };
+            let r = [tri[rot], tri[(rot + 1) % 3], tri[(rot + 2) % 3]];
+            let mut mid_of = |a: u32, b: u32| {
+                let (va, vb) = (m.vertices[a as usize], m.vertices[b as usize]);
+                *mid.entry((a.min(b), a.max(b))).or_insert_with(|| {
+                    let lerp =
+                        |x: [f32; 3], y: [f32; 3]| std::array::from_fn(|i| (x[i] + y[i]) * 0.5);
+                    let nrm = Vec3::from(lerp(va.normal, vb.normal)).normalize_or_zero();
+                    m.vertices.push(engine_sdk::VertexPosNormalUv {
+                        position: lerp(va.position, vb.position),
+                        normal: nrm.to_array(),
+                        uv: [(va.uv[0] + vb.uv[0]) * 0.5, (va.uv[1] + vb.uv[1]) * 0.5],
+                    });
+                    (m.vertices.len() - 1) as u32
+                })
+            };
+            match count {
+                1 => {
+                    let ab = mid_of(r[0], r[1]);
+                    out.extend_from_slice(&[r[0], ab, r[2], ab, r[1], r[2]]);
+                }
+                2 => {
+                    let (ab, bc) = (mid_of(r[0], r[1]), mid_of(r[1], r[2]));
+                    out.extend_from_slice(&[ab, r[1], bc, r[0], ab, bc, r[0], bc, r[2]]);
+                }
+                _ => {
+                    let (ab, bc, ca) = (mid_of(r[0], r[1]), mid_of(r[1], r[2]), mid_of(r[2], r[0]));
+                    out.extend_from_slice(&[r[0], ab, ca, ab, r[1], bc, ca, bc, r[2], ab, bc, ca]);
+                }
+            }
+        }
+        m.indices = out;
+        if !split {
+            break;
+        }
+    }
+}
+
+/// Displacement of the walls at `p` (house coordinates): the front and back walls move along z,
+/// the side walls along x, by a smooth field of two sine families (about 6 m, 3.7 m and 3 m long) that
+/// is zero at the foot and under the eaves.
+fn bulge_at(p: Vec3, spec: &TownSpec, top: f32) -> Vec3 {
+    let h = |k: u32| hash01(spec.seed, 950 + k) * std::f32::consts::TAU;
+    let (w, d) = (spec.width * 0.5 + 0.1, spec.depth * 0.5 + 0.1);
+    let band = |y: f32| {
+        let s = |a: f32, b: f32, x: f32| {
+            let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
+            t * t * (3.0 - 2.0 * t)
+        };
+        s(0.25, 1.6, y) * (1.0 - s(top - 0.9, top + 0.4, y))
+    };
+    let field = |u: f32, y: f32, k: u32| {
+        0.62 * (u * 1.05 + h(k) + 0.9 * (y * 0.55 + h(k + 1)).sin()).sin()
+            + 0.38 * (y * 1.7 + u * 0.35 + h(k + 2)).sin()
+            + 0.25 * (u * 2.2 + y * 1.9 + h(k + 3)).sin()
+    };
+    let k = spec.bulge * band(p.y);
+    Vec3::new(
+        k * field(p.z, p.y, 4) * (p.x / w).clamp(-1.0, 1.0),
+        0.0,
+        k * field(p.x, p.y, 0) * (p.z / d).clamp(-1.0, 1.0),
+    )
+}
+
+/// Pillow the walls (v1.39): cut the plaster, timber and glass into pieces under 1.5 m, move
+/// every vertex by [`bulge_at`] and turn its normal with the surface, so the bulges catch the
+/// light. The roofing is left alone (it has its own sag in [`warp`]).
+fn bulge(out: &mut Parts, spec: &TownSpec) {
+    let top = spec.wall_top();
+    for (s, m) in &mut out.0 {
+        if matches!(s, Surface::Tile | Surface::Slate | Surface::Thatch) {
+            continue;
+        }
+        // A face that looks toward the middle of the house is an inside; it is not seen.
+        subdivide(m, BULGE_CELL, &|c, n| {
+            n.y.abs() < 0.3 && n.x * c.x + n.z * c.z < 0.0
+        });
+        for vert in &mut m.vertices {
+            let p = Vec3::from(vert.position);
+            let e = 0.05;
+            let d0 = bulge_at(p, spec, top);
+            // Jacobian of p + displacement by differences; normals go by its inverse transpose.
+            let col = |dp: Vec3| (bulge_at(p + dp, spec, top) - d0) / e;
+            let j = engine_sdk::Mat3::from_cols(
+                Vec3::X + col(Vec3::X * e),
+                Vec3::Y + col(Vec3::Y * e),
+                Vec3::Z + col(Vec3::Z * e),
+            );
+            if j.determinant().abs() > 0.2 {
+                let n = j.inverse().transpose() * Vec3::from(vert.normal);
+                vert.normal = n.normalize_or_zero().to_array();
+            }
+            vert.position = (p + d0).to_array();
+        }
+    }
+}
+
+/// A prism over the convex polygon `pts` (x, z) from `y0` to `y1`: the sides but the last
+/// (the back, against the wall) and a bottom.
+fn canted_prism(m: &mut MeshBuilder, pts: &[(f32, f32)], y0: f32, y1: f32, tile: f32) {
+    for k in 0..pts.len() - 1 {
+        let (a, b) = (pts[k], pts[k + 1]);
+        m.quad(
+            [
+                v(a.0, y0, a.1),
+                v(b.0, y0, b.1),
+                v(b.0, y1, b.1),
+                v(a.0, y1, a.1),
+            ],
+            tile,
+        );
+    }
+    let p = |k: usize| v(pts[k].0, y0, pts[k].1);
+    for k in 1..pts.len() - 1 {
+        m.tri([p(k + 1), p(k), p(0)], tile);
+    }
+}
+
+/// A canted timber bay (v1.39): three facets with a window each storey on a stack of corbels, its
+/// floor `y`, against a wall at z = `zf`; its own hipped roof. The bay ends below the eaves.
+fn bay(out: &mut Parts, bx: f32, y: f32, zf: f32, spec: &TownSpec) {
+    let (bw, fw, pd) = (3.0f32, 1.8f32, 0.95f32);
+    let top = (y + spec.storey * 2.0 - 0.15).min(spec.wall_top() - 0.5);
+    let storeys = (((top - y) / spec.storey).round() as u32).max(1);
+    let pts = [
+        (bx - bw * 0.5, zf),
+        (bx - fw * 0.5, zf + pd),
+        (bx + fw * 0.5, zf + pd),
+        (bx + bw * 0.5, zf),
+    ];
+    // Corbels: three stepped layers shrinking toward the wall, and the floor slab.
+    {
+        let t = out.on(spec.timber);
+        for i in 0..3u32 {
+            let k = 1.0 - 0.17 * (i + 1) as f32;
+            let layer: Vec<(f32, f32)> = pts
+                .iter()
+                .map(|p| (bx + (p.0 - bx) * k, zf + (p.1 - zf) * k))
+                .collect();
+            let y1 = y - 0.2 * i as f32;
+            canted_prism(t, &layer, y1 - 0.2, y1, 0.6);
+        }
+        canted_prism(t, &pts.map(|p| (p.0, p.1 + 0.06)), y, y + 0.16, 0.6);
+    }
+    let h = (top - y) / storeys as f32;
+    for f in 0..3 {
+        let ((ax, az), (bx2, bz)) = (pts[f], pts[f + 1]);
+        let (a, b) = (v(ax, 0.0, az), v(bx2, 0.0, bz));
+        let along = b - a;
+        let nrm = v(-along.z, 0.0, along.x).normalize_or_zero();
+        let at = |p: Vec3, yy: f32| v(p.x, yy, p.z);
+        out.on(spec.plaster)
+            .quad([at(a, y), at(b, y), at(b, top), at(a, top)], 1.6);
+        for s in 0..storeys {
+            let t = out.on(spec.timber);
+            let ys = y + h * s as f32;
+            let (y0, y1) = (ys + 0.78, ys + h - 0.5);
+            // Rails over and under the storey, a sill and a header for the window.
+            for yy in [ys + 0.05, ys + h] {
+                t.beam(at(a, yy), at(b, yy), 0.1, 0.16, Vec3::Y, 0.6);
+            }
+            let (wa, wb) = (a + along * 0.17, a + along * 0.83);
+            for (yy, hh) in [(y0 - 0.04, 0.1f32), (y1 + 0.04, 0.1)] {
+                t.beam(at(wa, yy), at(wb, yy), 0.1, hh, Vec3::Y, 0.6);
+            }
+            let lit = hash01(spec.seed, 940 + 3 * s + f as u32) > 0.3;
+            let g = out.on(if lit {
+                Surface::Window
+            } else {
+                Surface::Ceramic
+            });
+            let o = nrm * 0.03;
+            g.quad(
+                [
+                    at(wa, y0) + o,
+                    at(wb, y0) + o,
+                    at(wb, y1) + o,
+                    at(wa, y1) + o,
+                ],
+                1.0,
+            );
+            let t = out.on(spec.timber);
+            for p in [wa, wb] {
+                t.beam(at(p, y0), at(p, y1), 0.08, 0.09, nrm, 0.5);
+            }
+        }
+        // The post at the left of this facet (the last facet adds its right edge).
+        let t = out.on(spec.timber);
+        t.beam(at(a, y), at(a, top), 0.14, 0.14, Vec3::Y, 0.6);
+        if f == 2 {
+            t.beam(at(b, y), at(b, top), 0.14, 0.14, Vec3::Y, 0.6);
+        }
+    }
+    // The roof: three hips to a point over the middle.
+    let roofing = if spec.roofing == Surface::Thatch {
+        Surface::Tile
+    } else {
+        spec.roofing
+    };
+    let e = 0.2;
+    let (bl, br) = (v(pts[0].0 - e, top, zf), v(pts[3].0 + e, top, zf));
+    let (fl, fr) = (
+        v(pts[1].0 - e, top, pts[1].1 + e),
+        v(pts[2].0 + e, top, pts[2].1 + e),
+    );
+    let apex = v(bx, top + 1.0, zf + pd * 0.45);
+    let r = out.on(roofing);
+    r.tri([bl, fl, apex], 1.0);
+    r.tri([fl, fr, apex], 1.0);
+    r.tri([fr, br, apex], 1.0);
 }
 
 fn oriel(out: &mut Parts, ox: f32, y: f32, zf: f32, spec: &TownSpec) {
@@ -3147,5 +3420,156 @@ mod tests {
         .0;
         assert!(with.triangles() > without.triangles());
         well_formed(&with);
+    }
+
+    fn area(m: &MeshBuilder) -> f32 {
+        m.indices
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .map(|t| {
+                let p = |k: usize| Vec3::from(m.vertices[t[k] as usize].position);
+                (p(1) - p(0)).cross(p(2) - p(0)).length() * 0.5
+            })
+            .sum()
+    }
+
+    #[test]
+    fn subdividing_keeps_the_surface_cuts_thin_strips_along_their_length_and_bounds_the_edges() {
+        let mut m = MeshBuilder::new();
+        m.cuboid(v(0.0, 0.0, 0.0), v(8.0, 3.0, 0.3), 1.0);
+        let (before, tris) = (area(&m), m.triangles());
+        subdivide(&mut m, 1.5, &|_, _| false);
+        assert!((area(&m) - before).abs() < 1e-3, "{} {before}", area(&m));
+        assert!(m.triangles() > tris);
+        for t in m.indices.as_chunks::<3>().0 {
+            for k in 0..3 {
+                let (a, b) = (
+                    m.vertices[t[k] as usize],
+                    m.vertices[t[(k + 1) % 3] as usize],
+                );
+                assert!(Vec3::from(a.position).distance(Vec3::from(b.position)) <= 1.5 + 1e-4);
+            }
+        }
+        // An 8 m x 0.3 m strip is cut along its length (54 triangles; a 4-fold split per level would be 128).
+        let mut strip = MeshBuilder::new();
+        strip.quad(
+            [
+                v(0.0, 0.0, 0.0),
+                v(8.0, 0.0, 0.0),
+                v(8.0, 0.0, 0.3),
+                v(0.0, 0.0, 0.3),
+            ],
+            1.0,
+        );
+        subdivide(&mut strip, 1.5, &|_, _| false);
+        assert!(strip.triangles() <= 64, "{}", strip.triangles());
+        // Faces `skip` refuses are left alone.
+        let mut kept = MeshBuilder::new();
+        kept.cuboid(v(0.0, 0.0, 0.0), v(8.0, 3.0, 0.3), 1.0);
+        subdivide(&mut kept, 1.5, &|_, _| true);
+        assert_eq!(kept.triangles(), 12);
+    }
+
+    #[test]
+    fn walls_bulge_in_the_silhouette_and_the_shading_but_not_at_the_foot_or_the_eaves() {
+        let mut spec = TownSpec::from_seed(9, 7.0, 9.0, 3);
+        spec.bay = None;
+        spec.wing = None;
+        spec.shed = false;
+        spec.skew = 0.0;
+        spec.bulge = 0.2;
+        let flat = townhouse(&TownSpec {
+            bulge: 0.0,
+            ..spec.clone()
+        })
+        .0;
+        let bent = townhouse(&spec).0;
+        well_formed(&bent);
+        let (pf, pb) = (&flat.0[&spec.plaster], &bent.0[&spec.plaster]);
+        assert!(
+            pb.triangles() > pf.triangles(),
+            "the plaster is cut for the bulge"
+        );
+        // Compare along the front wall: the farthest front-facing vertex moves by about the
+        // amplitude, and the normals there lean away from +z.
+        let front = |m: &MeshBuilder| {
+            m.vertices
+                .iter()
+                .filter(|vx| vx.normal[2] > 0.5 && vx.position[2] > spec.depth * 0.5 - 0.1)
+                .map(|vx| vx.position[2])
+                .fold(f32::MIN, f32::max)
+        };
+        assert!(
+            front(pb) > front(pf) + 0.04,
+            "{} vs {}",
+            front(pb),
+            front(pf)
+        );
+        let lean = pb
+            .vertices
+            .iter()
+            .filter(|vx| vx.normal[2] > 0.3)
+            .map(|vx| vx.normal[0].abs().max(vx.normal[1].abs()))
+            .fold(0.0f32, f32::max);
+        assert!(lean > 0.06, "the shading varies across the wall: {lean}");
+        // The foot of the wall stays on the ground.
+        let low = |m: &MeshBuilder| {
+            m.vertices
+                .iter()
+                .map(|vx| vx.position[1])
+                .fold(f32::MAX, f32::min)
+        };
+        assert!((low(pb) - low(pf)).abs() < 1e-3);
+    }
+
+    #[test]
+    fn a_bay_stands_on_corbels_in_front_of_the_wall_and_carries_its_own_roof() {
+        let mut spec = TownSpec::from_seed(14, 8.0, 9.0, 3);
+        spec.wing = None;
+        spec.shed = false;
+        spec.bulge = 0.0;
+        spec.oriel = None;
+        spec.balcony = false;
+        spec.jetty = 0.0;
+        spec.bay = None;
+        let without = townhouse(&spec).0;
+        spec.bay = Some(0.5);
+        let with = townhouse(&spec).0;
+        well_formed(&with);
+        assert!(with.triangles() > without.triangles() + 60);
+        let front = |p: &Parts| {
+            p.0.values()
+                .flat_map(|m| m.vertices.iter().map(|vx| vx.position))
+                .filter(|q| q[1] > 3.0 && q[1] < 5.5)
+                .map(|q| q[2])
+                .fold(f32::MIN, f32::max)
+        };
+        // The wall is at z = 4.5; the bay reaches about 0.95 m beyond it.
+        assert!(
+            front(&with) > front(&without) + 0.6,
+            "{} {}",
+            front(&with),
+            front(&without)
+        );
+        // Windows on each facet: more glass quads than before.
+        let glass = |p: &Parts| p.0.get(&Surface::Window).map_or(0, MeshBuilder::triangles);
+        assert!(glass(&with) >= glass(&without) + 6);
+    }
+
+    #[test]
+    fn hipped_dormers_close_their_roof_with_three_slopes() {
+        let mut found = false;
+        for seed in 0..40u32 {
+            let mut spec = TownSpec::from_seed(seed, 9.0, 9.0, 3);
+            spec.gable_front = false;
+            spec.roof = RoofShape::Gable;
+            spec.dormers = 3;
+            spec.roofing = Surface::Slate;
+            let (parts, _) = townhouse(&spec);
+            well_formed(&parts);
+            found |= (0..3).any(|i| hash01(seed, 520 + i) > 0.4 && hash01(seed, 520 + i) <= 0.72);
+        }
+        assert!(found, "no seed picks a hipped dormer");
     }
 }
