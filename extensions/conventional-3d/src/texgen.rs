@@ -7,6 +7,9 @@
 
 use crate::import::ImportedTexture;
 
+mod more;
+pub use more::*;
+
 /// The three maps of one material.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MaterialMaps {
@@ -83,6 +86,8 @@ struct Field {
     color: Vec<[f32; 3]>,
     rough: Vec<f32>,
     ao: Vec<f32>,
+    /// Metallic (0 for every generator that does not set it).
+    metal: Vec<f32>,
 }
 
 impl Field {
@@ -93,10 +98,20 @@ impl Field {
             color: vec![[0.5; 3]; n * n],
             rough: vec![0.9; n * n],
             ao: vec![1.0; n * n],
+            metal: vec![0.0; n * n],
         }
     }
 
     fn each(&mut self, mut f: impl FnMut(f32, f32, &mut f32, &mut [f32; 3], &mut f32, &mut f32)) {
+        self.each_metal(|u, v, h, c, r, ao, _| f(u, v, h, c, r, ao));
+    }
+
+    /// [`Field::each`] with the metallic value of the texel as a last argument.
+    #[allow(clippy::type_complexity)]
+    fn each_metal(
+        &mut self,
+        mut f: impl FnMut(f32, f32, &mut f32, &mut [f32; 3], &mut f32, &mut f32, &mut f32),
+    ) {
         let n = self.n;
         for y in 0..n {
             for x in 0..n {
@@ -109,6 +124,7 @@ impl Field {
                     &mut self.color[i],
                     &mut self.rough[i],
                     &mut self.ao[i],
+                    &mut self.metal[i],
                 );
             }
         }
@@ -135,7 +151,12 @@ impl Field {
                 let i = y * n + x;
                 let c = self.color[i];
                 albedo.extend_from_slice(&[byte(c[0]), byte(c[1]), byte(c[2]), 255]);
-                orm.extend_from_slice(&[byte(self.ao[i]), byte(self.rough[i]), 0, 255]);
+                orm.extend_from_slice(&[
+                    byte(self.ao[i]),
+                    byte(self.rough[i]),
+                    byte(self.metal[i]),
+                    255,
+                ]);
             }
         }
         let tex = |rgba8| ImportedTexture {
@@ -975,11 +996,34 @@ mod tests {
             leaves(n, [0.2, 0.4, 0.1], 8),
             needles(n, 9),
             iron(n, 10),
+            weave(n, [0.5, 0.4, 0.3], 16, 11),
+            leather(n, [0.35, 0.19, 0.1], 12),
+            hammered_metal(n, [0.9, 0.6, 0.4], 0.3, 14),
+            rusted_metal(n, [0.5, 0.5, 0.5], 15),
+            snow(n, 16),
+            ice(n, 17),
+            mud(n, false, 18),
+            mud(n, true, 19),
+            sand(n, [0.8, 0.7, 0.5], 20),
+            moss(n, [0.2, 0.35, 0.1], 21),
+            turf(n, 22),
+            thatch(n, 23),
+            ceramic_tiles(n, [0.2, 0.4, 0.6], 4, 24),
+            brick(n, [0.5, 0.2, 0.15], 25),
+            concrete(n, 26),
+            parquet(n, [0.5, 0.35, 0.2], 27),
+            carved_relief(n, 28),
+            painted_wood(n, [0.5, 0.1, 0.1], 29),
+            dirt_path(n, 30),
         ];
         for (i, m) in all.iter().enumerate() {
             let _ = i;
             check(m, n);
         }
+        // Brushed metal is flat to the normal map on purpose: its grooves are finer than a texel.
+        let b = brushed_metal(n, [0.8, 0.8, 0.8], 0.35, 13);
+        assert_eq!(b.orm.rgba8.len(), (n * n * 4) as usize);
+        assert!(b.orm.rgba8.chunks(4).all(|p| p[2] == 255), "full metal");
         assert_eq!(cobbles(n, 6, 1, false), cobbles(n, 6, 1, false));
         assert_ne!(cobbles(n, 6, 1, false), cobbles(n, 6, 2, false));
     }

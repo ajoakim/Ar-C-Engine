@@ -1,0 +1,6 @@
+# Plan 194-01 summary
+
+- The first sheet showed the engine had stone, plaster, roof, wood and foliage generators but no cloth, leather, bare or rusted metal (the old `iron` is not metal), snow, ice, mud, sand, tile, brick, concrete, parquet, carved stone or painted wood. 19 generators added; one family per row.
+- Looked at: cloth reads as woven, leather pebbled, rust blooms are rough and dull over bright steel, hammered and brushed metals catch two highlights, tiles are glossy over matt grout. Weak: bark (smeared on a sphere), moss and leaves (blobs), snow (low relief). Snow was darkened and given relief; the tinted bark variants were replaced by painted wood.
+- `--sheet all` renders in 3 s on the CPU; GPU image within 1 level of the CPU image.
+- Review pass: anti-tiling added to the lab (`Sheet::anti_tile`, `MaterialFile::anti_tile`, `--anti-tile`; hex tiling from `engine-render` through `engine-sdk`, WGSL copied verbatim, one sampler call site because four made WARP/FXC render garbage); six starter materials and the straw maps added to the sheet; the stale `docs/images/material-sheet-*` pictures regenerated and looked at. `material_demo` (scripted-demos) uses `physics_materials`' own swatch renderer, not a generator: read, not changed.

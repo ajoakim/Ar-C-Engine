@@ -301,6 +301,7 @@ pub fn material_from_model(
             use_ao: true,
             depth: None,
             self_shadow: None,
+            anti_tile: None,
             maps: None,
         },
         albedo: tex(m.texture).cloned(),

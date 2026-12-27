@@ -388,6 +388,53 @@ fn gpu_matches_cpu_on_the_hardware_adapter() {
     parity("hardware", &mut b);
 }
 
+/// The metallic x roughness matrix (ADR-0155) through both renderers at 96 px per cell: 66 spheres
+/// from a mirror-smooth metal to a rough dielectric, the strictest check of the specular lobe, the
+/// multiple-scattering compensation and the ambient albedo fit.
+fn matrix_parity(label: &str, b: &mut WgpuBackend) {
+    use conventional_3d::lab_sheets::{all, matrix};
+    // The procedural sheet (99 generated materials, trilinear, metered exposure) at 64 px a cell.
+    for (name, (mut sheet, mats), cell) in
+        [("matrix", matrix(), 96), ("all", all().expect("all"), 64)]
+    {
+        sheet.resolution = (sheet.columns * cell, sheet.rows * cell);
+        sheet.validate().expect("valid");
+        let cpu = render_sheet(&sheet, &mats).expect("cpu");
+        let gpu = gpu_render(b, &sheet, &mats);
+        assert_within(&format!("{label} {name}"), &delta(&cpu, &gpu));
+        if let Ok(dir) = std::env::var("ARC_LAB_PNG_DIR") {
+            std::fs::create_dir_all(&dir).expect("dir");
+            gpu.write_png(&Path::new(&dir).join(format!("{label}_{name}_gpu.png")))
+                .expect("png");
+            cpu.write_png(&Path::new(&dir).join(format!("{label}_{name}_cpu.png")))
+                .expect("png");
+        }
+    }
+}
+
+#[test]
+fn matrix_matches_cpu_on_the_software_adapter() {
+    if let Some(mut b) = software() {
+        matrix_parity("software", &mut b);
+    }
+}
+
+#[test]
+fn matrix_matches_cpu_on_the_hardware_adapter() {
+    let Ok(mut b) = WgpuBackend::new_offscreen(16, 16) else {
+        println!("SKIP gpu_lab: no hardware adapter");
+        return;
+    };
+    if b.capabilities().software
+        || b.adapter_summary().to_lowercase().contains("paravirtual")
+        || !b.program_supported(STORAGE_BUFFERS)
+    {
+        println!("SKIP gpu_lab: no suitable hardware adapter");
+        return;
+    }
+    matrix_parity("hardware", &mut b);
+}
+
 /// The reference sheet at its shipped size against the measured noise floor (see `FULL_MAX_BAD`).
 fn full_reference(b: &mut WgpuBackend, label: &str) {
     let (sheet, mats) = load("reference", 1200, 1200);

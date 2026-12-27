@@ -8,7 +8,7 @@
 //! [`PRESETS`]), `lab.labels` (empty keeps the sheet's, else `off`, `name` or `source`), `lab.gpu`,
 //! `lab.threads` (CPU render threads, 0 = all cores), `lab.filter` (empty keeps the sheet's, else
 //! `bilinear` or `trilinear`), `lab.environment` (empty keeps the sheet's, else `off`, `studio` or
-//! `daylight`), `lab.depth`, `lab.self_shadow`, `lab.projection`, `lab.auto_exposure` (empty keeps
+//! `daylight`), `lab.depth`, `lab.self_shadow`, `lab.projection`, `lab.auto_exposure`, `lab.anti_tile` (empty keeps
 //! the sheet's; ADR-0071), `lab.exposure` and `lab.ambient`; they can be set with `ARC_VARS`, from the console and with the
 //! keys Up/Down (sheet), Left/Right (material), P (next preset), Enter (next label mode), Space
 //! (CPU/GPU) and Esc (quit). The viewer renders on the frame thread when a variable changes.
@@ -56,6 +56,8 @@ pub struct LabViewConfig {
     pub projection: String,
     /// See `depth`.
     pub auto_exposure: String,
+    /// Anti-tiling for the materials that do not choose (`on|off`; empty keeps the sheet's).
+    pub anti_tile: String,
     /// Render with the GPU pass first.
     pub gpu: bool,
     /// Image width in pixels; the height follows the grid (a single material is square).
@@ -82,6 +84,7 @@ impl Default for LabViewConfig {
             self_shadow: String::new(),
             projection: String::new(),
             auto_exposure: String::new(),
+            anti_tile: String::new(),
             gpu: false,
             width: 960,
             window: (1280, 720),
@@ -212,6 +215,7 @@ impl LabViewer {
             ("lab.self_shadow", "self-shadow"),
             ("lab.projection", "projection"),
             ("lab.auto_exposure", "auto-exposure"),
+            ("lab.anti_tile", "anti-tile"),
         ] {
             let value = vars.get_text(var).unwrap_or("");
             if !value.is_empty() {
@@ -376,6 +380,11 @@ impl App for LabViewer {
                 "lab.auto_exposure",
                 "Metered exposure (on, off); empty keeps the sheet's",
                 &self.cfg.auto_exposure,
+            ),
+            (
+                "lab.anti_tile",
+                "Hex-tiled texture fetches (on, off); empty keeps the sheet's",
+                &self.cfg.anti_tile,
             ),
         ] {
             reg(v, VarDef::text(name, help, value))?;

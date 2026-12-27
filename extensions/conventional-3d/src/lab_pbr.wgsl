@@ -135,7 +135,47 @@ fn log2p(x: f32) -> f32 {
 
 // Fetch of map m: the base level, or trilinear between the levels around the footprint `fp`
 // (du/dx, dv/dx, du/dy, dv/dy) when the map has levels (the CPU `Map::fetch`).
-fn smp(mb: u32, m: u32, u: f32, v: f32, fp: vec4<f32>) -> vec3<f32> {
+// ---- hex tiling (verbatim from crates/engine-render-wgpu/src/shaders/anti_tile.wgsl) ----
+struct HexTile { o0: vec2<f32>, o1: vec2<f32>, o2: vec2<f32>, w: vec3<f32> };
+fn at_pcg(v: u32) -> u32 {
+  let s = v * 747796405u + 2891336453u;
+  let w = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u;
+  return (w >> 22u) ^ w;
+}
+// A random offset in [0, 1) squared for a corner of the hex grid.
+fn hex_offset(v: vec2<i32>) -> vec2<f32> {
+  let h = at_pcg((bitcast<u32>(v.x) * 0x9E3779B1u) ^ at_pcg(bitcast<u32>(v.y) + 0x85EBCA6Bu));
+  let g = at_pcg(h + 0x68E31DA4u);
+  return vec2<f32>(f32(h >> 8u), f32(g >> 8u)) * (1.0 / 16777216.0);
+}
+fn hex_tile(uv: vec2<f32>) -> HexTile {
+  let st = uv * 3.4641016;
+  let sk = vec2<f32>(st.x, 1.15470054 * st.y - 0.57735027 * st.x);
+  let base = floor(sk);
+  let fr = sk - base;
+  let z = 1.0 - fr.x - fr.y;
+  let s = select(0.0, 1.0, z <= 0.0);
+  let s2 = 2.0 * s - 1.0;
+  let w1 = -z * s2;
+  let w2 = s - fr.y * s2;
+  let w3 = s - fr.x * s2;
+  let b = vec2<i32>(base);
+  let si = i32(s);
+  var t: HexTile;
+  t.o0 = hex_offset(b + vec2<i32>(si, si));
+  t.o1 = hex_offset(b + vec2<i32>(si, 1 - si));
+  t.o2 = hex_offset(b + vec2<i32>(1 - si, si));
+  let a1 = w1 * w1;
+  let a2 = w2 * w2;
+  let a3 = w3 * w3;
+  let p1 = a1 * a1 * a1 * w1;
+  let p2 = a2 * a2 * a2 * w2;
+  let p3 = a3 * a3 * a3 * w3;
+  t.w = vec3<f32>(p1, p2, p3) / (p1 + p2 + p3);
+  return t;
+}
+
+fn smp0(mb: u32, m: u32, u: f32, v: f32, fp: vec4<f32>) -> vec3<f32> {
     let b = mb + 12u + 4u * m;
     let off = mats[b];
     let w = i32(mats[b + 1u]);
@@ -169,6 +209,35 @@ fn smp(mb: u32, m: u32, u: f32, v: f32, fp: vec4<f32>) -> vec3<f32> {
     let o1 = o0 + u32(lw * lh);
     let c = bil(o1, max(lw / 2, 1), max(lh / 2, 1), u, v);
     return a + (c - a) * fr;
+}
+
+// Anti-tiling (ADR-0150, ADR-0155): the hex tiling of `anti_tile.wgsl` above, verbatim; the CPU twin
+// is `engine_sdk::hex_tile` and `Map::fetch`. Bit 16 of word 37 of a material turns it on.
+fn smp(mb: u32, m: u32, u: f32, v: f32, fp: vec4<f32>) -> vec3<f32> {
+    let anti = (mats[mb + 37u] >> 16u) != 0u;
+    let t = hex_tile(vec2<f32>(u, v));
+    var acc = vec3<f32>(0.0);
+    // One read site in a loop of up to three reads: the same sum, in the same order, as `Map::fetch`.
+    for (var k = 0u; k < 3u; k = k + 1u) {
+        if anti || k == 0u {
+            var o = vec2<f32>(0.0);
+            var w = 1.0;
+            if anti {
+                o = t.o0;
+                w = t.w.x;
+                if k == 1u {
+                    o = t.o1;
+                    w = t.w.y;
+                }
+                if k == 2u {
+                    o = t.o2;
+                    w = t.w.z;
+                }
+            }
+            acc = acc + smp0(mb, m, u + o.x, v + o.y, fp) * w;
+        }
+    }
+    return acc;
 }
 
 fn has_map(mb: u32, m: u32) -> bool {
@@ -508,6 +577,26 @@ fn env_specular(e: u32, d: vec3<f32>, rough: f32) -> vec3<f32> {
     return lerp3(a, b, t);
 }
 
+fn poly_a(x: f32, y: f32) -> f32 {
+    let p0 = (((((0.11165209) * y + (-0.00101844)) * y + (-0.20001242)) * y + (-0.08528244)) * y + (0.00636094)) * y + (0.75801593);
+    let p1 = (((((-0.01814501) * y + (-0.50447130)) * y + (0.46708769)) * y + (0.50049162)) * y + (-0.97424513)) * y + (0.13536073);
+    let p2 = (((((-1.63364840) * y + (1.31790459)) * y + (1.85525668)) * y + (-1.68460393)) * y + (-0.03087825)) * y + (0.24563244);
+    let p3 = (((((1.30670798) * y + (0.36063334)) * y + (-2.32978606)) * y + (-0.14977640)) * y + (1.13180101)) * y + (-0.21815225);
+    let p4 = (((((1.91155875) * y + (-1.77841377)) * y + (-1.76715267)) * y + (1.85708177)) * y + (-0.06295714)) * y + (-0.18371326);
+    let p5 = (((((-1.66156805) * y + (0.80099130)) * y + (1.97853839)) * y + (-0.88476676)) * y + (-0.44315028)) * y + (0.17754681);
+    return (((((p5) * x + p4) * x + p3) * x + p2) * x + p1) * x + p0;
+}
+
+fn poly_b(x: f32, y: f32) -> f32 {
+    let p0 = (((((0.05096435) * y + (-0.13586925)) * y + (0.03755658)) * y + (0.16028963)) * y + (-0.18551183)) * y + (0.08216460);
+    let p1 = (((((-0.50992000) * y + (0.49575156)) * y + (0.44571954)) * y + (-0.70466447)) * y + (0.39367729)) * y + (-0.15846355);
+    let p2 = (((((0.74913186) * y + (-0.02938212)) * y + (-1.28890121)) * y + (0.48453370)) * y + (0.15524940)) * y + (-0.01011257);
+    let p3 = (((((0.57710081) * y + (-1.00029922)) * y + (-0.00532527)) * y + (0.80473393)) * y + (-0.48586565)) * y + (0.10514484);
+    let p4 = (((((-1.56158292) * y + (0.50630820)) * y + (2.03436542)) * y + (-0.83407652)) * y + (-0.28011811)) * y + (0.05748445);
+    let p5 = (((((0.68926466) * y + (0.17664160)) * y + (-1.22584522)) * y + (0.07886302)) * y + (0.40783432)) * y + (-0.07649176);
+    return (((((p5) * x + p4) * x + p3) * x + p2) * x + p1) * x + p0;
+}
+
 fn spec_occlusion(ao: f32, nv: f32, rough: f32) -> f32 {
     let smooth_so = saturate1(sqrt(nv + ao) - 1.0 + ao);
     return smooth_so + (ao - smooth_so) * saturate1(rough * 4.0);
@@ -595,7 +684,7 @@ fn shade(mb: u32, geo_in: Geo, view: vec3<f32>) -> vec4<f32> {
     let psc = mf(mb, 10u);
     let deep = psc > 0.0 && has_map(mb, 5u);
     var mode = mats[mb + 37u] & 255u;
-    let shadow = (mats[mb + 37u] >> 8u) != 0u;
+    let shadow = ((mats[mb + 37u] >> 8u) & 255u) != 0u;
     if mats[mb + 38u] > 0u && mode == 2u {
         mode = 1u;
     }
@@ -728,8 +817,13 @@ fn shade(mb: u32, geo_in: Geo, view: vec3<f32>) -> vec4<f32> {
     let diffuse_color = albedo * (1.0 - metallic);
     let a = rough * rough;
     let a2 = a * a;
-    let kk = (rough + 1.0) * (rough + 1.0) / 8.0;
-    let g1v = nv / (nv * (1.0 - kk) + kk);
+    // Directional albedo of the specular lobe and the multiple-scattering compensation (CPU
+    // `lab_dfg::dfg` and `shade`, ADR-0155).
+    let dfg_x = 2.0 * sqrt(clamp(nv, 0.02, 1.0)) - 1.0;
+    let dfg_y = 2.0 * clamp(rough, 0.045, 1.0) - 1.0;
+    let ab_x = clamp(poly_a(dfg_x, dfg_y), 0.0, 1.0);
+    let ab_y = clamp(poly_b(dfg_x, dfg_y), 0.0, 1.0);
+    let ms = vec3<f32>(1.0) + f0 * (1.0 / max(ab_x + ab_y, 0.05) - 1.0);
 
     let shadow_k = psc * geo.pnum / geo.pden;
     var lo = vec3<f32>(0.0);
@@ -746,8 +840,8 @@ fn shade(mb: u32, geo_in: Geo, view: vec3<f32>) -> vec4<f32> {
                 let d = nh * nh * (a2 - 1.0) + 1.0;
                 let dist = a2 / (PI * d * d);
                 let fres = f0 + (vec3<f32>(1.0) - f0) * pow5(1.0 - vh);
-                let g1l = nl / (nl * (1.0 - kk) + kk);
-                let spec = fres * (dist * g1v * g1l / (4.0 * nv * nl));
+                let vis_g = 0.5 / (nl * sqrt(nv * nv * (1.0 - a2) + a2) + nv * sqrt(nl * nl * (1.0 - a2) + a2));
+                let spec = fres * ms * (dist * vis_g);
                 let diff = (vec3<f32>(1.0) - fres) * diffuse_color / PI;
                 var vis = 1.0;
                 if shadow && deep {
@@ -759,26 +853,20 @@ fn shade(mb: u32, geo_in: Geo, view: vec3<f32>) -> vec4<f32> {
     }
 
     // Ambient: diffuse from the blurred sky, specular from the sky along the reflection
-    // (Lazarov's analytic environment BRDF).
+    // (`dfg`, ADR-0155).
     let refl = n * (2.0 * dot(n, view)) - view;
-    let r0 = rough * -1.0 + 1.0;
-    let r1 = rough * -0.0275 + 0.0425;
-    let r2 = rough * -0.572 + 1.04;
-    let r3 = rough * 0.022 + -0.04;
-    let a004 = min(r0 * r0, pow5(1.0 - nv)) * r0 + r1;
-    let ab_x = -1.04 * a004 + r2;
-    let ab_y = 1.04 * a004 + r3;
-    let spec_amb = f0 * ab_x + vec3<f32>(ab_y);
+    let spec_amb = (f0 * ab_x + vec3<f32>(ab_y)) * ms;
+    let diffuse_amb = diffuse_color * max(vec3<f32>(1.0) - spec_amb, vec3<f32>(0.0));
     var amb: vec3<f32>;
     let ebase = params[51u];
     if ebase != 0u {
         // Image-based: SH irradiance for the diffuse part, the prefiltered environment for the
         // specular part, each with its own occlusion (CPU `shade`).
-        let diff = irradiance(ebase, n) * diffuse_color * (1.0 / PI);
+        let diff = irradiance(ebase, n) * diffuse_amb * (1.0 / PI);
         let spec = env_specular(ebase, refl, rough) * spec_amb;
         amb = (diff * ao + spec * spec_occlusion(ao, nv, rough)) * pf(11u);
     } else {
-        amb = (env_at(n, 1.0) * diffuse_color + env_at(refl, rough) * spec_amb) * (ao * pf(11u));
+        amb = (env_at(n, 1.0) * diffuse_amb + env_at(refl, rough) * spec_amb) * (ao * pf(11u));
     }
     return vec4<f32>(lo + amb + mv3(mb, 5u), 1.0);
 }

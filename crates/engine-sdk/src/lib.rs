@@ -95,6 +95,7 @@ pub use engine_render::{
     coat_transmission, environment, pbr_light, pbr_shade,
 };
 pub use engine_render::{Environment, IblFrame, IblSettings, SkyGradient, pbr_shade_ibl};
+pub use engine_render::{HexTile, hex_offset, hex_tile};
 pub use engine_render::{
     Quant, SlotConfig, SlotDenied, SlotId, SlotTable, TILE_PAYLOAD_VERSION, TileHeader, TileMode,
     TilePayloadError, decode_tile_payload, encode_tile_payload, parse_tile_payload,

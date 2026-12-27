@@ -154,5 +154,6 @@ To add an ADR, copy `0000-template.md` to the next free number (4-digit zero-pad
 | [0152](0152-bay-windows-hips-bulging-walls-and-bounce-light.md) | Bay windows, hipped roofs, bulging walls and baked bounce light | accepted |
 | [0153](0153-staggered-far-cascades-direct-instance-upload-zwerchhaus-and-the-mill-in-the-town-kit.md) | Staggered far cascades, a direct instance upload, the Zwerchhaus and the mill in the town kit | accepted |
 | [0154](0154-start-up-first-frame-grass-levels-and-shadow-level-of-detail.md) | Start-up, the first frame, grass levels and shadow level of detail | accepted |
+| [0155](0155-reference-sheets-and-the-lab-specular-lobe.md) | Reference sheets (metallic x roughness matrix, procedural materials) and the lab's specular lobe | accepted |
 
 The LOD transition technique (WS-05) is the combination of [ADR-0010](0010-terrain-lod-skirts-and-shared-border-sampling.md) (skirts, shared-border sampling) and [ADR-0014](0014-vertex-morph-attribute-geomorphing.md) (geomorphing), extended by [ADR-0031](0031-appearance-morph.md) (appearance morph).

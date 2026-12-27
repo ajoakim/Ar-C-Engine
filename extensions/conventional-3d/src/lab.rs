@@ -327,6 +327,10 @@ pub struct Sheet {
     /// small CPU render, the same number for the CPU and GPU images); off by default.
     #[serde(default)]
     pub auto_exposure: bool,
+    /// Hex-tiled texture fetches for the materials that do not choose (the engine's anti-tiling,
+    /// ADR-0150); off by default.
+    #[serde(default)]
+    pub anti_tile: bool,
 }
 
 impl Sheet {
@@ -356,6 +360,7 @@ impl Sheet {
             self_shadow: false,
             projection: Projection::LatLong,
             auto_exposure: false,
+            anti_tile: false,
         }
     }
 
@@ -428,7 +433,7 @@ impl Sheet {
     }
 
     /// Set one of the ADR-0071 options by its flag name: `depth` (`standard`, `deep`, `displace`),
-    /// `self-shadow` and `auto-exposure` (`on`, `off`) or `projection` (`latlong`, `sinusoidal`).
+    /// `self-shadow`, `auto-exposure` and `anti-tile` (`on`, `off`) or `projection` (`latlong`, `sinusoidal`).
     /// Used by `material_lab --<name> <value>` and the live `lab.<name>` variables.
     ///
     /// # Errors
@@ -452,6 +457,7 @@ impl Sheet {
             }
             "self-shadow" => self.self_shadow = flag(value)?,
             "auto-exposure" => self.auto_exposure = flag(value)?,
+            "anti-tile" => self.anti_tile = flag(value)?,
             _ => return Err(LabError::BadValue("unknown sheet option")),
         }
         Ok(())
@@ -777,6 +783,8 @@ type Footprint = [f32; 4];
 struct Map<'a> {
     base: &'a ImportedTexture,
     mips: &'a [crate::lab_mips::Level],
+    /// Hex tiling: three reads at the offsets of the hex grid corner blended (`engine_sdk::hex_tile`).
+    anti: bool,
 }
 
 impl Map<'_> {
@@ -792,8 +800,22 @@ impl Map<'_> {
         bilerp(self.base.width, self.base.height, &self.base.rgba8, u, v)
     }
 
-    /// Fetch: the base level, or with `fp` trilinear between the two levels around the footprint.
+    /// Fetch, anti-tiled when the material asks for it: three reads shifted by the offsets of the
+    /// hex grid corners, blended by their weights (the order of the WGSL `smp`).
     fn fetch(&self, u: f32, v: f32, fp: Option<&Footprint>) -> [f32; 3] {
+        if !self.anti {
+            return self.fetch_one(u, v, fp);
+        }
+        let t = engine_sdk::hex_tile([u, v]);
+        let c: [[f32; 3]; 3] =
+            std::array::from_fn(|k| self.fetch_one(u + t.offsets[k][0], v + t.offsets[k][1], fp));
+        std::array::from_fn(|i| {
+            c[0][i] * t.weights[0] + c[1][i] * t.weights[1] + c[2][i] * t.weights[2]
+        })
+    }
+
+    /// One fetch: the base level, or with `fp` trilinear between the two levels around the footprint.
+    fn fetch_one(&self, u: f32, v: f32, fp: Option<&Footprint>) -> [f32; 3] {
         let Some(fp) = fp.filter(|_| !self.mips.is_empty()) else {
             return self.base(u, v);
         };
@@ -1112,6 +1134,11 @@ pub(crate) const SHADOW_GAIN: f32 = 6.0;
 pub(crate) const SHADOW_MIN_LZ: f32 = 0.1;
 
 /// The depth mode and self-shadow switch of a material: its own choice, else the sheet's.
+/// Hex-tiled fetches for this material: its own choice, else the sheet's.
+pub(crate) fn anti_tile(sheet: &Sheet, m: &MaterialData) -> bool {
+    m.file.anti_tile.unwrap_or(sheet.anti_tile)
+}
+
 pub(crate) fn relief_mode(sheet: &Sheet, m: &MaterialData) -> (Depth, bool) {
     (
         m.file.depth.unwrap_or(sheet.depth),
@@ -1213,6 +1240,7 @@ fn displace(scene: &Scene, ht: &Map, shell: f32, geo: &Geo, dir: Vec3) -> Option
 fn shade(scene: &Scene, m: &MaterialData, geo: &Geo, view: Vec3) -> Option<Vec3> {
     let table = srgb_table();
     let f = &m.file;
+    let anti = anti_tile(scene.sheet, m);
     // Maps in the order albedo, normal, roughness, metallic, ao, height with their mip levels.
     let chains = geo.fp.is_some().then(|| m.mips.get(m));
     let maps = [
@@ -1229,6 +1257,7 @@ fn shade(scene: &Scene, m: &MaterialData, geo: &Geo, view: Vec3) -> Option<Vec3>
             mips: chains
                 .and_then(|c| c.maps[k].as_ref())
                 .map_or(&[][..], |c| &c.levels[..]),
+            anti,
         })
     };
     let (albedo_map, normal_map, rough_map, metal_map, ao_map, height_map) =
@@ -1361,8 +1390,11 @@ fn shade(scene: &Scene, m: &MaterialData, geo: &Geo, view: Vec3) -> Option<Vec3>
     let diffuse_color = albedo * (1.0 - metallic);
     let a = rough * rough;
     let a2 = a * a;
-    let k = (rough + 1.0) * (rough + 1.0) / 8.0;
-    let g1 = |x: f32| x / (x * (1.0 - k) + k);
+    // Directional albedo of the specular lobe, and the energy a single-scattering microfacet
+    // model loses to light that bounces twice (Kulla and Conty): the lobe is scaled by
+    // `1 + F0 (1 / (A + B) - 1)` so a white metal reflects all the light it receives (ADR-0155).
+    let (ab_x, ab_y) = crate::lab_dfg::dfg(nv, rough);
+    let ms = Vec3::ONE + f0 * (1.0 / (ab_x + ab_y).max(0.05) - 1.0);
 
     let shadow_map = height_map.as_ref().filter(|_| shadow && deep);
     let shadow_k = f.parallax_scale * geo.par_num / geo.par_den;
@@ -1380,26 +1412,27 @@ fn shade(scene: &Scene, m: &MaterialData, geo: &Geo, view: Vec3) -> Option<Vec3>
         let d = nh * nh * (a2 - 1.0) + 1.0;
         let dist = a2 / (PI * d * d);
         let fres = f0 + (Vec3::ONE - f0) * pow5(1.0 - vh);
-        let spec = fres * (dist * g1(nv) * g1(nl) / (4.0 * nv * nl));
+        // Height-correlated Smith visibility (it already holds the 1 / (4 n.l n.v)).
+        let vis_g = 0.5
+            / (nl * (nv * nv * (1.0 - a2) + a2).sqrt() + nv * (nl * nl * (1.0 - a2) + a2).sqrt());
+        let spec = fres * ms * (dist * vis_g);
         let diff = (Vec3::ONE - fres) * diffuse_color / PI;
         lo += (diff + spec) * radiance * (nl * vis);
     }
 
-    // Ambient: diffuse from the blurred sky, specular from the sky along the reflection.
+    // Ambient: diffuse from the blurred sky, specular from the sky along the reflection (`lab_dfg`).
     let refl = n * (2.0 * n.dot(view)) - view;
-    let (c0, c1) = ([-1.0, -0.0275, -0.572, 0.022], [1.0, 0.0425, 1.04, -0.04]);
-    let r: Vec<f32> = (0..4).map(|i| rough * c0[i] + c1[i]).collect();
-    let a004 = (r[0] * r[0]).min(pow5(1.0 - nv)) * r[0] + r[1];
-    let (ab_x, ab_y) = (-1.04 * a004 + r[2], 1.04 * a004 + r[3]);
-    let spec_amb = f0 * ab_x + Vec3::splat(ab_y);
+    let spec_amb = (f0 * ab_x + Vec3::splat(ab_y)) * ms;
+    // The diffuse part gets what the specular part did not take (energy conservation).
+    let diffuse_amb = diffuse_color * (Vec3::ONE - spec_amb).max(Vec3::ZERO);
     let amb = if let Some(ibl) = scene.ibl {
         // Image-based: SH irradiance for the diffuse part, the prefiltered environment for the
         // specular part, each with its own occlusion (ADR-0070).
-        let diff = lab_env::irradiance(&ibl.sh, n) * diffuse_color * (1.0 / PI);
+        let diff = lab_env::irradiance(&ibl.sh, n) * diffuse_amb * (1.0 / PI);
         let spec = lab_env::specular(ibl, refl, rough) * spec_amb;
         (diff * ao + spec * spec_occlusion(ao, nv, rough)) * scene.sheet.ambient
     } else {
-        (scene.env.at(n, 1.0) * diffuse_color + scene.env.at(refl, rough) * spec_amb)
+        (scene.env.at(n, 1.0) * diffuse_amb + scene.env.at(refl, rough) * spec_amb)
             * (ao * scene.sheet.ambient)
     };
 
@@ -1930,5 +1963,92 @@ mod tests {
         let sheet = load_sheet(&path).unwrap();
         let mats = load_sheet_materials(&sheet, &sheet_materials_dir(&sheet, Some(&path))).unwrap();
         assert_eq!(mats.len(), 6);
+    }
+
+    /// White furnace (ADR-0155): a white surface in a uniform white sky with no lights must come
+    /// out white at every roughness and every view angle, metal or not, because what it does not
+    /// reflect it scatters. A single-scattering GGX loses the energy that bounces twice between the
+    /// microfacets (69 percent of it at roughness 1), and a diffuse term that ignores the specular
+    /// one adds light at grazing angles. At F0 = 1 the ambient specular term is exactly white by
+    /// construction; the dielectric and half-metal cases are what test the albedo fit.
+    #[test]
+    fn white_metal_in_a_white_furnace_stays_white() {
+        let mut sheet = Sheet::single("x", 64);
+        sheet.supersample = 1;
+        sheet.sky = SkySpec {
+            top: [1.0; 3],
+            bottom: [1.0; 3],
+        };
+        sheet.lights = vec![LightSpec {
+            direction: [0.0, 0.0, -1.0],
+            color: [1.0; 3],
+            intensity: 0.0,
+        }];
+        let scene = Scene::new(&sheet);
+        for (rough, metallic) in [0.0, 0.25, 0.5, 0.75, 1.0]
+            .into_iter()
+            .flat_map(|r| [0.0, 0.5, 1.0].map(|m| (r, m)))
+        {
+            let mut m = flat(rough, metallic);
+            m.file.base_color = [1.0; 3];
+            let band = Band {
+                cell: 0,
+                y0: 32,
+                y1: 33,
+            };
+            let mut row = Vec::new();
+            band_linear(&sheet, &scene, &m, band, |c| row.push(c));
+            // The centre (view along the normal) and two angles towards the limb.
+            for x in [32, 44, 52] {
+                let c = row[x];
+                for v in [c.x, c.y, c.z] {
+                    // A half metal (a blended F0 and a halved diffuse colour) is not a blend of two
+                    // furnace-white surfaces: it may lose light but must never add any.
+                    let (lo, hi) = if metallic == 0.5 {
+                        (0.6, 1.03)
+                    } else {
+                        (0.97, 1.03)
+                    };
+                    assert!(
+                        (lo..=hi).contains(&v),
+                        "roughness {rough}, metallic {metallic}, x {x}: {v} instead of 1"
+                    );
+                }
+            }
+        }
+    }
+
+    /// Anti-tiling (ADR-0155) changes what a map shows, leaves a factor-only material alone, and a
+    /// material's own choice wins over the sheet's.
+    #[test]
+    fn anti_tiling_changes_textured_materials_only() {
+        let render = |sheet_on: bool, own: Option<bool>, textured: bool| {
+            let mut s = small(1, 1, 1);
+            s.anti_tile = sheet_on;
+            let mut m = if textured {
+                relief_material("Normal", 0.0)
+            } else {
+                flat(0.5, 0.0)
+            };
+            m.file.anti_tile = own;
+            render_sheet(&s, &[m]).unwrap()
+        };
+        let plain = render(false, None, true);
+        assert_ne!(render(true, None, true), plain, "the sheet turns it on");
+        assert_ne!(
+            render(false, Some(true), true),
+            plain,
+            "the material turns it on"
+        );
+        assert_eq!(
+            render(true, Some(false), true),
+            plain,
+            "the material turns it off"
+        );
+        assert_eq!(
+            render(true, None, false),
+            render(false, None, false),
+            "no maps, no change"
+        );
     }
 }

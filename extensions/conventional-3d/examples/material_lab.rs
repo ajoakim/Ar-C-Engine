@@ -3,13 +3,17 @@
 //!
 //! `material_lab --sheet <file.sheet.ron> --out <file.png> [--materials <dir>] [--gpu]`
 //! `material_lab --material <name> --out <file.png> [--size <px>] [--materials <dir>] [--gpu]`
+//! `material_lab --sheet matrix --out <file.png> [--gpu]` renders the built-in metallic x roughness
+//! matrix (11 x 6 beige spheres, roughness 1.0 to 0.0 left to right, metallic 1.0 to 0.0 top to
+//! bottom) and `--sheet all` the built-in sheet of 99 procedural materials with name labels
+//! (ADR-0155); neither needs a file or a material folder.
 //! `material_lab --live [--sheet <file.sheet.ron> | --material <name>] [--materials <dir>] [--gpu]`
 //! `--threads <n>` sets the CPU render threads (default 0 = all cores; 1 = the calling thread; the
 //! image is identical for any value).
 //! `--filter <bilinear|trilinear>` and `--environment <off|studio|daylight>` override the sheet's
 //! texture filtering (mip maps) and image-based lighting.
-//! `--depth <standard|deep|displace>`, `--self-shadow <on|off>`, `--projection <latlong|sinusoidal>`
-//! and `--auto-exposure <on|off>` override the sheet's relief depth, height-field self-shadowing,
+//! `--depth <standard|deep|displace>`, `--self-shadow <on|off>`, `--projection <latlong|sinusoidal>`,
+//! `--auto-exposure <on|off>` and `--anti-tile <on|off>` (hex-tiled fetches, ADR-0150) override the sheet's relief depth, height-field self-shadowing,
 //! sphere texture layout and metered exposure (ADR-0071).
 //! `--preset <studio|photo-rim|overcast>` replaces the sheet's camera, lights, sky, ambient and
 //! exposure by a named rig; `--labels <off|name|source>` draws the material name (and source) under
@@ -28,9 +32,10 @@ use conventional_3d::lab::{self, FilterMode, LabError, LabelMode, Sheet};
 use conventional_3d::lab_env::EnvMode;
 use conventional_3d::lab_gpu::{GpuSheet, STORAGE_BUFFERS};
 use conventional_3d::lab_live::{LabViewConfig, LabViewer};
+use conventional_3d::lab_sheets;
 use engine_sdk::{AppConfig, ComputeRunner, WindowConfig, run_app};
 
-const USAGE: &str = "usage: material_lab (--sheet <file.sheet.ron> | --material <name> [--size <px>]) --out <file.png> [--materials <dir>] [--gpu] [--threads <n>] [--filter <bilinear|trilinear>] [--environment <off|studio|daylight>] [--depth <standard|deep|displace>] [--self-shadow <on|off>] [--projection <latlong|sinusoidal>] [--auto-exposure <on|off>] [--preset <name>] [--labels <off|name|source>]\n       material_lab --live [--sheet <file.sheet.ron> | --material <name>] [--materials <dir>] [--gpu]";
+const USAGE: &str = "usage: material_lab (--sheet <file.sheet.ron|matrix|all> | --material <name> [--size <px>]) --out <file.png> [--materials <dir>] [--gpu] [--threads <n>] [--filter <bilinear|trilinear>] [--environment <off|studio|daylight>] [--depth <standard|deep|displace>] [--self-shadow <on|off>] [--projection <latlong|sinusoidal>] [--auto-exposure <on|off>] [--anti-tile <on|off>] [--preset <name>] [--labels <off|name|source>]\n       material_lab --live [--sheet <file.sheet.ron> | --material <name>] [--materials <dir>] [--gpu]";
 
 struct Args {
     sheet: Option<PathBuf>,
@@ -100,12 +105,18 @@ fn parse(args: &[String]) -> Result<Args, String> {
                         .ok_or("--environment needs off, studio or daylight")?,
                 );
             }
-            "--depth" | "--self-shadow" | "--projection" | "--auto-exposure" => {
+            "--depth" | "--self-shadow" | "--projection" | "--auto-exposure" | "--anti-tile" => {
                 let name = &flag[2..];
-                let name = ["depth", "self-shadow", "projection", "auto-exposure"]
-                    .into_iter()
-                    .find(|n| *n == name)
-                    .ok_or("unreachable option")?;
+                let name = [
+                    "depth",
+                    "self-shadow",
+                    "projection",
+                    "auto-exposure",
+                    "anti-tile",
+                ]
+                .into_iter()
+                .find(|n| *n == name)
+                .ok_or("unreachable option")?;
                 let value = value()?.clone();
                 Sheet::single("x", 16)
                     .set_option(name, &value)
@@ -154,7 +165,17 @@ fn render_gpu(
 
 fn run(a: &Args) -> Result<String, LabError> {
     let out = a.out.as_deref().expect("checked in parse");
+    // `--sheet matrix` and `--sheet all` are built in: the sheet and its materials are made in memory.
+    let built_in = match a.sheet.as_deref().and_then(Path::to_str) {
+        Some(name) => lab_sheets::builtin(name)?,
+        None => None,
+    };
     let (sheet, dir, models) = match (&a.sheet, &a.material) {
+        _ if built_in.is_some() => (
+            built_in.as_ref().map(|b| b.0.clone()).expect("checked"),
+            PathBuf::new(),
+            PathBuf::new(),
+        ),
         (Some(p), _) => {
             let s = lab::load_sheet(p)?;
             let dir = a
@@ -193,7 +214,10 @@ fn run(a: &Args) -> Result<String, LabError> {
     for (name, value) in &a.options {
         sheet.set_option(name, value)?;
     }
-    let materials = lab::load_sheet_slots(&sheet, &dir, &models)?;
+    let materials = match built_in {
+        Some((_, m)) => m,
+        None => lab::load_sheet_slots(&sheet, &dir, &models)?,
+    };
     let (img, how) = if a.gpu {
         render_gpu(&sheet, &materials)?
     } else {
@@ -251,6 +275,7 @@ fn live(a: &Args) -> Result<(), String> {
             "depth" => cfg.depth.clone_from(value),
             "self-shadow" => cfg.self_shadow.clone_from(value),
             "projection" => cfg.projection.clone_from(value),
+            "anti-tile" => cfg.anti_tile.clone_from(value),
             _ => cfg.auto_exposure.clone_from(value),
         }
     }

@@ -170,6 +170,10 @@ pub struct MaterialFile {
     /// `self_shadow`. Needs `parallax_scale > 0` and a height map.
     #[serde(default)]
     pub self_shadow: Option<bool>,
+    /// Hex-tiled texture fetches (three offset reads blended, the engine's anti-tiling, ADR-0150)
+    /// for this material; `None` (the default) takes the sheet's `anti_tile`.
+    #[serde(default)]
+    pub anti_tile: Option<bool>,
     /// Map folder relative to the file; default is the file stem.
     #[serde(default)]
     pub maps: Option<String>,

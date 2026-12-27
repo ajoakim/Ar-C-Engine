@@ -162,7 +162,9 @@ impl GpuSheet {
             rec[36] = u32::from(f.use_ao);
             // Depth mode (0 standard, 1 deep, 2 displace) and the self-shadow switch.
             let (depth, shadow) = relief_mode(sheet, m);
-            rec[37] = depth as u32 | (u32::from(shadow) << 8);
+            rec[37] = depth as u32
+                | (u32::from(shadow) << 8)
+                | (u32::from(crate::lab::anti_tile(sheet, m)) << 16);
             let maps: [&Option<ImportedTexture>; 6] = [
                 &m.albedo,
                 &m.normal,
