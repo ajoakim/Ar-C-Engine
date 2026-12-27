@@ -63,6 +63,11 @@ impl<A: App> Host<A> {
         runtime.setup(&mut self.app)?;
         self.runtime = Some(runtime);
         self.window = Some(handle);
+        for _ in 0..self.app.warm_up_frames() {
+            if self.redraw(0.0) == LoopControl::Exit {
+                break;
+            }
+        }
         Ok(())
     }
 

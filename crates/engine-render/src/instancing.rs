@@ -21,6 +21,19 @@ pub const INSTANCE_CULL_WORKGROUP: u32 = 64;
 /// Most batches (draw buckets) one frame can carry.
 pub const MAX_INSTANCE_BATCHES: usize = 256;
 
+/// Most shadow proxies one batch can carry.
+pub const MAX_SHADOW_LODS: usize = 3;
+
+/// A cheaper mesh a far shadow cascade may draw in place of a batch's own (v1.41, ADR-0154).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ShadowLod {
+    /// The proxy (indexed, lit layout, same local space as the batch's mesh).
+    pub mesh: MeshHandle,
+    /// Largest distance in metres, in the mesh's local space (times the instance scale), by which
+    /// the proxy's surface may lie from the batch's own mesh.
+    pub error: f32,
+}
+
 /// One placed copy of a batch's mesh.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct InstanceTransform {
@@ -45,6 +58,9 @@ pub struct InstanceBatch {
     pub bound_radius: f32,
     /// The instances.
     pub items: Vec<InstanceTransform>,
+    /// Proxies for the far shadow cascades (`ShadowSettings::lod_angle`); at most
+    /// [`MAX_SHADOW_LODS`] are used. Empty draws the batch's own mesh in every cascade.
+    pub shadow_lods: Vec<ShadowLod>,
 }
 
 /// Bounding sphere (centre of the box, farthest vertex) of mesh positions.
@@ -84,6 +100,8 @@ pub struct ExtractedBatch {
     pub bound_radius: f32,
     /// Camera-relative model matrices.
     pub models: Vec<Mat4>,
+    /// Proxies for the far shadow cascades, at most [`MAX_SHADOW_LODS`].
+    pub shadow_lods: Vec<ShadowLod>,
 }
 
 /// How the backend draws the extracted batches. Everything is off by default.
@@ -156,6 +174,12 @@ pub fn extract_instances(
             bound_center: b.bound_center,
             bound_radius: b.bound_radius,
             models,
+            shadow_lods: b
+                .shadow_lods
+                .iter()
+                .copied()
+                .take(MAX_SHADOW_LODS)
+                .collect(),
         })
     };
     // One matrix per instance per frame is the largest CPU cost of a crowded scene (89 000

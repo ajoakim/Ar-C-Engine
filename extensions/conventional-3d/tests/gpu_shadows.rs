@@ -91,6 +91,7 @@ impl App for Shot {
                 bound_center,
                 bound_radius,
                 items,
+                shadow_lods: Vec::new(),
             });
         }
         scene.light = DirectionalLight {

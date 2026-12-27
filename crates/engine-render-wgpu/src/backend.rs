@@ -1274,6 +1274,7 @@ impl WgpuBackend {
 
     /// Draw every caster (every lit draw of the packet and every instance of every bucket, not
     /// only the camera-visible ones) into the depth-only pass `rp`, whose group 0 is set.
+    #[allow(clippy::too_many_arguments)]
     fn draw_casters(
         &self,
         rp: &mut wgpu::RenderPass<'_>,
@@ -1282,6 +1283,7 @@ impl WgpuBackend {
         inst: Option<&InstFrame>,
         layer: Option<usize>,
         frame: Option<&engine_render::InstanceCullFrame>,
+        lods: &[Option<usize>],
     ) {
         let caster = |entry: &PipelineEntry, layout| {
             (entry.desc.shader == ShaderId::LitTextured)
@@ -1398,9 +1400,16 @@ impl WgpuBackend {
                 } else {
                     rp.set_bind_group(2, group, &[]);
                 }
-                let Some(ix) = b.mesh.index else { continue };
+                // A far cascade draws the bucket's proxy where `lods` says so.
+                let mesh = lods
+                    .get(k)
+                    .copied()
+                    .flatten()
+                    .and_then(|c| b.lods.get(c))
+                    .map_or(b.mesh, |l| l.1);
+                let Some(ix) = mesh.index else { continue };
                 let (Some(vb), Some(ib)) = (
-                    self.buffers.get(&b.mesh.vertex_buffer),
+                    self.buffers.get(&mesh.vertex_buffer),
                     self.buffers.get(&ix.buffer),
                 ) else {
                     continue;
@@ -1441,6 +1450,7 @@ impl WgpuBackend {
         inst: Option<&InstFrame>,
         culled: bool,
         draw: &[bool],
+        lods: &[Vec<Option<usize>>],
         encoder: &mut wgpu::CommandEncoder,
         pass_ts: Option<&PassTs>,
     ) {
@@ -1502,6 +1512,7 @@ impl WgpuBackend {
                 inst,
                 culled.then_some(c),
                 frame.as_ref(),
+                lods.get(c).map_or(&[], Vec::as_slice),
             );
         }
     }
@@ -1528,7 +1539,30 @@ impl WgpuBackend {
                 .map(|c| f.redraw[c] || !drawn.is_some_and(|d| d[c]))
                 .collect()
         };
-        let culled = self.cull_shadow_casters(&vps, &draw, inst, encoder, stamps);
+        // The proxy of each bucket in each cascade (ADR-0154), from the nearest receiver the
+        // cascade serves.
+        let lods: Vec<Vec<Option<usize>>> = (0..vps.len())
+            .map(|c| {
+                let near = f.nearest_receiver(c);
+                inst.map_or_else(Vec::new, |i| {
+                    i.draws
+                        .iter()
+                        .map(|d| {
+                            let mut errors = [f32::INFINITY; engine_render::MAX_SHADOW_LODS];
+                            for (e, l) in errors.iter_mut().zip(&d.lods) {
+                                *e = l.2;
+                            }
+                            engine_render::shadow_lod_choice(
+                                &errors[..d.lods.len()],
+                                near,
+                                f.settings.lod_angle,
+                            )
+                        })
+                        .collect()
+                })
+            })
+            .collect();
+        let culled = self.cull_shadow_casters(&vps, &draw, inst, &lods, encoder, stamps);
         let pass_ts = stamps.pass(frame_graph::SHADOW);
         self.record_layers(
             false,
@@ -1537,6 +1571,7 @@ impl WgpuBackend {
             inst,
             culled,
             &draw,
+            &lods,
             encoder,
             pass_ts.as_ref(),
         );
@@ -1555,6 +1590,7 @@ impl WgpuBackend {
         vps: &[engine_render::Mat4],
         draw: &[bool],
         inst: Option<&InstFrame>,
+        lods: &[Vec<Option<usize>>],
         encoder: &mut wgpu::CommandEncoder,
         stamps: &mut Stamps,
     ) -> bool {
@@ -1572,6 +1608,7 @@ impl WgpuBackend {
             f,
             vps,
             draw,
+            lods,
             encoder,
         );
         if let Some(t) = &ts {
@@ -1604,7 +1641,7 @@ impl WgpuBackend {
                     || !drawn.is_some_and(|d| d.get(t).copied().unwrap_or(false))
             })
             .collect();
-        let culled = self.cull_shadow_casters(&vps, &draw, inst, encoder, stamps);
+        let culled = self.cull_shadow_casters(&vps, &draw, inst, &[], encoder, stamps);
         let pass_ts = stamps.pass(frame_graph::LOCAL_SHADOW);
         self.record_layers(
             true,
@@ -1613,6 +1650,7 @@ impl WgpuBackend {
             inst,
             culled,
             &draw,
+            &[],
             encoder,
             pass_ts.as_ref(),
         );
@@ -3444,7 +3482,7 @@ impl RenderBackend for WgpuBackend {
         &mut self,
         desc: &engine_render::PbrMaterialDesc<'_>,
     ) -> Result<TextureId, RenderError> {
-        use crate::pbr_tex::{MapKind, upload_mipped};
+        use crate::pbr_tex::{MapKind, mip_chain, upload_mipped};
         desc.validate()?;
         let max = self.device.limits().max_texture_dimension_2d;
         for m in [Some(desc.base), desc.normal, desc.orm]
@@ -3464,7 +3502,6 @@ impl RenderBackend for WgpuBackend {
             desc.base.rgba8,
         )?;
         let (d, q) = (&self.device, &self.queue);
-        let base = upload_mipped(d, q, desc.label, &desc.base, MapKind::Srgb);
         let flat = engine_render::PbrMap {
             width: 1,
             height: 1,
@@ -3475,14 +3512,20 @@ impl RenderBackend for WgpuBackend {
             height: 1,
             rgba8: &[255, 255, 0, 255],
         };
-        let normal = upload_mipped(
-            d,
-            q,
-            desc.label,
-            &desc.normal.unwrap_or(flat),
-            MapKind::Normal,
-        );
-        let orm = upload_mipped(d, q, desc.label, &desc.orm.unwrap_or(open), MapKind::Linear);
+        let (normal_map, orm_map) = (desc.normal.unwrap_or(flat), desc.orm.unwrap_or(open));
+        // The averaging of the three maps is the CPU cost of a material: one thread each.
+        let (base_rest, (normal_rest, orm_rest)) = std::thread::scope(|sc| {
+            let n = sc.spawn(|| mip_chain(&normal_map, MapKind::Normal));
+            let o = sc.spawn(|| mip_chain(&orm_map, MapKind::Linear));
+            let b = mip_chain(&desc.base, MapKind::Srgb);
+            (
+                b,
+                (n.join().expect("mip thread"), o.join().expect("mip thread")),
+            )
+        });
+        let base = upload_mipped(d, q, desc.label, &desc.base, &base_rest, MapKind::Srgb);
+        let normal = upload_mipped(d, q, desc.label, &normal_map, &normal_rest, MapKind::Normal);
+        let orm = upload_mipped(d, q, desc.label, &orm_map, &orm_rest, MapKind::Linear);
         let uniform = {
             use wgpu::util::DeviceExt;
             d.create_buffer_init(&wgpu::util::BufferInitDescriptor {

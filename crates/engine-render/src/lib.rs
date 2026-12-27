@@ -109,7 +109,8 @@ pub use ibl::{
 pub use instancing::{
     ExtractedBatch, INSTANCE_CULL_WORKGROUP, InstanceBatch, InstanceCullFrame, InstanceCullInput,
     InstanceCullWorkload, InstanceSettings, InstanceTransform, MAX_INSTANCE_BATCHES,
-    bounding_sphere, cull_instances, extract_instances, instance_visible,
+    MAX_SHADOW_LODS, ShadowLod, bounding_sphere, cull_instances, extract_instances,
+    instance_visible,
 };
 pub use light::{
     ExtractedLight, Light, LightKind, MAX_LIGHTS, MAX_POOL_LIGHTS, attenuation, extract_lights,
@@ -156,7 +157,7 @@ pub use scene::{DrawItem, RenderItem, RenderScene, extract};
 pub use shadow::{
     CameraFrustum, Cascade, CascadeAnchor, ContactShadowSettings, MAX_CASCADES, ShadowCache,
     ShadowFrame, ShadowSettings, anchor_cascade, build_shadow_frame, build_shadow_frame_cached,
-    cascade_at, cascade_splits, fit_cascade, light_basis,
+    cascade_at, cascade_splits, fit_cascade, light_basis, shadow_lod_choice,
 };
 pub use shafts::{LightShafts, SHAFT_SAMPLES, ShaftFrame};
 pub use ssr::{

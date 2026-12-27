@@ -18,6 +18,25 @@ pub struct MaterialMaps {
     pub orm: ImportedTexture,
 }
 
+/// Run `f(y, row)` for every row `y` of `buf` (rows of `row_len` items), the rows split over the
+/// cores. A bake is a pure function of the texel, so the result is the same on any number of
+/// threads.
+fn par_rows<T: Send>(buf: &mut [T], row_len: usize, f: impl Fn(usize, &mut [T]) + Sync) {
+    let rows = buf.len() / row_len;
+    let threads = std::thread::available_parallelism().map_or(1, usize::from);
+    let per = rows.div_ceil(threads).max(1);
+    std::thread::scope(|s| {
+        for (k, part) in buf.chunks_mut(per * row_len).enumerate() {
+            let f = &f;
+            s.spawn(move || {
+                for (i, row) in part.chunks_mut(row_len).enumerate() {
+                    f(k * per + i, row);
+                }
+            });
+        }
+    });
+}
+
 fn hash(x: i32, y: i32, seed: u32) -> f32 {
     let mut h = (x as u32).wrapping_mul(0x9E37_79B1)
         ^ (y as u32).wrapping_mul(0x85EB_CA77)
@@ -547,12 +566,11 @@ impl WallWear {
         let k = WALL_SPAN as i32;
         let bricks = (period_m / 0.215).round().max(1.0) * WALL_SPAN as f32;
         let mut wear = vec![Wear::default(); wide * size];
-        for y in 0..size {
+        par_rows(&mut wear, wide, |y, row| {
             let v = (y as f32 + 0.5) / size as f32;
             let hm = (1.0 - v) * period_m;
-            for x in 0..wide {
+            for (x, w) in row.iter_mut().enumerate() {
                 let u = (x as f32 + 0.5) / wide as f32;
-                let w = &mut wear[y * wide + x];
                 let grain = fbm(u, v, 24 * k, 24, 2, seed ^ 3);
                 w.tone = if stone {
                     0.7 + 0.55 * fbm(u, v, 5 * k, 5, 4, seed)
@@ -605,7 +623,7 @@ impl WallWear {
                     scale([0.3, 0.285, 0.26], 0.7 + 0.6 * cell)
                 };
             }
-        }
+        });
         Self {
             n,
             wide,
@@ -644,8 +662,8 @@ impl WallWear {
                 [p[0] / m, p[1] / m, p[2] / m]
             }
         };
-        let mut albedo = Vec::with_capacity(wide * size * 4);
-        for y in 0..size {
+        let mut albedo = vec![0u8; wide * size * 4];
+        par_rows(&mut albedo, wide * 4, |y, row| {
             for x in 0..wide {
                 let w = self.wear[y * wide + x];
                 let s = ((y % n) * n + x % n) * 4;
@@ -676,14 +694,14 @@ impl WallWear {
                 // The stone is darker and damper at the foot and where the plaster edge shades it.
                 let under = scale(w.stone, (1.0 - 0.3 * w.damp) * w.tone);
                 let lin = mix(plaster, under, w.loss);
-                albedo.extend_from_slice(&[
+                row[4 * x..4 * x + 4].copy_from_slice(&[
                     (lin_to_srgb(lin[0]) * 255.0).round() as u8,
                     (lin_to_srgb(lin[1]) * 255.0).round() as u8,
                     (lin_to_srgb(lin[2]) * 255.0).round() as u8,
                     255,
                 ]);
             }
-        }
+        });
         ImportedTexture {
             width: wide as u32,
             height: size as u32,
@@ -697,10 +715,10 @@ impl WallWear {
     pub fn normal_orm(&self, src: &MaterialMaps) -> (ImportedTexture, ImportedTexture) {
         let (n, size, wide) = (self.n, self.size, self.wide);
         let byte = |c: f32| (c.clamp(0.0, 1.0) * 255.0).round() as u8;
-        let mut normal = Vec::with_capacity(wide * size * 4);
-        let mut orm = Vec::with_capacity(wide * size * 4);
-        for y in 0..size {
-            for x in 0..wide {
+        // Normal and occlusion-roughness-metal texels side by side, split below.
+        let mut both = vec![[0u8; 8]; wide * size];
+        par_rows(&mut both, wide, |y, row| {
+            for (x, out) in row.iter_mut().enumerate() {
                 let w = self.wear[y * wide + x];
                 let s = ((y % n) * n + x % n) * 4;
                 let px = |t: &ImportedTexture, i: usize| f32::from(t.rgba8[s + i]) / 255.0;
@@ -716,21 +734,21 @@ impl WallWear {
                 let (nx, ny, nz) = (d(0) - gx, d(1) - gy, d(2));
                 let len = (nx * nx + ny * ny + nz * nz).sqrt().max(1e-6);
                 let e = |c: f32| ((c * 0.5 + 0.5) * 255.0).round() as u8;
-                normal.extend_from_slice(&[
+                let ao = px(&src.orm, 0) * (1.0 - 0.45 * w.rim) * (1.0 - 0.2 * w.loss);
+                *out = [
                     e(nx / len),
                     e(ny / len),
                     e(nz / len),
                     src.normal.rgba8[s + 3],
-                ]);
-                let ao = px(&src.orm, 0) * (1.0 - 0.45 * w.rim) * (1.0 - 0.2 * w.loss);
-                orm.extend_from_slice(&[
                     byte(ao),
                     src.orm.rgba8[s + 1],
                     src.orm.rgba8[s + 2],
                     src.orm.rgba8[s + 3],
-                ]);
+                ];
             }
-        }
+        });
+        let normal: Vec<u8> = both.iter().flat_map(|t| [t[0], t[1], t[2], t[3]]).collect();
+        let orm: Vec<u8> = both.iter().flat_map(|t| [t[4], t[5], t[6], t[7]]).collect();
         let tex = |rgba8| ImportedTexture {
             width: wide as u32,
             height: size as u32,

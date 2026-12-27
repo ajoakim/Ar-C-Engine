@@ -448,6 +448,24 @@ fn cover_material(
     })
 }
 
+/// Levels of a grass tuft beyond the full one: (blades, blade width times the full tuft's, error in
+/// metres). Blades times width stays 12, so the cover does; the error is a quarter of the tuft's
+/// radius for the middle level and its whole width for the far one (the meadow's levels, scaled to
+/// this tuft).
+const GRASS_LODS: [(u32, f32, f32); 2] = [(5, 2.4, 0.05), (2, 6.0, 0.22)];
+
+/// One level of a distance chain from a mesh already uploaded as `handle`.
+fn level_of(mesh: &ImportedMesh, handle: MeshHandle, error: f32) -> LodMeshLevel {
+    let (bound_center, bound_radius) = bounding_sphere(mesh.vertices.iter().map(|v| v.position));
+    LodMeshLevel {
+        mesh: handle,
+        bound_center,
+        bound_radius,
+        error,
+        triangles: mesh.indices.len() / 3,
+    }
+}
+
 /// Trees and grass: oaks, limes and poplars in the valley, firs and spruces on the hills, and
 /// tufts of grass in the open.
 fn foliage_layers(
@@ -648,6 +666,7 @@ fn foliage_layers(
                       tuft: &foliage::FoliageMesh,
                       settings: ScatterSettings,
                       sway: f32,
+                      lods: &[(u32, f32, f32)],
                       mask: &dyn Fn(f32, f32) -> bool|
      -> Result<(), SdkError> {
         let material = cover_material(res, scene, &tuft.palette, sway * wind)?;
@@ -657,6 +676,22 @@ fn foliage_layers(
                 .then(|| open_ground(x, z))
                 .flatten()
         };
+        if !lods.is_empty() {
+            // Distance levels (v1.41): the near tuft, then fewer and wider blades that keep its
+            // cover (blades times width) and are picked by the size of their error on the screen.
+            let mut levels = vec![level_of(&tuft.mesh, mesh, 0.0)];
+            for (blades, width, error) in lods {
+                let coarse = foliage::meadow_tuft(*blades, 0.2, 0.32, *width);
+                let m =
+                    res.create_lit_mesh("grass", &coarse.mesh.vertices, &coarse.mesh.indices)?;
+                levels.push(level_of(&coarse.mesh, m, *error));
+            }
+            let items = scatter_transforms(root, DVec3::ZERO, &region, &settings, &ground)
+                .map_err(|e| SdkError::App(e.to_string()))?;
+            out.lod
+                .push(LodBatch::new(levels, material, items).map_err(|e| SdkError::App(e.into()))?);
+            return Ok(());
+        }
         let batch = scatter_batch(
             mesh,
             material,
@@ -688,11 +723,11 @@ fn foliage_layers(
         [96, 140, 62, 255],
         [96, 140, 62, 255],
     ];
-    upload(res, scene, &tuft, grass(37), 0.07, &|x, z| {
+    upload(res, scene, &tuft, grass(37), 0.07, &GRASS_LODS, &|x, z| {
         world::meadow_tone(x, z) < 0.38
     })?;
     tuft = foliage::grass_tuft(12, 0.2, 0.32);
-    upload(res, scene, &tuft, grass(38), 0.07, &|x, z| {
+    upload(res, scene, &tuft, grass(38), 0.07, &GRASS_LODS, &|x, z| {
         (0.38..0.66).contains(&world::meadow_tone(x, z))
     })?;
     tuft.palette = [
@@ -701,7 +736,7 @@ fn foliage_layers(
         [150, 164, 78, 255],
         [150, 164, 78, 255],
     ];
-    upload(res, scene, &tuft, grass(39), 0.07, &|x, z| {
+    upload(res, scene, &tuft, grass(39), 0.07, &GRASS_LODS, &|x, z| {
         world::meadow_tone(x, z) >= 0.66
     })?;
     // Wildflowers: white, yellow, violet and red, each in its own clumps.
@@ -729,6 +764,7 @@ fn foliage_layers(
                 ..ScatterSettings::default()
             },
             0.08,
+            &[],
             &|x, z| world::flower_patch(x, z, k as u32) > 0.66,
         )?;
     }
@@ -778,8 +814,7 @@ fn foliage_layers(
         },
     )
     .map_err(|e| SdkError::App(e.to_string()))?;
-    out.lod
-        .push(LodBatch::new(levels, material, items).map_err(|e| SdkError::App(e.into()))?);
+    let meadow = LodBatch::new(levels, material, items).map_err(|e| SdkError::App(e.into()))?;
     for (k, (petals, centre)) in [
         ([214, 28, 34], [60, 20, 20]),
         ([150, 90, 214], [240, 220, 120]),
@@ -805,12 +840,14 @@ fn foliage_layers(
                 ..ScatterSettings::default()
             },
             0.09,
+            &[],
             &|x, z| {
                 world::flower_patch(x, z, (k as u32 + 1) % 4) > 0.5
                     || ground_at(x, z) > 4.2 && world::flower_patch(x, z, k as u32) > 0.4
             },
         )?;
     }
+    out.lod.push(meadow);
     climbers(res, scene, out, wind)?;
     horizon_ring(res, scene, out)?;
     Ok(())
@@ -867,6 +904,7 @@ fn climbers(
                 bound_center,
                 bound_radius,
                 items,
+                shadow_lods: Vec::new(),
             });
         }
     }
@@ -951,6 +989,7 @@ fn horizon_ring(
             rotation: Quat::IDENTITY,
             scale: Vec3::ONE,
         }],
+        shadow_lods: Vec::new(),
     });
     Ok(())
 }
@@ -1689,6 +1728,34 @@ pub fn assemble(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_grass_levels_keep_the_cover_and_lose_triangles() {
+        let tris = |m: &foliage::FoliageMesh| m.mesh.indices.len() / 3;
+        let mut last = tris(&foliage::grass_tuft(12, 0.2, 0.32));
+        let mut last_error = 0.0;
+        for (blades, width, error) in GRASS_LODS {
+            let coarse = foliage::meadow_tuft(blades, 0.2, 0.32, width);
+            // Blades times width is the tuft's cover: 12 thin blades or two wide ones.
+            let cover = blades as f32 * width;
+            assert!(
+                (cover - 12.0).abs() <= 2.5,
+                "{blades} blades: cover {cover}"
+            );
+            assert!(tris(&coarse) < last, "{blades} blades");
+            assert!(error > last_error && error < 0.2 * 1.2, "error {error}");
+            (last, last_error) = (tris(&coarse), error);
+        }
+    }
+
+    #[test]
+    fn the_layout_is_built_once_and_shared() {
+        // Every query of the meadow's mask asks for the buildings and streets: they must not be
+        // rebuilt each time (a village start-up spent 8 s on it).
+        assert!(std::ptr::eq(world::buildings(), world::buildings()));
+        assert!(std::ptr::eq(world::streets(), world::streets()));
+        assert!(std::ptr::eq(world::footpaths(), world::footpaths()));
+    }
 
     #[test]
     fn indoors_is_one_inside_the_walls_and_zero_outside_and_below_the_ground() {

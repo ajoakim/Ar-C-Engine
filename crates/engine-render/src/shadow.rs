@@ -51,6 +51,12 @@ pub struct ShadowSettings {
     /// Frames a cached cascade is kept (the next one may be kept up to half as long again, so
     /// that the cached cascades do not all refresh in the same frame); 0 redraws every frame.
     pub cache_max_age: u32,
+    /// Shadow level of detail (v1.41, ADR-0154): a cascade draws a bucket's proxy mesh
+    /// ([`crate::InstanceBatch::shadow_lods`]) when the proxy's error, seen from the nearest
+    /// receiver the cascade serves, is at most this many radians (error over distance; a pixel
+    /// of a screen `h` pixels high is `2 tan(fov/2) / h`). 0 (the default) draws every bucket's
+    /// own mesh in every cascade.
+    pub lod_angle: f32,
 }
 
 impl Default for ShadowSettings {
@@ -70,6 +76,7 @@ impl Default for ShadowSettings {
             cache_from: MAX_CASCADES as u32,
             cache_margin: 0.0,
             cache_max_age: 0,
+            lod_angle: 0.0,
         }
     }
 }
@@ -102,6 +109,9 @@ impl ShadowSettings {
             return Err(RenderError::InvalidLight(
                 "shadow cache margin must be in [0, 1] and cache_from at most 4",
             ));
+        }
+        if !pos(self.lod_angle) {
+            return Err(RenderError::InvalidLight("shadow lod angle negative"));
         }
         if !pos(self.caster_distance) || !pos(self.normal_bias) || !pos(self.depth_bias) {
             return Err(RenderError::InvalidLight(
@@ -421,6 +431,37 @@ pub struct ShadowFrame {
     /// Whether each cascade's map must be drawn this frame; `false` keeps the map of the frame
     /// the cascade was last drawn in (a cached cascade, [`ShadowSettings::cache_from`]).
     pub redraw: [bool; MAX_CASCADES],
+}
+
+impl ShadowFrame {
+    /// Distance from the camera of the nearest receiver that samples cascade `c`: the start of
+    /// its slice, less the part of the previous slice that blends into it.
+    #[must_use]
+    pub fn nearest_receiver(&self, c: usize) -> f32 {
+        if c == 0 {
+            return self.splits[0];
+        }
+        let prev = self.splits[c - 1];
+        self.splits[c] - self.settings.blend_fraction * (self.splits[c] - prev)
+    }
+}
+
+/// The proxy a cascade whose nearest receiver is `near` metres away draws for a bucket: the index
+/// into `errors` (world-space error of each proxy, in metres) of the coarsest one whose error
+/// seen from `near` is at most `angle` radians, or `None` for the bucket's own mesh. The error of
+/// a proxy grows with its coarseness, so the coarsest allowed is the one with the largest error.
+#[must_use]
+pub fn shadow_lod_choice(errors: &[f32], near: f32, angle: f32) -> Option<usize> {
+    if angle <= 0.0 || near <= 0.0 {
+        return None;
+    }
+    let limit = angle * near;
+    errors
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| **e <= limit)
+        .max_by(|a, b| a.1.total_cmp(b.1))
+        .map(|(i, _)| i)
 }
 
 /// Build the frame's cascades. `settings` is validated here.
@@ -760,6 +801,47 @@ mod tests {
             Mat4::IDENTITY,
         )
         .unwrap()
+    }
+
+    #[test]
+    fn a_cascade_draws_the_coarsest_proxy_whose_error_is_small_from_its_nearest_receiver() {
+        // Errors in metres, finest first; 0.01 rad from 30 m allows 0.3 m.
+        let errors = [0.05, 0.25, 0.9];
+        assert_eq!(shadow_lod_choice(&errors, 30.0, 0.01), Some(1));
+        assert_eq!(shadow_lod_choice(&errors, 100.0, 0.01), Some(2));
+        assert_eq!(shadow_lod_choice(&errors, 3.0, 0.01), None, "too near");
+        // Off, or nothing to choose from, keeps the bucket's own mesh.
+        assert_eq!(shadow_lod_choice(&errors, 30.0, 0.0), None);
+        assert_eq!(shadow_lod_choice(&[], 30.0, 0.01), None);
+        // Whatever the order, the largest error that passes wins.
+        assert_eq!(shadow_lod_choice(&[0.25, 0.05], 30.0, 0.01), Some(0));
+    }
+
+    #[test]
+    fn the_nearest_receiver_of_a_cascade_is_inside_the_blend_band_of_the_one_before() {
+        let settings = ShadowSettings {
+            enabled: true,
+            max_distance: 180.0,
+            blend_fraction: 0.1,
+            ..ShadowSettings::default()
+        };
+        let f = frame_of(&mut ShadowCache::default(), &settings, DVec3::ZERO, 0.0);
+        assert_eq!(f.nearest_receiver(0), f.splits[0]);
+        for c in 1..4 {
+            let near = f.nearest_receiver(c);
+            assert!(near < f.splits[c] && near > f.splits[c - 1], "{c}: {near}");
+            let band = 0.1 * (f.splits[c] - f.splits[c - 1]);
+            assert!((near - (f.splits[c] - band)).abs() < 1e-3);
+        }
+    }
+
+    #[test]
+    fn a_negative_lod_angle_is_refused() {
+        let s = ShadowSettings {
+            lod_angle: -0.1,
+            ..ShadowSettings::default()
+        };
+        assert!(s.validate().is_err());
     }
 
     #[test]

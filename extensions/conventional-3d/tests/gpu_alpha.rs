@@ -274,6 +274,7 @@ impl App for ShadowQuad {
                     rotation: turn,
                     scale: Vec3::ONE,
                 }],
+                shadow_lods: Vec::new(),
             });
         } else {
             let mut item = RenderItem::new(mesh, at).with_material(mat);

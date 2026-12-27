@@ -11,8 +11,8 @@ use std::sync::Arc;
 
 use engine_render::{
     ExtractedBatch, GpuCapabilities, INSTANCE_CULL_WORKGROUP, InstanceCullFrame, InstanceCullInput,
-    InstanceSettings, MAX_INSTANCE_BATCHES, MeshHandle, PipelineId, RenderError, TextureId,
-    cull_instances,
+    InstanceSettings, MAX_INSTANCE_BATCHES, MAX_SHADOW_LODS, MeshHandle, PipelineId, RenderError,
+    TextureId, cull_instances,
 };
 
 use crate::compute::{AsyncReadback, Binding, INDIRECT_ARGS_BYTES, Kernel, KernelCache};
@@ -53,12 +53,16 @@ pub(crate) struct BatchDraw {
     /// Camera-relative bounding sphere of every instance of the bucket: a shadow layer that
     /// misses it skips the bucket's draw.
     pub(crate) bound: ([f32; 3], f32),
+    /// Shadow proxies as (slot, mesh, world-space error: the proxy's error times the bucket's
+    /// largest instance scale), at most `MAX_SHADOW_LODS`; slot `j` of bucket `k` is entry
+    /// `k * MAX_SHADOW_LODS + j` of the proxy argument table.
+    pub(crate) lods: Vec<(usize, MeshHandle, f32)>,
 }
 
 /// Sphere around every instance of `b` (box of the instance centres, grown by the largest
-/// instance radius).
-fn bucket_bound(b: &ExtractedBatch) -> ([f32; 3], f32) {
-    let (mut lo, mut hi, mut grow) = ([f32::MAX; 3], [f32::MIN; 3], 0.0f32);
+/// instance radius) and the largest instance scale.
+fn bucket_bound(b: &ExtractedBatch) -> (([f32; 3], f32), f32) {
+    let (mut lo, mut hi, mut grow, mut max_scale) = ([f32::MAX; 3], [f32::MIN; 3], 0.0f32, 0.0f32);
     for m in &b.models {
         let c = m.transform_point3(b.bound_center).to_array();
         let s = m
@@ -68,18 +72,19 @@ fn bucket_bound(b: &ExtractedBatch) -> ([f32; 3], f32) {
             .max(m.y_axis.truncate().length())
             .max(m.z_axis.truncate().length());
         grow = grow.max(b.bound_radius * s);
+        max_scale = max_scale.max(s);
         for k in 0..3 {
             lo[k] = lo[k].min(c[k]);
             hi[k] = hi[k].max(c[k]);
         }
     }
     if b.models.is_empty() {
-        return ([0.0; 3], 0.0);
+        return (([0.0; 3], 0.0), 0.0);
     }
     let mid = [0, 1, 2].map(|k| 0.5 * (lo[k] + hi[k]));
     let half = [0, 1, 2].map(|k| 0.5 * (hi[k] - lo[k]));
     let r = (half[0] * half[0] + half[1] * half[1] + half[2] * half[2]).sqrt();
-    (mid, r + grow)
+    ((mid, r + grow), max_scale)
 }
 
 /// What `upload` prepared for one frame.
@@ -142,6 +147,9 @@ pub(crate) struct Instancer {
     pub(crate) draw_group: wgpu::BindGroup,
     batch_tab: wgpu::Buffer,
     pub(crate) args: wgpu::Buffer,
+    /// The index count and first index of every shadow proxy (`MAX_SHADOW_LODS` slots a bucket,
+    /// arguments layout), copied over a layer's arguments where the layer draws the proxy.
+    proxy_args: wgpu::Buffer,
     frames: [wgpu::Buffer; 2],
     batch_uniform: wgpu::Buffer,
     pub(crate) batch_group: wgpu::BindGroup,
@@ -317,6 +325,12 @@ impl Instancer {
                 "instance-args",
                 2 * MAX_BATCHES * INDIRECT_ARGS_BYTES,
                 wgpu::BufferUsages::INDIRECT | wgpu::BufferUsages::COPY_SRC,
+            ),
+            proxy_args: storage(
+                device,
+                "instance-proxy-args",
+                MAX_BATCHES * MAX_SHADOW_LODS as u64 * INDIRECT_ARGS_BYTES,
+                wgpu::BufferUsages::COPY_SRC,
             ),
             frames: [
                 frame("instance-cull-frame-1"),
@@ -510,6 +524,7 @@ impl Instancer {
         let mut draws = Vec::with_capacity(batches.len());
         let mut table = Vec::with_capacity(batches.len());
         let mut args = vec![0u32; batches.len() * 5];
+        let mut proxy_args = vec![0u32; batches.len() * MAX_SHADOW_LODS * 5];
         // One write for the draw uniforms of every bucket (a write per bucket cost 1.5 ms).
         let mut uniforms = vec![0u8; batches.len() * DRAW_UNIFORM_STRIDE as usize];
         let mut start = 0u32;
@@ -551,6 +566,17 @@ impl Instancer {
             let at = i * DRAW_UNIFORM_STRIDE as usize;
             uniforms[at..at + std::mem::size_of::<DrawUniform>()]
                 .copy_from_slice(bytemuck::bytes_of(&uniform));
+            let (bound, max_scale) = bucket_bound(b);
+            let mut lods = Vec::new();
+            for (j, l) in b.shadow_lods.iter().take(MAX_SHADOW_LODS).enumerate() {
+                let (first, count) = l.mesh.index.map_or((0, 0), |ix| (ix.first, ix.count));
+                if count == 0 {
+                    continue;
+                }
+                let at = (i * MAX_SHADOW_LODS + j) * 5;
+                (proxy_args[at], proxy_args[at + 2]) = (count, first);
+                lods.push((j, l.mesh, l.error * max_scale));
+            }
             draws.push(BatchDraw {
                 mesh: b.mesh,
                 pipeline: b.pipeline,
@@ -559,7 +585,8 @@ impl Instancer {
                 start,
                 visible,
                 count,
-                bound: bucket_bound(b),
+                bound,
+                lods,
             });
             start += count;
         }
@@ -570,6 +597,9 @@ impl Instancer {
             let mut both = args.clone();
             both.extend_from_slice(&args);
             queue.write_buffer_counted(&self.args, 0, bytemuck::cast_slice(&both));
+            if draws.iter().any(|d| !d.lods.is_empty()) {
+                queue.write_buffer_counted(&self.proxy_args, 0, bytemuck::cast_slice(&proxy_args));
+            }
             if occlusion {
                 self.ensure_hzb(device, size);
             }
@@ -664,6 +694,7 @@ impl Instancer {
         f: &InstFrame,
         vps: &[engine_render::Mat4],
         draw: &[bool],
+        lods: &[Vec<Option<usize>>],
         encoder: &mut wgpu::CommandEncoder,
     ) -> bool {
         let (true, Some(kernel), Some(scan), Some(scatter)) = (
@@ -790,10 +821,30 @@ impl Instancer {
                     self.sums.as_entire_binding(),
                 ],
             );
-            let mut pass = kernel.begin(encoder, &group, None);
-            pass.dispatch_workgroups(groups[0], groups[1], groups[2]);
-            scan.dispatch_in(&mut pass, &group, [1, 1, 1]);
-            scatter.dispatch_in(&mut pass, &group, groups);
+            {
+                let mut pass = kernel.begin(encoder, &group, None);
+                pass.dispatch_workgroups(groups[0], groups[1], groups[2]);
+                scan.dispatch_in(&mut pass, &group, [1, 1, 1]);
+                scatter.dispatch_in(&mut pass, &group, groups);
+            }
+            // Where the layer draws a proxy, the bucket's index range is the proxy's (the kernel
+            // wrote only the instance count and the first instance).
+            for (b, choice) in lods.get(l as usize).into_iter().flatten().enumerate() {
+                let Some(slot) = choice.and_then(|c| f.draws[b].lods.get(c)).map(|d| d.0) else {
+                    continue;
+                };
+                let from = (b * MAX_SHADOW_LODS + slot) as u64 * INDIRECT_ARGS_BYTES;
+                let to = l * ARGS_STRIDE + b as u64 * INDIRECT_ARGS_BYTES;
+                for field in [0, 8] {
+                    encoder.copy_buffer_to_buffer(
+                        &self.proxy_args,
+                        from + field,
+                        &sh.args,
+                        to + field,
+                        4,
+                    );
+                }
+            }
         }
         true
     }

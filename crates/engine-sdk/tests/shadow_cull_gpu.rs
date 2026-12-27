@@ -95,6 +95,7 @@ impl App for Yard {
                 bound_center: center,
                 bound_radius: radius,
                 items,
+                shadow_lods: Vec::new(),
             });
         }
         scene.instances = batches;

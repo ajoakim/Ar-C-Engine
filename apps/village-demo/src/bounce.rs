@@ -40,7 +40,7 @@ fn boxed(p: &Placed, ground: f32, height: f32, albedo: [f32; 3]) -> BounceBox {
 #[must_use]
 pub fn boxes() -> Vec<BounceBox> {
     let mut out = Vec::new();
-    for p in &world::buildings() {
+    for p in world::buildings() {
         let ground = world::height(p.at[0], p.at[1]);
         match &p.kind {
             Kind::House(s) => {

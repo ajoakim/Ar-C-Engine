@@ -166,6 +166,7 @@ impl App for Cubes {
                     .iter()
                     .map(|&(p, y, s)| place(p, y, s))
                     .collect::<Result<_, _>>()?,
+                shadow_lods: Vec::new(),
             });
             scene.instancing.gpu_cull = matches!(self.mode, Mode::Gpu | Mode::Occlusion);
             scene.instancing.occlusion = self.mode == Mode::Occlusion;

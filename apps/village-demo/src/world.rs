@@ -606,7 +606,12 @@ fn row(
 
 /// Every building of the town.
 #[must_use]
-pub fn buildings() -> Vec<Placed> {
+pub fn buildings() -> &'static [Placed] {
+    static CELL: std::sync::OnceLock<Vec<Placed>> = std::sync::OnceLock::new();
+    CELL.get_or_init(compute_buildings)
+}
+
+fn compute_buildings() -> Vec<Placed> {
     use std::f32::consts::{FRAC_PI_2, PI};
     let mut b: Vec<Placed> = Vec::new();
     // The market square: rows on its four sides with the streets' mouths between them.
@@ -828,7 +833,12 @@ fn lane_features(b: &mut Vec<Placed>) {
 /// The footpaths worn through the meadows (v1.34): dirt with a dry verge, from the foot of the
 /// stepped street to the jetty, and from the end of the north-east lane toward the abbey.
 #[must_use]
-pub fn footpaths() -> Vec<Street> {
+pub fn footpaths() -> &'static [Street] {
+    static CELL: std::sync::OnceLock<Vec<Street>> = std::sync::OnceLock::new();
+    CELL.get_or_init(compute_footpaths)
+}
+
+fn compute_footpaths() -> Vec<Street> {
     let j = [JETTY_AT[0], JETTY_AT[1] - 0.3];
     let f = step_street();
     let Kind::SteppedStreet(len) = f.kind else {
@@ -1069,7 +1079,7 @@ pub fn clutter(props: f32, eye: [f32; 2], dir: [f32; 2]) -> Vec<Clutter> {
                     let (u, kind) = (hash01(77, key), hash01(78, key));
                     // Against the wall: the house front (where it can be found) less the item.
                     let (nx, nz) = (-tz * side, tx * side);
-                    let wall = facade(&b, px, pz, nx, nz, 1.2)
+                    let wall = facade(b, px, pz, nx, nz, 1.2)
                         .map_or(st.width * 0.5, |q| (q[0] - px).hypot(q[1] - pz));
                     let off = (wall - 0.5 - 0.25 * hash01(79, key)).max(0.9);
                     // Against the wall, or one step inside where pots and lamps line it.
@@ -1298,8 +1308,8 @@ pub fn lines(props: f32, eye: [f32; 2], dir: [f32; 2]) -> (Vec<Line>, Vec<Banner
                 let (px, pz) = (a[0] + (c[0] - a[0]) * f, a[1] + (c[1] - a[1]) * f);
                 let key = si * 1000 + k;
                 let (nx, nz) = (-tz, tx);
-                let l = facade(&b, px, pz, -nx, -nz, 1.0);
-                let r = facade(&b, px, pz, nx, nz, 1.0);
+                let l = facade(b, px, pz, -nx, -nz, 1.0);
+                let r = facade(b, px, pz, nx, nz, 1.0);
                 let near = blocks_view([px, pz], eye, dir);
                 if let (Some(l), Some(r), false) = (l, r, near) {
                     let u = hash01(90, key);
@@ -1399,7 +1409,12 @@ pub struct Street {
 
 /// The streets (the square is separate).
 #[must_use]
-pub fn streets() -> Vec<Street> {
+pub fn streets() -> &'static [Street] {
+    static CELL: std::sync::OnceLock<Vec<Street>> = std::sync::OnceLock::new();
+    CELL.get_or_init(compute_streets)
+}
+
+fn compute_streets() -> Vec<Street> {
     let s = |p: &[[f32; 2]], width| Street {
         points: p.to_vec(),
         width,
@@ -1463,7 +1478,7 @@ pub fn built(x: f32, z: f32, margin: f32) -> bool {
     if buildings().iter().any(|b| b.contains(x, z, margin)) {
         return true;
     }
-    streets().iter().chain(&footpaths()).any(|s| {
+    streets().iter().chain(footpaths()).any(|s| {
         s.points.windows(2).any(|w| {
             let (a, b) = (w[0], w[1]);
             let (ab, ap) = ([b[0] - a[0], b[1] - a[1]], [x - a[0], z - a[1]]);
@@ -1678,9 +1693,9 @@ mod tests {
     #[test]
     fn a_third_of_the_houses_differ_from_the_plain_gabled_box_in_silhouette() {
         let houses: Vec<_> = buildings()
-            .into_iter()
-            .filter_map(|p| match p.kind {
-                Kind::House(s) => Some(s),
+            .iter()
+            .filter_map(|p| match &p.kind {
+                Kind::House(s) => Some(s.clone()),
                 _ => None,
             })
             .collect();

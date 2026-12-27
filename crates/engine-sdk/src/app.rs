@@ -511,6 +511,13 @@ pub trait App {
         scene: &mut SceneState,
     ) -> Result<(), SdkError>;
 
+    /// Frames `run_app` draws with a zero time step right after [`App::setup`], before the first
+    /// event of the window loop (v1.41, ADR-0154): the lazily built render pipelines are made
+    /// then, not in the first frame the user sees. Default 0 (the first frame builds them).
+    fn warm_up_frames(&self) -> u32 {
+        0
+    }
+
     /// Handle one input event.
     fn input(&mut self, _event: &InputEvent, _scene: &mut SceneState) {}
 

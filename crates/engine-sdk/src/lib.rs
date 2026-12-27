@@ -80,8 +80,8 @@ pub use engine_render::{
 pub use engine_render::{
     ClusterFrame, ClusterSettings, ContactShadowSettings, ExtractedLight, InstanceBatch,
     InstanceSettings, InstanceTransform, Light, LightKind, LocalShadowSettings, MAX_CASCADES,
-    MAX_INSTANCE_BATCHES, MAX_LIGHTS, MAX_POOL_LIGHTS, ShadowFrame, ShadowSettings, assign_lights,
-    bounding_sphere, light_irradiance,
+    MAX_INSTANCE_BATCHES, MAX_LIGHTS, MAX_POOL_LIGHTS, MAX_SHADOW_LODS, ShadowFrame, ShadowLod,
+    ShadowSettings, assign_lights, bounding_sphere, light_irradiance,
 };
 pub use engine_render::{
     ComputePath, ComputeWorkload, ParityReport, Tolerance, compare_field, run_with_fallback,

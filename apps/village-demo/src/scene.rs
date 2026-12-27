@@ -82,6 +82,9 @@ pub struct Options {
     /// them again only when the camera outruns them (v1.37; `--no-shadow-cache` draws every one
     /// every frame). Needs `cull`.
     pub shadow_cache: bool,
+    /// The far shadow cascades draw proxy meshes for the instance buckets that have them
+    /// (`--no-shadow-lod` turns it off; ADR-0154).
+    pub shadow_lod: bool,
 }
 
 impl Default for Options {
@@ -114,6 +117,7 @@ impl Default for Options {
             profile: false,
             cull: true,
             shadow_cache: true,
+            shadow_lod: true,
         }
     }
 }
@@ -258,6 +262,8 @@ pub struct Village {
     /// Wall time of the phases of `setup`, in milliseconds (for the benchmark report).
     pub setup_ms: Vec<(&'static str, f64)>,
     profiler: Option<engine_sdk::FrameProfiler>,
+    /// The first presented frames in ms (`--profile`; warm-up frames, whose step is 0, are not in it).
+    first_frames: Vec<f64>,
 }
 
 fn ms_since(t: std::time::Instant) -> f64 {
@@ -287,6 +293,7 @@ impl Village {
             static_triangles: 0,
             setup_ms: Vec::new(),
             profiler: opts_profile.then(|| engine_sdk::FrameProfiler::new(240)),
+            first_frames: Vec::new(),
         }
     }
 
@@ -349,7 +356,15 @@ impl Village {
     }
 }
 
+/// Presented frames whose times `--profile` prints once.
+const FIRST_FRAMES: usize = 8;
+
 impl App for Village {
+    fn warm_up_frames(&self) -> u32 {
+        // The first frames build the render pipelines: they are drawn before the window shows.
+        3
+    }
+
     fn setup(&mut self, res: &mut Resources<'_>, scene: &mut SceneState) -> Result<(), SdkError> {
         let snow = self.opts.weather == Weather::Snow;
         let night = sky::night(self.opts.sun_deg);
@@ -481,6 +496,10 @@ impl App for Village {
             scene.shadows.cache_max_age = 12;
             scene.local_shadows.cache_max_age = 4;
         }
+        if self.opts.cull && self.opts.shadow_lod {
+            let v = lod_view(self.opts.size.1);
+            scene.shadows.lod_angle = SHADOW_LOD_PX / v.pixels_per_metre;
+        }
         scene.instances = built.plain.clone();
         let (eye, target) = shot(&self.opts.shot, &built.tavern).ok_or_else(|| {
             SdkError::App(format!(
@@ -562,7 +581,13 @@ impl App for Village {
     fn update(&mut self, dt: f64, scene: &mut SceneState) -> AppControl {
         if let Some(p) = self.profiler.as_mut() {
             // The previous frame's numbers; the first frame has none.
-            if scene.timings.submit_ms > 0.0 {
+            if scene.timings.submit_ms > 0.0 && dt > 0.0 {
+                if self.first_frames.len() < FIRST_FRAMES {
+                    self.first_frames.push(dt * 1.0e3);
+                    if self.first_frames.len() == FIRST_FRAMES {
+                        println!("first frames (ms): {:.1?}", self.first_frames);
+                    }
+                }
                 p.record_frame(dt * 1.0e3, &scene.timings);
                 if p.frames() % 240 == 0 {
                     println!("{}", p.text());
@@ -632,6 +657,13 @@ impl App for Village {
         }
     }
 }
+
+/// Error, in pixels of the screen seen from the nearest receiver of a far cascade, up to which a shadow
+/// proxy is drawn in its place (ADR-0154). The error of a proxy is a bound (the sum of two level
+/// errors times the largest instance scale), far above the shadow's real difference: 96 px of it
+/// changed a shadow-lit 1080p picture by at most 30 of 255 in a few per cent of its pixels (mean
+/// 0.3) and the dusk picture not at all, while 24 px gave at most 13.
+pub const SHADOW_LOD_PX: f32 = 96.0;
 
 /// The view the village selects levels of detail with.
 #[must_use]

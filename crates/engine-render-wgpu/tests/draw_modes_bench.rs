@@ -63,6 +63,7 @@ fn run(b: &mut WgpuBackend, mesh: MeshHandle, k: usize, multi: bool) -> (f64, f6
                     )
                 })
                 .collect(),
+            shadow_lods: Vec::new(),
         })
         .collect();
     let settings = InstanceSettings {

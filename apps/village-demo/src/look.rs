@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use conventional_3d::kit::{Surface, hash01};
 use conventional_3d::material_pbr::pack_maps;
@@ -387,26 +387,29 @@ pub fn photo_dir() -> PathBuf {
 /// slow part of a build. With `max_px` the maps are averaged down until neither side is longer
 /// (a software adapter draws a small picture and uploads faster, Phase 112).
 fn cached_set(root: &Path, name: &str, max_px: Option<u32>) -> Option<Arc<PhotoSet>> {
-    type Cache = BTreeMap<(PathBuf, String, Option<u32>), Option<Arc<PhotoSet>>>;
+    type Cell = Arc<OnceLock<Option<Arc<PhotoSet>>>>;
+    type Cache = BTreeMap<(PathBuf, String, Option<u32>), Cell>;
     static CACHE: Mutex<Cache> = Mutex::new(BTreeMap::new());
-    let mut cache = CACHE
+    // The lock is held only to find the set's cell, so sets decode on several threads at once.
+    let cell = CACHE
         .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    cache
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
         .entry((root.to_path_buf(), name.to_owned(), max_px))
-        .or_insert_with(|| {
-            let mut set = load_photo_set(root, name).ok()?;
-            if let Some(max) = max_px {
-                for t in [&mut set.albedo, &mut set.normal, &mut set.orm]
-                    .into_iter()
-                    .chain(set.height.as_mut())
-                {
-                    *t = shrink(t, max);
-                }
+        .or_default()
+        .clone();
+    cell.get_or_init(|| {
+        let mut set = load_photo_set(root, name).ok()?;
+        if let Some(max) = max_px {
+            for t in [&mut set.albedo, &mut set.normal, &mut set.orm]
+                .into_iter()
+                .chain(set.height.as_mut())
+            {
+                *t = shrink(t, max);
             }
-            Some(Arc::new(set))
-        })
-        .clone()
+        }
+        Some(Arc::new(set))
+    })
+    .clone()
 }
 
 /// `t` averaged in whole blocks until neither side is longer than `max` pixels.
@@ -1054,6 +1057,19 @@ pub fn build(
         height: 1,
         rgba8: [255u8; 4].to_vec(),
     };
+    // Decode every photograph set first, one thread each (the loop below finds them cached).
+    if let Some(root) = photos {
+        let names: std::collections::BTreeSet<&str> = ALL
+            .iter()
+            .filter_map(|s| photo(*s).map(|p| p.set))
+            .chain(["ground_meadow"])
+            .collect();
+        std::thread::scope(|sc| {
+            for name in names {
+                sc.spawn(move || cached_set(root, name, photo_max_px));
+            }
+        });
+    }
     for s in ALL {
         let mut d = def(s);
         let ph = photos.and_then(|root| {

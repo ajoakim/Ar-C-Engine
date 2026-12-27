@@ -123,7 +123,7 @@ impl TexBinds {
     }
 }
 
-fn srgb_to_linear(v: u8) -> f32 {
+fn srgb_to_linear_exact(v: u8) -> f32 {
     let c = f32::from(v) / 255.0;
     if c <= 0.040_45 {
         c / 12.92
@@ -132,7 +132,7 @@ fn srgb_to_linear(v: u8) -> f32 {
     }
 }
 
-fn linear_to_srgb(c: f32) -> u8 {
+fn linear_to_srgb_exact(c: f32) -> u8 {
     let c = c.clamp(0.0, 1.0);
     let s = if c <= 0.003_130_8 {
         c * 12.92
@@ -140,6 +140,37 @@ fn linear_to_srgb(c: f32) -> u8 {
         1.055 * c.powf(1.0 / 2.4) - 0.055
     };
     (s * 255.0 + 0.5) as u8
+}
+
+/// `srgb_to_linear_exact` of every byte: a mip chain of a 2K map calls it tens of millions of
+/// times, and `powf` was most of the start-up's texture cost.
+fn srgb_to_linear(v: u8) -> f32 {
+    static LUT: std::sync::OnceLock<[f32; 256]> = std::sync::OnceLock::new();
+    LUT.get_or_init(|| std::array::from_fn(|i| srgb_to_linear_exact(i as u8)))[usize::from(v)]
+}
+
+/// `linear_to_srgb_exact` by a search over the smallest input that reaches each byte (the
+/// function is monotonic, so the byte is the number of thresholds at or below the input): the
+/// same bytes without a `powf` per texel (test: `the_lookups_equal_the_formulas`).
+fn linear_to_srgb(c: f32) -> u8 {
+    static STEPS: std::sync::OnceLock<[f32; 255]> = std::sync::OnceLock::new();
+    let steps = STEPS.get_or_init(|| {
+        std::array::from_fn(|k| {
+            // Bisect the f32 bit patterns of [0, 1] (ordered like the values).
+            let (mut lo, mut hi) = (0u32, 1.0f32.to_bits());
+            while lo < hi {
+                let mid = lo + (hi - lo) / 2;
+                if linear_to_srgb_exact(f32::from_bits(mid)) > k as u8 {
+                    hi = mid;
+                } else {
+                    lo = mid + 1;
+                }
+            }
+            f32::from_bits(lo)
+        })
+    });
+    let c = c.clamp(0.0, 1.0);
+    steps.partition_point(|t| *t <= c) as u8
 }
 
 /// How a map is averaged when a mip level is made.
@@ -197,12 +228,28 @@ fn next_level(src: &[u8], w: u32, h: u32, kind: MapKind) -> (u32, u32, Vec<u8>) 
     (nw, nh, out)
 }
 
-/// A mipped texture: the full chain is written, level 0 first.
+/// Levels 1 and up of a map's mip chain (CPU only, so the three maps of a material can be
+/// averaged on three threads).
+pub(crate) fn mip_chain(map: &PbrMap<'_>, kind: MapKind) -> Vec<(u32, u32, Vec<u8>)> {
+    let levels = 32 - map.width.max(map.height).leading_zeros();
+    let mut out: Vec<(u32, u32, Vec<u8>)> = Vec::with_capacity(levels as usize);
+    for _ in 1..levels {
+        let (w, h, src) = out
+            .last()
+            .map_or((map.width, map.height, map.rgba8), |l| (l.0, l.1, &l.2[..]));
+        let next = next_level(src, w, h, kind);
+        out.push(next);
+    }
+    out
+}
+
+/// A mipped texture: the full chain is written, level 0 first (`rest` is `mip_chain` of `map`).
 pub(crate) fn upload_mipped(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     label: &str,
     map: &PbrMap<'_>,
+    rest: &[(u32, u32, Vec<u8>)],
     kind: MapKind,
 ) -> wgpu::Texture {
     let levels = 32 - map.width.max(map.height).leading_zeros();
@@ -224,16 +271,17 @@ pub(crate) fn upload_mipped(
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
     });
-    let (mut w, mut h, mut data) = (map.width, map.height, map.rgba8.to_vec());
-    for level in 0..levels {
+    let first = (map.width, map.height, map.rgba8);
+    let all = std::iter::once(first).chain(rest.iter().map(|l| (l.0, l.1, &l.2[..])));
+    for (level, (w, h, data)) in all.enumerate() {
         queue.write_texture(
             wgpu::TexelCopyTextureInfo {
                 texture: &texture,
-                mip_level: level,
+                mip_level: level as u32,
                 origin: wgpu::Origin3d::ZERO,
                 aspect: wgpu::TextureAspect::All,
             },
-            &data,
+            data,
             wgpu::TexelCopyBufferLayout {
                 offset: 0,
                 bytes_per_row: Some(4 * w),
@@ -245,9 +293,6 @@ pub(crate) fn upload_mipped(
                 depth_or_array_layers: 1,
             },
         );
-        if level + 1 < levels {
-            (w, h, data) = next_level(&data, w, h, kind);
-        }
     }
     texture
 }
@@ -312,6 +357,29 @@ mod tests {
         let odd = vec![200u8; 3 * 3 * 4];
         let (w, h, o) = next_level(&odd, 3, 3, MapKind::Linear);
         assert_eq!((w, h, o[0]), (1, 1, 200));
+    }
+
+    #[test]
+    fn the_lookups_equal_the_formulas() {
+        for v in 0..=255u8 {
+            assert_eq!(srgb_to_linear(v), srgb_to_linear_exact(v), "{v}");
+        }
+        // Every neighbourhood of a step, then a dense sweep of the bit patterns of [0, 1].
+        for v in 0..=255u8 {
+            let at = srgb_to_linear_exact(v).to_bits();
+            for b in at.saturating_sub(40)..at + 40 {
+                let c = f32::from_bits(b);
+                assert_eq!(linear_to_srgb(c), linear_to_srgb_exact(c), "{c:e}");
+            }
+        }
+        let top = 1.0f32.to_bits();
+        for b in (0..=top).step_by(97) {
+            let c = f32::from_bits(b);
+            assert_eq!(linear_to_srgb(c), linear_to_srgb_exact(c), "{c:e}");
+        }
+        for c in [-1.0, 0.0, 1.0, 2.0, f32::NAN, f32::INFINITY] {
+            assert_eq!(linear_to_srgb(c), linear_to_srgb_exact(c), "{c}");
+        }
     }
 
     #[test]

@@ -8,7 +8,10 @@
 
 use std::collections::HashMap;
 
-use engine_sdk::{DVec3, InstanceBatch, InstanceTransform, MaterialId, MeshHandle, Vec3};
+use engine_sdk::{
+    DVec3, InstanceBatch, InstanceTransform, MAX_SHADOW_LODS, MaterialId, MeshHandle, ShadowLod,
+    Vec3,
+};
 
 use crate::import::ImportedMesh;
 
@@ -305,13 +308,30 @@ impl LodBatch {
         buckets
             .into_iter()
             .zip(&self.levels)
-            .filter(|(items, _)| !items.is_empty())
-            .map(|(items, l)| InstanceBatch {
+            .enumerate()
+            .filter(|(_, (items, _))| !items.is_empty())
+            .map(|(k, (items, l))| InstanceBatch {
                 mesh: l.mesh,
                 material: self.material,
                 bound_center: l.bound_center,
                 bound_radius: l.bound_radius,
                 items,
+                shadow_lods: self.shadow_lods(k),
+            })
+            .collect()
+    }
+
+    /// The coarser levels of level `k` as shadow proxies (ADR-0154): the coarsest of them, at most
+    /// `MAX_SHADOW_LODS`. Both levels are measured against the source mesh, so the proxy may
+    /// differ from level `k` by the sum of the two errors.
+    fn shadow_lods(&self, k: usize) -> Vec<ShadowLod> {
+        let coarser = &self.levels[k + 1..];
+        let skip = coarser.len().saturating_sub(MAX_SHADOW_LODS);
+        coarser[skip..]
+            .iter()
+            .map(|c| ShadowLod {
+                mesh: c.mesh,
+                error: c.error + self.levels[k].error,
             })
             .collect()
     }
