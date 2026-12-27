@@ -1386,7 +1386,10 @@ fn shade(scene: &Scene, m: &MaterialData, geo: &Geo, view: Vec3) -> Option<Vec3>
     let n = (t * n_ts.x + b * n_ts.y + n_geo * n_ts.z).normalize();
 
     let nv = n.dot(view).max(1e-3);
-    let f0 = lerp3(Vec3::splat(0.04), albedo, metallic);
+    // A partial metal is the linear mix of a dielectric and a metal, each lobe with its own
+    // multiple-scattering factor, so the mix keeps both furnace albedos at 1 (ADR-0155).
+    let f0_d = Vec3::splat(0.04);
+    let f0_m = albedo;
     let diffuse_color = albedo * (1.0 - metallic);
     let a = rough * rough;
     let a2 = a * a;
@@ -1394,7 +1397,8 @@ fn shade(scene: &Scene, m: &MaterialData, geo: &Geo, view: Vec3) -> Option<Vec3>
     // model loses to light that bounces twice (Kulla and Conty): the lobe is scaled by
     // `1 + F0 (1 / (A + B) - 1)` so a white metal reflects all the light it receives (ADR-0155).
     let (ab_x, ab_y) = crate::lab_dfg::dfg(nv, rough);
-    let ms = Vec3::ONE + f0 * (1.0 / (ab_x + ab_y).max(0.05) - 1.0);
+    let ms_k = 1.0 / (ab_x + ab_y).max(0.05) - 1.0;
+    let (ms_d, ms_m) = (Vec3::ONE + f0_d * ms_k, Vec3::ONE + f0_m * ms_k);
 
     let shadow_map = height_map.as_ref().filter(|_| shadow && deep);
     let shadow_k = f.parallax_scale * geo.par_num / geo.par_den;
@@ -1411,20 +1415,24 @@ fn shade(scene: &Scene, m: &MaterialData, geo: &Geo, view: Vec3) -> Option<Vec3>
         let (nh, vh) = (n.dot(h).max(0.0), view.dot(h).max(0.0));
         let d = nh * nh * (a2 - 1.0) + 1.0;
         let dist = a2 / (PI * d * d);
-        let fres = f0 + (Vec3::ONE - f0) * pow5(1.0 - vh);
+        let p5 = pow5(1.0 - vh);
+        let fres_d = f0_d + (Vec3::ONE - f0_d) * p5;
+        let fres_m = f0_m + (Vec3::ONE - f0_m) * p5;
         // Height-correlated Smith visibility (it already holds the 1 / (4 n.l n.v)).
         let vis_g = 0.5
             / (nl * (nv * nv * (1.0 - a2) + a2).sqrt() + nv * (nl * nl * (1.0 - a2) + a2).sqrt());
-        let spec = fres * ms * (dist * vis_g);
-        let diff = (Vec3::ONE - fres) * diffuse_color / PI;
+        let spec = (fres_d * ms_d * (1.0 - metallic) + fres_m * ms_m * metallic) * (dist * vis_g);
+        let diff = (Vec3::ONE - fres_d) * diffuse_color / PI;
         lo += (diff + spec) * radiance * (nl * vis);
     }
 
     // Ambient: diffuse from the blurred sky, specular from the sky along the reflection (`lab_dfg`).
     let refl = n * (2.0 * n.dot(view)) - view;
-    let spec_amb = (f0 * ab_x + Vec3::splat(ab_y)) * ms;
+    let spec_d = (f0_d * ab_x + Vec3::splat(ab_y)) * ms_d;
+    let spec_m = (f0_m * ab_x + Vec3::splat(ab_y)) * ms_m;
+    let spec_amb = spec_d * (1.0 - metallic) + spec_m * metallic;
     // The diffuse part gets what the specular part did not take (energy conservation).
-    let diffuse_amb = diffuse_color * (Vec3::ONE - spec_amb).max(Vec3::ZERO);
+    let diffuse_amb = diffuse_color * (Vec3::ONE - spec_d).max(Vec3::ZERO);
     let amb = if let Some(ibl) = scene.ibl {
         // Image-based: SH irradiance for the diffuse part, the prefiltered environment for the
         // specular part, each with its own occlusion (ADR-0070).
@@ -1970,7 +1978,8 @@ mod tests {
     /// reflect it scatters. A single-scattering GGX loses the energy that bounces twice between the
     /// microfacets (69 percent of it at roughness 1), and a diffuse term that ignores the specular
     /// one adds light at grazing angles. At F0 = 1 the ambient specular term is exactly white by
-    /// construction; the dielectric and half-metal cases are what test the albedo fit.
+    /// construction; the dielectric and half-metal cases are what test the albedo fit and the
+    /// linear mix of the two lobes (a half metal is half dielectric, half metal: also 1).
     #[test]
     fn white_metal_in_a_white_furnace_stays_white() {
         let mut sheet = Sheet::single("x", 64);
@@ -2002,13 +2011,7 @@ mod tests {
             for x in [32, 44, 52] {
                 let c = row[x];
                 for v in [c.x, c.y, c.z] {
-                    // A half metal (a blended F0 and a halved diffuse colour) is not a blend of two
-                    // furnace-white surfaces: it may lose light but must never add any.
-                    let (lo, hi) = if metallic == 0.5 {
-                        (0.6, 1.03)
-                    } else {
-                        (0.97, 1.03)
-                    };
+                    let (lo, hi) = (0.97, 1.03);
                     assert!(
                         (lo..=hi).contains(&v),
                         "roughness {rough}, metallic {metallic}, x {x}: {v} instead of 1"

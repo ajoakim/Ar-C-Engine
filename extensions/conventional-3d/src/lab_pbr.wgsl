@@ -813,7 +813,8 @@ fn shade(mb: u32, geo_in: Geo, view: vec3<f32>) -> vec4<f32> {
     let n = normalize(t * n_ts.x + b * n_ts.y + n_geo * n_ts.z);
 
     let nv = max(dot(n, view), 1.0e-3);
-    let f0 = lerp3(vec3<f32>(0.04), albedo, metallic);
+    let f0_d = vec3<f32>(0.04);
+    let f0_m = albedo;
     let diffuse_color = albedo * (1.0 - metallic);
     let a = rough * rough;
     let a2 = a * a;
@@ -823,7 +824,9 @@ fn shade(mb: u32, geo_in: Geo, view: vec3<f32>) -> vec4<f32> {
     let dfg_y = 2.0 * clamp(rough, 0.045, 1.0) - 1.0;
     let ab_x = clamp(poly_a(dfg_x, dfg_y), 0.0, 1.0);
     let ab_y = clamp(poly_b(dfg_x, dfg_y), 0.0, 1.0);
-    let ms = vec3<f32>(1.0) + f0 * (1.0 / max(ab_x + ab_y, 0.05) - 1.0);
+    let ms_k = 1.0 / max(ab_x + ab_y, 0.05) - 1.0;
+    let ms_d = vec3<f32>(1.0) + f0_d * ms_k;
+    let ms_m = vec3<f32>(1.0) + f0_m * ms_k;
 
     let shadow_k = psc * geo.pnum / geo.pden;
     var lo = vec3<f32>(0.0);
@@ -839,10 +842,12 @@ fn shade(mb: u32, geo_in: Geo, view: vec3<f32>) -> vec4<f32> {
                 let vh = max(dot(view, h), 0.0);
                 let d = nh * nh * (a2 - 1.0) + 1.0;
                 let dist = a2 / (PI * d * d);
-                let fres = f0 + (vec3<f32>(1.0) - f0) * pow5(1.0 - vh);
+                let p5 = pow5(1.0 - vh);
+                let fres_d = f0_d + (vec3<f32>(1.0) - f0_d) * p5;
+                let fres_m = f0_m + (vec3<f32>(1.0) - f0_m) * p5;
                 let vis_g = 0.5 / (nl * sqrt(nv * nv * (1.0 - a2) + a2) + nv * sqrt(nl * nl * (1.0 - a2) + a2));
-                let spec = fres * ms * (dist * vis_g);
-                let diff = (vec3<f32>(1.0) - fres) * diffuse_color / PI;
+                let spec = (fres_d * ms_d * (1.0 - metallic) + fres_m * ms_m * metallic) * (dist * vis_g);
+                let diff = (vec3<f32>(1.0) - fres_d) * diffuse_color / PI;
                 var vis = 1.0;
                 if shadow && deep {
                     vis = self_shadow(mb, fp, u, v, depth0, l, t, b, n_geo, shadow_k);
@@ -855,8 +860,10 @@ fn shade(mb: u32, geo_in: Geo, view: vec3<f32>) -> vec4<f32> {
     // Ambient: diffuse from the blurred sky, specular from the sky along the reflection
     // (`dfg`, ADR-0155).
     let refl = n * (2.0 * dot(n, view)) - view;
-    let spec_amb = (f0 * ab_x + vec3<f32>(ab_y)) * ms;
-    let diffuse_amb = diffuse_color * max(vec3<f32>(1.0) - spec_amb, vec3<f32>(0.0));
+    let spec_d = (f0_d * ab_x + vec3<f32>(ab_y)) * ms_d;
+    let spec_m = (f0_m * ab_x + vec3<f32>(ab_y)) * ms_m;
+    let spec_amb = spec_d * (1.0 - metallic) + spec_m * metallic;
+    let diffuse_amb = diffuse_color * max(vec3<f32>(1.0) - spec_d, vec3<f32>(0.0));
     var amb: vec3<f32>;
     let ebase = params[51u];
     if ebase != 0u {

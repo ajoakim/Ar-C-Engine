@@ -1,5 +1,5 @@
 //! Built-in reference sheets (ADR-0155): the metallic x roughness matrix and, built from the
-//! procedural generators, the material sheet. Both are made in memory (no files), so
+//! procedural generators, the material sheet. Both are made in memory (no files of their own; `all` reads the starter materials from the crate's assets folder), so
 //! `material_lab --sheet matrix` renders the same picture on every machine.
 
 use crate::import::ImportedTexture;
