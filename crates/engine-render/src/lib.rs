@@ -12,6 +12,7 @@ mod bounce;
 mod camera;
 mod cluster;
 mod compute;
+mod dfg;
 mod dof;
 mod error;
 mod fog;
@@ -81,6 +82,7 @@ pub use compute::{
     CullBound, CullFrame, CullInput, CullWorkload, GpuCapabilities, HORIZON_SLACK, KernelParityRow,
     ParityReport, Tolerance, compare_field, cull_all_cpu, cull_visible, run_with_fallback,
 };
+pub use dfg::dfg;
 pub use dof::{DOF_DISC, DOF_MAX_RADIUS_PX, DOF_TAPS, DepthOfField};
 pub use error::RenderError;
 pub use fog::{

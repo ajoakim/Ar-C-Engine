@@ -819,7 +819,7 @@ fn shade(mb: u32, geo_in: Geo, view: vec3<f32>) -> vec4<f32> {
     let a = rough * rough;
     let a2 = a * a;
     // Directional albedo of the specular lobe and the multiple-scattering compensation (CPU
-    // `lab_dfg::dfg` and `shade`, ADR-0155).
+    // `engine_sdk::dfg` and `shade`, ADR-0155).
     let dfg_x = 2.0 * sqrt(clamp(nv, 0.02, 1.0)) - 1.0;
     let dfg_y = 2.0 * clamp(rough, 0.045, 1.0) - 1.0;
     let ab_x = clamp(poly_a(dfg_x, dfg_y), 0.0, 1.0);

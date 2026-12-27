@@ -113,7 +113,15 @@ var<private> g_on: bool;
 // +1 for a front face, -1 for a back face (glTF `doubleSided`: the normal of a back face is flipped
 // so it faces the viewer). Single-sided pipelines cull back faces, so they always see +1.
 var<private> g_side: f32 = 1.0;
-var<private> g_f0: vec3<f32>;
+// The two lobes of a partial metal (v1.43, ADR-0156; CPU twin `engine_render::pbr` `Lobes`): the
+// metal's F0 is the base colour, the dielectric's a scalar, each lobe has its multiple-scattering
+// factor, and `g_diff` is the diffuse light weighted by one minus the dielectric Fresnel.
+var<private> g_alb: vec3<f32>;
+var<private> g_f0d: f32;
+var<private> g_metal: f32;
+var<private> g_ms_d: f32;
+var<private> g_ms_m: vec3<f32>;
+var<private> g_diff: vec3<f32>;
 var<private> g_rough: f32;
 var<private> g_coat_k: f32;
 var<private> g_coat_rough: f32;
@@ -443,9 +451,20 @@ fn slot_term(s: i32, rel: vec3<f32>, n: vec3<f32>, v: vec3<f32>) -> vec3<f32> {
   let li = at4u(ext.slot_light, s);
   let live = li != 0xffffffffu;
   let l = light_pool[select(0u, li, live)];
+  let spec0 = g_spec;
+  let diff0 = g_diff;
+  let coat0 = g_coat;
   let base = pool_light(l, rel, n, v);
   let vis = local_visibility(s, l, rel, n);
-  return select(vec3<f32>(0.0), base * mix(1.0 - ext.local.w, 1.0, vis), live);
+  let k = select(0.0, mix(1.0 - ext.local.w, 1.0, vis), live);
+  if (g_on) {
+    // The light's PBR terms (specular, diffuse, coat) accumulated inside `pool_light`; the shadow
+    // takes its share of them as it does of the returned sum (v1.43, ADR-0156).
+    g_spec = spec0 + (g_spec - spec0) * k;
+    g_diff = diff0 + (g_diff - diff0) * k;
+    g_coat = coat0 + (g_coat - coat0) * k;
+  }
+  return base * k;
 }
 
 // Every light of the pool: the directional ones always, the local ones either by looping over
@@ -757,14 +776,38 @@ fn pbr_accumulate(radiance: vec3<f32>, n: vec3<f32>, v: vec3<f32>, l: vec3<f32>)
   let vdh = clamp(dot(v, h), 0.0, 1.0);
   let r = clamp(g_rough, 0.045, 1.0);
   let alpha = r * r;
-  let f = g_f0 + (vec3<f32>(1.0) - g_f0) * pbr_pow5(1.0 - vdh);
+  let p5 = pbr_pow5(1.0 - vdh);
+  let fres_d = g_f0d + (1.0 - g_f0d) * p5;
+  let fres_m = g_alb + (vec3<f32>(1.0) - g_alb) * p5;
+  let f = vec3<f32>(fres_d * g_ms_d) * (1.0 - g_metal) + fres_m * g_ms_m * g_metal;
   g_spec = g_spec + radiance * (f * (pbr_ggx(ndh, alpha) * pbr_visibility(ndl, ndv, alpha) * ndl));
+  g_diff = g_diff + radiance * (ndl * (1.0 - fres_d));
   if (g_coat_k > 0.0) {
     let rc = clamp(g_coat_rough, 0.045, 1.0);
     let fc = 0.04 + 0.96 * pbr_pow5(1.0 - vdh);
     let k = g_coat_k * fc * pbr_ggx(ndh, rc * rc) * (0.25 / max(vdh * vdh, 1.0e-4)) * ndl;
     g_coat = g_coat + radiance * k;
   }
+}
+// Directional albedo `A`, `B` of the specular lobe (`engine_render::dfg`, the same fit as the lab).
+fn dfg_poly_a(x: f32, y: f32) -> f32 {
+  let p0 = (((((0.11165209) * y + (-0.00101844)) * y + (-0.20001242)) * y + (-0.08528244)) * y + (0.00636094)) * y + (0.75801593);
+  let p1 = (((((-0.01814501) * y + (-0.50447130)) * y + (0.46708769)) * y + (0.50049162)) * y + (-0.97424513)) * y + (0.13536073);
+  let p2 = (((((-1.63364840) * y + (1.31790459)) * y + (1.85525668)) * y + (-1.68460393)) * y + (-0.03087825)) * y + (0.24563244);
+  let p3 = (((((1.30670798) * y + (0.36063334)) * y + (-2.32978606)) * y + (-0.14977640)) * y + (1.13180101)) * y + (-0.21815225);
+  let p4 = (((((1.91155875) * y + (-1.77841377)) * y + (-1.76715267)) * y + (1.85708177)) * y + (-0.06295714)) * y + (-0.18371326);
+  let p5 = (((((-1.66156805) * y + (0.80099130)) * y + (1.97853839)) * y + (-0.88476676)) * y + (-0.44315028)) * y + (0.17754681);
+  return (((((p5) * x + p4) * x + p3) * x + p2) * x + p1) * x + p0;
+}
+
+fn dfg_poly_b(x: f32, y: f32) -> f32 {
+  let p0 = (((((0.05096435) * y + (-0.13586925)) * y + (0.03755658)) * y + (0.16028963)) * y + (-0.18551183)) * y + (0.08216460);
+  let p1 = (((((-0.50992000) * y + (0.49575156)) * y + (0.44571954)) * y + (-0.70466447)) * y + (0.39367729)) * y + (-0.15846355);
+  let p2 = (((((0.74913186) * y + (-0.02938212)) * y + (-1.28890121)) * y + (0.48453370)) * y + (0.15524940)) * y + (-0.01011257);
+  let p3 = (((((0.57710081) * y + (-1.00029922)) * y + (-0.00532527)) * y + (0.80473393)) * y + (-0.48586565)) * y + (0.10514484);
+  let p4 = (((((-1.56158292) * y + (0.50630820)) * y + (2.03436542)) * y + (-0.83407652)) * y + (-0.28011811)) * y + (0.05748445);
+  let p5 = (((((0.68926466) * y + (0.17664160)) * y + (-1.22584522)) * y + (0.07886302)) * y + (0.40783432)) * y + (-0.07649176);
+  return (((((p5) * x + p4) * x + p3) * x + p2) * x + p1) * x + p0;
 }
 fn pbr_environment(ambient: vec3<f32>, dir: vec3<f32>) -> vec3<f32> {
   return ambient * (0.5 + 1.0 * (0.5 + 0.5 * dir.y));
@@ -886,15 +929,25 @@ fn main_pbr(i: VsOut) -> vec4<f32> {
     discard;
   }
   let refl = pbr.b.x;
-  g_f0 = vec3<f32>(0.16 * refl * refl * (1.0 - metal)) + tex.rgb * metal;
+  g_alb = tex.rgb;
+  g_f0d = 0.16 * refl * refl;
+  g_metal = metal;
   g_rough = rough;
   g_coat_k = pbr.a.z;
   g_coat_rough = pbr.a.w;
   g_spec = vec3<f32>(0.0);
   g_coat = vec3<f32>(0.0);
+  g_diff = vec3<f32>(0.0);
   let v = -normalize(i.rel);
+  let ndv = max(dot(n, v), 1.0e-4);
+  let dfg_x = 2.0 * sqrt(clamp(ndv, 0.02, 1.0)) - 1.0;
+  let dfg_y = 2.0 * clamp(rough, 0.045, 1.0) - 1.0;
+  let ab_x = clamp(dfg_poly_a(dfg_x, dfg_y), 0.0, 1.0);
+  let ab_y = clamp(dfg_poly_b(dfg_x, dfg_y), 0.0, 1.0);
+  let ms_k = 1.0 / max(ab_x + ab_y, 0.05) - 1.0;
+  g_ms_d = 1.0 + g_f0d * ms_k;
+  g_ms_m = vec3<f32>(1.0) + tex.rgb * ms_k;
   let sun_l = -frame.light_dir.xyz;
-  let ndl = max(dot(n, sun_l), 0.0);
   var vis = 1.0;
   let ndl_g = dot(ng, sun_l);
   if (shadow.params.x > 0.5 && ndl_g > 0.0) {
@@ -903,7 +956,6 @@ fn main_pbr(i: VsOut) -> vec4<f32> {
   let cs = cloud_shadow_at(i.rel);
   let sun = frame.light_color.xyz * (vis * cs);
   pbr_accumulate(sun, n, v, sun_l);
-  var direct = sun * ndl;
   var extra = vec3<f32>(0.0);
   if (lights.count.x > 0u) {
     extra = extra_lights(i.rel, n, v);
@@ -911,7 +963,6 @@ fn main_pbr(i: VsOut) -> vec4<f32> {
     extra = pool_lights(i.rel, n, v);
   }
   let amb = ambient_at(i.rel, n) * cloud_shadow_ambient(cs);
-  let ndv = max(dot(n, v), 1.0e-4);
   let r = n * (2.0 * dot(n, v)) - v;
   var env = pbr_environment(amb, r);
   var env_coat = env;
@@ -919,9 +970,11 @@ fn main_pbr(i: VsOut) -> vec4<f32> {
     env = ibl_specular(r, rough);
     env_coat = select(env, ibl_specular(r, g_coat_rough), g_coat_k > 0.0);
   }
-  let top = max(vec3<f32>(1.0 - rough), g_f0);
-  let fr = g_f0 + (top - g_f0) * pbr_pow5(1.0 - clamp(ndv, 0.0, 1.0));
-  let base = tex.rgb * (1.0 - metal) * (direct + extra + amb * occl) + g_spec + env * fr * occl;
+  let spec_d = (g_f0d * ab_x + ab_y) * g_ms_d;
+  let spec_m = (tex.rgb * ab_x + vec3<f32>(ab_y)) * g_ms_m;
+  let fr = vec3<f32>(spec_d) * (1.0 - metal) + spec_m * metal;
+  let diffuse_amb = amb * occl * max(1.0 - spec_d, 0.0);
+  let base = tex.rgb * (1.0 - metal) * (g_diff + diffuse_amb) + g_spec + env * fr * occl;
   g_ssr_n = n;
   let ssr_weight = clamp(dot(fr, vec3<f32>(0.2126, 0.7152, 0.0722)) * occl, 0.0, 1.0);
   g_ssr_w = -(1.0 + (round(clamp(rough, 0.0, 1.0) * 31.0) * 32.0 + round(sqrt(ssr_weight) * 31.0)) / 1024.0);

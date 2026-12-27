@@ -2,6 +2,13 @@
 //! `lit_textured.wgsl` PBR branch. GGX specular with height-correlated Smith visibility, Schlick
 //! Fresnel, a clear-coat lobe, ambient diffuse and a hemispheric environment reflection.
 //!
+//! Energy (ADR-0156, the lobes of the material lab, ADR-0155): a partial metal is the linear mix of a
+//! dielectric lobe and a metal lobe, each scaled by the multiple-scattering factor
+//! `1 + F0 (1 / (A + B) - 1)` (Kulla and Conty; `A + B` is [`crate::dfg`]), the diffuse part is
+//! weighted by what the dielectric lobe did not reflect (one minus Fresnel for a light, one minus the
+//! ambient specular albedo for the environment), and the ambient specular term uses the fitted
+//! directional albedo `F0 A + B` instead of an analytic rim.
+//!
 //! Radiometric convention of the lit shader: a surface of albedo `a` lit by colour `c` at cosine
 //! `n.l` returns `a * c * n.l` (the `1/pi` of Lambert and the `pi` of the light cancel). The
 //! specular lobes use the same convention, so `D` appears without its `1/pi`. Everything here is
@@ -83,9 +90,38 @@ fn dielectric_f0(reflectance: f32) -> f32 {
     0.16 * reflectance * reflectance
 }
 
-fn base_f0(s: &PbrSurface) -> Vec3 {
-    let d = dielectric_f0(s.reflectance);
-    Vec3::splat(d * (1.0 - s.metallic)) + s.albedo * s.metallic
+/// The two lobes of a partial metal and what multiple scattering adds to each, at one view cosine:
+/// the dielectric `F0`, the metal `F0` (the albedo) and the factors `1 + F0 (1 / (A + B) - 1)`.
+struct Lobes {
+    ab: (f32, f32),
+    f0_d: f32,
+    ms_d: f32,
+    ms_m: Vec3,
+}
+
+impl Lobes {
+    fn new(s: &PbrSurface, ndv: f32) -> Self {
+        let ab = crate::dfg(ndv, s.roughness);
+        let ms_k = 1.0 / (ab.0 + ab.1).max(0.05) - 1.0;
+        let f0_d = dielectric_f0(s.reflectance);
+        Self {
+            ab,
+            f0_d,
+            ms_d: 1.0 + f0_d * ms_k,
+            ms_m: Vec3::ONE + s.albedo * ms_k,
+        }
+    }
+
+    /// Directional albedo of the dielectric lobe, multiple scattering included.
+    fn albedo_d(&self) -> f32 {
+        (self.f0_d * self.ab.0 + self.ab.1) * self.ms_d
+    }
+
+    /// Directional albedo of the whole specular part: the mix of the two lobes.
+    fn albedo(&self, s: &PbrSurface) -> Vec3 {
+        let m = (s.albedo * self.ab.0 + Vec3::splat(self.ab.1)) * self.ms_m;
+        Vec3::splat(self.albedo_d()) * (1.0 - s.metallic) + m * s.metallic
+    }
 }
 
 /// Diffuse colour: the albedo of the non-metal part.
@@ -104,7 +140,8 @@ pub fn coat_transmission(s: &PbrSurface, ndv: f32) -> f32 {
 /// One light's response of the base layer and the coat, both already multiplied by `n.l`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PbrLight {
-    /// Diffuse factor to multiply by `diffuse_colour` and the light colour: `n.l`.
+    /// Diffuse factor to multiply by `diffuse_colour` and the light colour: `n.l` times one minus
+    /// the dielectric Fresnel (what the specular lobe took).
     pub diffuse: f32,
     /// Specular reflectance of the base layer (per channel, includes `n.l`).
     pub specular: Vec3,
@@ -130,8 +167,12 @@ pub fn pbr_light(s: &PbrSurface, n: Vec3, v: Vec3, l: Vec3) -> PbrLight {
     let ndh = saturate(n.dot(h));
     let vdh = saturate(v.dot(h));
     let alpha = lobe_alpha(s.roughness);
-    let f0 = base_f0(s);
-    let f = f0 + (Vec3::ONE - f0) * pow5(1.0 - vdh);
+    let lobes = Lobes::new(s, ndv);
+    let p5 = pow5(1.0 - vdh);
+    let fres_d = lobes.f0_d + (1.0 - lobes.f0_d) * p5;
+    let fres_m = s.albedo + (Vec3::ONE - s.albedo) * p5;
+    let f =
+        Vec3::splat(fres_d * lobes.ms_d) * (1.0 - s.metallic) + fres_m * lobes.ms_m * s.metallic;
     let spec = f * (ggx(ndh, alpha) * smith_visibility(ndl, ndv, alpha) * ndl);
     let coat = if s.clearcoat > 0.0 {
         let ac = lobe_alpha(s.clearcoat_roughness);
@@ -142,7 +183,7 @@ pub fn pbr_light(s: &PbrSurface, n: Vec3, v: Vec3, l: Vec3) -> PbrLight {
         0.0
     };
     PbrLight {
-        diffuse: ndl,
+        diffuse: ndl * (1.0 - fres_d),
         specular: spec,
         coat,
     }
@@ -152,12 +193,6 @@ pub fn pbr_light(s: &PbrSurface, n: Vec3, v: Vec3, l: Vec3) -> PbrLight {
 #[must_use]
 pub fn environment(ambient: Vec3, dir: Vec3) -> Vec3 {
     ambient * (ENV_GROUND + (ENV_SKY - ENV_GROUND) * (0.5 + 0.5 * dir.y))
-}
-
-/// Fresnel of the environment term with a roughness-limited rim.
-fn env_fresnel(f0: Vec3, roughness: f32, ndv: f32) -> Vec3 {
-    let top = Vec3::splat(1.0 - roughness).max(f0);
-    f0 + (top - f0) * pow5(1.0 - saturate(ndv))
 }
 
 /// Complete reference shading: base layer lit by `lights` (direction to the light, radiance
@@ -213,10 +248,11 @@ fn shade_with(
         spec += radiance * t.specular;
         coat += radiance * t.coat;
     }
-    let f0 = base_f0(s);
+    let lobes = Lobes::new(s, ndv);
     let spec_occlusion = s.occlusion;
-    let env_spec = env * env_fresnel(f0, s.roughness, ndv) * spec_occlusion;
-    let base = diffuse_colour(s) * (irradiance + ambient * s.occlusion) + spec + env_spec;
+    let env_spec = env * lobes.albedo(s) * spec_occlusion;
+    let diffuse_amb = ambient * s.occlusion * (1.0 - lobes.albedo_d()).max(0.0);
+    let base = diffuse_colour(s) * (irradiance + diffuse_amb) + spec + env_spec;
     let mut out = base * coat_transmission(s, ndv) + coat;
     if s.clearcoat > 0.0 {
         let fc = COAT_F0 + (1.0 - COAT_F0) * pow5(1.0 - saturate(ndv));
@@ -447,7 +483,12 @@ mod tests {
         let (n, v) = frame();
         let l = Vec3::new(-0.2, 0.9, 0.1).normalize();
         let t = pbr_light(&s, n, v, l);
-        assert!((t.diffuse - n.dot(l)).abs() < 1e-6);
+        // Lambert, less the 4 to 10 percent the dielectric lobe reflected (one minus Fresnel).
+        assert!(
+            t.diffuse < n.dot(l) && t.diffuse > 0.85 * n.dot(l),
+            "{}",
+            t.diffuse
+        );
         assert!(t.specular.x < 0.1 * t.diffuse, "{:?}", t.specular);
     }
 
@@ -568,5 +609,148 @@ mod tests {
             .validate()
             .is_err()
         );
+    }
+
+    /// White furnace (ADR-0156): a white surface in a uniform white environment with no lights must
+    /// come out white at every roughness and view angle, metal or not (what it does not reflect it
+    /// scatters). `pbr_shade` reflects `ambient * (0.5 + 1.0 * (0.5 + 0.5 r.y))`, which is
+    /// exactly `ambient` for a horizontal reflection, so the normal and the view lie in a
+    /// horizontal plane. Before ADR-0156 a rough white metal came out at 0.31 to 0.8 and a white
+    /// dielectric above 1.
+    #[test]
+    fn a_white_surface_in_a_white_furnace_stays_white() {
+        for rough in [0.0, 0.1, 0.25, 0.5, 0.75, 1.0] {
+            for metallic in [0.0, 0.5, 1.0] {
+                for deg in [0.0_f32, 30.0, 55.0, 70.0, 80.0] {
+                    let s = PbrSurface {
+                        roughness: rough,
+                        metallic,
+                        ..PbrSurface::default()
+                    };
+                    let t = deg.to_radians();
+                    let v = Vec3::new(t.cos(), 0.0, t.sin());
+                    let out = pbr_shade(&s, Vec3::X, v, &[], Vec3::ONE);
+                    for c in [out.x, out.y, out.z] {
+                        assert!(
+                            (c - 1.0).abs() <= 0.03,
+                            "roughness {rough}, metallic {metallic}, {deg} degrees: {c}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    /// A tinted partial metal never reflects more than it receives either.
+    #[test]
+    fn a_coloured_surface_in_a_white_furnace_never_exceeds_its_albedo() {
+        for rough in [0.1, 0.5, 1.0] {
+            for metallic in [0.0, 0.5, 1.0] {
+                let a = Vec3::new(0.9, 0.5, 0.2);
+                let s = PbrSurface {
+                    albedo: a,
+                    roughness: rough,
+                    metallic,
+                    ..PbrSurface::default()
+                };
+                let v = Vec3::new(0.7, 0.0, 0.7).normalize();
+                let out = pbr_shade(&s, Vec3::X, v, &[], Vec3::ONE);
+                for c in 0..3 {
+                    assert!(
+                        out[c] <= 1.03 && out[c] >= a[c] * (1.0 - metallic) - 0.03,
+                        "{out:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// Directional albedo of the direct lobes (ADR-0156): one unit of white radiance from every
+    /// direction of the hemisphere at once, i.e. `1/pi` times the integral of `pbr_light` over the
+    /// directions, split into its specular part (importance-sampled over the GGX half vectors with
+    /// a stratified grid: the lobe of a smooth surface is a few thousandths of a radian wide) and
+    /// its diffuse part (uniform grid). The furnace above is 1 by construction (what the lobes do
+    /// not take, the diffuse part gets); this is where multiple scattering and the fit are tested:
+    /// a white metal must reflect all of it (the single-scattering lobe lost 0.69 at roughness 1),
+    /// and nothing may reflect more than it receives.
+    fn direct_albedo(rough: f32, metallic: f32, nv: f32) -> (f32, f32) {
+        let s = PbrSurface {
+            roughness: rough,
+            metallic,
+            ..PbrSurface::default()
+        };
+        let v = Vec3::new((1.0 - nv * nv).sqrt(), 0.0, nv);
+        let alpha = lobe_alpha(rough);
+        let a2 = alpha * alpha;
+        let n = 400u32;
+        let mut spec = 0.0f64;
+        for i in 0..n {
+            for j in 0..n {
+                let (u1, u2) = ((i as f32 + 0.5) / n as f32, (j as f32 + 0.5) / n as f32);
+                let ct = ((1.0 - u2) / (1.0 + (a2 - 1.0) * u2)).sqrt();
+                let st = (1.0 - ct * ct).max(0.0).sqrt();
+                let phi = std::f32::consts::TAU * u1;
+                let h = Vec3::new(st * phi.cos(), st * phi.sin(), ct);
+                let vh = v.dot(h);
+                let l = h * (2.0 * vh) - v;
+                if vh <= 0.0 || l.z <= 0.0 {
+                    continue;
+                }
+                let d = ct * ct * (a2 - 1.0) + 1.0;
+                let pdf = a2 / (std::f32::consts::PI * d * d) * ct;
+                spec += f64::from(pbr_light(&s, Vec3::Z, v, l).specular.x * 4.0 * vh / pdf);
+            }
+        }
+        let spec = spec / f64::from(n * n) / std::f64::consts::PI;
+        let (nt, np) = (180, 360);
+        let mut diff = 0.0f64;
+        for i in 0..nt {
+            let t = (i as f32 + 0.5) / nt as f32 * std::f32::consts::FRAC_PI_2;
+            for j in 0..np {
+                let p = (j as f32 + 0.5) / np as f32 * std::f32::consts::TAU;
+                let l = Vec3::new(t.sin() * p.cos(), t.sin() * p.sin(), t.cos());
+                diff += f64::from(
+                    diffuse_colour(&s).x * pbr_light(&s, Vec3::Z, v, l).diffuse * t.sin(),
+                );
+            }
+        }
+        let cell =
+            std::f64::consts::FRAC_PI_2 / f64::from(nt) * std::f64::consts::TAU / f64::from(np);
+        (spec as f32, (diff * cell / std::f64::consts::PI) as f32)
+    }
+
+    #[test]
+    fn the_direct_lobes_reflect_the_albedo_the_ambient_term_uses() {
+        for rough in [0.1, 0.3, 0.5, 0.75, 1.0] {
+            for nv in [0.2, 0.5, 0.8, 1.0] {
+                for metallic in [1.0, 0.5, 0.0] {
+                    let (spec, diff) = direct_albedo(rough, metallic, nv);
+                    let s = PbrSurface {
+                        roughness: rough,
+                        metallic,
+                        ..PbrSurface::default()
+                    };
+                    let want = Lobes::new(&s, nv).albedo(&s).x;
+                    println!(
+                        "roughness {rough}, n.v {nv}, metallic {metallic}: specular {spec:.3} (ambient albedo {want:.3}), diffuse {diff:.3}, sum {:.3}",
+                        spec + diff
+                    );
+                    // The numerical albedo of the direct specular lobe is the albedo the ambient term
+                    // multiplies the environment by (the fit error is at most 0.017 for a metal).
+                    assert!(
+                        (spec - want).abs() <= 0.03,
+                        "roughness {rough}, n.v {nv}, metallic {metallic}: direct {spec}, ambient {want}"
+                    );
+                    if metallic == 1.0 {
+                        // A white metal reflects all the light it receives.
+                        assert!(
+                            (spec - 1.0).abs() <= 0.03,
+                            "roughness {rough}, n.v {nv}: {spec}"
+                        );
+                    }
+                    assert!(diff <= 1.0 + 1.0e-3, "{diff}");
+                }
+            }
+        }
     }
 }

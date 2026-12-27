@@ -462,3 +462,186 @@ fn local_shadow_check(mut b: WgpuBackend) {
         "probe ambient missing"
     );
 }
+
+/// A shadowed local light adds nothing to a PBR surface (v1.43, ADR-0156): its specular, coat and
+/// diffuse terms accumulate inside the light's evaluation and the shadow slot scales all of them.
+/// A white metal floor facing the viewer (normal -z, the shader's view vector points to -z in this
+/// identity-matrix space) under a point light: with the light's shadow on, the floor behind the
+/// occluder equals the same floor with no light at all, while without shadows the light shows.
+fn local_shadow_pbr_check(mut b: WgpuBackend) {
+    use engine_render::{
+        BufferDesc, BufferUsage, DirectionalLight, DistanceFog, DrawCommand, FramePacket,
+        LightingFrame, LocalShadowSettings, Mat3, Mat4, MeshHandle, PassPacket, PbrMap,
+        PbrMaterialDesc, PipelineDesc, ShaderId, TextureId, VertexLayout, VertexPosNormalUv,
+        build_local_shadow_frame, encode_indices, encode_lit_vertices,
+    };
+    let mut quad = |z: f32, half: f32| {
+        let v = |x: f32, y: f32| VertexPosNormalUv {
+            position: [x, y, z],
+            normal: [0.0, 0.0, -1.0],
+            uv: [0.0, 0.0],
+        };
+        let verts = [
+            v(-half, -half),
+            v(half, -half),
+            v(half, half),
+            v(-half, half),
+        ];
+        let vb = b
+            .create_buffer(
+                &BufferDesc {
+                    label: "vb",
+                    usage: BufferUsage::Vertex,
+                },
+                &encode_lit_vertices(&verts),
+            )
+            .unwrap();
+        let ib = b
+            .create_buffer(
+                &BufferDesc {
+                    label: "ib",
+                    usage: BufferUsage::Index,
+                },
+                &encode_indices(&[0, 1, 2, 0, 2, 3]),
+            )
+            .unwrap();
+        MeshHandle::new(VertexLayout::PosNormalUv, vb, 4).with_indices(ib, 6)
+    };
+    let (floor, blocker) = (quad(0.4, 1.0), quad(-0.1, 0.3));
+    let pipeline = b
+        .create_pipeline(&PipelineDesc {
+            double_sided: true,
+            label: "lit",
+            shader: ShaderId::LitTextured,
+            vertex_layout: VertexLayout::PosNormalUv,
+        })
+        .unwrap();
+    let white = [255u8; 16];
+    let metal = b
+        .create_pbr_material(&PbrMaterialDesc {
+            alpha_cutoff: 0.0,
+            parallax: 0.0,
+            sway: 0.0,
+            anti_tile: 0.0,
+            label: "metal",
+            base: PbrMap {
+                width: 2,
+                height: 2,
+                rgba8: &white,
+            },
+            normal: None,
+            orm: None,
+            roughness: 0.6,
+            metallic: 1.0,
+            clearcoat: 0.0,
+            clearcoat_roughness: 0.1,
+            reflectance: 0.5,
+            normal_strength: 1.0,
+            occlusion_strength: 1.0,
+            emissive: [0.0; 3],
+        })
+        .unwrap();
+    let draw = |mesh| DrawCommand {
+        blend: false,
+        pipeline,
+        mesh,
+        mvp: Mat4::IDENTITY,
+        model: Mat4::IDENTITY,
+        normal: Mat3::IDENTITY,
+        base_color: [1.0; 4],
+        texture: Some(metal),
+        morph: 0.0,
+    };
+    let packet = FramePacket {
+        frame_index: 0,
+        light: DirectionalLight {
+            direction: Vec3::new(0.0, 0.0, 1.0),
+            color: [1.0; 3],
+            intensity: 0.0,
+            ambient: [0.02; 3],
+            specular: 0.0,
+        },
+        fog: DistanceFog::default(),
+        passes: vec![PassPacket {
+            name: "main".into(),
+            color_target: TextureId::BACKBUFFER,
+            depth_target: Some(TextureId::DEPTH),
+            clear_color: [0.0, 0.0, 0.0, 1.0],
+            clear_depth: 0.0,
+            draws: vec![draw(floor), draw(blocker)],
+        }],
+        ..Default::default()
+    };
+    let light = ExtractedLight {
+        kind: LightKind::Point,
+        position: Vec3::new(0.0, 0.0, -0.6),
+        direction: Vec3::Z,
+        color: [3.0; 3],
+        range: 6.0,
+        cos_inner: 1.0,
+        cos_outer: 1.0,
+    };
+    let local = build_local_shadow_frame(
+        &LocalShadowSettings {
+            enabled: true,
+            ..LocalShadowSettings::default()
+        },
+        &[light],
+    )
+    .unwrap();
+    let pixel = |img: &[u8], x: f32| {
+        let px = ((x * 0.5 + 0.5) * 64.0) as usize;
+        img[(32 * 64 + px) * 4]
+    };
+    let mut render = |lights: &[ExtractedLight], local_shadows| {
+        b.set_lights(lights);
+        b.set_lighting(&LightingFrame {
+            cluster: None,
+            local_shadows,
+            ao: None,
+            probes: None,
+            ibl: None,
+        });
+        b.submit(&packet).unwrap();
+        b.read_offscreen_rgba8().unwrap()
+    };
+    let none = render(&[], None);
+    let unshadowed = render(&[light], None);
+    let shadowed = render(&[light], Some(local));
+    let (dark, lit) = (0.3, 0.85);
+    println!(
+        "pbr floor at {dark}: no light {}, light {}, light and shadow {}; at {lit}: {} {}",
+        pixel(&none, dark),
+        pixel(&unshadowed, dark),
+        pixel(&shadowed, dark),
+        pixel(&unshadowed, lit),
+        pixel(&shadowed, lit)
+    );
+    assert!(
+        pixel(&unshadowed, dark) > pixel(&none, dark) + 20,
+        "the light must show on the floor behind the occluder, or the test proves nothing"
+    );
+    assert!(
+        pixel(&shadowed, dark).abs_diff(pixel(&none, dark)) <= 1,
+        "a shadowed light still shows on a PBR surface"
+    );
+    assert!(
+        pixel(&shadowed, lit).abs_diff(pixel(&unshadowed, lit)) <= 1,
+        "the lit floor changed"
+    );
+}
+
+#[test]
+fn software_adapter_local_shadow_hides_the_pbr_terms_of_the_light() {
+    match WgpuBackend::new_offscreen_software(64, 64) {
+        Ok(b) => local_shadow_pbr_check(b),
+        Err(e) => println!("SKIP: no software adapter: {e}"),
+    }
+}
+
+#[test]
+fn hardware_adapter_local_shadow_hides_the_pbr_terms_of_the_light() {
+    if let Some(b) = hardware_backend() {
+        local_shadow_pbr_check(b);
+    }
+}

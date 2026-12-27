@@ -84,3 +84,22 @@ fn the_lab_shader_carries_the_engines_hex_tiling_verbatim() {
     );
     assert!(lab.contains(&engine[from..to]));
 }
+
+/// The fitted albedo polynomials of the lab's WGSL and of the engine's lit shader are the same text
+/// (ADR-0156; both twin `engine_sdk::dfg`), so the lab and the village cannot drift apart.
+#[test]
+fn the_lab_and_the_lit_shader_carry_the_same_albedo_fit() {
+    let lit = include_str!("../../../crates/engine-render-wgpu/src/shaders/lit_textured.wgsl");
+    let lab = include_str!("../src/lab_pbr.wgsl");
+    let body = |src: &str, name: &str| {
+        let from = src.find(&format!("fn {name}(")).expect(name);
+        let end = from + src[from..].find("\n}").expect("end");
+        src[from..end]
+            .replace("dfg_poly_", "poly_")
+            .split_whitespace()
+            .collect::<String>()
+    };
+    for (lit_name, lab_name) in [("dfg_poly_a", "poly_a"), ("dfg_poly_b", "poly_b")] {
+        assert_eq!(body(lit, lit_name), body(lab, lab_name), "{lab_name}");
+    }
+}

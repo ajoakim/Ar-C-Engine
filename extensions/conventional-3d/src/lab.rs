@@ -1396,7 +1396,7 @@ fn shade(scene: &Scene, m: &MaterialData, geo: &Geo, view: Vec3) -> Option<Vec3>
     // Directional albedo of the specular lobe, and the energy a single-scattering microfacet
     // model loses to light that bounces twice (Kulla and Conty): the lobe is scaled by
     // `1 + F0 (1 / (A + B) - 1)` so a white metal reflects all the light it receives (ADR-0155).
-    let (ab_x, ab_y) = crate::lab_dfg::dfg(nv, rough);
+    let (ab_x, ab_y) = engine_sdk::dfg(nv, rough);
     let ms_k = 1.0 / (ab_x + ab_y).max(0.05) - 1.0;
     let (ms_d, ms_m) = (Vec3::ONE + f0_d * ms_k, Vec3::ONE + f0_m * ms_k);
 
@@ -1426,7 +1426,7 @@ fn shade(scene: &Scene, m: &MaterialData, geo: &Geo, view: Vec3) -> Option<Vec3>
         lo += (diff + spec) * radiance * (nl * vis);
     }
 
-    // Ambient: diffuse from the blurred sky, specular from the sky along the reflection (`lab_dfg`).
+    // Ambient: diffuse from the blurred sky, specular from the sky along the reflection (`engine_sdk::dfg`).
     let refl = n * (2.0 * n.dot(view)) - view;
     let spec_d = (f0_d * ab_x + Vec3::splat(ab_y)) * ms_d;
     let spec_m = (f0_m * ab_x + Vec3::splat(ab_y)) * ms_m;

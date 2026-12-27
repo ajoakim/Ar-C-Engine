@@ -17,7 +17,6 @@ pub mod kit;
 pub mod lab;
 pub mod lab_assets;
 mod lab_bvh;
-mod lab_dfg;
 pub mod lab_env;
 pub mod lab_gpu;
 pub mod lab_label;

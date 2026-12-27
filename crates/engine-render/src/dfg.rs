@@ -1,4 +1,4 @@
-//! The directional albedo of the lab's specular lobe (ADR-0155): how much of the light a GGX
+//! The directional albedo of the specular lobe of the lab and the lit shader (ADR-0155, ADR-0156): how much of the light a GGX
 //! microfacet surface with the height-correlated Smith visibility reflects, split for Schlick's
 //! Fresnel into `A` (the part scaled by `F0`) and `B` (the part added regardless of `F0`), so
 //! `albedo = F0 * A + B`. The ambient specular term uses it directly and the multiple-scattering
@@ -8,10 +8,11 @@
 //! `w = 2 roughness - 1`, to 40 x 40 importance-sampled integrals (20000 Hammersley samples each)
 //! over `n.v` in `[0.02, 1]` and roughness in `[0.045, 1]`. Worst error 0.017, mean 0.002
 //! (`fit_matches_a_numerical_integral` re-integrates a grid and bounds it). For a dielectric (`0.04 A + B`) the worst relative error is 13 percent, only at `n.v` below 0.1 at roughness 1 where the value is 0.005; the mean is 1.6 percent. Only `+ - * /` and
-//! `sqrt`; `lab_pbr.wgsl` carries the same expressions in the same order.
+//! `sqrt`; `lab_pbr.wgsl` and `lit_textured.wgsl` carry the same expressions in the same order.
 
 /// `(A, B)` at `n.v` and roughness.
-pub(crate) fn dfg(nv: f32, rough: f32) -> (f32, f32) {
+#[must_use]
+pub fn dfg(nv: f32, rough: f32) -> (f32, f32) {
     let x = 2.0 * nv.clamp(0.02, 1.0).sqrt() - 1.0;
     let y = 2.0 * rough.clamp(0.045, 1.0) - 1.0;
     (poly_a(x, y).clamp(0.0, 1.0), poly_b(x, y).clamp(0.0, 1.0))
