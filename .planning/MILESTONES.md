@@ -646,3 +646,7 @@ Phases 181 to 183, ADR-0151. Roof courses, fascia and bargeboards, stepped windo
 ## v1.39 Bay windows, hips, bulging walls and bounce light (shipped 2026-12-25)
 
 Phases 184 to 186, ADR-0152. Canted timber bays on corbels, hipped dormers, hipped and half-hipped village roofs (48 of 65 houses differ in silhouette), walls that pillow by up to 20 cm with turned normals; a baked bounce-light probe volume (`bake_bounce_volume`, additive `ProbeSettings::fade`, shader mode 2, CPU twin and GPU parity test, `village --bounce`). Tour on the B580 at 1080p: 69.9 and 68.5 fps (v1.38 tree) against 69.2 and 65.5, same session. Planets byte-identical. The bounce is a few levels; Zwerchhaus, a second bounce and a rebake for a moving sun not done.
+
+## v1.40 Frame time, staggered cascades and the Zwerchhaus (shipped 2026-12-26)
+
+Phases 187 to 189, ADR-0153. Measured the village frame by frame: the bake is 60 ms of a 21 s start-up, the slow frames are far shadow cascades redrawing together; far cascades are staggered, the instance matrices are written straight into staging memory (`cpu instances` 3.5 to 2.8 ms); the bench report prints the set-up phases and the CSV the CPU phases. 720p tour 80.8 to 84.4 fps, frames over 16.7 ms 60 to 34 of 3000; 1080p 57.5 and 59.0 fps against 54.7 and 58.6 to 58.9 (inside the spread). The mill takes the town kit; a Zwerchhaus on 3 houses. Planets byte-identical. Not done: a shadow level of detail for instance casters, the first-frame pipeline stall, start-up time, a second bounce.

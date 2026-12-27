@@ -153,7 +153,6 @@ pub(crate) struct Instancer {
     buckets: u32,
     /// Instances drawn by the newest finished readback.
     pub(crate) drawn: u32,
-    models_staging: Vec<[[f32; 4]; 4]>,
     visible_staging: Vec<u32>,
     /// `0, 1, 2, ...`: the visible list of a shadow draw that does not cull.
     identity: wgpu::Buffer,
@@ -336,7 +335,6 @@ impl Instancer {
             rb_slot: None,
             buckets: 0,
             drawn: 0,
-            models_staging: Vec::new(),
             visible_staging: Vec::new(),
             identity,
             identity_group,
@@ -490,13 +488,20 @@ impl Instancer {
         self.reserve(device, layouts, total)?;
         let gpu = settings.gpu_cull && self.cull.is_some();
         let occlusion = gpu && settings.occlusion;
-        // Models of every bucket back to back.
-        self.models_staging.clear();
-        for b in batches {
-            self.models_staging
-                .extend(b.models.iter().map(engine_render::Mat4::to_cols_array_2d));
+        // Models of every bucket back to back, written straight into the queue's staging memory
+        // (one pass over 5 MB instead of a copy through a vector first).
+        let bytes = u64::from(total) * std::mem::size_of::<[[f32; 4]; 4]>() as u64;
+        let mut view = wgpu::BufferSize::new(bytes)
+            .and_then(|size| queue.write_buffer_with(&self.models, 0, size))
+            .ok_or_else(|| RenderError::Backend("instance staging unavailable".into()))?;
+        let mut at = 0usize;
+        for m in batches.iter().flat_map(|b| b.models.iter()) {
+            view.slice(at..at + 64)
+                .copy_from_slice(bytemuck::bytes_of(&m.to_cols_array()));
+            at += 64;
         }
-        queue.write_buffer_counted(&self.models, 0, bytemuck::cast_slice(&self.models_staging));
+        drop(view);
+        crate::frame_counters::upload(bytes);
         let cull_frame = InstanceCullFrame::new(&settings.view_proj, settings.max_distance);
         let k = u32::try_from(batches.len()).unwrap_or(u32::MAX);
         self.buckets = k;

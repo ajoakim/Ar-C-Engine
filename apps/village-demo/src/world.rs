@@ -571,6 +571,20 @@ fn row(
         if !spec.gable_front {
             spec.dormers = 1 + (hash01(hs, 43) * 2.9) as u32;
         }
+        // A Zwerchhaus (v1.40): a gabled wall dormer on the eave of the wide gabled houses whose
+        // ridge runs along the street, over the bay when it has one; it takes the place of the
+        // roof dormers.
+        if nf > 1
+            && w >= 6.2
+            && !spec.gable_front
+            && spec.roof == RoofShape::Gable
+            && spec.wing.is_none()
+            && hash01(hs, 53) > 0.3
+        {
+            let room = w * 0.5 - 1.7;
+            spec.zwerch = Some(spec.bay.unwrap_or(room * (2.0 * hash01(hs, 54) - 1.0)));
+            spec.dormers = 0;
+        }
         if nf > 1 && w > 5.5 && spec.oriel.is_none() && spec.bay.is_none() && hash01(hs, 44) > 0.6 {
             spec.oriel = Some(w * (hash01(hs, 45) - 0.5) * 0.5);
         }
@@ -1671,17 +1685,22 @@ mod tests {
             })
             .collect();
         let differs = |s: &TownSpec| {
-            s.roof != RoofShape::Gable || s.bay.is_some() || s.wing.is_some() || s.turret.is_some()
+            s.roof != RoofShape::Gable
+                || s.bay.is_some()
+                || s.wing.is_some()
+                || s.turret.is_some()
+                || s.zwerch.is_some()
         };
         let n = houses.iter().filter(|s| differs(s)).count();
         let hips = houses.iter().filter(|s| s.roof != RoofShape::Gable).count();
         let bays = houses.iter().filter(|s| s.bay.is_some()).count();
+        let zwerchs = houses.iter().filter(|s| s.zwerch.is_some()).count();
         println!(
             "{n} of {} houses differ ({hips} hipped, {bays} with a bay)",
             houses.len()
         );
         assert!(
-            n * 3 >= houses.len() && hips >= 8 && bays >= 8,
+            n * 3 >= houses.len() && hips >= 8 && bays >= 8 && zwerchs >= 2,
             "{n} of {} ({hips} hipped, {bays} bays)",
             houses.len()
         );

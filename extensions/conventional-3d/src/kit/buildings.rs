@@ -662,22 +662,34 @@ pub fn church() -> Parts {
     out
 }
 
-/// A mill house: a stone-based house with a deep eave and its wheel mount on the +x side. Returns
-/// the house and the position of the wheel axle relative to its origin.
+/// A mill house: a stone-based house of the town kit (v1.40: a hipped roof with a deep eave, a
+/// canted bay, a chimney and walls that pillow, as the houses of the town have) with its wheel
+/// mount on the +x side. Returns the house and the position of the wheel axle relative to its
+/// origin.
 #[must_use]
 pub fn mill_house() -> (Parts, Vec3) {
-    let spec = HouseSpec {
-        width: 9.0,
-        depth: 7.0,
-        floors: 2,
-        jetty: 0.0,
-        pitch: 0.85,
-        roof: RoofKind::Tile,
-        chimney: Some(-2.5),
-        seed: 77,
-        ..HouseSpec::default()
-    };
-    (house(&spec), v(spec.width * 0.5 + 0.9, 1.6, 0.0))
+    use super::town::{RoofShape, TownSpec, townhouse};
+    let mut spec = TownSpec::from_seed(77, 9.0, 7.0, 2);
+    spec.roof = RoofShape::Hip;
+    spec.gable_front = false;
+    spec.stone_ground = true;
+    spec.roofing = Surface::Tile;
+    spec.pitch = 0.95;
+    spec.eave = 0.8;
+    spec.jetty = 0.0;
+    spec.skew = 0.0;
+    spec.wing = None;
+    spec.shed = false;
+    spec.turret = None;
+    spec.balcony = false;
+    spec.oriel = None;
+    spec.bay = Some(-1.2);
+    spec.dormers = 1;
+    spec.chimney = Some(-2.5);
+    spec.sign = false;
+    spec.flower_boxes = false;
+    spec.bulge = 0.12;
+    (townhouse(&spec).0, v(spec.width * 0.5 + 0.9, 1.6, 0.0))
 }
 
 /// A water wheel of `radius` and `width` whose axle runs along Z through the origin: two rims of

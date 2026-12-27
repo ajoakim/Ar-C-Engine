@@ -119,6 +119,10 @@ pub struct TownSpec {
     /// How far the walls pillow and sag between their corners, metres (v1.39): a smooth, seeded
     /// displacement of the wall planes, tessellated so it shows in the silhouette and the shading.
     pub bulge: f32,
+    /// A gabled wall dormer (a Zwerchhaus, v1.40) on the front eave line, centred at this x from
+    /// the middle: its front stands flush with the eave and its ridge runs back to meet the main
+    /// slope. Only on a gabled roof whose ridge runs along the street.
+    pub zwerch: Option<f32>,
     /// Variation seed.
     pub seed: u32,
 }
@@ -206,6 +210,7 @@ impl TownSpec {
             shed: h(29) > 0.7,
             bay: None,
             bulge: 0.08 + 0.12 * h(30),
+            zwerch: None,
             seed,
         }
     }
@@ -964,6 +969,7 @@ struct RoofSpec {
     timber: Surface,
     chimney: Option<f32>,
     dormers: u32,
+    zwerch: Option<f32>,
     seed: u32,
     gable_window: bool,
     /// Overhang past the eave walls.
@@ -1310,6 +1316,9 @@ fn roof(out: &mut Parts, s: &RoofSpec) {
             0.4,
         );
     }
+    if let Some(xc) = s.zwerch.filter(|_| s.shape == RoofShape::Gable) {
+        zwerchhaus(out, s, xc, y_eave, top_wall, hd);
+    }
     if let Some(cx) = s.chimney {
         let hi = ridge + 1.3;
         let zc = 0.0;
@@ -1355,6 +1364,73 @@ fn roof(out: &mut Parts, s: &RoofSpec) {
             );
         }
     }
+}
+
+/// A Zwerchhaus (v1.40): a gabled wall dormer whose front stands on the eave line. A plaster
+/// block 1.9 m wide rises 2 m from the eave, under a gable of the main pitch whose ridge runs back
+/// until the main slope has risen to it; the front carries a timber-framed window on a corbelled
+/// sill. Left out where the main roof is too low or too shallow to meet its ridge.
+fn zwerchhaus(out: &mut Parts, s: &RoofSpec, xc: f32, y_eave: f32, top_wall: f32, hd: f32) {
+    let hw = 0.95;
+    let zf = hd - 0.02;
+    let y0 = y_eave - 0.1;
+    let ys = y0 + 2.0;
+    let ya = ys + s.pitch * hw;
+    let zb = s.d * 0.5 - (ya - top_wall) / s.pitch;
+    if zb < 0.6 || zb > zf - 1.0 {
+        return;
+    }
+    out.on(s.plaster)
+        .cuboid(v(xc - hw, y0, zb), v(xc + hw, ys, zf), 1.0);
+    let base = ya - s.pitch * (hw + 0.15);
+    out.on(s.surface).extrude(
+        &[[xc - hw - 0.15, base], [xc + hw + 0.15, base], [xc, ya]],
+        zb,
+        zf + 0.1,
+        0.9,
+    );
+    // The sill and the corbels under the front, and a tie across the gable.
+    let t = out.on(s.timber);
+    t.cuboid(
+        v(xc - hw - 0.1, y0 - 0.14, zf - 0.5),
+        v(xc + hw + 0.1, y0, zf + 0.12),
+        0.6,
+    );
+    for x in [xc - hw + 0.1, xc + hw - 0.3] {
+        t.cuboid(
+            v(x, y0 - 0.5, zf - 0.1),
+            v(x + 0.2, y0 - 0.14, zf + 0.1),
+            0.6,
+        );
+    }
+    t.cuboid(
+        v(xc - hw, ys - 0.1, zf),
+        v(xc + hw, ys + 0.04, zf + 0.1),
+        0.6,
+    );
+    // The window in its frame.
+    let (y1, y2) = (y0 + 0.5, ys - 0.45);
+    let g = if hash01(s.seed, 730) > 0.3 {
+        Surface::Window
+    } else {
+        Surface::Ceramic
+    };
+    out.on(g).quad(
+        [
+            v(xc - 0.55, y1, zf + 0.02),
+            v(xc + 0.55, y1, zf + 0.02),
+            v(xc + 0.55, y2, zf + 0.02),
+            v(xc - 0.55, y2, zf + 0.02),
+        ],
+        1.0,
+    );
+    let t = out.on(s.timber);
+    for x in [xc - 0.62, xc + 0.55] {
+        t.cuboid(v(x, y1 - 0.06, zf), v(x + 0.07, y2 + 0.08, zf + 0.09), 0.4);
+    }
+    t.cuboid(v(xc - 0.62, y2, zf), v(xc + 0.62, y2 + 0.1, zf + 0.09), 0.4);
+    t.cuboid(v(xc - 0.66, y1 - 0.1, zf), v(xc + 0.66, y1, zf + 0.14), 0.4);
+    t.cuboid(v(xc - 0.03, y1, zf), v(xc + 0.03, y2, zf + 0.08), 0.4);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1568,6 +1644,9 @@ fn townhouse_body(spec: &TownSpec) -> (Parts, Vec<Vec3>) {
         timber: spec.timber,
         chimney: spec.chimney,
         dormers: spec.dormers,
+        zwerch: spec
+            .zwerch
+            .filter(|_| !spec.gable_front && spec.wing.is_none()),
         seed: spec.seed,
         gable_window: spec.gable_front,
         eave: spec.eave,
@@ -3555,6 +3634,45 @@ mod tests {
         // Windows on each facet: more glass quads than before.
         let glass = |p: &Parts| p.0.get(&Surface::Window).map_or(0, MeshBuilder::triangles);
         assert!(glass(&with) >= glass(&without) + 6);
+    }
+
+    #[test]
+    fn a_zwerchhaus_stands_on_the_eave_line_and_rises_through_the_roof() {
+        let mut spec = TownSpec::from_seed(14, 8.0, 9.0, 3);
+        spec.wing = None;
+        spec.shed = false;
+        spec.bulge = 0.0;
+        spec.jetty = 0.0;
+        spec.dormers = 0;
+        spec.roof = RoofShape::Gable;
+        spec.gable_front = false;
+        spec.pitch = 1.3;
+        spec.eave = 0.5;
+        spec.zwerch = None;
+        let without = townhouse(&spec).0;
+        spec.zwerch = Some(0.5);
+        let with = townhouse(&spec).0;
+        well_formed(&with);
+        assert!(with.triangles() > without.triangles() + 40);
+        // Its front is flush with the eave (z = 4.5 + 0.5) and stands above the eave's height.
+        let at_front = |p: &Parts| {
+            p.0.values()
+                .flat_map(|m| m.vertices.iter().map(|vx| vx.position))
+                .filter(|q| q[2] > 4.9 && q[0] > -0.6 && q[0] < 1.6)
+                .map(|q| q[1])
+                .fold(f32::MIN, f32::max)
+        };
+        assert!(
+            at_front(&with) > at_front(&without) + 1.5,
+            "{} {}",
+            at_front(&with),
+            at_front(&without)
+        );
+        // A hipped or gable-front roof has none to carry.
+        spec.gable_front = true;
+        let a = townhouse(&spec).0.triangles();
+        spec.zwerch = None;
+        assert_eq!(a, townhouse(&spec).0.triangles());
     }
 
     #[test]

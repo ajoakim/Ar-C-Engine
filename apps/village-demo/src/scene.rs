@@ -255,7 +255,13 @@ pub struct Village {
     quit: bool,
     /// Triangles of the static village (for reports).
     pub static_triangles: usize,
+    /// Wall time of the phases of `setup`, in milliseconds (for the benchmark report).
+    pub setup_ms: Vec<(&'static str, f64)>,
     profiler: Option<engine_sdk::FrameProfiler>,
+}
+
+fn ms_since(t: std::time::Instant) -> f64 {
+    t.elapsed().as_secs_f64() * 1.0e3
 }
 
 impl Village {
@@ -279,6 +285,7 @@ impl Village {
             sky_ambient: [0.0; 3],
             quit: false,
             static_triangles: 0,
+            setup_ms: Vec::new(),
             profiler: opts_profile.then(|| engine_sdk::FrameProfiler::new(240)),
         }
     }
@@ -346,6 +353,7 @@ impl App for Village {
     fn setup(&mut self, res: &mut Resources<'_>, scene: &mut SceneState) -> Result<(), SdkError> {
         let snow = self.opts.weather == Weather::Snow;
         let night = sky::night(self.opts.sun_deg);
+        let started = std::time::Instant::now();
         let looks = look::build(
             res,
             scene,
@@ -360,6 +368,8 @@ impl App for Village {
             self.opts.pom,
             self.opts.wind,
         )?;
+        self.setup_ms
+            .push(("materials and textures", ms_since(started)));
         let dummy = build::Tavern {
             at: Vec3::ZERO,
             yaw: 0.0,
@@ -395,6 +405,8 @@ impl App for Village {
             night,
             clear,
         )?;
+        self.setup_ms
+            .push(("town geometry and upload", ms_since(started)));
         self.static_triangles = built.triangles;
         sky::setup(
             scene,
@@ -440,8 +452,10 @@ impl App for Village {
                 sun: l.color.map(|c| c * l.intensity),
                 fill: l.ambient,
             };
+            let t = std::time::Instant::now();
             scene.probes =
                 Some(crate::bounce::bake(light).map_err(|e| SdkError::App(e.to_string()))?);
+            self.setup_ms.push(("bounce bake", ms_since(t)));
             scene.probe_settings = engine_sdk::ProbeSettings {
                 enabled: true,
                 strength: self.opts.bounce,
@@ -522,6 +536,7 @@ impl App for Village {
             game.advance(1.0 / 60.0);
         }
         self.game = Some(game);
+        self.setup_ms.push(("setup total", ms_since(started)));
         Ok(())
     }
 

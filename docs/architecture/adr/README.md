@@ -149,5 +149,9 @@ To add an ADR, copy `0000-template.md` to the next free number (4-digit zero-pad
 | [0147](0147-stepped-street-worn-paths-rose-beds-moss-ridged-peak.md) | Stepped street, worn footpaths, rose beds, wall-foot moss, ridged peak, cleaner lime | accepted |
 | [0148](0148-band-limited-water-slope-aware-snow-sand-paths-moss-band-petal-roses.md) | Band-limited water, five-wave spectrum, snow by face, sand footpaths, a moss band, petal roses | accepted |
 | [0149](0149-frame-profiler-and-shadow-and-view-culling.md) | Frame profiler, per-layer shadow culling, view culling | accepted |
+| [0150](0150-shadow-caching-light-early-outs-and-hex-anti-tiling.md) | Shadow caching, light early-outs and hex anti-tiling | accepted |
+| [0151](0151-building-relief-and-contact-light.md) | Roof courses, stepped window surrounds, village ambient occlusion and a warm ground | accepted |
+| [0152](0152-bay-windows-hips-bulging-walls-and-bounce-light.md) | Bay windows, hipped roofs, bulging walls and baked bounce light | accepted |
+| [0153](0153-staggered-far-cascades-direct-instance-upload-zwerchhaus-and-the-mill-in-the-town-kit.md) | Staggered far cascades, a direct instance upload, the Zwerchhaus and the mill in the town kit | accepted |
 
 The LOD transition technique (WS-05) is the combination of [ADR-0010](0010-terrain-lod-skirts-and-shared-border-sampling.md) (skirts, shared-border sampling) and [ADR-0014](0014-vertex-morph-attribute-geomorphing.md) (geomorphing), extended by [ADR-0031](0031-appearance-morph.md) (appearance morph).

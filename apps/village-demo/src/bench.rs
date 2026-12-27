@@ -45,7 +45,7 @@ pub fn run(mut opts: Options, frames: u32) -> Result<String, SdkError> {
     // newest readback and of the shadow cascades, the scene and the instanced draw), to find
     // where in the tour the slow frames are.
     let mut csv = String::from(
-        "frame,tour_s,wall_ms,draws,gpu_total,cascades,local,scene,instance_draw
+        "frame,tour_s,wall_ms,draws,gpu_total,cascades,local,scene,instance_draw,update,instances,submit,queue_submit,scene_encode,hdr_compile
 ",
     );
     let mut started = Instant::now();
@@ -68,7 +68,7 @@ pub fn run(mut opts: Options, frames: u32) -> Result<String, SdkError> {
                 };
                 let total: f64 = g.passes.as_slice().iter().map(|p| p.1).sum();
                 csv.push_str(&format!(
-                    "{},{:.2},{wall:.2},{},{total:.2},{:.2},{:.2},{:.2},{:.2}
+                    "{},{:.2},{wall:.2},{},{total:.2},{:.2},{:.2},{:.2},{:.2},{:.2},{:.2},{:.2},{:.2},{:.2},{:.2}
 ",
                     i - WARMUP,
                     f64::from(i - WARMUP) * STEP_S,
@@ -76,7 +76,13 @@ pub fn run(mut opts: Options, frames: u32) -> Result<String, SdkError> {
                     ms("shadow-cascades"),
                     ms("local-shadows"),
                     ms("scene"),
-                    ms("instance-draw")
+                    ms("instance-draw"),
+                    rt.scene().timings.update_ms,
+                    rt.scene().timings.instances_ms,
+                    rt.scene().timings.submit_ms,
+                    rt.scene().timings.backend.queue_submit_ms,
+                    rt.scene().timings.backend.scene_encode_ms,
+                    rt.scene().timings.backend.hdr_compile_ms
                 ));
             }
         }
@@ -134,16 +140,23 @@ pub fn run(mut opts: Options, frames: u32) -> Result<String, SdkError> {
             worst.join("; ")
         )
     };
+    let setup: Vec<String> = village
+        .setup_ms
+        .iter()
+        .map(|(n, ms)| format!("{n} {ms:.0} ms"))
+        .collect();
     let sustained_ms = total * 1.0e3 / f64::from(frames);
     Ok(format!(
         "village benchmark: {frames} frames of the tour at {}x{} on {device}\n\
          record time {:.1} ms/frame, sustained (including the GPU finishing) {sustained_ms:.2} ms/frame = {:.1} fps\n\
+         setup (cumulative, except the bake): {}\n\
          {scene_line}units: ms except draw calls, triangles, uploads, upload KiB and instances; \
          `gpu` rows are timestamp-query times of the pass, `cpu` rows are recording times\n\n{}",
         size.0,
         size.1,
         queued * 1.0e3 / f64::from(frames),
         1000.0 / sustained_ms,
+        setup.join(", "),
         prof.text()
     ))
 }

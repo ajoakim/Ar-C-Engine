@@ -48,8 +48,8 @@ pub struct ShadowSettings {
     pub cache_from: u32,
     /// Extra radius of a cached cascade as a fraction of the slice's own, 0 to 1.
     pub cache_margin: f32,
-    /// Frames a cached cascade is kept at most (later cascades get one more each, so they do not
-    /// all refresh in the same frame); 0 redraws every frame.
+    /// Frames a cached cascade is kept (the next one may be kept up to half as long again, so
+    /// that the cached cascades do not all refresh in the same frame); 0 redraws every frame.
     pub cache_max_age: u32,
 }
 
@@ -397,7 +397,8 @@ pub fn fit_cascade(
 /// how many frames it has been in use. Owned by whoever builds the frames.
 #[derive(Debug, Clone, Default)]
 pub struct ShadowCache {
-    slots: [Option<(CascadeAnchor, u32)>; MAX_CASCADES],
+    /// Anchor, frames in use and frames it may be kept in all.
+    slots: [Option<(CascadeAnchor, u32, u32)>; MAX_CASCADES],
 }
 
 /// Everything the backend needs to render and sample the cascades of one frame.
@@ -500,9 +501,8 @@ pub fn build_shadow_frame_cached(
                 );
             }
             let need = fit(0.0);
-            let max_age = settings.cache_max_age + (i as u32 - settings.cache_from);
-            let kept = cache.slots[i].filter(|(a, age)| {
-                *age < max_age
+            let kept = cache.slots[i].filter(|(a, age, life)| {
+                *age < *life
                     && a.contains(
                         need.centre_world,
                         need.radius,
@@ -513,14 +513,26 @@ pub fn build_shadow_frame_cached(
                         settings.caster_distance,
                     )
             });
-            let (anchor, age) = match kept {
-                Some((a, age)) => {
+            let (anchor, age, life) = match kept {
+                Some((a, age, life)) => {
                     redraw[i] = false;
-                    (a, age + 1)
+                    (a, age + 1, life)
                 }
-                None => (fit(settings.cache_margin), 0),
+                None => {
+                    let others = cache
+                        .slots
+                        .iter()
+                        .enumerate()
+                        .filter(|(j, _)| *j != i)
+                        .filter_map(|(_, s)| s.map(|(_, age, life)| life.saturating_sub(age)));
+                    (
+                        fit(settings.cache_margin),
+                        0,
+                        staggered_life(settings.cache_max_age, others),
+                    )
+                }
             };
-            cache.slots[i] = Some((anchor, age));
+            cache.slots[i] = Some((anchor, age, life));
             cascade_at(&anchor, cam.position)
         })
         .collect();
@@ -533,6 +545,27 @@ pub fn build_shadow_frame_cached(
         light_dir,
         view_proj,
         redraw,
+    })
+}
+
+/// How many frames a cascade drawn now is kept: at least `max_age` and at most half as many more,
+/// the shortest that leaves its next redraw 3 frames or `max_age / 4` away from the next redraw of
+/// every other kept cascade (`remaining`: the frames they have left), else the one farthest from
+/// them. Cascades that redraw in the same frame cost the sum of both (v1.40, ADR-0153).
+fn staggered_life(max_age: u32, remaining: impl Iterator<Item = u32> + Clone) -> u32 {
+    let gap = (max_age / 4).max(1);
+    let score = |life: u32| {
+        remaining
+            .clone()
+            .map(|r| life.abs_diff(r))
+            .min()
+            .unwrap_or(u32::MAX)
+    };
+    let tries = max_age..=max_age + max_age / 2;
+    tries.clone().find(|l| score(*l) >= gap).unwrap_or_else(|| {
+        tries
+            .max_by_key(|l| (score(*l), std::cmp::Reverse(*l)))
+            .unwrap_or(max_age)
     })
 }
 
@@ -788,7 +821,31 @@ mod tests {
         for _ in 0..40 {
             redraws += usize::from(frame_of(&mut cache, &settings, DVec3::ZERO, 0.0).redraw[2]);
         }
-        assert!((4..=5).contains(&redraws), "{redraws}");
+        assert!((3..=5).contains(&redraws), "{redraws}");
+    }
+
+    #[test]
+    fn cached_cascades_do_not_all_redraw_in_the_same_frame() {
+        let settings = ShadowSettings {
+            enabled: true,
+            max_distance: 180.0,
+            cache_from: 1,
+            cache_margin: 0.2,
+            cache_max_age: 8,
+            ..ShadowSettings::default()
+        };
+        let mut cache = ShadowCache::default();
+        let _ = frame_of(&mut cache, &settings, DVec3::ZERO, 0.0);
+        let (mut together, mut redraws) = (0, 0);
+        for _ in 0..200 {
+            let f = frame_of(&mut cache, &settings, DVec3::ZERO, 0.0);
+            let n = f.redraw[1..4].iter().filter(|r| **r).count();
+            together += usize::from(n > 1);
+            redraws += n;
+        }
+        assert_eq!(together, 0, "{redraws} redraws, {together} frames with two");
+        // Three cascades each kept 8 to 12 frames: no more redraws than the plain 8-frame cycle.
+        assert!(redraws <= 3 * 200 / 8, "{redraws}");
     }
 
     #[test]

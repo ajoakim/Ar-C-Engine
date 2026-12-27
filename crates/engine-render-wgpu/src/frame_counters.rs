@@ -15,6 +15,12 @@ pub(crate) fn draw(indices: u32, instances: u32) {
     TRIANGLES.fetch_add(u64::from(indices / 3) * u64::from(instances), Relaxed);
 }
 
+/// One upload of `bytes` made without `write_buffer_counted` (`Queue::write_buffer_with`).
+pub(crate) fn upload(bytes: u64) {
+    UPLOADS.fetch_add(1, Relaxed);
+    UPLOAD_BYTES.fetch_add(bytes, Relaxed);
+}
+
 /// Draws, triangles, uploads and upload bytes since the last call.
 pub(crate) fn take() -> (u32, u64, u32, u64) {
     (
