@@ -195,12 +195,12 @@ fn smp0(mb: u32, m: u32, u: f32, v: f32, fp: vec4<f32>) -> vec3<f32> {
     var o0 = off;
     var lw = w;
     var lh = h;
-    for (var i = 0u; i < 16u; i = i + 1u) {
-        if i < l0 {
-            o0 = o0 + u32(lw * lh);
-            lw = max(lw / 2, 1);
-            lh = max(lh / 2, 1);
-        }
+    // A run-time bound, not `i < 16u` with an `if i < l0` inside: WARP mis-executes the constant-bound
+    // form once it is inlined at several call sites (ADR-0155).
+    for (var i = 0u; i < l0; i = i + 1u) {
+        o0 = o0 + u32(lw * lh);
+        lw = max(lw / 2, 1);
+        lh = max(lh / 2, 1);
     }
     let a = bil(o0, lw, lh, u, v);
     if fr == 0.0 || l0 >= lv {
