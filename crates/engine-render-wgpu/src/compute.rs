@@ -75,21 +75,28 @@ impl AsyncReadback {
         });
     }
 
-    /// Takes the contents of one finished slot (the caller has polled the device).
+    /// Takes the contents of the newest finished slot (the caller has polled the device) and
+    /// frees any older finished one, so the result never depends on how many readbacks have
+    /// landed: a stale slot is never returned after a newer one.
     pub(crate) fn take(&mut self) -> Option<Vec<u8>> {
-        for (buf, state, len) in &self.slots {
+        let n = self.slots.len();
+        let mut newest = None;
+        // `next` is the slot after the newest copy; walk backwards from the newest.
+        for k in 0..n {
+            let (buf, state, len) = &self.slots[(self.next + n - 1 - k) % n];
             if state.load(Ordering::Acquire) == READY {
-                let data = buf
-                    .slice(..*len)
-                    .get_mapped_range()
-                    .ok()
-                    .map(|v| v.to_vec());
+                if newest.is_none() {
+                    newest = buf
+                        .slice(..*len)
+                        .get_mapped_range()
+                        .ok()
+                        .map(|v| v.to_vec());
+                }
                 buf.unmap();
                 state.store(IDLE, Ordering::Release);
-                return data;
             }
         }
-        None
+        newest
     }
 }
 

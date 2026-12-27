@@ -186,11 +186,11 @@ fn render_with(
     rt.setup(&mut app).expect("setup");
     for _ in 0..8 {
         rt.frame(&mut app, 1.0 / 60.0).expect("frame");
-        // Readbacks lag a few frames; pace the frames like a display (see instancing_gpu).
-        std::thread::sleep(std::time::Duration::from_millis(30));
     }
-    let t = rt.backend_mut().timings();
+    // The picture readback waits for every submitted frame, so the count and timestamp readbacks
+    // have landed when `timings` collects them (no wall-clock pacing).
     let rgba = rt.backend().read_offscreen_rgba8().expect("readback");
+    let t = rt.backend_mut().timings();
     Shot {
         rgba,
         draw_calls: t.draw_calls,

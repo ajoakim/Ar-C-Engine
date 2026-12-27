@@ -1,34 +1,43 @@
 //! Per-frame draw and upload counters for the profiler (`BackendTimings::draw_calls` and
-//! friends). Process-wide relaxed atomics: the render path adds, `submit` takes and resets, so
-//! the numbers cover everything recorded since the previous submit.
+//! friends). Thread-local: a frame is recorded and submitted on one thread, and tests run many
+//! backends on parallel threads of one process, so a process-wide counter would take another
+//! backend's draws into this frame's count. The render path adds, `submit` takes and resets, so
+//! the numbers cover everything recorded since the previous submit on this thread.
 
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
+use std::cell::Cell;
 
-static DRAWS: AtomicU32 = AtomicU32::new(0);
-static TRIANGLES: AtomicU64 = AtomicU64::new(0);
-static UPLOADS: AtomicU32 = AtomicU32::new(0);
-static UPLOAD_BYTES: AtomicU64 = AtomicU64::new(0);
+thread_local! {
+    /// Draws, triangles, uploads, upload bytes.
+    static COUNTS: Cell<(u32, u64, u32, u64)> = const { Cell::new((0, 0, 0, 0)) };
+}
+
+fn add(f: impl FnOnce(&mut (u32, u64, u32, u64))) {
+    COUNTS.with(|c| {
+        let mut v = c.get();
+        f(&mut v);
+        c.set(v);
+    });
+}
 
 /// One mesh draw of `indices` vertices (indices, or vertices when not indexed) and `instances`.
 pub(crate) fn draw(indices: u32, instances: u32) {
-    DRAWS.fetch_add(1, Relaxed);
-    TRIANGLES.fetch_add(u64::from(indices / 3) * u64::from(instances), Relaxed);
+    add(|v| {
+        v.0 += 1;
+        v.1 += u64::from(indices / 3) * u64::from(instances);
+    });
 }
 
 /// One upload of `bytes` made without `write_buffer_counted` (`Queue::write_buffer_with`).
 pub(crate) fn upload(bytes: u64) {
-    UPLOADS.fetch_add(1, Relaxed);
-    UPLOAD_BYTES.fetch_add(bytes, Relaxed);
+    add(|v| {
+        v.2 += 1;
+        v.3 += bytes;
+    });
 }
 
-/// Draws, triangles, uploads and upload bytes since the last call.
+/// Draws, triangles, uploads and upload bytes since the last call on this thread.
 pub(crate) fn take() -> (u32, u64, u32, u64) {
-    (
-        DRAWS.swap(0, Relaxed),
-        TRIANGLES.swap(0, Relaxed),
-        UPLOADS.swap(0, Relaxed),
-        UPLOAD_BYTES.swap(0, Relaxed),
-    )
+    COUNTS.with(|c| c.replace((0, 0, 0, 0)))
 }
 
 /// `Queue::write_buffer` that counts the call and its bytes.
@@ -38,8 +47,27 @@ pub(crate) trait QueueCounted {
 
 impl QueueCounted for wgpu::Queue {
     fn write_buffer_counted(&self, buffer: &wgpu::Buffer, offset: u64, data: &[u8]) {
-        UPLOADS.fetch_add(1, Relaxed);
-        UPLOAD_BYTES.fetch_add(data.len() as u64, Relaxed);
+        upload(data.len() as u64);
         self.write_buffer(buffer, offset, data);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Another thread's draws are not this thread's frame (parallel tests, one backend each).
+    #[test]
+    fn counts_are_per_thread() {
+        take();
+        draw(300, 2);
+        std::thread::spawn(|| {
+            draw(30, 1);
+            assert_eq!(take(), (1, 10, 0, 0));
+        })
+        .join()
+        .expect("thread");
+        assert_eq!(take(), (1, 200, 0, 0));
+        assert_eq!(take(), (0, 0, 0, 0));
     }
 }

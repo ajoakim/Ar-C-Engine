@@ -141,8 +141,6 @@ fn render(backend: WgpuBackend, yard: Yard) -> Vec<u8> {
     rt.setup(&mut app).expect("setup");
     for _ in 0..8 {
         rt.frame(&mut app, 1.0 / 60.0).expect("frame");
-        // Readbacks lag a few frames; pace the frames like a display (see instancing_gpu).
-        std::thread::sleep(std::time::Duration::from_millis(30));
     }
     rt.backend().read_offscreen_rgba8().expect("readback")
 }
