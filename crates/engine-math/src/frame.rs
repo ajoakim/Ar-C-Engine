@@ -326,6 +326,16 @@ mod tests {
     }
 
     #[test]
+    fn revision_counts_changes_of_an_existing_frames_transform() {
+        let mut r = FrameRegistry::new();
+        let f = r.add_frame("a", r.root(), DAffine3::IDENTITY).unwrap();
+        assert_eq!(r.revision(), 0, "a new frame changes no existing position");
+        r.set_to_parent(f, DAffine3::from_translation(glam::DVec3::X))
+            .unwrap();
+        assert_eq!(r.revision(), 1);
+    }
+
+    #[test]
     fn frame_camera_relative_f32() {
         let r = FrameRegistry::new();
         let cam = WorldPos::from_xyz(r.root(), 6.4e6, 0.0, 0.0).unwrap();

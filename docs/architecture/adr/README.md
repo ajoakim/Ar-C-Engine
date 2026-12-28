@@ -160,5 +160,6 @@ To add an ADR, copy `0000-template.md` to the next free number (4-digit zero-pad
 | [0159](0159-less-crooked-houses-and-rigid-windows.md) | Houses at 45 percent of the first crookedness, and windows, doors and bays that move as rigid pieces | accepted |
 | [0160](0160-flicker-metric-and-the-tower-wall-seams.md) | A temporal flicker metric (`--flicker`), and the seams and fighting faces of the church tower's wall | accepted |
 | [0161](0161-walking-speed-flicker-comparison.md) | A walking-speed comparison of normal and cache-free rendering (`--flicker-compare`); the cache and shadow LOD measure clean | accepted |
+| [0162](0162-persistent-instance-buffers-and-the-rebase-kernel.md) | Persistent instance models: built once per batch, written to the GPU only when a bucket changes, moved to the camera by a kernel; bucket slots, cached cull bind groups; honest numbers on Intel and AMD | accepted |
 
 The LOD transition technique (WS-05) is the combination of [ADR-0010](0010-terrain-lod-skirts-and-shared-border-sampling.md) (skirts, shared-border sampling) and [ADR-0014](0014-vertex-morph-attribute-geomorphing.md) (geomorphing), extended by [ADR-0031](0031-appearance-morph.md) (appearance morph).
