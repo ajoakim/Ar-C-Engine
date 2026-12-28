@@ -8,6 +8,7 @@ pub mod anim;
 pub mod bench;
 pub mod bounce;
 pub mod build;
+pub mod flicker;
 pub mod headless;
 pub mod look;
 pub mod modelview;

@@ -12,4 +12,8 @@ A milestone is not done until the close-up set and the walk have been generated,
    repeating, blurry or patchy? Compare relief with the cobbles.
 3. `village --walk default --size 1920x1080` and read cpu / gpu avg, p95, p99, max and the frames
    over 1.5 budgets; `cargo test -p village-demo --test gpu_village -- the_closeup the_walk`.
-4. Report honestly what is still weak. Never name or copy the reference photographs or games.
+4. `village --flicker default --out target/qa/flicker --size 1280x720 --flicker-max 0.03` (ADR-0160):
+   slow camera passes, temporal second difference of the luminance in each pass's window; read
+   `flicker_<n>_diff.png` too (a line or a salt-and-pepper strip on a wall is a crack or a fight
+   between faces).
+5. Report honestly what is still weak. Never name or copy the reference photographs or games.

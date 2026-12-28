@@ -44,4 +44,19 @@ fix, and record what you saw in the phase SUMMARY. Review questions, asked of ev
   over 3. `ARC_WALK_CSV=<file>` writes one line per frame with the position, to find a hitch.
   Pair it with `village --live --profile --tour apps/village-demo/assets/walk.ron` in a window.
 
+- Flicker (ADR-0160): `village --flicker default --out target/qa/flicker --size 1280x720 --flicker-max 0.03`
+  flies `assets/flicker.ron` (slow passes, well under a pixel of camera motion per frame: the stone
+  town wall at 2.5 and 6 m, the church tower from the north street, a plaster wall, a timbered
+  front) and measures the temporal second difference of the luminance, `|L(t-1) - 2 L(t) + L(t+1)|`,
+  in the window (`roi` of the pass's first key) of each pass. A filtered picture moves smoothly
+  under so small a step and its second difference is near zero; under-sampled detail, a crack
+  between two meshes or two faces fighting for a pixel flip from frame to frame. The result is the
+  share of window pixels over 6 levels, per pass; the check fails above 0.03 for any pass. Passes
+  measured 0.001 to 0.011 on the shipped code and 0.161 on the tower before ADR-0160 (a 2 pixel
+  seam between the wall pieces of the tower, and the corner faces that fought). **Look at
+  `flicker_<n>_diff.png`** (the mean second difference of the pass, times 16): a vertical line, a
+  patch of salt and pepper on a wall or a whole tower strip is the failure; grass in the wind,
+  lamp flames and window light are meant to move, so a window keeps off them. Add a pass (eye,
+  target, roi; a pair of keys 0.01 s apart is a jump the metric skips) for any new wall type.
+
 A passing check is not a review: the numbers say nothing about a plant that is a box.

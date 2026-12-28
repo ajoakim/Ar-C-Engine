@@ -2,7 +2,7 @@
 //! `--live` it opens a window.
 //!
 //! `village [--shot <name|all>] [--out <dir>] [--size <w>x<h>] [--weather dry|wet|snow]
-//! [--sun <degrees>] [--azimuth <degrees>] [--time <seconds>] [--frames <n>] [--assets <dir>] [--script <file.rhai>] [--tour <file.ron>] [--no-bump] [--tonemap aces|filmic|neutral|reinhard] [--grain <0..0.5>] [--aberration <0..0.05>] [--dof <0..12>] [--ssr <0..1>] [--pom <0..4>] [--ao <0..2>] [--bounce <0..2>] [--shafts <0..2>] [--cloud-shadow <km 0..20>] [--wind <0..2>] [--detail <0..2>] [--props <0..1>] [--procedural-textures] [--photo-assets <dir>] [--model <file.glb> [--model-yaw <degrees>] [--model-dist <metres>] [--model-max-tex <pixels>] [--model-hide <name,name>] [--model-metallic <0..1>] [--model-exposure <stops>]] [--live] [--profile] [--timer] [--no-timer] [--trace <file> [--trace-secs <s>]] [--no-cull] [--no-shadow-cache] [--no-shadow-lod] [--occlusion] [--bench <file> [--bench-frames <n>]] [--closeups <file|default>] [--walk <file|default> [--walk-budget <ms>] [--walk-max <ms>]]`
+//! [--sun <degrees>] [--azimuth <degrees>] [--time <seconds>] [--frames <n>] [--assets <dir>] [--script <file.rhai>] [--tour <file.ron>] [--no-bump] [--tonemap aces|filmic|neutral|reinhard] [--grain <0..0.5>] [--aberration <0..0.05>] [--dof <0..12>] [--ssr <0..1>] [--pom <0..4>] [--ao <0..2>] [--bounce <0..2>] [--shafts <0..2>] [--cloud-shadow <km 0..20>] [--wind <0..2>] [--detail <0..2>] [--props <0..1>] [--procedural-textures] [--photo-assets <dir>] [--model <file.glb> [--model-yaw <degrees>] [--model-dist <metres>] [--model-max-tex <pixels>] [--model-hide <name,name>] [--model-metallic <0..1>] [--model-exposure <stops>]] [--live] [--profile] [--timer] [--no-timer] [--trace <file> [--trace-secs <s>]] [--no-cull] [--no-shadow-cache] [--no-shadow-lod] [--occlusion] [--bench <file> [--bench-frames <n>]] [--closeups <file|default>] [--walk <file|default> [--walk-budget <ms>] [--walk-max <ms>]] [--flicker <file|default> [--flicker-max <share>]]`
 #![allow(clippy::result_large_err)]
 
 use std::path::{Path, PathBuf};
@@ -12,7 +12,7 @@ use village_demo::headless::{render, write_png};
 use village_demo::look::Weather;
 use village_demo::scene::{Options, SHOTS, Village};
 
-const USAGE: &str = "usage: village [--shot <name|all>] [--out <dir>] [--size <w>x<h>] [--weather dry|wet|snow] [--sun <degrees>] [--azimuth <degrees>] [--time <seconds>] [--frames <n>] [--assets <dir>] [--no-bump] [--tonemap aces|filmic|neutral|reinhard] [--grain <0..0.5>] [--aberration <0..0.05>] [--dof <0..12>] [--ssr <0..1>] [--pom <0..4>] [--ao <0..2>] [--bounce <0..2>] [--shafts <0..2>] [--cloud-shadow <km 0..20>] [--wind <0..2>] [--detail <0..2>] [--props <0..1>] [--procedural-textures] [--photo-assets <dir>] [--model <file.glb> [--model-yaw <degrees>] [--model-dist <metres>] [--model-max-tex <pixels>] [--model-hide <name,name>] [--model-metallic <0..1>] [--model-exposure <stops>]] [--live] [--profile] [--timer] [--no-timer] [--trace <file> [--trace-secs <s>]] [--no-cull] [--no-shadow-cache] [--no-shadow-lod] [--occlusion] [--bench <file> [--bench-frames <n>]] [--closeups <file|default>] [--walk <file|default> [--walk-budget <ms>] [--walk-max <ms>]]";
+const USAGE: &str = "usage: village [--shot <name|all>] [--out <dir>] [--size <w>x<h>] [--weather dry|wet|snow] [--sun <degrees>] [--azimuth <degrees>] [--time <seconds>] [--frames <n>] [--assets <dir>] [--no-bump] [--tonemap aces|filmic|neutral|reinhard] [--grain <0..0.5>] [--aberration <0..0.05>] [--dof <0..12>] [--ssr <0..1>] [--pom <0..4>] [--ao <0..2>] [--bounce <0..2>] [--shafts <0..2>] [--cloud-shadow <km 0..20>] [--wind <0..2>] [--detail <0..2>] [--props <0..1>] [--procedural-textures] [--photo-assets <dir>] [--model <file.glb> [--model-yaw <degrees>] [--model-dist <metres>] [--model-max-tex <pixels>] [--model-hide <name,name>] [--model-metallic <0..1>] [--model-exposure <stops>]] [--live] [--profile] [--timer] [--no-timer] [--trace <file> [--trace-secs <s>]] [--no-cull] [--no-shadow-cache] [--no-shadow-lod] [--occlusion] [--bench <file> [--bench-frames <n>]] [--closeups <file|default>] [--walk <file|default> [--walk-budget <ms>] [--walk-max <ms>]] [--flicker <file|default> [--flicker-max <share>]]";
 
 fn default_model() -> village_demo::modelview::ModelOptions {
     village_demo::modelview::ModelOptions {
@@ -44,6 +44,7 @@ fn run() -> Result<(), String> {
     let mut closeups: Option<PathBuf> = None;
     let (mut walk, mut walk_budget, mut walk_max): (Option<PathBuf>, f64, Option<f64>) =
         (None, 1000.0 / 60.0, None);
+    let (mut flicker, mut flicker_max): (Option<PathBuf>, Option<f32>) = (None, None);
     let mut args = std::env::args().skip(1);
     while let Some(flag) = args.next() {
         if flag == "--live" {
@@ -163,6 +164,16 @@ fn run() -> Result<(), String> {
             }
             "--walk-max" => {
                 walk_max = Some(v.parse().ok().filter(|b: &f64| *b > 0.0).ok_or(USAGE)?)
+            }
+            "--flicker" => {
+                flicker = Some(if v == "default" {
+                    village_demo::flicker::default_path()
+                } else {
+                    PathBuf::from(v)
+                });
+            }
+            "--flicker-max" => {
+                flicker_max = Some(v.parse().ok().filter(|b: &f32| *b >= 0.0).ok_or(USAGE)?)
             }
             "--bench" => bench = Some(PathBuf::from(v)),
             "--bench-frames" => bench_frames = v.parse().ok().filter(|n| *n >= 1).ok_or(USAGE)?,
@@ -299,6 +310,22 @@ fn run() -> Result<(), String> {
             }
             _ => return Err(USAGE.into()),
         }
+    }
+    if let Some(path) = flicker {
+        // Fly the slow path and fail when the share of flickering pixels is over `--flicker-max`.
+        let frames = args_have("--bench-frames").then_some(bench_frames);
+        let r = village_demo::flicker::flicker(opts, &path, frames, Some(&out))
+            .map_err(|e| e.to_string())?;
+        print!("{}", r.text);
+        if let Some(max) = flicker_max
+            && r.worst_pass > max
+        {
+            return Err(format!(
+                "the worst pass has a flicker share {:.4}, over the {max} limit",
+                r.worst_pass
+            ));
+        }
+        return Ok(());
     }
     if let Some(path) = walk {
         // Walk the path offscreen and fail when the worst frame (p99 and max of the larger of the

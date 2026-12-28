@@ -25,6 +25,10 @@ pub struct Key {
     /// height), not absolute.
     #[serde(default)]
     pub ground: bool,
+    /// The part of the picture a flicker measurement (`--flicker`) looks at from this key on, as
+    /// fractions `[x0, y0, x1, y1]` of the frame (the whole picture when absent).
+    #[serde(default)]
+    pub roi: Option<[f32; 4]>,
 }
 
 /// A tour: keyframes and whether it starts again after the last one.
@@ -84,6 +88,16 @@ impl Tour {
             }
         }
         Ok(())
+    }
+
+    /// The measurement window of the last key at or before `t` (see [`Key::roi`]).
+    #[must_use]
+    pub fn roi_at(&self, t: f64) -> Option<[f32; 4]> {
+        self.keys
+            .iter()
+            .rev()
+            .find(|k| k.t <= t)
+            .and_then(|k| k.roi)
     }
 
     /// Length of the tour in seconds.
@@ -162,6 +176,7 @@ mod tests {
                     target: [0.0, 1.0, -5.0],
                     tavern: false,
                     ground: false,
+                    roi: None,
                 },
                 Key {
                     t: 4.0,
@@ -169,6 +184,7 @@ mod tests {
                     target: [8.0, 1.0, -5.0],
                     tavern: false,
                     ground: false,
+                    roi: None,
                 },
                 Key {
                     t: 6.0,
@@ -176,6 +192,7 @@ mod tests {
                     target: [0.0, 0.0, 0.0],
                     tavern: true,
                     ground: false,
+                    roi: None,
                 },
             ],
             repeat: true,

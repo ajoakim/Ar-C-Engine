@@ -1,0 +1,26 @@
+// The flicker path (ADR-0160, docs/qa/visual-qa.md): slow passes, well under a pixel of camera
+// motion per frame at 1/60 s, so a filtered picture moves smoothly and anything that flickers is
+// under-sampled detail. Heights are above the ground. A pair of keys 0.01 s apart is a jump (the
+// metric skips the frames around it). `roi` is the part of the picture measured, as fractions
+// [x0, y0, x1, y1]; each pass keeps to wall, away from the wind-moved grass, window light and sky.
+(
+    repeat: false,
+    linear: true,
+    keys: [
+        // stone wall at 2.5 m
+        (t: 0.00, eye: (-62.8, 1.5, -24.00), target: (-66.0, 1.4, -24.00), ground: true, roi: Some((0.05, 0.05, 0.7, 0.8))),
+        (t: 4.00, eye: (-62.8, 1.5, -23.84), target: (-66.0, 1.4, -23.84), ground: true),
+        // stone wall at 6 m (the grass moves in the wind, so the window stops above it)
+        (t: 4.01, eye: (-59.3, 1.7, -24.00), target: (-65.3, 1.0, -24.00), ground: true, roi: Some((0.0, 0.0, 1.0, 0.6))),
+        (t: 8.01, eye: (-59.3, 1.7, -23.84), target: (-65.3, 1.0, -23.84), ground: true),
+        // church tower, upper section, from the north street
+        (t: 8.02, eye: (4.0, 1.7, -22.00), target: (4.0, 12.0, -36.00), ground: true, roi: Some((0.45, 0.25, 0.57, 0.95))),
+        (t: 12.02, eye: (4.0, 1.7, -22.20), target: (4.0, 12.0, -36.00), ground: true),
+        // green plaster
+        (t: 12.03, eye: (-27.0, 2.0, -4.00), target: (-24.0, 2.0, -4.00), ground: true, roi: Some((0.15, 0.05, 0.6, 0.5))),
+        (t: 16.03, eye: (-27.0, 2.0, -3.84), target: (-24.0, 2.0, -3.84), ground: true),
+        // tavern plaster and timber
+        (t: 16.04, eye: (10.0, 1.7, 1.60), target: (13.0, 1.6, 1.60), ground: true, roi: Some((0.35, 0.2, 0.44, 0.85))),
+        (t: 20.04, eye: (10.0, 1.7, 1.76), target: (13.0, 1.6, 1.76), ground: true),
+    ],
+)

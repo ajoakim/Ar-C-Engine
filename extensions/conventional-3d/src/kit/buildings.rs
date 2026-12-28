@@ -58,6 +58,126 @@ fn v(x: f32, y: f32, z: f32) -> Vec3 {
     Vec3::new(x, y, z)
 }
 
+/// The solid of a wall panel around its openings, as the cells of the grid cut by the openings' edges
+/// (not as a full-height piece beside a column of below-and-above pieces, whose edges meet in
+/// T-junctions that crack by a pixel as the camera moves, ADR-0160). Cells share whole edges, and the
+/// outer face's uv runs on across them (metres along the wall and up it, not restarting per piece),
+/// so the course of stones or the plaster stain is not cut at the seams. A side face is emitted only
+/// where the neighbour cell is not solid (an opening's reveal, the foot and the top); the panel's
+/// own ends are not, because they lie in the outer face of the next panel of the box and would
+/// fight it for the pixel.
+fn wall_cells(w: &mut MeshBuilder, len: f32, height: f32, thick: f32, ops: &[Opening]) {
+    const TILE: f32 = 1.2;
+    let cuts = |lo: f32, hi: f32, edges: Vec<f32>| {
+        let mut c = vec![lo, hi];
+        c.extend(
+            edges
+                .into_iter()
+                .filter(|e| *e > lo + 1.0e-4 && *e < hi - 1.0e-4),
+        );
+        c.sort_by(f32::total_cmp);
+        c.dedup_by(|a, b| (*a - *b).abs() < 1.0e-4);
+        c
+    };
+    let xs = cuts(0.0, len, ops.iter().flat_map(|o| [o.x0, o.x1]).collect());
+    let ys = cuts(0.0, height, ops.iter().flat_map(|o| [o.y0, o.y1]).collect());
+    let inside = |x: f32, y: f32| {
+        ops.iter()
+            .any(|o| x > o.x0 && x < o.x1 && y > o.y0 && y < o.y1)
+    };
+    // Whether the cell `(i, j)` is solid (outside the grid is not).
+    let solid = |i: isize, j: isize| {
+        i >= 0
+            && j >= 0
+            && (i as usize) + 1 < xs.len()
+            && (j as usize) + 1 < ys.len()
+            && !inside(
+                0.5 * (xs[i as usize] + xs[i as usize + 1]),
+                0.5 * (ys[j as usize] + ys[j as usize + 1]),
+            )
+    };
+    let v = |x: f32, y: f32, z: f32| Vec3::new(x, y, z);
+    for i in 0..xs.len() - 1 {
+        for j in 0..ys.len() - 1 {
+            if !solid(i as isize, j as isize) {
+                continue;
+            }
+            let (x0, x1, y0, y1) = (xs[i], xs[i + 1], ys[j], ys[j + 1]);
+            let uv = |x: f32, y: f32| [x / TILE, -y / TILE];
+            w.quad_uv(
+                [
+                    v(x0, y0, 0.0),
+                    v(x1, y0, 0.0),
+                    v(x1, y1, 0.0),
+                    v(x0, y1, 0.0),
+                ],
+                Vec3::Z,
+                [uv(x0, y0), uv(x1, y0), uv(x1, y1), uv(x0, y1)],
+            );
+            w.quad_uv(
+                [
+                    v(x1, y0, -thick),
+                    v(x0, y0, -thick),
+                    v(x0, y1, -thick),
+                    v(x1, y1, -thick),
+                ],
+                -Vec3::Z,
+                [uv(x1, y0), uv(x0, y0), uv(x0, y1), uv(x1, y1)],
+            );
+            let (n, e, s, we) = (
+                solid(i as isize, j as isize + 1),
+                solid(i as isize + 1, j as isize),
+                solid(i as isize, j as isize - 1),
+                solid(i as isize - 1, j as isize),
+            );
+            if !n {
+                w.quad(
+                    [
+                        v(x0, y1, 0.0),
+                        v(x1, y1, 0.0),
+                        v(x1, y1, -thick),
+                        v(x0, y1, -thick),
+                    ],
+                    TILE,
+                );
+            }
+            if !s {
+                w.quad(
+                    [
+                        v(x0, y0, -thick),
+                        v(x1, y0, -thick),
+                        v(x1, y0, 0.0),
+                        v(x0, y0, 0.0),
+                    ],
+                    TILE,
+                );
+            }
+            if !e && i + 2 < xs.len() {
+                w.quad(
+                    [
+                        v(x1, y0, 0.0),
+                        v(x1, y0, -thick),
+                        v(x1, y1, -thick),
+                        v(x1, y1, 0.0),
+                    ],
+                    TILE,
+                );
+            }
+            if !we && i > 0 {
+                w.quad(
+                    [
+                        v(x0, y0, -thick),
+                        v(x0, y0, 0.0),
+                        v(x0, y1, 0.0),
+                        v(x0, y1, -thick),
+                    ],
+                    TILE,
+                );
+            }
+        }
+    }
+}
+
 /// One wall panel in wall coordinates: `x` from 0 to `len` along the wall, `y` from 0 to `height`,
 /// the outer face at `z = 0` and the inner face at `z = -thick`. Plaster (or `wall`) around the
 /// openings, optional timber framing with braces on the outer face, and the contents of the
@@ -76,25 +196,7 @@ pub fn panel(
 ) {
     let mut ops = openings.to_vec();
     ops.sort_by(|a, b| a.x0.total_cmp(&b.x0));
-    {
-        let w = out.on(wall);
-        let mut cursor = 0.0;
-        for o in &ops {
-            if o.x0 > cursor {
-                w.cuboid(v(cursor, 0.0, -thick), v(o.x0, height, 0.0), 1.2);
-            }
-            if o.y0 > 0.0 {
-                w.cuboid(v(o.x0, 0.0, -thick), v(o.x1, o.y0, 0.0), 1.2);
-            }
-            if o.y1 < height {
-                w.cuboid(v(o.x0, o.y1, -thick), v(o.x1, height, 0.0), 1.2);
-            }
-            cursor = o.x1;
-        }
-        if cursor < len {
-            w.cuboid(v(cursor, 0.0, -thick), v(len, height, 0.0), 1.2);
-        }
-    }
+    wall_cells(out.on(wall), len, height, thick, &ops);
     if base {
         // A stone skirt along the foot of the wall, broken at doors.
         let mut x = 0.0;
@@ -805,4 +907,80 @@ pub fn bridge(span: f32, width: f32, deck: f32, depth: f32) -> Parts {
         );
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn open(x0: f32, x1: f32, y0: f32, y1: f32) -> Opening {
+        Opening {
+            x0,
+            x1,
+            y0,
+            y1,
+            door: false,
+            open: false,
+        }
+    }
+
+    /// The tower's wall (ADR-0160): cells that share whole edges (a T-junction cracks by a pixel as
+    /// the camera moves), a uv that runs on across them, and no face at the panel's ends (it would
+    /// fight the next panel's outer face).
+    #[test]
+    fn wall_cells_share_whole_edges_run_the_uv_on_and_leave_the_ends_open() {
+        let mut m = MeshBuilder::new();
+        let ops = [open(1.9, 3.1, 16.8, 18.8), open(0.5, 1.2, 3.0, 4.0)];
+        wall_cells(&mut m, 5.0, 21.0, 0.6, &ops);
+        // The front quads as (x0, x1, y0, y1).
+        let mut fronts = Vec::new();
+        for q in m.vertices.chunks(4) {
+            let n = q[0].normal;
+            assert!(
+                !(n[0].abs() > 0.9 && (q[0].position[0] < 1e-4 || q[0].position[0] > 5.0 - 1e-4)),
+                "a face on the panel's end"
+            );
+            if n[2] > 0.9 {
+                let xs = q.iter().map(|p| p.position[0]);
+                let ys = q.iter().map(|p| p.position[1]);
+                fronts.push((
+                    xs.clone().fold(f32::MAX, f32::min),
+                    xs.fold(f32::MIN, f32::max),
+                    ys.clone().fold(f32::MAX, f32::min),
+                    ys.fold(f32::MIN, f32::max),
+                ));
+                for p in q {
+                    let (u, v) = (p.position[0] / 1.2, -p.position[1] / 1.2);
+                    assert!((p.uv[0] - u).abs() < 1e-5 && (p.uv[1] - v).abs() < 1e-5);
+                }
+            }
+        }
+        let overlap = |a0: f32, a1: f32, b0: f32, b1: f32| a1.min(b1) - a0.max(b0) > 1e-4;
+        for a in &fronts {
+            for b in &fronts {
+                // A vertical edge shared along a line: the neighbours' spans are the same.
+                if (a.1 - b.0).abs() < 1e-4 && overlap(a.2, a.3, b.2, b.3) {
+                    assert!(
+                        (a.2 - b.2).abs() < 1e-4 && (a.3 - b.3).abs() < 1e-4,
+                        "{a:?} {b:?}"
+                    );
+                }
+                if (a.3 - b.2).abs() < 1e-4 && overlap(a.0, a.1, b.0, b.1) {
+                    assert!(
+                        (a.0 - b.0).abs() < 1e-4 && (a.1 - b.1).abs() < 1e-4,
+                        "{a:?} {b:?}"
+                    );
+                }
+            }
+        }
+        // Nothing is drawn inside an opening.
+        for f in &fronts {
+            let c = (0.5 * (f.0 + f.1), 0.5 * (f.2 + f.3));
+            assert!(
+                !ops.iter()
+                    .any(|o| c.0 > o.x0 && c.0 < o.x1 && c.1 > o.y0 && c.1 < o.y1)
+            );
+        }
+        assert!(fronts.len() > 8);
+    }
 }
