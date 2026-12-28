@@ -688,7 +688,7 @@ pub fn mill_house() -> (Parts, Vec3) {
     spec.chimney = Some(-2.5);
     spec.sign = false;
     spec.flower_boxes = false;
-    spec.bulge = 0.12;
+    spec.bulge = 0.12 * super::town::CROOKED;
     (townhouse(&spec).0, v(spec.width * 0.5 + 0.9, 1.6, 0.0))
 }
 

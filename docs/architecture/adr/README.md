@@ -157,5 +157,6 @@ To add an ADR, copy `0000-template.md` to the next free number (4-digit zero-pad
 | [0155](0155-reference-sheets-and-the-lab-specular-lobe.md) | Reference sheets (metallic x roughness matrix, procedural materials) and the lab's specular lobe | accepted |
 | [0156](0156-lit-shader-lobes-with-the-lab-energy-fixes.md) | The lit shader's lobes, with the lab's energy fixes | accepted |
 | [0157](0157-close-up-quality-control-plaster-detail-plants-stones-and-a-loading-screen.md) | Close-up quality control, plaster detail, plants and stones as geometry, a loading screen | accepted |
+| [0159](0159-less-crooked-houses-and-rigid-windows.md) | Houses at 45 percent of the first crookedness, and windows, doors and bays that move as rigid pieces | accepted |
 
 The LOD transition technique (WS-05) is the combination of [ADR-0010](0010-terrain-lod-skirts-and-shared-border-sampling.md) (skirts, shared-border sampling) and [ADR-0014](0014-vertex-morph-attribute-geomorphing.md) (geomorphing), extended by [ADR-0031](0031-appearance-morph.md) (appearance morph).
