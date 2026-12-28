@@ -332,6 +332,10 @@ pub struct PbrMaterialDesc<'a> {
     /// Metres of the surface per uv unit along u and v, which the detail is laid out in (a wall
     /// bake covers 18.288 by 9.144 m; 1, 1 for a surface whose uv are metres).
     pub detail_metres: [f32; 2],
+    /// Whether the surface is drawn into the shadow maps (default true). Off for details that stand
+    /// a few centimetres proud (dressed stones, leaf cards): their shadow is not seen and costs
+    /// triangles in every shadow layer.
+    pub casts_shadow: bool,
 }
 
 /// Layers of the parallax march (the shader's `POM_STEPS` is the same).
@@ -610,6 +614,7 @@ mod tests {
             anti_tile: 0.0,
             detail: 0.0,
             detail_metres: [1.0, 1.0],
+            casts_shadow: true,
         };
         assert!(desc(-0.1).validate().is_ok() && desc(0.2).validate().is_ok());
         assert!(desc(f32::NAN).validate().is_err() && desc(f32::INFINITY).validate().is_err());

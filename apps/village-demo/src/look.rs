@@ -237,6 +237,14 @@ fn def(s: Surface) -> Def {
             0.0,
             [0.0; 3],
         ),
+        Surface::Course => d(
+            "stone",
+            Src::Maps(MapKind::Ashlar),
+            [1.0, 0.93, 0.85],
+            1.0,
+            0.0,
+            [0.0; 3],
+        ),
         Surface::Paving => Def {
             normal_strength: 1.4,
             ..d(
@@ -342,6 +350,14 @@ fn def(s: Surface) -> Def {
         ),
         Surface::Trim => plaster([0.98, 0.91, 0.7]),
         Surface::VineLeaf => d(
+            "cloth",
+            Src::Maps(MapKind::VineLeaf),
+            [1.0; 3],
+            1.0,
+            0.0,
+            [0.0; 3],
+        ),
+        Surface::LeafCard => d(
             "cloth",
             Src::Maps(MapKind::VineLeaf),
             [1.0; 3],
@@ -536,7 +552,9 @@ fn photo(s: Surface) -> Option<Ph> {
         Surface::Slate => p("roof_slate", [1.0; 3], 0.5, 1.2, None),
         Surface::Stone => deep(p("stone_old", [0.8; 3], 1.0, 1.0, moss), 0.02),
         Surface::CastleStone => deep(p("stone_old", [0.62, 0.6, 0.58], 1.0, 1.0, moss), 0.02),
-        Surface::Ashlar => deep(p("stone_ashlar", [0.85, 0.8, 0.74], 1.5, 1.0, None), 0.015),
+        Surface::Ashlar | Surface::Course => {
+            deep(p("stone_ashlar", [0.85, 0.8, 0.74], 1.5, 1.0, None), 0.015)
+        }
         Surface::Paving => deep(p("cobble_a", [1.0; 3], 0.8, 1.2, dirt), 0.03),
         Surface::Iron => p("iron_rust", [0.16, 0.15, 0.14], 1.0, 1.0, None),
         Surface::Moss => p("ground_meadow", [0.42, 0.82, 0.26], 0.6, 1.5, None),
@@ -608,7 +626,11 @@ fn age_plaster(t: &mut ImportedTexture, seed: u32) {
 fn anti_tile_of(s: Surface) -> f32 {
     match s {
         Surface::Paving | Surface::Tile | Surface::Slate | Surface::Moss => 1.0,
-        Surface::Stone | Surface::CastleStone | Surface::Ashlar | Surface::Brick => 0.8,
+        Surface::Stone
+        | Surface::CastleStone
+        | Surface::Ashlar
+        | Surface::Course
+        | Surface::Brick => 0.8,
         s if is_wall_plaster(s) => 0.6,
         _ => 0.0,
     }
@@ -670,7 +692,7 @@ fn sway_of(s: Surface) -> f32 {
     match s {
         Surface::TreeLeaf => 0.3,
         Surface::TreeNeedle => 0.14,
-        Surface::VineLeaf => 0.035,
+        Surface::VineLeaf | Surface::LeafCard => 0.035,
         Surface::Grape => 0.02,
         _ => 0.0,
     }
@@ -1000,7 +1022,7 @@ fn wet_gloss(orm: &ImportedTexture) -> ImportedTexture {
 }
 
 /// Every surface the town draws.
-pub const ALL: [Surface; 43] = [
+pub const ALL: [Surface; 45] = [
     Surface::Plaster,
     Surface::PlasterOchre,
     Surface::PlasterPeach,
@@ -1019,6 +1041,7 @@ pub const ALL: [Surface; 43] = [
     Surface::Slate,
     Surface::Stone,
     Surface::Ashlar,
+    Surface::Course,
     Surface::Paving,
     Surface::Iron,
     Surface::Brass,
@@ -1043,6 +1066,7 @@ pub const ALL: [Surface; 43] = [
     Surface::Soot,
     Surface::Grape,
     Surface::VineLeaf,
+    Surface::LeafCard,
     Surface::Puddle,
 ];
 
@@ -1270,7 +1294,11 @@ pub fn build(
             let glow_k = if s == Surface::Window { glow } else { 1.0 };
             let emissive = d.emissive.map(|e| e * glow_k);
             let id = res.create_pbr_material(&PbrMaterialDesc {
-                alpha_cutoff: if s == Surface::VineLeaf { 0.5 } else { 0.0 },
+                alpha_cutoff: if matches!(s, Surface::VineLeaf | Surface::LeafCard) {
+                    0.5
+                } else {
+                    0.0
+                },
                 parallax: if heightened.is_some() { relief } else { 0.0 },
                 sway: sway_of(s) * wind,
                 anti_tile: anti_tile_of(s),
@@ -1281,6 +1309,8 @@ pub fn build(
                     let m = ph.as_ref().map_or(1.0, |ph| ph.uv.recip());
                     [m, m]
                 },
+                // Details a few centimetres proud cast no shadow worth its triangles.
+                casts_shadow: !matches!(s, Surface::LeafCard | Surface::Course),
                 label: "village",
                 base: map(base),
                 normal: normal.as_ref().map(map),
@@ -1309,6 +1339,7 @@ pub fn build(
                 roughness: d.rough,
                 metallic: d.metal,
                 emissive,
+                double_sided: s == Surface::LeafCard,
                 ..Material::default()
             };
             let m = scene.add_material(mat)?;
@@ -1392,6 +1423,7 @@ pub fn build(
                                     texgen::WALL_PERIOD_M * texgen::WALL_SPAN as f32,
                                     texgen::WALL_PERIOD_M,
                                 ],
+                                casts_shadow: true,
                                 label: "village wall",
                                 base: map(&baked.albedo),
                                 normal: Some(map(&if bump {
@@ -1459,6 +1491,7 @@ pub fn build(
         anti_tile: 1.0,
         detail: 0.0,
         detail_metres: [1.0, 1.0],
+        casts_shadow: true,
         label: "ground",
         base: map(&g.base),
         normal: g.normal.as_ref().map(map),
@@ -1509,6 +1542,7 @@ pub fn build(
         anti_tile: 0.0,
         detail: 0.0,
         detail_metres: [1.0, 1.0],
+        casts_shadow: true,
         label: "rock",
         base: map(&rock_maps.albedo),
         normal: Some(map(&if bump {
@@ -1558,6 +1592,7 @@ pub fn build(
         anti_tile: 0.8,
         detail: 0.0,
         detail_metres: [1.0, 1.0],
+        casts_shadow: true,
         label: "mud",
         base: map(mud_sand.as_ref().unwrap_or(&mud_tex)),
         normal: mud_photo.as_ref().map(|p| map(&p.normal)),

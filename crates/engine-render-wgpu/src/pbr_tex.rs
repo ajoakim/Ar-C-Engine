@@ -395,6 +395,7 @@ mod tests {
             anti_tile: 0.0,
             detail: 0.0,
             detail_metres: [1.0, 1.0],
+            casts_shadow: true,
             label: "t",
             base: PbrMap {
                 width: 1,

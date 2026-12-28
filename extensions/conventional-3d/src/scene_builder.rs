@@ -100,6 +100,7 @@ fn upload_parts(
             anti_tile: 0.0,
             detail: 0.0,
             detail_metres: [1.0, 1.0],
+            casts_shadow: true,
         })?;
         material_ids.push(scene.add_material(Material {
             base_color,

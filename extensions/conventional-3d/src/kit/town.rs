@@ -745,7 +745,7 @@ fn wall_face(
             }
         }
         // Quoins: dressed corner stones in courses of 0.4 m, long and short in turn.
-        let q = out.on(Surface::Ashlar);
+        let q = out.on(Surface::Course);
         let courses = (((h - 0.3) / 0.4) as u32).max(1);
         let step = (h - 0.3) / courses as f32;
         for j in 0..courses {
@@ -953,19 +953,19 @@ fn wall_face(
             // cards over the box, leaves trailing over its front lip, and petal-card blooms.
             let ww = x1 - x0 + 0.04;
             let (cx, sd) = ((x0 + x1) * 0.5, look.seed + 700 + k as u32);
-            let cards = (ww * 380.0) as u32;
+            let cards = (ww * 160.0) as u32;
             out.on(Surface::Bark).cuboid(
                 v(x0 - 0.02, y0 - 0.07, 0.04),
                 v(x1 + 0.02, y0 + 0.03, 0.28),
                 0.5,
             );
-            let foliage = out.on(Surface::VineLeaf);
+            let foliage = out.on(Surface::LeafCard);
             structures::leaf_clump(
                 foliage,
                 v(cx, y0 + 0.06, 0.16),
                 v(ww * 0.5, 0.17, 0.12),
                 cards,
-                0.075,
+                0.11,
                 sd,
             );
             structures::trailing_leaves(
@@ -1101,7 +1101,7 @@ fn plinth(out: &mut Parts, w: f32, d: f32, seed: u32) {
                     (2, false) => v(off, y0, at),
                     _ => v(off, y0, at + l),
                 };
-                out.on(Surface::Ashlar).append(&tmp, rot, pos);
+                out.on(Surface::Course).append(&tmp, rot, pos);
                 at += len;
             }
         }
@@ -2513,11 +2513,11 @@ pub fn flower_pot(seed: u32) -> Parts {
     // The bush is a clump of leaf cards over a small core, the flowers are petal blooms (v1.44).
     p.on(Surface::Leaf).append_at(&bush, v(0.0, 0.34, 0.0));
     structures::leaf_clump(
-        p.on(Surface::VineLeaf),
+        p.on(Surface::LeafCard),
         v(0.0, 0.62, 0.0),
         v(0.3, 0.26, 0.3),
-        260,
-        0.075,
+        120,
+        0.11,
         seed + 3,
     );
     for k in 0..7u32 {
@@ -3782,7 +3782,9 @@ mod tests {
         let front = |p: &Parts| {
             // The window boxes' foliage hangs from the wall whether or not there is a bay.
             p.0.iter()
-                .filter(|(s, _)| !matches!(s, Surface::VineLeaf | Surface::Flower))
+                .filter(|(s, _)| {
+                    !matches!(s, Surface::VineLeaf | Surface::LeafCard | Surface::Flower)
+                })
                 .flat_map(|(_, m)| m.vertices.iter().map(|vx| vx.position))
                 .filter(|q| q[1] > 3.0 && q[1] < 5.5)
                 .map(|q| q[2])
@@ -3867,8 +3869,8 @@ mod tests {
         spec.flower_boxes = true;
         let boxed = townhouse(&spec).0;
         let tris = |p: &Parts, s: Surface| p.0.get(&s).map_or(0, MeshBuilder::triangles);
-        let leaves = tris(&boxed, Surface::VineLeaf) - tris(&bare, Surface::VineLeaf);
-        assert!(leaves >= 800, "{leaves} triangles of leaf cards");
+        let leaves = tris(&boxed, Surface::LeafCard) - tris(&bare, Surface::LeafCard);
+        assert!(leaves >= 400, "{leaves} triangles of leaf cards");
         // A cuboid flower is 12 triangles; a bloom of five two-sided petals is 20.
         let flowers = tris(&boxed, Surface::Flower) - tris(&bare, Surface::Flower);
         assert!(flowers >= 20 * 6, "{flowers} flower triangles");
@@ -3883,7 +3885,7 @@ mod tests {
         spec.wing = None;
         spec.shed = false;
         let h = townhouse(&spec).0;
-        let ashlar = &h.0[&Surface::Ashlar];
+        let ashlar = &h.0[&Surface::Course];
         assert!(ashlar.triangles() > 800, "{} triangles", ashlar.triangles());
         let mut offsets: Vec<[i32; 2]> = ashlar
             .vertices

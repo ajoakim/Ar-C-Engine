@@ -468,7 +468,7 @@ fn local_shadow_check(mut b: WgpuBackend) {
 /// A white metal floor facing the viewer (normal -z, the shader's view vector points to -z in this
 /// identity-matrix space) under a point light: with the light's shadow on, the floor behind the
 /// occluder equals the same floor with no light at all, while without shadows the light shows.
-fn local_shadow_pbr_check(mut b: WgpuBackend) {
+fn local_shadow_pbr_check(mut b: WgpuBackend, blocker_casts: bool) {
     use engine_render::{
         BufferDesc, BufferUsage, DirectionalLight, DistanceFog, DrawCommand, FramePacket,
         LightingFrame, LocalShadowSettings, Mat3, Mat4, MeshHandle, PassPacket, PbrMap,
@@ -517,14 +517,15 @@ fn local_shadow_pbr_check(mut b: WgpuBackend) {
         })
         .unwrap();
     let white = [255u8; 16];
-    let metal = b
-        .create_pbr_material(&PbrMaterialDesc {
+    let mut make = |casts_shadow: bool| {
+        b.create_pbr_material(&PbrMaterialDesc {
             alpha_cutoff: 0.0,
             parallax: 0.0,
             sway: 0.0,
             anti_tile: 0.0,
             detail: 0.0,
             detail_metres: [1.0, 1.0],
+            casts_shadow,
             label: "metal",
             base: PbrMap {
                 width: 2,
@@ -542,8 +543,10 @@ fn local_shadow_pbr_check(mut b: WgpuBackend) {
             occlusion_strength: 1.0,
             emissive: [0.0; 3],
         })
-        .unwrap();
-    let draw = |mesh| DrawCommand {
+        .unwrap()
+    };
+    let (metal, blocker_metal) = (make(true), make(blocker_casts));
+    let draw = |mesh, texture| DrawCommand {
         blend: false,
         pipeline,
         mesh,
@@ -551,7 +554,7 @@ fn local_shadow_pbr_check(mut b: WgpuBackend) {
         model: Mat4::IDENTITY,
         normal: Mat3::IDENTITY,
         base_color: [1.0; 4],
-        texture: Some(metal),
+        texture: Some(texture),
         morph: 0.0,
     };
     let packet = FramePacket {
@@ -570,7 +573,7 @@ fn local_shadow_pbr_check(mut b: WgpuBackend) {
             depth_target: Some(TextureId::DEPTH),
             clear_color: [0.0, 0.0, 0.0, 1.0],
             clear_depth: 0.0,
-            draws: vec![draw(floor), draw(blocker)],
+            draws: vec![draw(floor, metal), draw(blocker, blocker_metal)],
         }],
         ..Default::default()
     };
@@ -623,6 +626,14 @@ fn local_shadow_pbr_check(mut b: WgpuBackend) {
         pixel(&unshadowed, dark) > pixel(&none, dark) + 20,
         "the light must show on the floor behind the occluder, or the test proves nothing"
     );
+    if !blocker_casts {
+        // The blocker's material casts no shadow (v1.44): the shadowed light shows as if unshadowed.
+        assert!(
+            pixel(&shadowed, dark).abs_diff(pixel(&unshadowed, dark)) <= 1,
+            "a material with casts_shadow off still shadows"
+        );
+        return;
+    }
     assert!(
         pixel(&shadowed, dark).abs_diff(pixel(&none, dark)) <= 1,
         "a shadowed light still shows on a PBR surface"
@@ -636,7 +647,7 @@ fn local_shadow_pbr_check(mut b: WgpuBackend) {
 #[test]
 fn software_adapter_local_shadow_hides_the_pbr_terms_of_the_light() {
     match WgpuBackend::new_offscreen_software(64, 64) {
-        Ok(b) => local_shadow_pbr_check(b),
+        Ok(b) => local_shadow_pbr_check(b, true),
         Err(e) => println!("SKIP: no software adapter: {e}"),
     }
 }
@@ -644,6 +655,18 @@ fn software_adapter_local_shadow_hides_the_pbr_terms_of_the_light() {
 #[test]
 fn hardware_adapter_local_shadow_hides_the_pbr_terms_of_the_light() {
     if let Some(b) = hardware_backend() {
-        local_shadow_pbr_check(b);
+        local_shadow_pbr_check(b, true);
+    }
+}
+
+/// A material with `casts_shadow` off (v1.44, ADR-0157) leaves no shadow in the local shadow atlas:
+/// the same scene as above shows the light behind the blocker.
+#[test]
+fn a_material_that_casts_no_shadow_leaves_the_light_alone() {
+    if let Some(b) = hardware_backend() {
+        local_shadow_pbr_check(b, false);
+    }
+    if let Ok(b) = WgpuBackend::new_offscreen_software(64, 64) {
+        local_shadow_pbr_check(b, false);
     }
 }

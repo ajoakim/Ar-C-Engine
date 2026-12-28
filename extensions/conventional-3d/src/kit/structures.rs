@@ -260,7 +260,7 @@ pub fn pergola(len: f32, seed: u32) -> Parts {
         );
         out.on(Surface::Leaf).append_at(&blob, c);
         leaf_clump(
-            out.on(Surface::VineLeaf),
+            out.on(Surface::LeafCard),
             c,
             v(0.6 * s, 0.6 * s, 0.6 * s),
             40,
@@ -540,7 +540,7 @@ pub fn rose_bed(len: f32, seed: u32) -> Parts {
         );
         out.on(Surface::Leaf).append_at(&blob, c + v(0.0, 0.1, 0.0));
         leaf_clump(
-            out.on(Surface::VineLeaf),
+            out.on(Surface::LeafCard),
             c + v(0.0, 0.1 + size * 0.75, 0.0),
             v(size * 0.75, size * 0.8, size * 0.75),
             140,
@@ -558,7 +558,7 @@ pub fn rose_bed(len: f32, seed: u32) -> Parts {
     out
 }
 
-/// A clump of foliage: `cards` alpha-cut leaf cards (`VineLeaf`, two-sided) scattered through the
+/// A clump of foliage: `cards` alpha-cut leaf cards (`LeafCard`: one quad each, drawn two-sided) scattered through the
 /// ellipsoid of half-extents `half` at `centre`, each tilted by a hash, facing out of the clump
 /// with a lean upward, so it reads as many leaves with a ragged edge and light through it, not a
 /// block (v1.44, ADR-0157). Deterministic for `seed`; `leaf` is the card half-size.
@@ -598,11 +598,6 @@ pub(super) fn leaf_clump(
         ];
         let t = [uv(0.0, 0.5), uv(0.5, 0.0), uv(1.0, 0.5), uv(0.5, 1.0)];
         m.quad_uv(q, nrm, t);
-        m.quad_uv(
-            [q[3], q[2], q[1], q[0]],
-            (-nrm * 0.6 + Vec3::Y * 0.4).normalize(),
-            [t[3], t[2], t[1], t[0]],
-        );
     }
 }
 
@@ -621,7 +616,7 @@ pub(super) fn trailing_leaves(
         let r = |j: u32| hash01(seed.wrapping_add(555), i * 17 + j);
         let at = a.lerp(b, (i as f32 + 0.5 * r(0)) / n as f32);
         let len = drop * (0.35 + 0.65 * r(1));
-        let cards = (len / 0.05).ceil().max(2.0) as u32;
+        let cards = (len / 0.07).ceil().max(2.0) as u32;
         for c in 0..cards {
             let f = c as f32 / cards as f32;
             let sway = (r(2) - 0.5) * 0.08 * f;
@@ -630,8 +625,8 @@ pub(super) fn trailing_leaves(
                 m,
                 p,
                 v(0.035, 0.035, 0.035),
-                2,
-                0.05 * (1.0 - 0.4 * f),
+                1,
+                0.07 * (1.0 - 0.4 * f),
                 seed.wrapping_add(i * 101 + c),
             );
         }

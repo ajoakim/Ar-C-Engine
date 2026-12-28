@@ -422,6 +422,7 @@ fn pbr(
         anti_tile: 0.0,
         detail: 0.0,
         detail_metres: [1.0, 1.0],
+        casts_shadow: true,
         label,
         base: map(&maps.base),
         normal: maps.normal.as_ref().map(map),

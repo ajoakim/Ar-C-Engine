@@ -69,6 +69,7 @@ impl App for Cube {
                     anti_tile: 0.0,
                     detail: 0.0,
                     detail_metres: [1.0, 1.0],
+                    casts_shadow: true,
                     label: "hand",
                     base: pbr_map(&base),
                     normal: Some(pbr_map(&normal)),

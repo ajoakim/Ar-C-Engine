@@ -252,6 +252,7 @@ fn render(grid: &Grid, test: &str) -> Option<Vec<u8>> {
                     anti_tile: 0.0,
                     detail: 0.0,
                     detail_metres: [1.0, 1.0],
+                    casts_shadow: true,
                     label: "matrix",
                     base: PbrMap {
                         width: 2,

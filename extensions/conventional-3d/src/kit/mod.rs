@@ -130,6 +130,12 @@ pub enum Surface {
     Grape,
     /// Vine leaves: a leaf texture with an alpha cut, so a card shows only the leaves (v1.28).
     VineLeaf,
+    /// Alpha-cut leaf cards of the window boxes, pots and bushes (v1.44, ADR-0157): one quad each,
+    /// the material draws both faces and casts no shadow (a leaf of ten centimetres).
+    LeafCard,
+    /// Dressed stones of a base course and the quoins (v1.44): the maps of [`Surface::Ashlar`], and
+    /// no shadow (they stand a few centimetres proud of the wall).
+    Course,
     /// Soot: the flue end of a chimney stack (v1.26).
     Soot,
     /// A film of standing water on the paving; drawn only in the wet state (v1.24).

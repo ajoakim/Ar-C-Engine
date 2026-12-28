@@ -192,6 +192,7 @@ fn run(case: &Case) -> Option<f32> {
         anti_tile: 0.0,
         detail: 0.0,
         detail_metres: [1.0, 1.0],
+        casts_shadow: true,
         label: "ibl-test",
         base: map(&base),
         normal: normal.as_deref().map(map),

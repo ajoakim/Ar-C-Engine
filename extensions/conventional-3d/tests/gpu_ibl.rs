@@ -41,6 +41,7 @@ impl App for Sheet {
                     anti_tile: 0.0,
                     detail: 0.0,
                     detail_metres: [1.0, 1.0],
+                    casts_shadow: true,
                     label: "sheet",
                     base: PbrMap {
                         width: 4,

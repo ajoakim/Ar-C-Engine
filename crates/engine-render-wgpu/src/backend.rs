@@ -225,6 +225,13 @@ fn reload_render_pipelines(
     Ok(n)
 }
 
+/// Whether draws with `texture` are drawn into the shadow maps (a plain or unknown texture is).
+fn casts_shadow(textures: &HashMap<TextureId, GpuTexture>, texture: Option<TextureId>) -> bool {
+    texture
+        .and_then(|t| textures.get(&t))
+        .is_none_or(|g| g.casts_shadow)
+}
+
 fn is_masked(textures: &HashMap<TextureId, GpuTexture>, texture: Option<TextureId>) -> bool {
     texture
         .and_then(|t| textures.get(&t))
@@ -238,6 +245,8 @@ struct GpuTexture {
     extras: Vec<wgpu::Texture>,
     /// glTF `MASK` cutoff of a PBR material (0 = none): the shadow pass discards below it.
     alpha_cutoff: f32,
+    /// Whether draws with this material go into the shadow maps (`PbrMaterialDesc::casts_shadow`).
+    casts_shadow: bool,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -284,6 +293,7 @@ fn upload_texture(
         bind_group,
         extras: Vec::new(),
         alpha_cutoff: 0.0,
+        casts_shadow: true,
     }
 }
 
@@ -1304,6 +1314,9 @@ impl WgpuBackend {
             {
                 continue;
             }
+            if !casts_shadow(&self.textures, d.texture) {
+                continue;
+            }
             let Some(entry) = self.pipelines.get(&d.pipeline) else {
                 continue;
             };
@@ -1367,6 +1380,9 @@ impl WgpuBackend {
                         &engine_render::Mat4::IDENTITY,
                     )
                 {
+                    continue;
+                }
+                if !casts_shadow(&self.textures, b.texture) {
                     continue;
                 }
                 let masked = self.is_masked(b.texture);
@@ -3551,6 +3567,7 @@ impl RenderBackend for WgpuBackend {
                 bind_group,
                 extras: vec![normal, orm],
                 alpha_cutoff: desc.alpha_cutoff,
+                casts_shadow: desc.casts_shadow,
             },
         );
         Ok(id)
@@ -4477,6 +4494,7 @@ impl WgpuBackend {
                 bind_group,
                 extras: Vec::new(),
                 alpha_cutoff: 0.0,
+                casts_shadow: true,
             },
         );
         Ok(id)
