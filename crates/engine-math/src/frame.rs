@@ -27,6 +27,7 @@ struct FrameData {
 #[derive(Clone, Debug)]
 pub struct FrameRegistry {
     frames: Vec<FrameData>,
+    revision: u64,
 }
 
 impl Default for FrameRegistry {
@@ -48,7 +49,14 @@ impl FrameRegistry {
                 parent: None,
                 to_parent: DAffine3::IDENTITY,
             }],
+            revision: 0,
         }
+    }
+
+    /// Counts the changes of an existing frame's transform; a cache of positions converted
+    /// through this registry is stale when it differs.
+    pub fn revision(&self) -> u64 {
+        self.revision
     }
 
     /// Frame registered at `index`, if any.
@@ -127,6 +135,7 @@ impl FrameRegistry {
         let idx = usize::try_from(f.0).map_err(|_| MathError::UnknownFrame(f))?;
         let d = self.frames.get_mut(idx).ok_or(MathError::UnknownFrame(f))?;
         d.to_parent = to_parent;
+        self.revision += 1;
         Ok(())
     }
 

@@ -7,6 +7,9 @@
 //! reference of the GPU cull kernel (`instance_cull.wgsl`, the same `f32` arithmetic): a
 //! bounding-sphere test against the six view planes and an optional distance limit.
 
+use std::collections::HashMap;
+use std::sync::Arc;
+
 use engine_math::{FrameRegistry, Vec3, WorldPos};
 use glam::{Mat4, Quat, Vec4};
 
@@ -56,8 +59,10 @@ pub struct InstanceBatch {
     pub bound_center: Vec3,
     /// Radius of the mesh's local bounding sphere.
     pub bound_radius: f32,
-    /// The instances.
-    pub items: Vec<InstanceTransform>,
+    /// The instances. Shared and immutable: an app that keeps the same `Arc` from frame to frame
+    /// tells the renderer that nothing changed, and nothing is converted or uploaded again
+    /// (ADR-0162).
+    pub items: Arc<[InstanceTransform]>,
     /// Proxies for the far shadow cascades (`ShadowSettings::lod_angle`); at most
     /// [`MAX_SHADOW_LODS`] are used. Empty draws the batch's own mesh in every cascade.
     pub shadow_lods: Vec<ShadowLod>,
@@ -98,8 +103,9 @@ pub struct ExtractedBatch {
     pub bound_center: Vec3,
     /// Local bounding sphere radius.
     pub bound_radius: f32,
-    /// Camera-relative model matrices.
-    pub models: Vec<Mat4>,
+    /// Model matrices relative to the cache's anchor (`InstanceSettings::model_offset` moves
+    /// them to the camera); shared so the backend can tell an unchanged bucket by its pointer.
+    pub models: Arc<[Mat4]>,
     /// Proxies for the far shadow cascades, at most [`MAX_SHADOW_LODS`].
     pub shadow_lods: Vec<ShadowLod>,
 }
@@ -123,6 +129,9 @@ pub struct InstanceSettings {
     /// Skip the non-instanced draws whose mesh bounds (`RenderBackend::set_mesh_bounds`) lie
     /// outside the camera frustum in the scene pass (default off: every draw is recorded).
     pub draw_cull: bool,
+    /// Added to the translation of every extracted model (f32, exact), the vector from the
+    /// camera to the anchor the models are relative to; zero for camera-relative models.
+    pub model_offset: Vec3,
 }
 
 impl Default for InstanceSettings {
@@ -134,11 +143,52 @@ impl Default for InstanceSettings {
             occlusion: false,
             shadow_cull: false,
             draw_cull: false,
+            model_offset: Vec3::ZERO,
         }
     }
 }
 
-/// Extract camera-relative batches; positions are subtracted in f64 before the f32 cast.
+type CachedModels = (Arc<[InstanceTransform]>, Arc<[Mat4]>);
+
+/// Models already built, per batch, relative to an anchor (ADR-0162). A batch whose `items` is
+/// the same `Arc` as in an earlier frame reuses its models; the camera only moves
+/// [`InstanceSettings::model_offset`]. The anchor is the camera position of the frame it was set
+/// in, and is set again when the camera is more than [`REANCHOR_M`] away or a frame moved.
+#[derive(Debug, Default)]
+pub struct InstanceModelCache {
+    anchor: Option<WorldPos>,
+    revision: u64,
+    // Keeps each `items` alive so its address cannot belong to another batch while cached.
+    entries: HashMap<usize, CachedModels>,
+}
+
+/// Distance in metres from the anchor at which the cache moves it: an f32 translation of that
+/// size has a rounding step of 0.06 mm.
+pub const REANCHOR_M: f32 = 1024.0;
+
+fn key(items: &Arc<[InstanceTransform]>) -> usize {
+    Arc::as_ptr(items).cast::<()>() as usize
+}
+
+fn build_models(
+    frames: &FrameRegistry,
+    anchor: WorldPos,
+    items: &[InstanceTransform],
+) -> Result<Arc<[Mat4]>, RenderError> {
+    let mut models = Vec::with_capacity(items.len());
+    for t in items {
+        let rel = frames.camera_relative_f32(t.position, anchor)?;
+        let m = Mat4::from_scale_rotation_translation(t.scale, t.rotation, rel);
+        if !m.is_finite() {
+            return Err(RenderError::NonFiniteTransform);
+        }
+        models.push(m);
+    }
+    Ok(models.into())
+}
+
+/// Extract the batches' models (positions subtracted in f64 before the f32 cast, relative to the
+/// cache's anchor) and the offset to add to move them to the camera.
 ///
 /// # Errors
 /// Fails on a non-finite transform, an unknown material or more than [`MAX_INSTANCE_BATCHES`].
@@ -148,82 +198,118 @@ pub fn extract_instances(
     batches: &[InstanceBatch],
     materials: &MaterialTable,
     pipeline: PipelineId,
-) -> Result<Vec<ExtractedBatch>, RenderError> {
+    cache: &mut InstanceModelCache,
+) -> Result<(Vec<ExtractedBatch>, Vec3), RenderError> {
     if batches.len() > MAX_INSTANCE_BATCHES {
         return Err(RenderError::TooManyDraws {
             count: batches.len(),
             max: MAX_INSTANCE_BATCHES,
         });
     }
-    let one = |b: &InstanceBatch| -> Result<ExtractedBatch, RenderError> {
-        let material = materials.get(b.material)?;
-        let mut models = Vec::with_capacity(b.items.len());
-        for t in &b.items {
-            let rel = frames.camera_relative_f32(t.position, camera.position)?;
-            let m = Mat4::from_scale_rotation_translation(t.scale, t.rotation, rel);
-            if !m.is_finite() {
-                return Err(RenderError::NonFiniteTransform);
-            }
-            models.push(m);
+    let offset = cache
+        .anchor
+        .filter(|_| cache.revision == frames.revision())
+        .and_then(|a| frames.camera_relative_f32(a, camera.position).ok())
+        .filter(|o| o.is_finite() && o.length() <= REANCHOR_M);
+    let (anchor, offset) = match (cache.anchor, offset) {
+        (Some(a), Some(o)) => (a, o),
+        _ => {
+            cache.anchor = Some(camera.position);
+            cache.revision = frames.revision();
+            cache.entries.clear();
+            (camera.position, Vec3::ZERO)
         }
-        Ok(ExtractedBatch {
+    };
+    // Batches whose models are not cached, built on a few threads from 8192 instances (one matrix
+    // per instance was the largest CPU cost of a crowded scene: v1.37, ADR-0150), in order.
+    let misses: Vec<&InstanceBatch> = batches
+        .iter()
+        .filter(|b| {
+            cache
+                .entries
+                .get(&key(&b.items))
+                .is_none_or(|(i, _)| i.len() != b.items.len())
+        })
+        .collect();
+    let total: usize = misses.iter().map(|b| b.items.len()).sum();
+    let threads = std::thread::available_parallelism()
+        .map_or(1, usize::from)
+        .min(4);
+    let built: Vec<Arc<[Mat4]>> = if total < PARALLEL_EXTRACT_MIN || threads < 2 {
+        misses
+            .iter()
+            .map(|b| build_models(frames, anchor, &b.items))
+            .collect::<Result<_, _>>()?
+    } else {
+        // Chunks of about equal instance count, never splitting a bucket.
+        let mut cuts = vec![0usize];
+        let mut acc = 0usize;
+        for (i, b) in misses.iter().enumerate() {
+            acc += b.items.len();
+            if acc * threads >= total * cuts.len() && i + 1 < misses.len() {
+                cuts.push(i + 1);
+            }
+        }
+        cuts.push(misses.len());
+        let parts: Vec<Result<Vec<Arc<[Mat4]>>, RenderError>> = std::thread::scope(|s| {
+            let handles: Vec<_> = cuts
+                .windows(2)
+                .map(|w| {
+                    let chunk = &misses[w[0]..w[1]];
+                    s.spawn(move || {
+                        chunk
+                            .iter()
+                            .map(|b| build_models(frames, anchor, &b.items))
+                            .collect::<Result<Vec<_>, _>>()
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .map(|h| {
+                    h.join().unwrap_or_else(|_| {
+                        Err(RenderError::Backend("instance extraction panicked".into()))
+                    })
+                })
+                .collect()
+        });
+        let mut all = Vec::with_capacity(misses.len());
+        for p in parts {
+            all.extend(p?);
+        }
+        all
+    };
+    for (b, m) in misses.iter().zip(built) {
+        cache.entries.insert(key(&b.items), (b.items.clone(), m));
+    }
+    let mut used = HashMap::with_capacity(batches.len());
+    let mut out = Vec::with_capacity(batches.len());
+    for b in batches {
+        let material = materials.get(b.material)?;
+        let k = key(&b.items);
+        let Some(entry) = cache.entries.get(&k) else {
+            return Err(RenderError::Backend("instance models missing".into()));
+        };
+        out.push(ExtractedBatch {
             mesh: b.mesh,
             pipeline,
             base_color: material.base_color,
             texture: material.base_color_texture,
             bound_center: b.bound_center,
             bound_radius: b.bound_radius,
-            models,
+            models: entry.1.clone(),
             shadow_lods: b
                 .shadow_lods
                 .iter()
                 .copied()
                 .take(MAX_SHADOW_LODS)
                 .collect(),
-        })
-    };
-    // One matrix per instance per frame is the largest CPU cost of a crowded scene (89 000
-    // instances took 3 ms): the buckets are split over a few threads, in order (v1.37, ADR-0150).
-    let total: usize = batches.iter().map(|b| b.items.len()).sum();
-    let threads = std::thread::available_parallelism()
-        .map_or(1, usize::from)
-        .min(4);
-    if total < PARALLEL_EXTRACT_MIN || threads < 2 {
-        return batches.iter().map(one).collect();
+        });
+        used.insert(k, entry.clone());
     }
-    // Chunks of about equal instance count, never splitting a bucket.
-    let mut cuts = vec![0usize];
-    let mut acc = 0usize;
-    for (i, b) in batches.iter().enumerate() {
-        acc += b.items.len();
-        if acc * threads >= total * cuts.len() && i + 1 < batches.len() {
-            cuts.push(i + 1);
-        }
-    }
-    cuts.push(batches.len());
-    let parts: Vec<Result<Vec<ExtractedBatch>, RenderError>> = std::thread::scope(|s| {
-        let handles: Vec<_> = cuts
-            .windows(2)
-            .map(|w| {
-                let chunk = &batches[w[0]..w[1]];
-                let one = &one;
-                s.spawn(move || chunk.iter().map(one).collect::<Result<Vec<_>, _>>())
-            })
-            .collect();
-        handles
-            .into_iter()
-            .map(|h| {
-                h.join().unwrap_or_else(|_| {
-                    Err(RenderError::Backend("instance extraction panicked".into()))
-                })
-            })
-            .collect()
-    });
-    let mut out = Vec::with_capacity(batches.len());
-    for p in parts {
-        out.extend(p?);
-    }
-    Ok(out)
+    // Only what this frame drew stays cached.
+    cache.entries = used;
+    Ok((out, offset))
 }
 
 /// Fewest instances in a frame for which the extraction is split over threads.
@@ -356,6 +442,7 @@ impl ComputeWorkload for InstanceCullWorkload {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::material::MaterialId;
 
     fn frame(max_distance: f32) -> InstanceCullFrame {
         let proj = glam::camera::rh::proj::directx::perspective_infinite_reverse(1.0, 1.0, 0.1);
@@ -364,6 +451,70 @@ mod tests {
 
     fn at(x: f32, y: f32, z: f32) -> Mat4 {
         Mat4::from_translation(Vec3::new(x, y, z))
+    }
+
+    fn batch(f: &FrameRegistry, m: MaterialId, n: usize) -> InstanceBatch {
+        let items: Vec<InstanceTransform> = (0..n)
+            .map(|i| InstanceTransform {
+                position: WorldPos::from_xyz(f.root(), 1.0e6 + i as f64, 2.0, -3.0).expect("pos"),
+                rotation: Quat::IDENTITY,
+                scale: Vec3::ONE,
+            })
+            .collect();
+        InstanceBatch {
+            mesh: MeshHandle::new(
+                crate::backend::VertexLayout::PosColor,
+                crate::handles::BufferId::from_raw(1),
+                3,
+            ),
+            material: m,
+            bound_center: Vec3::ZERO,
+            bound_radius: 1.0,
+            items: items.into(),
+            shadow_lods: Vec::new(),
+        }
+    }
+
+    /// The models of a batch are built once; the camera only changes the offset that moves them
+    /// to it, and the sum is the camera-relative position the old per-frame extraction gave.
+    #[test]
+    fn models_are_kept_while_the_camera_moves_and_the_offset_places_them() {
+        let f = FrameRegistry::new();
+        let mut mats = MaterialTable::new();
+        let m = mats
+            .add(crate::material::Material::default())
+            .expect("material");
+        let batches = vec![batch(&f, m, 10)];
+        let mut cache = InstanceModelCache::default();
+        let at_cam = |x: f64| {
+            Camera::new(WorldPos::from_xyz(f.root(), 1.0e6 + x, 0.0, 0.0).expect("camera"))
+        };
+        let pipe = PipelineId::from_raw(1);
+        let (first, o0) =
+            extract_instances(&f, &at_cam(0.0), &batches, &mats, pipe, &mut cache).expect("a");
+        assert_eq!(o0, Vec3::ZERO, "the first camera is the anchor");
+        let (second, o1) =
+            extract_instances(&f, &at_cam(37.5), &batches, &mats, pipe, &mut cache).expect("b");
+        assert!(Arc::ptr_eq(&first[0].models, &second[0].models), "reused");
+        assert_eq!(o1, Vec3::new(-37.5, 0.0, 0.0));
+        let moved = second[0].models[4].w_axis.truncate() + o1;
+        assert_eq!(moved, Vec3::new(4.0 - 37.5, 2.0, -3.0));
+        // New items are built again; a camera past the limit takes the anchor with it.
+        let other = vec![batch(&f, m, 10)];
+        let (third, _) =
+            extract_instances(&f, &at_cam(37.5), &other, &mats, pipe, &mut cache).expect("c");
+        assert!(!Arc::ptr_eq(&first[0].models, &third[0].models));
+        let (far, o2) = extract_instances(
+            &f,
+            &at_cam(f64::from(REANCHOR_M) + 5.0),
+            &other,
+            &mats,
+            pipe,
+            &mut cache,
+        )
+        .expect("d");
+        assert_eq!(o2, Vec3::ZERO);
+        assert!(!Arc::ptr_eq(&third[0].models, &far[0].models));
     }
 
     #[test]

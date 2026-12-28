@@ -299,6 +299,7 @@ impl Kernel {
                 resource: b.as_entire_binding(),
             })
             .collect();
+        crate::frame_counters::bind_group();
         device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some(self.name),
             layout: &self.layout,
@@ -321,6 +322,7 @@ impl Kernel {
                 resource: r.clone(),
             })
             .collect();
+        crate::frame_counters::bind_group();
         device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some(self.name),
             layout: &self.layout,

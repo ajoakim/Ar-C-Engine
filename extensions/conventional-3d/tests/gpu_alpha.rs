@@ -273,7 +273,8 @@ impl App for ShadowQuad {
                     position: at,
                     rotation: turn,
                     scale: Vec3::ONE,
-                }],
+                }]
+                .into(),
                 shadow_lods: Vec::new(),
             });
         } else {

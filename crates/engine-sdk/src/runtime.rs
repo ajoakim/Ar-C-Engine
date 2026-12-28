@@ -23,6 +23,7 @@ pub struct Runtime<B: RenderBackend> {
     /// Pipeline of the instance buckets (lit layout, per-instance model matrices), created on
     /// the first frame that has buckets so apps without instancing pay nothing.
     instanced: Option<PipelineId>,
+    instance_models: engine_render::InstanceModelCache,
     frame_index: u64,
     /// Camera position and backend size of the previous frame (post history reprojection).
     prev_camera: Option<(WorldPos, (u32, u32))>,
@@ -111,6 +112,7 @@ impl<B: RenderBackend> Runtime<B> {
             compiled,
             pipelines,
             instanced: None,
+            instance_models: engine_render::InstanceModelCache::default(),
             frame_index: 0,
             prev_camera: None,
             prev_view_proj: None,
@@ -422,15 +424,17 @@ impl<B: RenderBackend> Runtime<B> {
         let t = std::time::Instant::now();
         match self.instanced.filter(|_| !self.scene.instances.is_empty()) {
             Some(pipeline) => {
-                let batches = extract_instances(
+                let (batches, model_offset) = extract_instances(
                     &self.scene.frames,
                     &self.scene.camera,
                     &self.scene.instances,
                     &self.scene.materials,
                     pipeline,
+                    &mut self.instance_models,
                 )?;
                 let settings = engine_render::InstanceSettings {
                     view_proj: scene.view_proj,
+                    model_offset,
                     ..self.scene.instancing
                 };
                 self.backend.set_instances(&batches, &settings);

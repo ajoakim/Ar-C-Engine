@@ -107,5 +107,9 @@ fn the_selection_is_kept_inside_a_cell_and_redone_outside_it() {
     // Far away in another cell every instance is the coarse level.
     let far = b.select(DVec3::new(-900.0, 0.0, 0.0), &v);
     assert_ne!(counts(&a), counts(&far));
-    assert_eq!(counts(&far), vec![50]);
+    assert_eq!(counts(&far), vec![50]); // A new cell with the same selection hands the renderer the same `Arc` (nothing to convert or
+    // upload again, ADR-0162); a selection that changed does not.
+    let moved = b.select(DVec3::new(-900.5, 0.0, 0.0), &v);
+    assert!(std::sync::Arc::ptr_eq(&far[0].items, &moved[0].items));
+    assert!(!std::sync::Arc::ptr_eq(&a[0].items, &far[0].items));
 }

@@ -2149,7 +2149,7 @@ impl WgpuBackend {
                 }
             }
             self.inst_gpu = f.gpu;
-            timings.instances_total = f.total;
+            timings.instances_total = f.live;
             timings.instance_draws = f.draws.len() as u32 * if f.occlusion { 2 } else { 1 };
             if !f.gpu {
                 timings.instances_visible = f.draws.iter().map(|d| d.visible).sum();
@@ -2251,6 +2251,9 @@ impl WgpuBackend {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("frame"),
             });
+        if let Some(f) = &inst_frame {
+            self.inst.record_rebase(&self.device, &mut encoder, f);
+        }
         let t_scene = std::time::Instant::now();
         let frame_slot = self.frame_ts.as_mut().and_then(TsRing::begin_frame);
         let mut stamps = match (self.frame_ts.as_ref(), frame_slot) {
@@ -3377,6 +3380,7 @@ impl WgpuBackend {
             timings.triangles,
             timings.uploads,
             timings.upload_bytes,
+            timings.bind_groups,
         ) = crate::frame_counters::take();
         self.cpu_timings = timings;
         self.cpu_timings.acquire_present_ms = acquire_present_ms;

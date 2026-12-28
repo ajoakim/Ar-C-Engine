@@ -41,6 +41,9 @@ struct Cubes {
     mode: Mode,
     layout: Layout,
     hdr: bool,
+    /// The camera moves by this much: in `setup` (`late` false) or in the first `update`.
+    shift: DVec3,
+    late: bool,
 }
 
 fn cube_mesh() -> (Vec<VertexPosNormalUv>, Vec<u32>) {
@@ -193,12 +196,19 @@ impl App for Cubes {
             Layout::Field(_) => (DVec3::new(0.0, 12.0, 60.0), -0.25),
             Layout::Hidden => (DVec3::new(0.0, 6.0, 8.0), -0.05),
         };
+        let eye = if self.late { eye } else { eye + self.shift };
         scene.camera = Camera::new(WorldPos::new(root, base + eye)?);
         scene.camera.orientation = Quat::from_rotation_x(pitch);
         Ok(())
     }
 
-    fn update(&mut self, _dt: f64, _s: &mut SceneState) -> AppControl {
+    fn update(&mut self, _dt: f64, s: &mut SceneState) -> AppControl {
+        if self.late && self.shift != DVec3::ZERO {
+            if let Ok(p) = s.camera.position.translated(self.shift) {
+                s.camera.position = p;
+            }
+            self.shift = DVec3::ZERO;
+        }
         AppControl::Continue
     }
 }
@@ -212,7 +222,13 @@ struct Shot {
 }
 
 fn render(backend: WgpuBackend, mode: Mode, layout: Layout, hdr: bool, frames: u32) -> Shot {
-    let mut app = Cubes { mode, layout, hdr };
+    let mut app = Cubes {
+        mode,
+        layout,
+        hdr,
+        shift: DVec3::ZERO,
+        late: false,
+    };
     let mut rt = Runtime::new(Engine::new(EngineConfig::default()), backend).expect("runtime");
     rt.setup(&mut app).expect("setup");
     for _ in 0..frames {
@@ -231,6 +247,32 @@ fn render(backend: WgpuBackend, mode: Mode, layout: Layout, hdr: bool, frames: u
             .gpu
             .map(|g| g.passes.as_slice().to_vec())
             .unwrap_or_default(),
+    }
+}
+
+/// Like `render` with the camera moved by `shift` (a metre of walking and a step to the side, the
+/// way a walk moves it): at the start, or after the frames drawn from where it began.
+fn render_moved(backend: WgpuBackend, shift: DVec3, late: bool) -> Shot {
+    let mut app = Cubes {
+        mode: Mode::Gpu,
+        layout: Layout::Field(900),
+        hdr: false,
+        shift,
+        late,
+    };
+    let mut rt = Runtime::new(Engine::new(EngineConfig::default()), backend).expect("runtime");
+    rt.setup(&mut app).expect("setup");
+    for _ in 0..8 {
+        rt.frame(&mut app, 1.0 / 60.0).expect("frame");
+    }
+    let rgba = rt.backend().read_offscreen_rgba8().expect("readback");
+    let t = rt.backend_mut().timings();
+    Shot {
+        rgba,
+        total: t.instances_total,
+        drawn: t.instances_visible,
+        draws: t.instance_draws,
+        passes: Vec::new(),
     }
 }
 
@@ -315,6 +357,27 @@ fn instanced_paths_match_the_plain_per_draw_path() {
         gpu.drawn, cpu.drawn,
         "the GPU and CPU culls keep the same instances"
     );
+}
+
+/// The models stay on the GPU relative to where the camera first was and the rebase kernel moves
+/// them to the camera (ADR-0162): a camera that walked there draws the picture of one that began
+/// there (the models differ by the rounding of an f32 translation, 1e-5 m), a million metres from the
+/// origin.
+#[test]
+fn a_camera_that_walked_draws_the_picture_of_one_that_started_there() {
+    let (Some(b0), Some(b1)) = (backend(), backend()) else {
+        return;
+    };
+    let shift = DVec3::new(7.3, 0.4, -5.1);
+    let fresh = render_moved(b0, shift, false);
+    let walked = render_moved(b1, shift, true);
+    save("rebase_fresh", &fresh.rgba, (W, H));
+    save("rebase_walked", &walked.rgba, (W, H));
+    assert!(covered(&fresh.rgba) > 2000, "the scene shows cubes");
+    let (m, f) = diff(&fresh.rgba, &walked.rgba);
+    println!("fresh vs walked: max {m} bad {f}");
+    assert!(f < 0.0005, "images differ in {f} of the channels (max {m})");
+    assert_eq!(fresh.drawn, walked.drawn, "the same instances are kept");
 }
 
 /// The all-off device (no first instance, no multi-draw, no timestamps) draws the same picture:
@@ -460,6 +523,8 @@ fn the_overlay_shows_cull_pyramid_and_draw_times() {
             mode: Mode::Occlusion,
             layout: Layout::Field(100_000),
             hdr: false,
+            shift: DVec3::ZERO,
+            late: false,
         },
         report: None,
     };

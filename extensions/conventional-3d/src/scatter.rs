@@ -213,7 +213,7 @@ pub fn scatter_batch(
         material,
         bound_center,
         bound_radius,
-        items: scatter_transforms(frame, origin, region, settings, ground)?,
+        items: scatter_transforms(frame, origin, region, settings, ground)?.into(),
         shadow_lods: Vec::new(),
     })
 }

@@ -94,7 +94,7 @@ impl App for Yard {
                 material: mat,
                 bound_center: center,
                 bound_radius: radius,
-                items,
+                items: items.into(),
                 shadow_lods: Vec::new(),
             });
         }

@@ -543,7 +543,9 @@ fn the_picture_does_not_depend_on_the_order_of_the_instances() {
         s.instancing.gpu_cull = false;
         s.instances.reverse();
         for b in &mut s.instances {
-            b.items.reverse();
+            let mut items = b.items.to_vec();
+            items.reverse();
+            b.items = items.into();
         }
     });
     let plain = pic(square);

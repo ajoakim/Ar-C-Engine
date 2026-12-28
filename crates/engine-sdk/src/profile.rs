@@ -96,6 +96,7 @@ impl FrameProfiler {
             ("triangles", b.triangles as f64),
             ("uploads", f64::from(b.uploads)),
             ("upload KiB", b.upload_bytes as f64 / 1024.0),
+            ("bind groups", f64::from(b.bind_groups)),
             ("instances", f64::from(b.instances_total)),
             ("instances drawn", f64::from(b.instances_visible)),
         ] {

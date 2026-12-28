@@ -90,7 +90,7 @@ impl App for Shot {
                 material: mat,
                 bound_center,
                 bound_radius,
-                items,
+                items: items.into(),
                 shadow_lods: Vec::new(),
             });
         }

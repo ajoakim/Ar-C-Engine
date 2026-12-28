@@ -369,13 +369,13 @@ fn tree_layer(
         let groups: Vec<(MaterialId, Vec<InstanceTransform>)> = match tinted {
             Some(variants) => {
                 let mut by_tint = vec![Vec::new(); variants.len()];
-                for it in batch.items {
+                for it in batch.items.iter().copied() {
                     let at = it.position.local();
                     by_tint[world::grove_tint(at.x as f32, at.z as f32, variants.len())].push(it);
                 }
                 variants.iter().copied().zip(by_tint).collect()
             }
-            None => vec![(material, batch.items)],
+            None => vec![(material, batch.items.to_vec())],
         };
         for (material, items) in groups {
             if !items.is_empty() {
@@ -943,7 +943,7 @@ fn climbers(
                 material,
                 bound_center,
                 bound_radius,
-                items,
+                items: items.into(),
                 shadow_lods: Vec::new(),
             });
         }
@@ -1028,7 +1028,8 @@ fn horizon_ring(
                 .map_err(|e| SdkError::App(e.to_string()))?,
             rotation: Quat::IDENTITY,
             scale: Vec3::ONE,
-        }],
+        }]
+        .into(),
         shadow_lods: Vec::new(),
     });
     Ok(())

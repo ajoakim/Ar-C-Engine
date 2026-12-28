@@ -56,7 +56,7 @@ pub fn grid_batch(
         material,
         bound_center,
         bound_radius,
-        items: grid_transforms(frame, center, count, spacing)?,
+        items: grid_transforms(frame, center, count, spacing)?.into(),
         shadow_lods: Vec::new(),
     })
 }

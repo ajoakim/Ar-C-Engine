@@ -315,7 +315,14 @@ impl LodBatch {
                 material: self.material,
                 bound_center: l.bound_center,
                 bound_radius: l.bound_radius,
-                items,
+                // The same instances as the last selection keep their `Arc`: the renderer then
+                // converts and uploads nothing (ADR-0162).
+                items: self
+                    .cached
+                    .iter()
+                    .flat_map(|(_, old)| old)
+                    .find(|o| o.mesh == l.mesh && *o.items == items[..])
+                    .map_or_else(|| items.into(), |o| o.items.clone()),
                 shadow_lods: self.shadow_lods(k),
             })
             .collect()

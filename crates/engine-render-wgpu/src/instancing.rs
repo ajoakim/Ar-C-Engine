@@ -7,6 +7,7 @@
 //! `models[visible[slot]]`, so the draw call count is the bucket count whatever the instance count.
 
 use crate::frame_counters::QueueCounted as _;
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use engine_render::{
@@ -38,6 +39,39 @@ struct BatchData {
     range: [u32; 4],
 }
 
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct RebaseData {
+    offset: [f32; 4],
+    count: [u32; 4],
+}
+
+/// A bucket's identity between frames: what it draws, the nth time that appears in the frame.
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct SlotKey {
+    mesh: MeshHandle,
+    texture: Option<TextureId>,
+    color: [u32; 4],
+    nth: u32,
+}
+
+/// A region of the instance buffers: `cap` slots from `start`, of which the bucket uses its count.
+#[derive(Clone, Copy)]
+struct Slot {
+    start: u32,
+    cap: u32,
+}
+
+/// What the persistent model buffer holds for one bucket: the models it was written from (kept
+/// alive so the pointer identifies them), where, and the bucket's bound (anchor-relative).
+struct Held {
+    models: Arc<[engine_render::Mat4]>,
+    start: u32,
+    local: ([f32; 3], f32),
+    bound: ([f32; 3], f32),
+    max_scale: f32,
+}
+
 /// One bucket of the frame.
 pub(crate) struct BatchDraw {
     pub(crate) mesh: MeshHandle,
@@ -63,7 +97,7 @@ pub(crate) struct BatchDraw {
 /// instance radius) and the largest instance scale.
 fn bucket_bound(b: &ExtractedBatch) -> (([f32; 3], f32), f32) {
     let (mut lo, mut hi, mut grow, mut max_scale) = ([f32::MAX; 3], [f32::MIN; 3], 0.0f32, 0.0f32);
-    for m in &b.models {
+    for m in b.models.iter() {
         let c = m.transform_point3(b.bound_center).to_array();
         let s = m
             .x_axis
@@ -90,7 +124,10 @@ fn bucket_bound(b: &ExtractedBatch) -> (([f32; 3], f32), f32) {
 /// What `upload` prepared for one frame.
 pub(crate) struct InstFrame {
     pub(crate) draws: Vec<BatchDraw>,
+    /// Slots the kernels cover: the end of the last bucket's region (gaps included).
     pub(crate) total: u32,
+    /// Instances of the frame (`total` less the gaps between regions).
+    pub(crate) live: u32,
     /// Cull on the GPU (indirect draws).
     pub(crate) gpu: bool,
     /// Two-phase occlusion culling is in effect (implies `gpu`).
@@ -109,6 +146,8 @@ struct ShadowCull {
     args: wgpu::Buffer,
     frames: wgpu::Buffer,
     groups: Vec<wgpu::BindGroup>,
+    /// Cull bind groups by (cull frame slot, layer): the buffers only change with `stale`.
+    cull_groups: HashMap<(u32, u32), wgpu::BindGroup>,
 }
 
 /// One cull frame per layer in the shared uniform buffer (uniform offset alignment).
@@ -138,7 +177,26 @@ pub(crate) struct Instancer {
     hzb_init: Option<Arc<Kernel>>,
     hzb_down: Option<Arc<Kernel>>,
     capacity: u32,
+    /// Models of the frame relative to the camera: written by the rebase kernel from `anchored`
+    /// (or directly when there is no compute).
     pub(crate) models: wgpu::Buffer,
+    rebase: Option<Arc<Kernel>>,
+    /// Models relative to the anchor: written when a bucket changes, not every frame.
+    anchored: wgpu::Buffer,
+    rebase_frame: wgpu::Buffer,
+    rebase_group: Option<wgpu::BindGroup>,
+    held: Vec<Held>,
+    /// The region of the instance buffers each bucket keeps from frame to frame, so a bucket that
+    /// grows or shrinks a little does not move the ones after it (and they are not written again).
+    slots: HashMap<SlotKey, Slot>,
+    arena_end: u32,
+    /// The last bytes written to `batch_tab` and `proxy_args`: a write that would change nothing
+    /// is skipped.
+    last_table: Vec<u8>,
+    last_proxy: Vec<u8>,
+    last_rebase: Vec<u8>,
+    /// Cull bind groups of phase 0 and 1, rebuilt when a buffer or the pyramid is replaced.
+    cull_groups: [Option<wgpu::BindGroup>; 2],
     visible: wgpu::Buffer,
     state: wgpu::Buffer,
     /// One visibility flag per instance and the prefix sums over its workgroups (ADR-0121).
@@ -194,6 +252,22 @@ fn storage(
     })
 }
 
+/// The rebase kernel's add: the translation column plus the camera offset, f32 per component.
+fn add_offset(m: &mut engine_render::Mat4, o: [f32; 3]) {
+    m.w_axis.x += o[0];
+    m.w_axis.y += o[1];
+    m.w_axis.z += o[2];
+}
+
+/// `write_buffer` unless `data` is what the buffer was last given through `last`.
+fn write_changed(queue: &wgpu::Queue, buffer: &wgpu::Buffer, last: &mut Vec<u8>, data: &[u8]) {
+    if last.as_slice() != data {
+        queue.write_buffer_counted(buffer, 0, data);
+        last.clear();
+        last.extend_from_slice(data);
+    }
+}
+
 impl Instancer {
     pub(crate) fn new(
         device: &wgpu::Device,
@@ -236,7 +310,27 @@ impl Instancer {
                 &[Texture, StorageTextureR32],
             )
         });
+        let rebase = caps.compute.then(|| {
+            cache.get(
+                device,
+                "instance-rebase",
+                include_str!("shaders/instance_rebase.wgsl"),
+                &[Uniform, StorageRead, StorageReadWrite],
+            )
+        });
         let capacity = INITIAL_CAPACITY;
+        let anchored = storage(
+            device,
+            "instance-anchored",
+            u64::from(capacity) * MODEL_BYTES,
+            wgpu::BufferUsages::empty(),
+        );
+        let rebase_frame = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("instance-rebase-frame"),
+            size: std::mem::size_of::<RebaseData>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
         let models = storage(
             device,
             "instance-models",
@@ -309,6 +403,17 @@ impl Instancer {
             hzb_down,
             capacity,
             models,
+            rebase,
+            anchored,
+            rebase_frame,
+            rebase_group: None,
+            held: Vec::new(),
+            slots: HashMap::new(),
+            arena_end: 0,
+            last_table: Vec::new(),
+            last_proxy: Vec::new(),
+            last_rebase: Vec::new(),
+            cull_groups: [None, None],
             visible,
             state,
             flags,
@@ -418,6 +523,18 @@ impl Instancer {
             u64::from(capacity) * MODEL_BYTES,
             wgpu::BufferUsages::empty(),
         );
+        self.anchored = storage(
+            device,
+            "instance-anchored",
+            u64::from(capacity) * MODEL_BYTES,
+            wgpu::BufferUsages::empty(),
+        );
+        // The new buffers are empty: every bucket is written again, every group rebuilt.
+        self.held.clear();
+        self.slots.clear();
+        self.arena_end = 0;
+        self.rebase_group = None;
+        self.cull_groups = [None, None];
         self.visible = storage(
             device,
             "instance-visible",
@@ -443,6 +560,7 @@ impl Instancer {
         if self.hzb.as_ref().is_some_and(|h| h.size == half) {
             return;
         }
+        self.cull_groups[1] = None;
         let levels = hzb_levels(half.0, half.1);
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("depth-pyramid"),
@@ -476,6 +594,171 @@ impl Instancer {
         });
     }
 
+    /// The first slot of each bucket and the end of the last bucket's slots. A bucket keeps its
+    /// region while its instances fit (the region has a quarter and a few slots to spare);
+    /// otherwise it takes a new one at the end. When the regions no longer fit the buffers, all
+    /// are laid out again from the start (and the buffers grow if even that does not fit).
+    fn layout(
+        &mut self,
+        device: &wgpu::Device,
+        layouts: &BindGroupLayouts,
+        batches: &[ExtractedBatch],
+    ) -> Result<(Vec<u32>, u32), RenderError> {
+        for fresh in [false, true, true] {
+            if fresh {
+                self.slots.clear();
+                self.arena_end = 0;
+            }
+            let mut nth: HashMap<(MeshHandle, Option<TextureId>, [u32; 4]), u32> = HashMap::new();
+            let mut end = self.arena_end;
+            let mut plan = Vec::with_capacity(batches.len());
+            for b in batches {
+                let color = b.base_color.map(f32::to_bits);
+                let n = nth.entry((b.mesh, b.texture, color)).or_insert(0);
+                let key = SlotKey {
+                    mesh: b.mesh,
+                    texture: b.texture,
+                    color,
+                    nth: *n,
+                };
+                *n += 1;
+                let count = b.models.len() as u32;
+                let slot = match self.slots.get(&key) {
+                    Some(s) if s.cap >= count => *s,
+                    _ => {
+                        let s = Slot {
+                            start: end,
+                            cap: count + count / 4 + 8,
+                        };
+                        end += s.cap;
+                        s
+                    }
+                };
+                plan.push((key, slot, count));
+            }
+            if end <= self.capacity {
+                let used = plan.iter().map(|(_, s, c)| s.start + c).max().unwrap_or(0);
+                let starts = plan.iter().map(|(_, s, _)| s.start).collect();
+                self.slots.extend(plan.into_iter().map(|(k, s, _)| (k, s)));
+                self.arena_end = end;
+                return Ok((starts, used));
+            }
+            if fresh {
+                self.reserve(device, layouts, end)?;
+            }
+        }
+        Err(RenderError::Backend("instance layout did not fit".into()))
+    }
+
+    /// Brings the model buffer up to date and records what it holds in `held`. The anchored
+    /// models of a bucket whose `Arc` and place are the ones already written are not written
+    /// again; the rebase kernel then adds the
+    /// camera offset. Without compute the camera-relative models are written every frame.
+    fn write_models(
+        &mut self,
+        queue: &wgpu::Queue,
+        batches: &[ExtractedBatch],
+        starts: &[u32],
+        total: u32,
+        offset: [f32; 3],
+    ) -> Result<(), RenderError> {
+        let direct = self.rebase.is_none();
+        let mut old = std::mem::take(&mut self.held).into_iter();
+        let mut held = Vec::with_capacity(batches.len());
+        let mut dirty = Vec::with_capacity(batches.len());
+        for (b, &start) in batches.iter().zip(starts) {
+            let local = (b.bound_center.to_array(), b.bound_radius);
+            let kept = old.next().filter(|h| {
+                Arc::ptr_eq(&h.models, &b.models) && h.start == start && h.local == local
+            });
+            dirty.push(kept.is_none());
+            held.push(kept.unwrap_or_else(|| {
+                let (bound, max_scale) = bucket_bound(b);
+                Held {
+                    models: b.models.clone(),
+                    start,
+                    local,
+                    bound,
+                    max_scale,
+                }
+            }));
+        }
+        let staging = || RenderError::Backend("instance staging unavailable".into());
+        let fill = |view: &mut wgpu::QueueWriteBufferView, at: usize, b: &ExtractedBatch| {
+            for (k, m) in b.models.iter().enumerate() {
+                let mut m = *m;
+                if direct {
+                    add_offset(&mut m, offset);
+                }
+                let at = at + k * 64;
+                view.slice(at..at + 64)
+                    .copy_from_slice(bytemuck::bytes_of(&m.to_cols_array()));
+            }
+        };
+        if direct {
+            // Without compute the buffer the draws read is written whole, every frame.
+            let bytes = u64::from(total) * MODEL_BYTES;
+            if let Some(size) = wgpu::BufferSize::new(bytes) {
+                let mut view = queue
+                    .write_buffer_with(&self.models, 0, size)
+                    .ok_or_else(staging)?;
+                for (b, &start) in batches.iter().zip(starts) {
+                    fill(&mut view, start as usize * 64, b);
+                }
+                drop(view);
+                crate::frame_counters::upload(bytes);
+            }
+        } else {
+            for ((b, &start), _) in batches.iter().zip(starts).zip(&dirty).filter(|(_, d)| **d) {
+                let bytes = b.models.len() as u64 * MODEL_BYTES;
+                if let Some(size) = wgpu::BufferSize::new(bytes) {
+                    let mut view = queue
+                        .write_buffer_with(&self.anchored, u64::from(start) * MODEL_BYTES, size)
+                        .ok_or_else(staging)?;
+                    fill(&mut view, 0, b);
+                    drop(view);
+                    crate::frame_counters::upload(bytes);
+                }
+            }
+        }
+        self.held = held;
+        if !direct {
+            let data = RebaseData {
+                offset: [offset[0], offset[1], offset[2], 0.0],
+                count: [total, 0, 0, 0],
+            };
+            write_changed(
+                queue,
+                &self.rebase_frame,
+                &mut self.last_rebase,
+                bytemuck::bytes_of(&data),
+            );
+        }
+        Ok(())
+    }
+
+    /// Records the rebase pass: the models of the frame, relative to the camera, from the
+    /// persistent ones. Before every pass that reads `models`; a no-op without compute.
+    pub(crate) fn record_rebase(
+        &mut self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        f: &InstFrame,
+    ) {
+        let Some(kernel) = &self.rebase else {
+            return;
+        };
+        let group = self.rebase_group.get_or_insert_with(|| {
+            kernel.bind(device, &[&self.rebase_frame, &self.anchored, &self.models])
+        });
+        kernel.dispatch(
+            encoder,
+            group,
+            [f.total.div_ceil(INSTANCE_CULL_WORKGROUP), 1, 1],
+            None,
+        );
+    }
+
     /// Uploads the frame's instances, buckets and arguments, and (CPU path) the visible lists.
     /// Returns `None` when there is nothing to draw.
     ///
@@ -493,29 +776,17 @@ impl Instancer {
         size: (u32, u32),
         jitter: Option<&engine_render::Mat4>,
     ) -> Result<Option<InstFrame>, RenderError> {
-        let total: usize = batches.iter().map(|b| b.models.len()).sum();
-        if total == 0 || batches.len() > MAX_INSTANCE_BATCHES {
+        let live: usize = batches.iter().map(|b| b.models.len()).sum();
+        if live == 0 || batches.len() > MAX_INSTANCE_BATCHES {
             return Ok(None);
         }
-        let total =
-            u32::try_from(total).map_err(|_| RenderError::Backend("too many instances".into()))?;
-        self.reserve(device, layouts, total)?;
+        let live =
+            u32::try_from(live).map_err(|_| RenderError::Backend("too many instances".into()))?;
+        let (starts, total) = self.layout(device, layouts, batches)?;
         let gpu = settings.gpu_cull && self.cull.is_some();
         let occlusion = gpu && settings.occlusion;
-        // Models of every bucket back to back, written straight into the queue's staging memory
-        // (one pass over 5 MB instead of a copy through a vector first).
-        let bytes = u64::from(total) * std::mem::size_of::<[[f32; 4]; 4]>() as u64;
-        let mut view = wgpu::BufferSize::new(bytes)
-            .and_then(|size| queue.write_buffer_with(&self.models, 0, size))
-            .ok_or_else(|| RenderError::Backend("instance staging unavailable".into()))?;
-        let mut at = 0usize;
-        for m in batches.iter().flat_map(|b| b.models.iter()) {
-            view.slice(at..at + 64)
-                .copy_from_slice(bytemuck::bytes_of(&m.to_cols_array()));
-            at += 64;
-        }
-        drop(view);
-        crate::frame_counters::upload(bytes);
+        let offset = settings.model_offset.to_array();
+        self.write_models(queue, batches, &starts, total, offset)?;
         let cull_frame = InstanceCullFrame::new(&settings.view_proj, settings.max_distance);
         let k = u32::try_from(batches.len()).unwrap_or(u32::MAX);
         self.buckets = k;
@@ -527,13 +798,27 @@ impl Instancer {
         let mut proxy_args = vec![0u32; batches.len() * MAX_SHADOW_LODS * 5];
         // One write for the draw uniforms of every bucket (a write per bucket cost 1.5 ms).
         let mut uniforms = vec![0u8; batches.len() * DRAW_UNIFORM_STRIDE as usize];
-        let mut start = 0u32;
         for (i, b) in batches.iter().enumerate() {
+            let start = starts[i];
             let count = b.models.len() as u32;
             let (first, index_count) = b.mesh.index.map_or((0, 0), |ix| (ix.first, ix.count));
             let mut visible = 0;
             if !gpu && index_count > 0 {
-                let keep = cull_instances(&cull_frame, b.bound_center, b.bound_radius, &b.models);
+                // The twin sees camera-relative models: the kernel's add, on the CPU.
+                let keep = if offset == [0.0; 3] {
+                    cull_instances(&cull_frame, b.bound_center, b.bound_radius, &b.models)
+                } else {
+                    let moved: Vec<engine_render::Mat4> = b
+                        .models
+                        .iter()
+                        .map(|m| {
+                            let mut m = *m;
+                            add_offset(&mut m, offset);
+                            m
+                        })
+                        .collect();
+                    cull_instances(&cull_frame, b.bound_center, b.bound_radius, &moved)
+                };
                 self.visible_staging.clear();
                 self.visible_staging.extend(keep.iter().map(|j| start + j));
                 visible = self.visible_staging.len() as u32;
@@ -552,7 +837,7 @@ impl Instancer {
                     b.bound_center.z,
                     b.bound_radius,
                 ],
-                range: [start, count, 0, 0],
+                range: [start, count, i as u32, 0],
             });
             args[i * 5] = index_count;
             args[i * 5 + 2] = first;
@@ -566,7 +851,16 @@ impl Instancer {
             let at = i * DRAW_UNIFORM_STRIDE as usize;
             uniforms[at..at + std::mem::size_of::<DrawUniform>()]
                 .copy_from_slice(bytemuck::bytes_of(&uniform));
-            let (bound, max_scale) = bucket_bound(b);
+            let held = &self.held[i];
+            let bound = (
+                [
+                    held.bound.0[0] + offset[0],
+                    held.bound.0[1] + offset[1],
+                    held.bound.0[2] + offset[2],
+                ],
+                held.bound.1,
+            );
+            let max_scale = held.max_scale;
             let mut lods = Vec::new();
             for (j, l) in b.shadow_lods.iter().take(MAX_SHADOW_LODS).enumerate() {
                 let (first, count) = l.mesh.index.map_or((0, 0), |ix| (ix.first, ix.count));
@@ -588,17 +882,28 @@ impl Instancer {
                 bound,
                 lods,
             });
-            start += count;
         }
         queue.write_buffer_counted(&self.batch_uniform, 0, &uniforms);
         if gpu {
-            queue.write_buffer_counted(&self.batch_tab, 0, bytemuck::cast_slice(&table));
+            // The kernel looks a bucket up by instance with a binary search: sorted by start.
+            table.sort_by_key(|t: &BatchData| t.range[0]);
+            write_changed(
+                queue,
+                &self.batch_tab,
+                &mut self.last_table,
+                bytemuck::cast_slice(&table),
+            );
             // Phase 2 arguments follow phase 1's.
             let mut both = args.clone();
             both.extend_from_slice(&args);
             queue.write_buffer_counted(&self.args, 0, bytemuck::cast_slice(&both));
             if draws.iter().any(|d| !d.lods.is_empty()) {
-                queue.write_buffer_counted(&self.proxy_args, 0, bytemuck::cast_slice(&proxy_args));
+                write_changed(
+                    queue,
+                    &self.proxy_args,
+                    &mut self.last_proxy,
+                    bytemuck::cast_slice(&proxy_args),
+                );
             }
             if occlusion {
                 self.ensure_hzb(device, size);
@@ -622,6 +927,7 @@ impl Instancer {
         Ok(Some(InstFrame {
             draws,
             total,
+            live,
             gpu,
             occlusion,
             shadow_cull: gpu && first_instance && settings.shadow_cull && self.cull.is_some(),
@@ -631,7 +937,7 @@ impl Instancer {
     /// Records the cull dispatch of `phase` (0, or 1 for the occlusion phase 2). `ts` writes the
     /// pass-boundary timestamps.
     pub(crate) fn record_cull(
-        &self,
+        &mut self,
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
         f: &InstFrame,
@@ -643,31 +949,36 @@ impl Instancer {
         else {
             return;
         };
-        let hzb = self
-            .hzb
-            .as_ref()
-            .filter(|_| phase == 1)
-            .map_or(&self.dummy_hzb, |h| &h.full);
-        let group = kernel.bind_resources(
-            device,
-            &[
-                self.frames[phase].as_entire_binding(),
-                self.models.as_entire_binding(),
-                self.batch_tab.as_entire_binding(),
-                self.args.as_entire_binding(),
-                self.visible.as_entire_binding(),
-                self.state.as_entire_binding(),
-                wgpu::BindingResource::TextureView(hzb),
-                self.flags.as_entire_binding(),
-                self.sums.as_entire_binding(),
-            ],
-        );
+        if self.cull_groups[phase].is_none() {
+            let hzb = self
+                .hzb
+                .as_ref()
+                .filter(|_| phase == 1)
+                .map_or(&self.dummy_hzb, |h| &h.full);
+            self.cull_groups[phase] = Some(kernel.bind_resources(
+                device,
+                &[
+                    self.frames[phase].as_entire_binding(),
+                    self.models.as_entire_binding(),
+                    self.batch_tab.as_entire_binding(),
+                    self.args.as_entire_binding(),
+                    self.visible.as_entire_binding(),
+                    self.state.as_entire_binding(),
+                    wgpu::BindingResource::TextureView(hzb),
+                    self.flags.as_entire_binding(),
+                    self.sums.as_entire_binding(),
+                ],
+            ));
+        }
+        let Some(group) = self.cull_groups[phase].as_ref() else {
+            return;
+        };
         // One pass, three dispatches: flags, prefix sums, ordered scatter (ADR-0121).
         let groups = [f.total.div_ceil(INSTANCE_CULL_WORKGROUP), 1, 1];
-        let mut pass = kernel.begin(encoder, &group, ts);
+        let mut pass = kernel.begin(encoder, group, ts);
         pass.dispatch_workgroups(groups[0], groups[1], groups[2]);
-        scan.dispatch_in(&mut pass, &group, [1, 1, 1]);
-        scatter.dispatch_in(&mut pass, &group, groups);
+        scan.dispatch_in(&mut pass, group, [1, 1, 1]);
+        scatter.dispatch_in(&mut pass, group, groups);
     }
 
     /// The draw group of shadow layer `layer` after [`Instancer::record_shadow_cull`].
@@ -761,9 +1072,10 @@ impl Instancer {
                     mapped_at_creation: false,
                 }),
                 groups,
+                cull_groups: HashMap::new(),
             });
         }
-        let Some(sh) = self.sh.as_ref() else {
+        let Some(sh) = self.sh.as_mut() else {
             return false;
         };
         let k = self.buckets;
@@ -795,37 +1107,47 @@ impl Instancer {
                 l * ARGS_STRIDE,
                 u64::from(k) * INDIRECT_ARGS_BYTES,
             );
-            let group = kernel.bind_resources(
-                device,
-                &[
-                    wgpu::BindingResource::Buffer(wgpu::BufferBinding {
-                        buffer: &sh.frames,
-                        offset: (u64::from(slot0) + l) * FRAME_STRIDE,
-                        size: wgpu::BufferSize::new(std::mem::size_of::<CullFrameData>() as u64),
-                    }),
-                    self.models.as_entire_binding(),
-                    self.batch_tab.as_entire_binding(),
-                    wgpu::BindingResource::Buffer(wgpu::BufferBinding {
-                        buffer: &sh.args,
-                        offset: l * ARGS_STRIDE,
-                        size: wgpu::BufferSize::new(ARGS_STRIDE),
-                    }),
-                    wgpu::BindingResource::Buffer(wgpu::BufferBinding {
-                        buffer: &sh.visible,
-                        offset: l * u64::from(self.capacity) * 4,
-                        size: wgpu::BufferSize::new(u64::from(self.capacity) * 4),
-                    }),
-                    self.state.as_entire_binding(),
-                    wgpu::BindingResource::TextureView(&self.dummy_hzb),
-                    self.flags.as_entire_binding(),
-                    self.sums.as_entire_binding(),
-                ],
-            );
+            let key = (slot0 + l as u32, l as u32);
+            if !sh.cull_groups.contains_key(&key) {
+                let group =
+                    kernel.bind_resources(
+                        device,
+                        &[
+                            wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                                buffer: &sh.frames,
+                                offset: (u64::from(slot0) + l) * FRAME_STRIDE,
+                                size: wgpu::BufferSize::new(
+                                    std::mem::size_of::<CullFrameData>() as u64
+                                ),
+                            }),
+                            self.models.as_entire_binding(),
+                            self.batch_tab.as_entire_binding(),
+                            wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                                buffer: &sh.args,
+                                offset: l * ARGS_STRIDE,
+                                size: wgpu::BufferSize::new(ARGS_STRIDE),
+                            }),
+                            wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                                buffer: &sh.visible,
+                                offset: l * u64::from(self.capacity) * 4,
+                                size: wgpu::BufferSize::new(u64::from(self.capacity) * 4),
+                            }),
+                            self.state.as_entire_binding(),
+                            wgpu::BindingResource::TextureView(&self.dummy_hzb),
+                            self.flags.as_entire_binding(),
+                            self.sums.as_entire_binding(),
+                        ],
+                    );
+                sh.cull_groups.insert(key, group);
+            }
+            let Some(group) = sh.cull_groups.get(&key) else {
+                continue;
+            };
             {
-                let mut pass = kernel.begin(encoder, &group, None);
+                let mut pass = kernel.begin(encoder, group, None);
                 pass.dispatch_workgroups(groups[0], groups[1], groups[2]);
-                scan.dispatch_in(&mut pass, &group, [1, 1, 1]);
-                scatter.dispatch_in(&mut pass, &group, groups);
+                scan.dispatch_in(&mut pass, group, [1, 1, 1]);
+                scatter.dispatch_in(&mut pass, group, groups);
             }
             // Where the layer draws a proxy, the bucket's index range is the proxy's (the kernel
             // wrote only the instance count and the first instance).
@@ -970,7 +1292,7 @@ impl Instancer {
         let table: Vec<BatchData> = (0..buckets)
             .map(|b| BatchData {
                 sphere: [c.x, c.y, c.z, input.radius],
-                range: [starts[b] as u32, (end(b) - starts[b]) as u32, 0, 0],
+                range: [starts[b] as u32, (end(b) - starts[b]) as u32, b as u32, 0],
             })
             .collect();
         queue.write_buffer_counted(&self.batch_tab, 0, bytemuck::cast_slice(&table));
@@ -985,6 +1307,7 @@ impl Instancer {
         let f = InstFrame {
             draws: Vec::new(),
             total,
+            live: total,
             gpu: true,
             occlusion: false,
             shadow_cull: false,

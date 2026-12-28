@@ -7,11 +7,13 @@
 use std::cell::Cell;
 
 thread_local! {
-    /// Draws, triangles, uploads, upload bytes.
-    static COUNTS: Cell<(u32, u64, u32, u64)> = const { Cell::new((0, 0, 0, 0)) };
+    /// Draws, triangles, uploads, upload bytes, compute bind groups created.
+    static COUNTS: Cell<Counts> = const { Cell::new((0, 0, 0, 0, 0)) };
 }
 
-fn add(f: impl FnOnce(&mut (u32, u64, u32, u64))) {
+type Counts = (u32, u64, u32, u64, u32);
+
+fn add(f: impl FnOnce(&mut Counts)) {
     COUNTS.with(|c| {
         let mut v = c.get();
         f(&mut v);
@@ -35,9 +37,14 @@ pub(crate) fn upload(bytes: u64) {
     });
 }
 
-/// Draws, triangles, uploads and upload bytes since the last call on this thread.
-pub(crate) fn take() -> (u32, u64, u32, u64) {
-    COUNTS.with(|c| c.replace((0, 0, 0, 0)))
+/// One bind group made by a compute kernel (`Kernel::bind`, `bind_resources`).
+pub(crate) fn bind_group() {
+    add(|v| v.4 += 1);
+}
+
+/// Draws, triangles, uploads, upload bytes and bind groups since the last call on this thread.
+pub(crate) fn take() -> Counts {
+    COUNTS.with(|c| c.replace((0, 0, 0, 0, 0)))
 }
 
 /// `Queue::write_buffer` that counts the call and its bytes.
@@ -63,11 +70,11 @@ mod tests {
         draw(300, 2);
         std::thread::spawn(|| {
             draw(30, 1);
-            assert_eq!(take(), (1, 10, 0, 0));
+            assert_eq!(take(), (1, 10, 0, 0, 0));
         })
         .join()
         .expect("thread");
-        assert_eq!(take(), (1, 200, 0, 0));
-        assert_eq!(take(), (0, 0, 0, 0));
+        assert_eq!(take(), (1, 200, 0, 0, 0));
+        assert_eq!(take(), (0, 0, 0, 0, 0));
     }
 }

@@ -23,7 +23,9 @@ struct Frame {
 };
 struct Batch {
   sphere: vec4<f32>,  // local bounding sphere centre and radius
-  range: vec4<u32>,   // x first instance, y instance count
+  // x first instance, y instance count, z the bucket's index in `args` (the table is sorted by
+  // first instance; slots between two buckets belong to none and are never visible)
+  range: vec4<u32>,
 };
 
 @group(0) @binding(0) var<uniform> frame: Frame;
@@ -120,6 +122,7 @@ fn cull_flags(
   var f = 0u;
   if (i < frame.counts.x) {
     let b = bucket_of(i);
+    let inside = i < batches[b].range.x + batches[b].range.y;
     let m = models[i];
     let c = (m * vec4<f32>(batches[b].sphere.xyz, 1.0)).xyz;
     let sc = max(length(m[0].xyz), max(length(m[1].xyz), length(m[2].xyz)));
@@ -133,11 +136,11 @@ fn cull_flags(
       want = seen && state[i] == 1u;
     } else {
       let was = state[i] == 1u;
-      let ok = seen && !occluded(s);
+      let ok = seen && inside && !occluded(s);
       state[i] = select(0u, 1u, ok);
       want = ok && !was;
     }
-    f = select(0u, 1u, want);
+    f = select(0u, 1u, want && inside);
     flags[i] = f;
   }
   sh[li] = f;
@@ -205,6 +208,6 @@ fn scatter(
     visible[first + mine - rank(first)] = i;
   }
   if (i == first) {
-    args[frame.counts.w + b * 5u + 1u] = rank(first + batches[b].range.y) - mine;
+    args[frame.counts.w + batches[b].range.z * 5u + 1u] = rank(first + batches[b].range.y) - mine;
   }
 }

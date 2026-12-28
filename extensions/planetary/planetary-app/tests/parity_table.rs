@@ -90,6 +90,7 @@ fn every_milestone_kernel_has_a_row() {
         "hzb_down.wgsl",
         "hzb_init.wgsl",
         "instance_cull.wgsl",
+        "instance_rebase.wgsl", // CPU twin: Mat4 translation + offset (f32 add); crates/engine-sdk/tests/instancing_gpu.rs
         "rt_denoise.wgsl",
         "rt_morph.wgsl",
         "taa.wgsl",

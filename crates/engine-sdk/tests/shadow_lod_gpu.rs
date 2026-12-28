@@ -89,7 +89,7 @@ impl App for Yard {
             material: mat,
             bound_center: center,
             bound_radius: radius,
-            items,
+            items: items.into(),
             // The proxy is 0.3 m smaller on every side before the scale: error 0.3.
             shadow_lods: if self.proxies {
                 vec![ShadowLod {

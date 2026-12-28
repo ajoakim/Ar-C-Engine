@@ -227,7 +227,8 @@ pub fn populate(
             });
         }
         out.lod.push(
-            LodBatch::new(levels, f.material, batch.items).map_err(|e| SdkError::App(e.into()))?,
+            LodBatch::new(levels, f.material, batch.items.to_vec())
+                .map_err(|e| SdkError::App(e.into()))?,
         );
     }
     Ok(out)
