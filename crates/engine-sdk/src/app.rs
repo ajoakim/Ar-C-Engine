@@ -511,6 +511,36 @@ pub trait App {
         scene: &mut SceneState,
     ) -> Result<(), SdkError>;
 
+    /// Opt in to the loading screen (v1.44, ADR-0157): the names of the slices `run_app` sets the
+    /// app up in. When this is not empty the window opens at once, shows a loading screen and
+    /// keeps handling events; each slice is one [`App::setup_slice`] call between event rounds, so
+    /// make no slice longer than you want the window to be unresponsive. Default: empty, and
+    /// [`App::setup`] runs before the window shows, as before.
+    fn setup_slices(&self) -> &'static [&'static str] {
+        &[]
+    }
+
+    /// CPU-only work to run on a worker thread while the loading screen shows (it must touch no GPU
+    /// object); its result reaches every [`App::setup_slice`]. Used only with [`App::setup_slices`].
+    fn load_cpu(&mut self) -> Option<crate::load::LoadJob> {
+        None
+    }
+
+    /// Slice `n` of the setup (render thread: GPU uploads, pipeline builds). `loaded` is what the
+    /// worker returned (`None` without a job). The default runs [`App::setup`] as slice 0.
+    ///
+    /// # Errors
+    /// Any error aborts startup.
+    fn setup_slice(
+        &mut self,
+        _n: u32,
+        _loaded: &mut Option<crate::load::Loaded>,
+        resources: &mut Resources<'_>,
+        scene: &mut SceneState,
+    ) -> Result<(), SdkError> {
+        self.setup(resources, scene)
+    }
+
     /// Frames `run_app` draws with a zero time step right after [`App::setup`], before the first
     /// event of the window loop (v1.41, ADR-0154): the lazily built render pipelines are made
     /// then, not in the first frame the user sees. Default 0 (the first frame builds them).

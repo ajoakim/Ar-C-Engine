@@ -832,6 +832,84 @@ fn wall_bake(
     )
 }
 
+/// Procedural maps baked ahead on a worker thread (the loading screen, ADR-0157): `build` takes
+/// the ones it needs and bakes the rest itself, so an empty set is always right.
+#[derive(Default)]
+pub struct Prebaked {
+    maps: BTreeMap<(MapKind, bool), MaterialMaps>,
+}
+
+/// Bake what `build` will ask for that needs no GPU: the procedural maps (one thread each), the
+/// photographic sets and the rock. `progress` gets one stage per item and is checked for the
+/// cancel of a closed window between them.
+///
+/// # Errors
+/// The cancel of the window.
+pub fn prebake(
+    photos: Option<Photos<'_>>,
+    weather: Weather,
+    progress: &engine_sdk::LoadProgress,
+) -> Result<Prebaked, SdkError> {
+    let max_px = photos.and_then(|p| p.max_px);
+    let root = photos.map(|p| p.dir);
+    let mut kinds = std::collections::BTreeSet::new();
+    let mut sets = std::collections::BTreeSet::new();
+    for s in ALL {
+        match (root, photo(s)) {
+            (Some(_), Some(p)) => {
+                sets.insert(p.set);
+            }
+            _ => {
+                if let Src::Maps(k) = def(s).src {
+                    kinds.insert(k);
+                }
+            }
+        }
+    }
+    if root.is_some() {
+        sets.insert("ground_meadow");
+    }
+    // The caller's one more stage is the town: it counts it too.
+    progress.begin((kinds.len() + sets.len() + 2) as u32);
+    let out = std::sync::Mutex::new(Prebaked::default());
+    std::thread::scope(|sc| {
+        let out = &out;
+        sc.spawn(|| {
+            progress.start("Baking the rock");
+            rock_maps();
+            progress.finish_one();
+        });
+        if let Some(root) = root {
+            for name in sets {
+                sc.spawn(move || {
+                    progress.start("Decoding photographs");
+                    cached_set(root, name, max_px);
+                    progress.finish_one();
+                });
+            }
+        }
+        for k in kinds {
+            sc.spawn(move || {
+                if progress.cancelled() {
+                    return;
+                }
+                progress.start("Baking materials");
+                let puddles = weather == Weather::Wet && k == MapKind::Cobbles;
+                let m = generate(k, puddles);
+                out.lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .maps
+                    .insert((k, puddles), m);
+                progress.finish_one();
+            });
+        }
+    });
+    progress.check()?;
+    Ok(out
+        .into_inner()
+        .unwrap_or_else(std::sync::PoisonError::into_inner))
+}
+
 /// The materials of one village, by kit surface, plus the ground and a charred set.
 pub struct Looks {
     /// Texture repeats per kit UV unit of each surface drawn from a photographic set (the others
@@ -1030,6 +1108,7 @@ pub fn build(
     pom: f32,
     wind: f32,
     detail: f32,
+    mut pre: Prebaked,
 ) -> Result<Looks, SdkError> {
     let photo_max_px = photos.and_then(|p| p.max_px);
     let photos = photos.map(|p| p.dir);
@@ -1094,10 +1173,12 @@ pub fn build(
                 packs.insert(p, load_maps(dir, p, true)?);
             }
             Src::Maps(k) if !maps.contains_key(&k) => {
-                maps.insert(
-                    k,
-                    generate(k, weather == Weather::Wet && k == MapKind::Cobbles),
-                );
+                let puddles = weather == Weather::Wet && k == MapKind::Cobbles;
+                let m = match pre.maps.remove(&(k, puddles)) {
+                    Some(m) => m,
+                    None => generate(k, puddles),
+                };
+                maps.insert(k, m);
             }
             _ => {}
         }

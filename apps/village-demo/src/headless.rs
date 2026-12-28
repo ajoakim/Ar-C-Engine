@@ -124,6 +124,60 @@ pub fn render_on(
     ))
 }
 
+/// Like `render`, but set up the way a window with a loading screen does (ADR-0157): the worker's
+/// job first, then the slices one by one. The picture must be the one `render` makes.
+///
+/// # Errors
+/// No adapter, a failed setup or frame.
+pub fn render_staged(opts: Options, frames: u32, step_s: f64) -> Result<Frame, SdkError> {
+    let size = opts.size;
+    let (backend, software) = backend(size)?;
+    let mut village = Village::new(opts);
+    let mut rt = Runtime::new(Engine::new(EngineConfig::default()), backend)?;
+    let job = village
+        .load_cpu()
+        .ok_or_else(|| SdkError::App("the village has no load job".into()))?;
+    let mut loaded = Some(job(&engine_sdk::LoadProgress::default())?);
+    for n in 0..village.setup_slices().len() as u32 {
+        rt.setup_slice(&mut village, n, &mut loaded)?;
+    }
+    for _ in 0..frames {
+        rt.frame(&mut village, step_s)?;
+    }
+    let rgba = rt
+        .backend()
+        .read_offscreen_rgba8()
+        .map_err(|e| SdkError::App(e.to_string()))?;
+    let device = rt.backend().describe_device();
+    Ok(Frame {
+        rgba,
+        size,
+        software,
+        device,
+    })
+}
+
+/// The loading screen at `fraction`, read back (what the window shows while the village loads).
+///
+/// # Errors
+/// No adapter or a failed frame.
+pub fn render_loading(size: (u32, u32), fraction: f32, stage: &str) -> Result<Frame, SdkError> {
+    let (backend, software) = backend(size)?;
+    let mut rt = Runtime::new(Engine::new(EngineConfig::default()), backend)?;
+    engine_sdk::show_loading(&mut rt, fraction, stage)?;
+    let rgba = rt
+        .backend()
+        .read_offscreen_rgba8()
+        .map_err(|e| SdkError::App(e.to_string()))?;
+    let device = rt.backend().describe_device();
+    Ok(Frame {
+        rgba,
+        size,
+        software,
+        device,
+    })
+}
+
 /// A named camera pose in the world.
 #[derive(Debug, Clone)]
 pub struct Pose {

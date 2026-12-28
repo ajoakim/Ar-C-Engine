@@ -7,7 +7,7 @@ use engine_platform::{
     HandlerError, InputEvent, LoopControl, PlatformError, PlatformHandler, PlatformWindow,
     WindowConfig,
 };
-use engine_render::RenderTarget;
+use engine_render::{RenderBackend, RenderTarget};
 use engine_render_wgpu::WgpuBackend;
 /// Whether the process expects a ray-tracing capable device (ignores surface support).
 pub use engine_render_wgpu::rt::ray_tracing_device_expected;
@@ -36,6 +36,10 @@ struct Host<A: App> {
     error: Option<SdkError>,
     present: PresentConfig,
     window: Option<PlatformWindow>,
+    /// The staged startup while the loading screen shows (`App::setup_slices`).
+    staged: Option<crate::load::Staged>,
+    /// Frames still to draw with a zero step after a staged setup (`App::warm_up_frames`).
+    warm_left: u32,
     #[cfg(feature = "egui-overlay")]
     overlay: crate::overlay::OverlayHost,
 }
@@ -60,7 +64,16 @@ impl<A: App> Host<A> {
             .ok_or_else(|| SdkError::App("window_ready called twice".into()))?;
         let mut runtime = Runtime::new(engine, backend)?;
         runtime.set_startup_info(startup);
-        runtime.setup(&mut self.app)?;
+        if self.app.setup_slices().is_empty() {
+            runtime.setup(&mut self.app)?;
+        } else {
+            // Show the loading screen at once; the slices run from `redraw`.
+            self.staged = Some(crate::load::Staged::start(&mut self.app));
+            self.warm_left = self.app.warm_up_frames();
+            self.runtime = Some(runtime);
+            self.window = Some(handle);
+            return Ok(());
+        }
         self.runtime = Some(runtime);
         self.window = Some(handle);
         for _ in 0..self.app.warm_up_frames() {
@@ -84,6 +97,19 @@ impl<A: App> PlatformHandler for Host<A> {
     }
 
     fn input(&mut self, event: InputEvent) {
+        if let Some(staged) = self.staged.as_mut() {
+            // The app is not set up yet: only the window's own events matter.
+            match event {
+                InputEvent::CloseRequested => staged.cancel(),
+                InputEvent::Resized { width, height } => {
+                    if let Some(rt) = self.runtime.as_mut() {
+                        rt.backend_mut().resize(width, height);
+                    }
+                }
+                _ => {}
+            }
+            return;
+        }
         #[cfg(feature = "egui-overlay")]
         {
             let scale = self
@@ -102,6 +128,26 @@ impl<A: App> PlatformHandler for Host<A> {
     fn redraw(&mut self, dt: f64) -> LoopControl {
         let Some(rt) = self.runtime.as_mut() else {
             return LoopControl::Continue;
+        };
+        if let Some(staged) = self.staged.as_mut() {
+            return match staged.step(rt, &mut self.app) {
+                Ok(false) => LoopControl::Continue,
+                Ok(true) => {
+                    self.staged = None;
+                    LoopControl::Continue
+                }
+                Err(e) => {
+                    engine_diagnostics::tracing::error!(error = %e, "loading failed");
+                    self.record(e);
+                    LoopControl::Exit
+                }
+            };
+        }
+        let dt = if self.warm_left > 0 {
+            self.warm_left -= 1;
+            0.0
+        } else {
+            dt
         };
         #[cfg(feature = "egui-overlay")]
         let result = {
@@ -136,6 +182,9 @@ impl<A: App> PlatformHandler for Host<A> {
     }
 
     fn exiting(&mut self) {
+        if let Some(staged) = self.staged.as_mut() {
+            staged.cancel();
+        }
         if let Some(rt) = self.runtime.as_mut()
             && let Err(e) = rt.shutdown()
         {
@@ -178,6 +227,8 @@ pub fn run_app<A: App>(app: A, config: AppConfig) -> Result<(), SdkError> {
         error: None,
         present: config.present,
         window: None,
+        staged: None,
+        warm_left: 0,
         #[cfg(feature = "egui-overlay")]
         overlay: crate::overlay::OverlayHost::default(),
     };

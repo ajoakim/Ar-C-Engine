@@ -877,3 +877,48 @@ fn the_walk_stays_inside_its_frame_budget() {
         r.text
     );
 }
+
+/// A village set up the way a window with a loading screen does it (a worker's prebuilt maps and
+/// buildings, then slice by slice, ADR-0157) is the village `setup` makes: the same picture.
+#[test]
+fn a_staged_setup_draws_the_same_picture_as_the_plain_one() {
+    if !have_adapter("staged_setup") {
+        return;
+    }
+    let opts = Options {
+        size: size(),
+        photo_max_px: software().then_some(256),
+        ..Options::default()
+    };
+    let (_, plain) = render(opts.clone(), frames(), 1.0 / 60.0).expect("plain");
+    let staged = village_demo::headless::render_staged(opts, frames(), 1.0 / 60.0).expect("staged");
+    assert_same(&plain, &staged, "staged setup against plain setup");
+}
+
+/// The loading screen shows its title, the stage and a bar that fills with the progress: lit
+/// pixels over a dark ground, more of them at 90 percent than at 10.
+#[test]
+fn the_loading_screen_draws_the_stage_and_a_bar() {
+    use village_demo::headless::render_loading;
+    if !have_adapter("loading_screen") {
+        return;
+    }
+    let size = (960, 540);
+    // The amber of the bar (the title and the stage are white and grey).
+    let lit = |f: &Frame| {
+        f.rgba
+            .chunks_exact(4)
+            .filter(|p| p[0] > 200 && p[1] > 150 && p[2] < 160)
+            .count()
+    };
+    let low = render_loading(size, 0.1, "Baking materials").expect("10 percent");
+    let high = render_loading(size, 0.9, "Trees on the hills").expect("90 percent");
+    if let Ok(dir) = std::env::var("ARC_SCENE_PNG_DIR") {
+        write_png(&std::path::Path::new(&dir).join("loading_10.png"), &low).expect("png");
+        write_png(&std::path::Path::new(&dir).join("loading_90.png"), &high).expect("png");
+    }
+    let (a, b) = (lit(&low), lit(&high));
+    println!("lit pixels: {a} at 10 percent, {b} at 90");
+    assert!(a > 200, "no bar drawn: {a} amber pixels");
+    assert!(b > a, "the bar did not fill: {a} then {b}");
+}

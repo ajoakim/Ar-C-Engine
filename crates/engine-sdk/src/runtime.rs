@@ -132,6 +132,26 @@ impl<B: RenderBackend> Runtime<B> {
         )
     }
 
+    /// Run slice `n` of the app's staged setup (see [`App::setup_slices`]).
+    ///
+    /// # Errors
+    /// Propagates the app's error.
+    pub fn setup_slice(
+        &mut self,
+        app: &mut dyn App,
+        n: u32,
+        loaded: &mut Option<crate::load::Loaded>,
+    ) -> Result<(), SdkError> {
+        app.setup_slice(
+            n,
+            loaded,
+            &mut Resources {
+                backend: &mut self.backend,
+            },
+            &mut self.scene,
+        )
+    }
+
     /// Deliver one input event (resizes also reach the backend).
     pub fn handle_input(&mut self, app: &mut dyn App, event: &InputEvent) {
         if let InputEvent::Resized { width, height } = *event {

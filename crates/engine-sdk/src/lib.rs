@@ -13,6 +13,7 @@ mod app;
 mod compute_runner;
 mod console;
 mod error;
+mod load;
 #[cfg(feature = "egui-overlay")]
 mod overlay;
 mod profile;
@@ -111,6 +112,7 @@ pub use engine_world::{
     load_scene_checked, save_scene,
 };
 pub use error::SdkError;
+pub use load::{LoadJob, LoadProgress, Loaded, loading_labels, show_loading};
 #[cfg(feature = "egui-overlay")]
 pub use overlay::OverlayHost;
 pub use profile::{FrameProfiler, Stat};

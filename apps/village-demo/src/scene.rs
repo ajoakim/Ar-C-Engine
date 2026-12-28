@@ -269,9 +269,26 @@ pub struct Village {
     pub static_triangles: usize,
     /// Wall time of the phases of `setup`, in milliseconds (for the benchmark report).
     pub setup_ms: Vec<(&'static str, f64)>,
+    /// Between the slices of a staged setup: the materials and the town.
+    staging: Option<Staging>,
     profiler: Option<engine_sdk::FrameProfiler>,
     /// The first presented frames in ms (`--profile`; warm-up frames, whose step is 0, are not in it).
     first_frames: Vec<f64>,
+}
+
+/// What the slices of `setup` hand on.
+/// What the worker thread of a loading screen hands to the slices.
+struct Prebuilt {
+    looks: look::Prebaked,
+    houses: build::Houses,
+}
+
+struct Staging {
+    looks: look::Looks,
+    houses: Option<build::Houses>,
+    clear: [f32; 2],
+    built: Option<Assembled>,
+    started: std::time::Instant,
 }
 
 fn ms_since(t: std::time::Instant) -> f64 {
@@ -300,6 +317,7 @@ impl Village {
             quit: false,
             static_triangles: 0,
             setup_ms: Vec::new(),
+            staging: None,
             profiler: opts_profile.then(|| engine_sdk::FrameProfiler::new(240)),
             first_frames: Vec::new(),
         }
@@ -367,16 +385,19 @@ impl Village {
 /// Presented frames whose times `--profile` prints once.
 const FIRST_FRAMES: usize = 8;
 
-impl App for Village {
-    fn warm_up_frames(&self) -> u32 {
-        // The first frames build the render pipelines: they are drawn before the window shows.
-        3
-    }
-
-    fn setup(&mut self, res: &mut Resources<'_>, scene: &mut SceneState) -> Result<(), SdkError> {
-        let snow = self.opts.weather == Weather::Snow;
+impl Village {
+    fn slice_looks(
+        &mut self,
+        loaded: &mut Option<engine_sdk::Loaded>,
+        res: &mut Resources<'_>,
+        scene: &mut SceneState,
+    ) -> Result<(), SdkError> {
         let night = sky::night(self.opts.sun_deg);
         let started = std::time::Instant::now();
+        let (pre, houses) = match loaded.take().and_then(|l| l.downcast::<Prebuilt>().ok()) {
+            Some(b) => (b.looks, Some(b.houses)),
+            None => (look::Prebaked::default(), None),
+        };
         let looks = look::build(
             res,
             scene,
@@ -391,9 +412,33 @@ impl App for Village {
             self.opts.pom,
             self.opts.wind,
             self.opts.detail,
+            pre,
         )?;
         self.setup_ms
             .push(("materials and textures", ms_since(started)));
+        self.staging = Some(Staging {
+            looks,
+            houses,
+            clear: [1.0e9; 2],
+            built: None,
+            started,
+        });
+        Ok(())
+    }
+
+    fn slice_town(
+        &mut self,
+        res: &mut Resources<'_>,
+        scene: &mut SceneState,
+    ) -> Result<(), SdkError> {
+        let snow = self.opts.weather == Weather::Snow;
+        let night = sky::night(self.opts.sun_deg);
+        let mut st = self
+            .staging
+            .take()
+            .ok_or_else(|| SdkError::App("town before materials".into()))?;
+        let (looks, started) = (&st.looks, st.started);
+        let houses = st.houses.take();
         let dummy = build::Tavern {
             at: Vec3::ZERO,
             yaw: 0.0,
@@ -418,7 +463,7 @@ impl App for Village {
         let built = build::assemble(
             res,
             scene,
-            &looks,
+            looks,
             build::Dressing {
                 snow,
                 wet: self.opts.weather == Weather::Wet,
@@ -428,9 +473,30 @@ impl App for Village {
             },
             night,
             clear,
+            houses,
         )?;
         self.setup_ms
             .push(("town geometry and upload", ms_since(started)));
+        st.clear = clear;
+        st.built = Some(built);
+        self.staging = Some(st);
+        Ok(())
+    }
+
+    fn slice_rest(
+        &mut self,
+        res: &mut Resources<'_>,
+        scene: &mut SceneState,
+    ) -> Result<(), SdkError> {
+        let snow = self.opts.weather == Weather::Snow;
+        let st = self
+            .staging
+            .take()
+            .ok_or_else(|| SdkError::App("rest before town".into()))?;
+        let (looks, started) = (st.looks, st.started);
+        let built = st
+            .built
+            .ok_or_else(|| SdkError::App("rest before town".into()))?;
         self.static_triangles = built.triangles;
         sky::setup(
             scene,
@@ -566,6 +632,90 @@ impl App for Village {
         }
         self.game = Some(game);
         self.setup_ms.push(("setup total", ms_since(started)));
+        if self.opts.profile {
+            println!("setup (ms): {:.0?}", self.setup_ms);
+        }
+        Ok(())
+    }
+}
+
+impl App for Village {
+    fn warm_up_frames(&self) -> u32 {
+        // The first frames build the render pipelines: they are drawn before the window shows.
+        3
+    }
+
+    fn setup_slices(&self) -> &'static [&'static str] {
+        &[
+            "Materials and textures",
+            "Town geometry",
+            "Trees on the hills",
+            "Trees by the town and the vines",
+            "Grass and wildflowers",
+            "Meadow cover",
+            "Climbers and the horizon",
+            "Sky, lights and props",
+        ]
+    }
+
+    fn load_cpu(&mut self) -> Option<engine_sdk::LoadJob> {
+        let photo = self.opts.photo.clone();
+        let (max_px, weather) = (self.opts.photo_max_px, self.opts.weather);
+        Some(Box::new(move |progress| {
+            let photos = photo.as_deref().map(|dir| look::Photos { dir, max_px });
+            // The materials' maps and the town's buildings are independent: two threads.
+            let (looks, houses) = std::thread::scope(|sc| {
+                let h = sc.spawn(|| {
+                    progress.start("Building the town");
+                    let h = build::houses();
+                    progress.finish_one();
+                    h
+                });
+                (look::prebake(photos, weather, progress), h.join())
+            });
+            let houses = houses.map_err(|_| SdkError::App("the town builder panicked".into()))?;
+            progress.check()?;
+            Ok(Box::new(Prebuilt {
+                looks: looks?,
+                houses,
+            }) as engine_sdk::Loaded)
+        }))
+    }
+
+    fn setup_slice(
+        &mut self,
+        n: u32,
+        loaded: &mut Option<engine_sdk::Loaded>,
+        res: &mut Resources<'_>,
+        scene: &mut SceneState,
+    ) -> Result<(), SdkError> {
+        let t = std::time::Instant::now();
+        let done = match n {
+            0 => self.slice_looks(loaded, res, scene),
+            1 => self.slice_town(res, scene),
+            n if (n as usize) < 2 + build::FOLIAGE_PARTS => {
+                let missing = || SdkError::App("foliage before the town".into());
+                let st = self.staging.as_mut().ok_or_else(missing)?;
+                let built = st.built.as_mut().ok_or_else(missing)?;
+                build::assemble_foliage(res, scene, &st.looks, built, st.clear, n as usize - 2)
+            }
+            _ => self.slice_rest(res, scene),
+        };
+        if self.opts.profile {
+            println!(
+                "slice {n} ({}): {:.0} ms",
+                self.setup_slices()[n as usize],
+                ms_since(t)
+            );
+        }
+        done
+    }
+
+    fn setup(&mut self, res: &mut Resources<'_>, scene: &mut SceneState) -> Result<(), SdkError> {
+        let mut loaded = None;
+        for n in 0..self.setup_slices().len() as u32 {
+            self.setup_slice(n, &mut loaded, res, scene)?;
+        }
         Ok(())
     }
 
