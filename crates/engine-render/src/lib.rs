@@ -115,8 +115,8 @@ pub use ibl::{
 pub use instancing::{
     ExtractedBatch, INSTANCE_CULL_WORKGROUP, InstanceBatch, InstanceCullFrame, InstanceCullInput,
     InstanceCullWorkload, InstanceModelCache, InstanceSettings, InstanceTransform,
-    MAX_INSTANCE_BATCHES, MAX_SHADOW_LODS, ShadowLod, bounding_sphere, cull_instances,
-    extract_instances, instance_visible,
+    MAX_INSTANCE_BATCHES, MAX_SHADOW_LODS, ModelOffset, ShadowLod, bounding_sphere, cull_instances,
+    extract_instances, instance_visible, rebase_model,
 };
 pub use light::{
     ExtractedLight, Light, LightKind, MAX_LIGHTS, MAX_POOL_LIGHTS, attenuation, extract_lights,

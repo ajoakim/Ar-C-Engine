@@ -10,7 +10,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use engine_math::{FrameRegistry, Vec3, WorldPos};
+use engine_math::{DVec3, FrameRegistry, Vec3, WorldPos};
 use glam::{Mat4, Quat, Vec4};
 
 use crate::camera::Camera;
@@ -103,8 +103,10 @@ pub struct ExtractedBatch {
     pub bound_center: Vec3,
     /// Local bounding sphere radius.
     pub bound_radius: f32,
-    /// Model matrices relative to the cache's anchor (`InstanceSettings::model_offset` moves
-    /// them to the camera); shared so the backend can tell an unchanged bucket by its pointer.
+    /// Model matrices relative to the cache's anchor, translation as a sum of two f32 (`w_axis`
+    /// the high part, the `w` of the three axis columns the low part), so that
+    /// [`rebase_model`] with `InstanceSettings::model_offset` gives the camera-relative matrix
+    /// of the f64 subtraction; shared so the backend can tell an unchanged bucket by its pointer.
     pub models: Arc<[Mat4]>,
     /// Proxies for the far shadow cascades, at most [`MAX_SHADOW_LODS`].
     pub shadow_lods: Vec<ShadowLod>,
@@ -129,9 +131,9 @@ pub struct InstanceSettings {
     /// Skip the non-instanced draws whose mesh bounds (`RenderBackend::set_mesh_bounds`) lie
     /// outside the camera frustum in the scene pass (default off: every draw is recorded).
     pub draw_cull: bool,
-    /// Added to the translation of every extracted model (f32, exact), the vector from the
-    /// camera to the anchor the models are relative to; zero for camera-relative models.
-    pub model_offset: Vec3,
+    /// The vector from the camera to the anchor the extracted models are relative to (zero for
+    /// camera-relative models with the low part of the translation zero).
+    pub model_offset: ModelOffset,
 }
 
 impl Default for InstanceSettings {
@@ -143,9 +145,60 @@ impl Default for InstanceSettings {
             occlusion: false,
             shadow_cull: false,
             draw_cull: false,
-            model_offset: Vec3::ZERO,
+            model_offset: ModelOffset::default(),
         }
     }
+}
+
+/// A vector of f64 metres as the sum of two f32 (`hi + lo`, `lo` the rounding error of `hi`).
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct ModelOffset {
+    /// The vector rounded to f32.
+    pub hi: Vec3,
+    /// What the rounding left.
+    pub lo: Vec3,
+}
+
+impl ModelOffset {
+    /// Splits `v`.
+    #[must_use]
+    pub fn new(v: DVec3) -> Self {
+        let hi = v.as_vec3();
+        Self {
+            hi,
+            lo: (v - hi.as_dvec3()).as_vec3(),
+        }
+    }
+}
+
+/// `a + b` and its rounding error, exactly (Knuth's two-sum; the WGSL kernel does the same).
+fn two_sum(a: f32, b: f32) -> (f32, f32) {
+    let s = a + b;
+    let bb = s - a;
+    (s, (a - (s - bb)) + (b - bb))
+}
+
+/// The camera-relative matrix of an anchored model (see [`ExtractedBatch::models`]): the
+/// translation `hi + lo + offset.hi + offset.lo` summed in f32 with the two-sum, so it is the f32
+/// nearest the exact value except for ties, and the axis columns' `w` cleared. The CPU twin of
+/// `instance_rebase.wgsl`, operation for operation.
+#[must_use]
+pub fn rebase_model(m: &Mat4, o: ModelOffset) -> Mat4 {
+    let (hi, lo) = (
+        m.w_axis.truncate(),
+        Vec3::new(m.x_axis.w, m.y_axis.w, m.z_axis.w),
+    );
+    let mut t = [0.0f32; 3];
+    for k in 0..3 {
+        let (s, e) = two_sum(hi[k], o.hi[k]);
+        t[k] = s + (e + (lo[k] + o.lo[k]));
+    }
+    let mut out = *m;
+    out.x_axis.w = 0.0;
+    out.y_axis.w = 0.0;
+    out.z_axis.w = 0.0;
+    out.w_axis = Vec3::from(t).extend(m.w_axis.w);
+    out
 }
 
 type CachedModels = (Arc<[InstanceTransform]>, Arc<[Mat4]>);
@@ -177,8 +230,9 @@ fn build_models(
 ) -> Result<Arc<[Mat4]>, RenderError> {
     let mut models = Vec::with_capacity(items.len());
     for t in items {
-        let rel = frames.camera_relative_f32(t.position, anchor)?;
-        let m = Mat4::from_scale_rotation_translation(t.scale, t.rotation, rel);
+        let rel = ModelOffset::new(frames.delta(anchor, t.position)?);
+        let mut m = Mat4::from_scale_rotation_translation(t.scale, t.rotation, rel.hi);
+        (m.x_axis.w, m.y_axis.w, m.z_axis.w) = (rel.lo.x, rel.lo.y, rel.lo.z);
         if !m.is_finite() {
             return Err(RenderError::NonFiniteTransform);
         }
@@ -187,8 +241,8 @@ fn build_models(
     Ok(models.into())
 }
 
-/// Extract the batches' models (positions subtracted in f64 before the f32 cast, relative to the
-/// cache's anchor) and the offset to add to move them to the camera.
+/// Extract the batches' models (positions subtracted in f64 before the f32 split, relative to the
+/// cache's anchor) and the offset that moves them to the camera (`rebase_model`).
 ///
 /// # Errors
 /// Fails on a non-finite transform, an unknown material or more than [`MAX_INSTANCE_BATCHES`].
@@ -199,7 +253,7 @@ pub fn extract_instances(
     materials: &MaterialTable,
     pipeline: PipelineId,
     cache: &mut InstanceModelCache,
-) -> Result<(Vec<ExtractedBatch>, Vec3), RenderError> {
+) -> Result<(Vec<ExtractedBatch>, ModelOffset), RenderError> {
     if batches.len() > MAX_INSTANCE_BATCHES {
         return Err(RenderError::TooManyDraws {
             count: batches.len(),
@@ -209,15 +263,16 @@ pub fn extract_instances(
     let offset = cache
         .anchor
         .filter(|_| cache.revision == frames.revision())
-        .and_then(|a| frames.camera_relative_f32(a, camera.position).ok())
-        .filter(|o| o.is_finite() && o.length() <= REANCHOR_M);
+        .and_then(|a| frames.delta(camera.position, a).ok())
+        .filter(|o| o.is_finite() && o.length() <= f64::from(REANCHOR_M))
+        .map(ModelOffset::new);
     let (anchor, offset) = match (cache.anchor, offset) {
         (Some(a), Some(o)) => (a, o),
         _ => {
             cache.anchor = Some(camera.position);
             cache.revision = frames.revision();
             cache.entries.clear();
-            (camera.position, Vec3::ZERO)
+            (camera.position, ModelOffset::default())
         }
     };
     // Batches whose models are not cached, built on a few threads from 8192 instances (one matrix
@@ -492,12 +547,12 @@ mod tests {
         let pipe = PipelineId::from_raw(1);
         let (first, o0) =
             extract_instances(&f, &at_cam(0.0), &batches, &mats, pipe, &mut cache).expect("a");
-        assert_eq!(o0, Vec3::ZERO, "the first camera is the anchor");
+        assert_eq!(o0, ModelOffset::default(), "the first camera is the anchor");
         let (second, o1) =
             extract_instances(&f, &at_cam(37.5), &batches, &mats, pipe, &mut cache).expect("b");
         assert!(Arc::ptr_eq(&first[0].models, &second[0].models), "reused");
-        assert_eq!(o1, Vec3::new(-37.5, 0.0, 0.0));
-        let moved = second[0].models[4].w_axis.truncate() + o1;
+        assert_eq!(o1.hi, Vec3::new(-37.5, 0.0, 0.0));
+        let moved = rebase_model(&second[0].models[4], o1).w_axis.truncate();
         assert_eq!(moved, Vec3::new(4.0 - 37.5, 2.0, -3.0));
         // New items are built again; a camera past the limit takes the anchor with it.
         let other = vec![batch(&f, m, 10)];
@@ -513,7 +568,7 @@ mod tests {
             &mut cache,
         )
         .expect("d");
-        assert_eq!(o2, Vec3::ZERO);
+        assert_eq!(o2, ModelOffset::default());
         assert!(!Arc::ptr_eq(&third[0].models, &far[0].models));
     }
 

@@ -12,8 +12,8 @@ use std::sync::Arc;
 
 use engine_render::{
     ExtractedBatch, GpuCapabilities, INSTANCE_CULL_WORKGROUP, InstanceCullFrame, InstanceCullInput,
-    InstanceSettings, MAX_INSTANCE_BATCHES, MAX_SHADOW_LODS, MeshHandle, PipelineId, RenderError,
-    TextureId, cull_instances,
+    InstanceSettings, MAX_INSTANCE_BATCHES, MAX_SHADOW_LODS, MeshHandle, ModelOffset, PipelineId,
+    RenderError, TextureId, cull_instances, rebase_model,
 };
 
 use crate::compute::{AsyncReadback, Binding, INDIRECT_ARGS_BYTES, Kernel, KernelCache};
@@ -42,7 +42,8 @@ struct BatchData {
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct RebaseData {
-    offset: [f32; 4],
+    offset_hi: [f32; 4],
+    offset_lo: [f32; 4],
     count: [u32; 4],
 }
 
@@ -250,13 +251,6 @@ fn storage(
         usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST | extra,
         mapped_at_creation: false,
     })
-}
-
-/// The rebase kernel's add: the translation column plus the camera offset, f32 per component.
-fn add_offset(m: &mut engine_render::Mat4, o: [f32; 3]) {
-    m.w_axis.x += o[0];
-    m.w_axis.y += o[1];
-    m.w_axis.z += o[2];
 }
 
 /// `write_buffer` unless `data` is what the buffer was last given through `last`.
@@ -660,7 +654,7 @@ impl Instancer {
         batches: &[ExtractedBatch],
         starts: &[u32],
         total: u32,
-        offset: [f32; 3],
+        offset: ModelOffset,
     ) -> Result<(), RenderError> {
         let direct = self.rebase.is_none();
         let mut old = std::mem::take(&mut self.held).into_iter();
@@ -686,10 +680,7 @@ impl Instancer {
         let staging = || RenderError::Backend("instance staging unavailable".into());
         let fill = |view: &mut wgpu::QueueWriteBufferView, at: usize, b: &ExtractedBatch| {
             for (k, m) in b.models.iter().enumerate() {
-                let mut m = *m;
-                if direct {
-                    add_offset(&mut m, offset);
-                }
+                let m = if direct { rebase_model(m, offset) } else { *m };
                 let at = at + k * 64;
                 view.slice(at..at + 64)
                     .copy_from_slice(bytemuck::bytes_of(&m.to_cols_array()));
@@ -724,7 +715,8 @@ impl Instancer {
         self.held = held;
         if !direct {
             let data = RebaseData {
-                offset: [offset[0], offset[1], offset[2], 0.0],
+                offset_hi: offset.hi.extend(1.0).to_array(),
+                offset_lo: offset.lo.extend(0.0).to_array(),
                 count: [total, 0, 0, 0],
             };
             write_changed(
@@ -785,7 +777,7 @@ impl Instancer {
         let (starts, total) = self.layout(device, layouts, batches)?;
         let gpu = settings.gpu_cull && self.cull.is_some();
         let occlusion = gpu && settings.occlusion;
-        let offset = settings.model_offset.to_array();
+        let offset = settings.model_offset;
         self.write_models(queue, batches, &starts, total, offset)?;
         let cull_frame = InstanceCullFrame::new(&settings.view_proj, settings.max_distance);
         let k = u32::try_from(batches.len()).unwrap_or(u32::MAX);
@@ -804,21 +796,10 @@ impl Instancer {
             let (first, index_count) = b.mesh.index.map_or((0, 0), |ix| (ix.first, ix.count));
             let mut visible = 0;
             if !gpu && index_count > 0 {
-                // The twin sees camera-relative models: the kernel's add, on the CPU.
-                let keep = if offset == [0.0; 3] {
-                    cull_instances(&cull_frame, b.bound_center, b.bound_radius, &b.models)
-                } else {
-                    let moved: Vec<engine_render::Mat4> = b
-                        .models
-                        .iter()
-                        .map(|m| {
-                            let mut m = *m;
-                            add_offset(&mut m, offset);
-                            m
-                        })
-                        .collect();
-                    cull_instances(&cull_frame, b.bound_center, b.bound_radius, &moved)
-                };
+                // The twin sees camera-relative models: the kernel's rebase, on the CPU.
+                let moved: Vec<engine_render::Mat4> =
+                    b.models.iter().map(|m| rebase_model(m, offset)).collect();
+                let keep = cull_instances(&cull_frame, b.bound_center, b.bound_radius, &moved);
                 self.visible_staging.clear();
                 self.visible_staging.extend(keep.iter().map(|j| start + j));
                 visible = self.visible_staging.len() as u32;
@@ -854,9 +835,9 @@ impl Instancer {
             let held = &self.held[i];
             let bound = (
                 [
-                    held.bound.0[0] + offset[0],
-                    held.bound.0[1] + offset[1],
-                    held.bound.0[2] + offset[2],
+                    held.bound.0[0] + offset.hi.x,
+                    held.bound.0[1] + offset.hi.y,
+                    held.bound.0[2] + offset.hi.z,
                 ],
                 held.bound.1,
             );
@@ -1359,5 +1340,113 @@ impl Instancer {
     /// Whether the kernel can run (compute capability and workgroup limits).
     pub(crate) fn gpu_available(&self) -> bool {
         self.cull.is_some()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The rebase kernel returns, bit for bit, what `engine_render::rebase_model` returns, on
+    /// translations and offsets of hundreds of metres whose low parts matter.
+    #[test]
+    fn the_rebase_kernel_matches_its_cpu_twin() {
+        let mut seed = 0x9e37_79b9_u32;
+        let mut unit = move || {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (seed >> 8) as f32 / (1 << 24) as f32 * 2.0 - 1.0
+        };
+        let mut cases = Vec::new();
+        for _ in 0..300 {
+            let v3 = |s: f32, u: &mut dyn FnMut() -> f32| {
+                glam::DVec3::new(f64::from(u() * s), f64::from(u() * s), f64::from(u() * s))
+                    + glam::DVec3::new(0.1234567890123, 0.2345678901234, 0.3456789012345)
+            };
+            let rel = ModelOffset::new(v3(700.0, &mut unit));
+            let off = ModelOffset::new(v3(900.0, &mut unit));
+            let m = engine_render::Mat4::from_cols(
+                glam::Vec4::new(unit(), unit(), unit(), rel.lo.x),
+                glam::Vec4::new(unit(), unit(), unit(), rel.lo.y),
+                glam::Vec4::new(unit(), unit(), unit(), rel.lo.z),
+                rel.hi.extend(1.0),
+            );
+            cases.push((m, off));
+        }
+        let input: Vec<[f32; 4]> = cases
+            .iter()
+            .flat_map(|(m, o)| {
+                [
+                    o.hi.extend(1.0).to_array(),
+                    o.lo.extend(0.0).to_array(),
+                    m.x_axis.to_array(),
+                    m.y_axis.to_array(),
+                    m.z_axis.to_array(),
+                    m.w_axis.to_array(),
+                ]
+            })
+            .collect();
+        let src = format!(
+            "{}{}",
+            include_str!("shaders/instance_rebase.wgsl")
+                .split("// ---- kernel")
+                .next()
+                .unwrap_or_default(),
+            "@group(0) @binding(0) var<storage, read> inp: array<vec4<f32>>;
+@group(0) @binding(1) var<storage, read_write> out: array<vec4<f32>>;
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) id: vec3<u32>) {
+  let b = id.x * 6u;
+  if (b + 6u > arrayLength(&inp)) { return; }
+  let r = rebase(mat4x4<f32>(inp[b + 2u], inp[b + 3u], inp[b + 4u], inp[b + 5u]), inp[b].xyz, inp[b + 1u].xyz, inp[b].w);
+  out[b] = r[0]; out[b + 1u] = r[1]; out[b + 2u] = r[2]; out[b + 3u] = r[3];
+}"
+        );
+        let mut ran = 0;
+        for software in [false, true] {
+            let Some((device, queue, name)) = crate::test_util::device(software) else {
+                println!("SKIP instance_rebase ({software}): no adapter");
+                continue;
+            };
+            let got = crate::cloud_shape::run_kernel(&device, &queue, &src, &input);
+            let mut wrong = 0;
+            for (k, (m, o)) in cases.iter().enumerate() {
+                let want = rebase_model(m, *o);
+                let g: Vec<[f32; 4]> = got[k * 6..k * 6 + 4].to_vec();
+                let w = [want.x_axis, want.y_axis, want.z_axis, want.w_axis].map(|c| c.to_array());
+                if g != w && wrong < 3 {
+                    println!(
+                        "case {k}: got {g:?}
+ want {w:?}"
+                    );
+                }
+                wrong += usize::from(g != w);
+            }
+            // And the twin is the f32 nearest the exact (f64) camera-relative translation.
+            let off_by_one: usize = cases
+                .iter()
+                .map(|(m, o)| {
+                    let lo = glam::DVec3::new(
+                        f64::from(m.x_axis.w),
+                        f64::from(m.y_axis.w),
+                        f64::from(m.z_axis.w),
+                    );
+                    let exact =
+                        m.w_axis.truncate().as_dvec3() + lo + o.hi.as_dvec3() + o.lo.as_dvec3();
+                    let got = rebase_model(m, *o).w_axis.truncate();
+                    (0..3).filter(|&k| got[k] != exact[k] as f32).count()
+                })
+                .sum();
+            assert!(
+                off_by_one <= 2,
+                "{off_by_one} of 900 components not the nearest f32"
+            );
+            println!(
+                "instance rebase on {name}: {wrong} of {} differ",
+                cases.len()
+            );
+            assert_eq!(wrong, 0, "{name}");
+            ran += 1;
+        }
+        println!("ran on {ran} adapters");
     }
 }
