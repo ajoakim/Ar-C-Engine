@@ -751,8 +751,8 @@ fn wall_face(
         for j in 0..courses {
             let (y0, y1) = (step * j as f32, step * (j + 1) as f32 - 0.02);
             let w = if j % 2 == 0 { 0.5 } else { 0.3 };
-            q.cuboid(v(0.0, y0, -0.03), v(w, y1, 0.08), 1.0);
-            q.cuboid(v(len - w, y0, -0.03), v(len, y1, 0.08), 1.0);
+            dressed_stone(q, [0.0, y0, -0.03], [w, y1, 0.08], 0.018, look.seed + 5000 + 2 * j);
+            dressed_stone(q, [len - w, y0, -0.03], [len, y1, 0.08], 0.018, look.seed + 5001 + 2 * j);
         }
     }
     for (k, s) in slots.iter().enumerate() {
@@ -977,6 +977,99 @@ fn wall_face(
         }
     }
     slots
+}
+
+/// A dressed stone from `lo` to `hi` whose four edges along z are chamfered by `bevel` (its front
+/// face is an octagon with a slanted rim that catches the light), with its own piece of the
+/// stone texture chosen by `seed` (v1.44, ADR-0157).
+fn dressed_stone(m: &mut MeshBuilder, lo: [f32; 3], hi: [f32; 3], bevel: f32, seed: u32) {
+    let (w, h) = (hi[0] - lo[0], hi[1] - lo[1]);
+    let b = bevel.min(w * 0.4).min(h * 0.4);
+    let mut tmp = MeshBuilder::new();
+    tmp.extrude(
+        &[
+            [b, 0.0],
+            [w - b, 0.0],
+            [w, b],
+            [w, h - b],
+            [w - b, h],
+            [b, h],
+            [0.0, h - b],
+            [0.0, b],
+        ],
+        lo[2],
+        hi[2],
+        1.0,
+    );
+    let (ou, ov) = (hash01(seed, 1), hash01(seed, 2));
+    for vx in &mut tmp.vertices {
+        vx.uv = [vx.uv[0] + ou, vx.uv[1] + ov];
+    }
+    m.append_at(&tmp, v(lo[0], lo[1], 0.0));
+}
+
+/// The base course of a house of `w` by `d` metres: a core 2.5 cm proud of the wall and below it,
+/// and two courses of ashlar stones 0.3 to 0.75 m long, 3.5 to 7.5 cm deep, with chamfered edges
+/// and a 2 cm joint, each with its own piece of the stone texture.
+fn plinth(out: &mut Parts, w: f32, d: f32, seed: u32) {
+    let (hw, hd, inset) = (w * 0.5, d * 0.5, 0.025);
+    out.on(Surface::Stone).cuboid(
+        v(-hw - inset, -1.2, -hd - inset),
+        v(hw + inset, 0.27, hd + inset),
+        0.9,
+    );
+    // (outward direction, rotation about y, start along the run, run length, fixed offset)
+    let sides: [(Quat, f32, f32, bool, f32); 4] = [
+        (Quat::from_rotation_y(-FRAC_PI_2), -hw - 2.0 * inset - 0.1, w + 2.0 * (inset + 0.1), true, hd + inset),
+        (Quat::from_rotation_y(FRAC_PI_2), -hw - 2.0 * inset - 0.1, w + 2.0 * (inset + 0.1), true, -hd - inset),
+        (Quat::IDENTITY, -hd - inset, d + 2.0 * inset, false, hw + inset),
+        (Quat::from_rotation_y(PI), -hd - inset, d + 2.0 * inset, false, -hw - inset),
+    ];
+    let courses = [(-0.04f32, 0.115f32), (0.125, 0.27)];
+    let mut k = 0u32;
+    for (side, (rot, start, run, along_x, off)) in sides.into_iter().enumerate() {
+        for (c, (y0, y1)) in courses.into_iter().enumerate() {
+            // A running bond: every second course starts half a stone in.
+            let mut at = start - 0.3 * (c as f32) * hash01(seed + side as u32, 3000 + c as u32);
+            while at < start + run {
+                let kk = k;
+                let r = |j: u32| hash01(seed.wrapping_add(8800), kk * 9 + j);
+                k += 1;
+                let len = 0.3 + 0.45 * r(0);
+                let l = len.min(start + run - at).max(0.12);
+                let depth = 0.035 + 0.04 * r(1);
+                let (hh, bevel) = (y1 - y0 - 0.02 * r(2), 0.012 + 0.008 * r(3));
+                let b = depth;
+                let mut tmp = MeshBuilder::new();
+                tmp.extrude(
+                    &[
+                        [0.0, 0.0],
+                        [b - bevel, 0.0],
+                        [b, bevel],
+                        [b, hh - bevel],
+                        [b - bevel, hh],
+                        [0.0, hh],
+                    ],
+                    0.0,
+                    l - 0.02,
+                    0.9,
+                );
+                let (ou, ov) = (r(4), r(5));
+                for vx in &mut tmp.vertices {
+                    vx.uv = [vx.uv[0] + ou, vx.uv[1] + ov];
+                }
+                // Where the stone's local origin goes so that it spans `at..at + l` along the run.
+                let pos = match (side, along_x) {
+                    (0, true) => v(at + l, y0, off),
+                    (1, true) => v(at, y0, off),
+                    (2, false) => v(off, y0, at),
+                    _ => v(off, y0, at + l),
+                };
+                out.on(Surface::Ashlar).append(&tmp, rot, pos);
+                at += len;
+            }
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1650,12 +1743,9 @@ fn townhouse_body(spec: &TownSpec) -> (Parts, Vec<Vec3>) {
         front_z = zk;
         y0 += h;
     }
-    // Plinth.
-    out.on(Surface::Ashlar).cuboid(
-        v(-w * 0.5 - 0.06, -1.2, -d * 0.5 - 0.06),
-        v(w * 0.5 + 0.06, 0.25, d * 0.5 + 0.06),
-        0.9,
-    );
+    // Plinth: a recessed core and two courses of single chamfered stones standing proud of it
+    // by different amounts, so the mortar lines are real grooves (v1.44, ADR-0157).
+    plinth(&mut out, w, d, spec.seed);
     let top = y0;
     // Roof.
     let dk = d + 2.0 * if spec.floors > 1 { spec.jetty } else { 0.0 };
@@ -3747,5 +3837,25 @@ mod tests {
         let flowers = tris(&boxed, Surface::Flower) - tris(&bare, Surface::Flower);
         assert!(flowers >= 20 * 6, "{flowers} flower triangles");
         assert_eq!(flowers % 20, 0, "every flower is a five-petal bloom");
+    }
+
+    /// The base course is single chamfered stones with grooves between them, not one box
+    /// (v1.44, ADR-0157): hundreds of triangles, and each stone has its own texture offset.
+    #[test]
+    fn the_base_course_is_single_stones() {
+        let mut spec = TownSpec::from_seed(14, 8.0, 9.0, 2);
+        spec.wing = None;
+        spec.shed = false;
+        let h = townhouse(&spec).0;
+        let ashlar = &h.0[&Surface::Ashlar];
+        assert!(ashlar.triangles() > 800, "{} triangles", ashlar.triangles());
+        let mut offsets: Vec<[i32; 2]> = ashlar
+            .vertices
+            .iter()
+            .map(|vx| [(vx.uv[0] * 1000.0) as i32, (vx.uv[1] * 1000.0) as i32])
+            .collect();
+        offsets.sort_unstable();
+        offsets.dedup();
+        assert!(offsets.len() > 300, "{} distinct texture coordinates", offsets.len());
     }
 }
