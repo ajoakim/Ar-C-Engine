@@ -259,6 +259,14 @@ pub fn pergola(len: f32, seed: u32) -> Parts {
             0.5,
         );
         out.on(Surface::Leaf).append_at(&blob, c);
+        leaf_clump(
+            out.on(Surface::VineLeaf),
+            c,
+            v(0.6 * s, 0.6 * s, 0.6 * s),
+            40,
+            0.06,
+            seed + k * 3,
+        );
         for j in 0..2 {
             let dir = v(r(5 + j) - 0.5, r(7 + j) - 0.4, r(9 - j) - 0.5).normalize_or_zero();
             let f = c + dir * s * 0.6;
@@ -531,6 +539,14 @@ pub fn rose_bed(len: f32, seed: u32) -> Parts {
             0.5,
         );
         out.on(Surface::Leaf).append_at(&blob, c + v(0.0, 0.1, 0.0));
+        leaf_clump(
+            out.on(Surface::VineLeaf),
+            c + v(0.0, 0.1 + size * 0.75, 0.0),
+            v(size * 0.75, size * 0.8, size * 0.75),
+            140,
+            0.07,
+            seed + i * 5,
+        );
         for j in 0..12 {
             let dir =
                 v(r(3 + j) - 0.5, 0.15 + 0.6 * r(10 + j), r(17 + j) - 0.5).normalize_or_zero();
@@ -542,9 +558,89 @@ pub fn rose_bed(len: f32, seed: u32) -> Parts {
     out
 }
 
+/// A clump of foliage: `cards` alpha-cut leaf cards (`VineLeaf`, two-sided) scattered through the
+/// ellipsoid of half-extents `half` at `centre`, each tilted by a hash, facing out of the clump
+/// with a lean upward, so it reads as many leaves with a ragged edge and light through it, not a
+/// block (v1.44, ADR-0157). Deterministic for `seed`; `leaf` is the card half-size.
+pub(super) fn leaf_clump(
+    m: &mut MeshBuilder,
+    centre: Vec3,
+    half: Vec3,
+    cards: u32,
+    leaf: f32,
+    seed: u32,
+) {
+    let row_tone = hash01(seed, 9001);
+    for k in 0..cards {
+        let r = |j: u32| hash01(seed.wrapping_mul(31).wrapping_add(7), k * 13 + j);
+        // A point in the ellipsoid, denser towards the surface (cube root of the radius would be
+        // uniform; the square root favours the skin, which is what the eye sees).
+        let (a, b) = (r(0) * std::f32::consts::TAU, r(1) * 2.0 - 1.0);
+        let ring = (1.0 - b * b).sqrt();
+        let dir = v(a.cos() * ring, b, a.sin() * ring);
+        let rad = 0.35 + 0.65 * r(2).sqrt();
+        let c = centre + dir * half * rad;
+        let out = (dir * 0.8 + Vec3::Y * 0.35).normalize();
+        let ang = r(3) * std::f32::consts::TAU;
+        let tilt = (r(4) - 0.5) * 1.2;
+        let along = v(ang.cos(), tilt, ang.sin()).normalize();
+        let across = along.cross(out).normalize_or_zero();
+        let s = leaf * (0.8 + 0.5 * r(5));
+        let nrm = (along.cross(across).normalize_or_zero() * 0.4 + out * 0.9).normalize();
+        let v0 = 0.76 * (0.3 + 0.35 * rad + 0.25 * r(6) + 0.35 * row_tone).clamp(0.0, 1.0);
+        let u0 = r(7);
+        let uv = |p: f32, q: f32| [u0 + p * 0.24, v0 + q * 0.24];
+        let q = [
+            c - along * s,
+            c + across * s * 0.6,
+            c + along * s,
+            c - across * s * 0.6,
+        ];
+        let t = [uv(0.0, 0.5), uv(0.5, 0.0), uv(1.0, 0.5), uv(0.5, 1.0)];
+        m.quad_uv(q, nrm, t);
+        m.quad_uv(
+            [q[3], q[2], q[1], q[0]],
+            (-nrm * 0.6 + Vec3::Y * 0.4).normalize(),
+            [t[3], t[2], t[1], t[0]],
+        );
+    }
+}
+
+/// Trailing stems over an edge: `n` strings of leaf cards along `a` to `b` (the lip), each hanging
+/// down by up to `drop` metres in front (towards `out`), thinning and swaying with a hash.
+pub(super) fn trailing_leaves(
+    m: &mut MeshBuilder,
+    a: Vec3,
+    b: Vec3,
+    out: Vec3,
+    drop: f32,
+    n: u32,
+    seed: u32,
+) {
+    for i in 0..n {
+        let r = |j: u32| hash01(seed.wrapping_add(555), i * 17 + j);
+        let at = a.lerp(b, (i as f32 + 0.5 * r(0)) / n as f32);
+        let len = drop * (0.35 + 0.65 * r(1));
+        let cards = (len / 0.05).ceil().max(2.0) as u32;
+        for c in 0..cards {
+            let f = c as f32 / cards as f32;
+            let sway = (r(2) - 0.5) * 0.08 * f;
+            let p = at + out * (0.015 + 0.03 * f + sway) - Vec3::Y * len * f;
+            leaf_clump(
+                m,
+                p,
+                v(0.035, 0.035, 0.035),
+                2,
+                0.05 * (1.0 - 0.4 * f),
+                seed.wrapping_add(i * 101 + c),
+            );
+        }
+    }
+}
+
 /// A bloom: five petal cards round `n` at `centre`, each a two-sided quad that leaves the middle
 /// narrow and opens outward and up the axis, so it reads as a cup from every side (v1.35).
-fn bloom(m: &mut MeshBuilder, centre: Vec3, n: Vec3, r: f32) {
+pub(super) fn bloom(m: &mut MeshBuilder, centre: Vec3, n: Vec3, r: f32) {
     let n = if n == Vec3::ZERO { Vec3::Y } else { n };
     let a = n.any_orthonormal_vector();
     let b = n.cross(a);
