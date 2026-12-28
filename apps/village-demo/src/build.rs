@@ -212,8 +212,24 @@ fn split_walls(m: &MeshBuilder, yaw: f32, at: Vec3) -> ([MeshBuilder; 2], MeshBu
             let mut v = m.vertices[i as usize];
             if wall {
                 let p = rot * Vec3::from_array(v.position) + at;
-                // Right along the wall as seen from outside (up x normal).
-                let u = p.x * n.z - p.z * n.x + off;
+                // Right along the wall as seen from outside (up x normal). A bulged or skewed
+                // wall has a slightly different normal on every facet, and the normal of each
+                // triangle gave it its own texture phase (patches with straight diagonal edges
+                // in the plaster, ADR-0157): a facet within 30 degrees of a face of the box
+                // takes that face's direction; round turrets and bays keep their own.
+                let nl = Vec3::from_array(m.vertices[t[0] as usize].normal);
+                let flat = if nl.z.abs() >= nl.x.abs() {
+                    Vec3::new(0.0, 0.0, nl.z.signum())
+                } else {
+                    Vec3::new(nl.x.signum(), 0.0, 0.0)
+                };
+                let hl = nl.x.hypot(nl.z).max(1e-6);
+                let nv = if nl.x.abs().max(nl.z.abs()) / hl > 0.866 {
+                    rot * flat
+                } else {
+                    n
+                };
+                let u = p.x * nv.z - p.z * nv.x + off;
                 // Above the period the wall mirrors back (a tall gable stays plain plaster).
                 let period = texgen::WALL_PERIOD_M;
                 let h = v.position[1].max(0.0);
@@ -1827,5 +1843,46 @@ mod tests {
         // Another building gets another offset into the bake.
         let (other, _) = split_walls(&m, 0.0, Vec3::new(-23.0, 0.0, 7.0));
         assert_ne!(other[0].vertices[0].uv[0], walls[0].vertices[0].uv[0]);
+    }
+
+    /// A bulged wall has a slightly different normal on each facet; the texture must still run on
+    /// across the edge between two facets (ADR-0157: the plaster showed patches with straight
+    /// diagonal edges because every triangle took its own phase from its own normal).
+    #[test]
+    fn wall_uvs_run_on_across_facets_with_different_normals() {
+        let mut m = MeshBuilder::new();
+        let tilted = Vec3::new(0.14, 0.0, 0.99).normalize();
+        let quad = |x0: f32, x1: f32| {
+            [
+                Vec3::new(x0, 3.0, 1.0),
+                Vec3::new(x1, 3.0, 1.0),
+                Vec3::new(x1, 5.0, 1.0),
+                Vec3::new(x0, 5.0, 1.0),
+            ]
+        };
+        let uv = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
+        m.quad_uv(quad(0.0, 2.0), Vec3::Z, uv);
+        m.quad_uv(quad(2.0, 4.0), tilted, uv);
+        m.quad_uv(quad(4.0, 6.0), Vec3::new(-0.1, 0.0, 0.995).normalize(), uv);
+        let (walls, _) = split_walls(&m, 0.4, Vec3::new(10.0, 0.0, 4.0));
+        let w = &walls[0];
+        let rot = Quat::from_rotation_y(0.4);
+        let key = |v: &engine_sdk::VertexPosNormalUv| {
+            let p = rot * Vec3::from_array(v.position);
+            ((p.x * 1000.0).round() as i32, (p.y * 1000.0).round() as i32)
+        };
+        let mut seen: BTreeMap<(i32, i32), f32> = BTreeMap::new();
+        let mut shared = 0;
+        for v in &w.vertices {
+            if let Some(u) = seen.insert(key(v), v.uv[0]) {
+                shared += 1;
+                assert!(
+                    (u - v.uv[0]).abs() < 1e-6,
+                    "u differs at one point: {u} {}",
+                    v.uv[0]
+                );
+            }
+        }
+        assert!(shared >= 4, "the facets share an edge");
     }
 }
