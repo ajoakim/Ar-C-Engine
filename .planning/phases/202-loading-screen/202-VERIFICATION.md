@@ -1,0 +1,3 @@
+# Phase 202 verification
+
+`event_pumping_never_stalls_more_than_100_ms_during_a_slow_load`, `closing_during_the_load_cancels_the_worker_cleanly`, `the_loading_screen_names_the_stage_and_fills_the_bar`; gpu `a_staged_setup_draws_the_same_picture_as_the_plain_one` (identical pixels), `the_loading_screen_draws_the_stage_and_a_bar`.

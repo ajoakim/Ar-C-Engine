@@ -1,0 +1,52 @@
+village benchmark: 900 frames of the tour at 1920x1080 on adapter Intel(R) Arc(TM) B580 Graphics (Vulkan, DiscreteGpu) driver `Intel Corporation` `101.6790`
+features Features { features_wgpu: FeaturesWGPU(MULTI_DRAW_INDIRECT_COUNT | SUBGROUP), features_webgpu: FeaturesWebGPU(TEXTURE_COMPRESSION_BC | TIMESTAMP_QUERY | INDIRECT_FIRST_INSTANCE | FLOAT32_BLENDABLE) }
+oit accumulators not built yet
+record time 17.3 ms/frame, sustained (including the GPU finishing) 17.28 ms/frame = 57.9 fps
+setup (cumulative, except the bake): materials and textures 3227 ms, town geometry and upload 5735 ms, bounce bake 57 ms, setup total 8347 ms
+item triangles 3279850 (largest: 298074, 195082, 130736, 115163, 105120, 104127, 103613, 88232); scene at the end: 939 items, 144 instance buckets, 89052 instances, 18090177 instance              triangles (largest: 17104 x 112 = 1915648; 1965 x 384 = 754560; 1785 x 384 = 685440; 1781 x 384 = 683904; 28091 x 24 = 674184; 35 x 14464 = 506240; 34 x 14464 = 491776; 34 x 14464 = 491776)
+units: ms except draw calls, triangles, uploads, upload KiB and instances; `gpu` rows are timestamp-query times of the pass, `cpu` rows are recording times
+
+series                      n        min        avg        p95        max
+frame wall                900      6.528     10.711     17.739     25.000
+cpu update                900      0.632      2.457      4.255      7.947
+cpu tick                  900      0.000      0.002      0.003      0.017
+cpu gpu_frame             900      0.000      0.000      0.001      0.001
+cpu extract               900      0.033      0.049      0.075      0.182
+cpu packet                900      0.067      0.119      0.200      0.357
+cpu instances             900      2.300      2.819      3.311      8.152
+cpu submit                900      3.094      5.226     10.185     17.645
+cpu uniforms upload       900      0.049      0.061      0.079      0.253
+cpu scene encode          900      0.580      0.931      1.361      2.261
+cpu post encode           900      0.177      0.236      0.297      0.810
+cpu queue submit          900      2.010      3.146      4.358     15.663
+cpu acquire+present       900      0.000      0.000      0.000      0.000
+draw calls                900   1604.000   2159.033   3076.000   4697.000
+triangles                 900 22322823.000 26806134.986 31776738.000 39491902.000
+uploads                   900     40.000     40.000     40.000     40.000
+upload KiB                900   5869.891   5870.880   5872.164   5872.543
+instances                 900  89052.000  89052.000  89052.000  89052.000
+instances drawn           900  14463.000  25005.836  50572.000  54641.000
+gpu instance-cull         602      0.043      0.047      0.047      0.640
+gpu cluster-cull          602      0.016      0.017      0.018      0.021
+gpu shadow-cull           900      0.089      0.180      0.394      1.945
+gpu shadow-cascades       602      0.986      2.359      4.123      6.097
+gpu local-shadows         602      0.427      0.959      2.106      3.905
+gpu scene                 602      4.502      5.783      7.381      8.737
+gpu instance-draw         602      0.619      2.168      8.292     10.980
+gpu ao-depth              602      0.024      0.028      0.032      0.050
+gpu ao                    602      0.710      0.880      0.929      0.957
+gpu ao-denoise            602      0.082      0.098      0.109      0.119
+gpu ao-apply              602      0.042      0.058      0.065      0.067
+gpu fog-inject            602      0.004      0.004      0.004      0.006
+gpu fog-light             602      0.039      0.068      0.073      1.754
+gpu fog-integrate         602      0.010      0.011      0.012      0.220
+gpu sky                   602      0.281      0.326      0.475      0.554
+gpu ssr                   602      0.096      0.328      0.439      0.542
+gpu water                 602      0.029      0.033      0.046      0.185
+gpu fog-apply             602      0.070      0.079      0.082      0.088
+gpu oit-accum             602      0.012      0.030      0.071      0.078
+gpu oit-resolve           602      0.022      0.024      0.026      0.038
+gpu bloom                 602      0.098      0.107      0.110      0.436
+gpu composite             602      0.035      0.038      0.039      0.051
+gpu grade                 602      0.078      0.080      0.081      0.088
+gpu total                 602     10.279     13.897     19.697     23.498
