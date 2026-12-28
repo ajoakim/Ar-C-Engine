@@ -67,7 +67,7 @@ fn cell(c: [i32; 2], salt: u32) -> f32 {
     (h >> 8) as f32 * UNIT
 }
 
-fn noise(p: [f32; 2], salt: u32) -> f32 {
+pub(crate) fn noise(p: [f32; 2], salt: u32) -> f32 {
     let i = [p[0].floor(), p[1].floor()];
     let f = [p[0] - i[0], p[1] - i[1]];
     let u = f.map(|x| x * x * (3.0 - 2.0 * x));

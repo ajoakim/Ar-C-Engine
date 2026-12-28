@@ -102,7 +102,7 @@ fn cloud_shadow_at(rel: vec3<f32>) -> f32 {
 @group(2) @binding(1) var base_smp: sampler;
 // Phase 64 (ADR-0080): PBR surface materials. `pbr.b.w` is 0 for every plain texture, which then
 // takes the original path below byte for byte. The CPU twin of the maths is `engine_render::pbr`.
-struct PbrParams { a: vec4<f32>, b: vec4<f32>, c: vec4<f32>, d: vec4<f32> };
+struct PbrParams { a: vec4<f32>, b: vec4<f32>, c: vec4<f32>, d: vec4<f32>, e: vec4<f32> };
 @group(2) @binding(2) var normal_tex: texture_2d<f32>;
 @group(2) @binding(3) var orm_tex: texture_2d<f32>;
 @group(2) @binding(4) var<uniform> pbr: PbrParams;
@@ -228,6 +228,29 @@ fn macro_mask(uv: vec2<f32>) -> f32 {
 // The albedo factor of a mask value for strength `k` (0 to 1): up to 20 percent darker or lighter.
 fn macro_gain(m: f32, k: f32) -> f32 {
   return 1.0 + 0.2 * k * (2.0 * m - 1.0);
+}
+// Close-range surface detail (v1.44, ADR-0157), embedded verbatim in the lit shader after
+// anti_tile.wgsl (it uses that file's `macro_noise`). The CPU twins are
+// `engine_render::detail_height`, `detail_gain`, `detail_fade` and `detail_slope`.
+// Positions are in metres on the surface. No loop: three octaves written out.
+fn detail_height(p: vec2<f32>) -> f32 {
+  return 0.4 * macro_noise(p * 9.0, 0xD001u) + 0.35 * macro_noise(p * 31.0, 0xD002u) + 0.25 * macro_noise(p * 113.0, 0xD003u);
+}
+fn detail_gain(p: vec2<f32>) -> f32 {
+  let m = 0.5 * macro_noise(p * 2.7, 0xD004u) + 0.3 * macro_noise(p * 13.0, 0xD005u) + 0.2 * macro_noise(p * 61.0, 0xD006u);
+  return 0.78 + 0.44 * m;
+}
+fn detail_fade(distance: f32) -> f32 {
+  let x = clamp((distance - 2.0) / 7.0, 0.0, 1.0);
+  return 1.0 - x * x * (3.0 - 2.0 * x);
+}
+// The tangent-space tilt the relief adds: the negative height gradient times 12 mm of relief times `k`.
+fn detail_slope(p: vec2<f32>, k: f32) -> vec2<f32> {
+  let h = detail_height(p);
+  let hx = detail_height(p + vec2<f32>(0.004, 0.0));
+  let hy = detail_height(p + vec2<f32>(0.0, 0.004));
+  let s = -k * 0.012 / 0.004;
+  return vec2<f32>(s * (hx - h), s * (hy - h));
 }
 
 // Hex-tiled reads of one map (v1.37, ADR-0150): the corners whose weight is above 5 percent, blended
@@ -891,6 +914,10 @@ fn main_pbr(i: VsOut) -> vec4<f32> {
     let e = -normalize(i.rel);
     uv = pom_uv(i.uv, vec3<f32>(dot(e, fr_ts.t), dot(e, fr_ts.b), dot(e, ng)), pbr.c.w);
   }
+  // Close-range detail (v1.44, ADR-0157): `pbr.e.x` is the strength (0 off), `pbr.e.yz` the metres per
+  // uv unit; it fades out between 2 and 9 m from the eye and costs nothing beyond.
+  let det = pbr.e.x * detail_fade(length(i.rel));
+  let det_p = i.uv * pbr.e.yz;
   if (pbr.c.x > 0.5) {
     var t = vec3<f32>(0.0);
     if (anti > 0.0) {
@@ -898,7 +925,13 @@ fn main_pbr(i: VsOut) -> vec4<f32> {
     } else {
       t = textureSample(normal_tex, pbr_smp, uv).xyz * 2.0 - 1.0;
     }
-    n = pbr_perturb(fr_ts, ng, vec3<f32>(t.xy * pbr.b.y, t.z));
+    var tn = vec3<f32>(t.xy * pbr.b.y, t.z);
+    if (det > 0.0) {
+      tn = vec3<f32>(tn.xy + detail_slope(det_p, det), tn.z);
+    }
+    n = pbr_perturb(fr_ts, ng, tn);
+  } else if (det > 0.0) {
+    n = pbr_perturb(fr_ts, ng, vec3<f32>(detail_slope(det_p, det), 1.0));
   }
   var tex = vec4<f32>(0.0);
   if (anti > 0.0) {
@@ -906,6 +939,9 @@ fn main_pbr(i: VsOut) -> vec4<f32> {
     tex = vec4<f32>(b.rgb * macro_gain(macro_mask(i.uv), anti), b.a) * draw.base_color;
   } else {
     tex = textureSample(base_tex, pbr_smp, uv) * draw.base_color;
+  }
+  if (det > 0.0) {
+    tex = vec4<f32>(tex.rgb * mix(1.0, detail_gain(det_p), min(det, 1.0)), tex.a);
   }
   var rough = pbr.a.x;
   var metal = pbr.a.y;

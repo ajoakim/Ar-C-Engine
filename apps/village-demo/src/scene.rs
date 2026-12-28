@@ -71,6 +71,9 @@ pub struct Options {
     /// leaves and the grapes, in multiples of their authored amplitude. The material amplitude is
     /// fixed when the village is built, so it is read once at start.
     pub wind: f32,
+    /// Close-range detail of the plaster walls: strength of the fine relief and mottling within a few
+    /// metres of the eye (0 off, at most 2, default 1; v1.44, ADR-0157).
+    pub detail: f32,
     /// Street clutter density: carts, stacks of crates and barrels, sacks, firewood, hay, benches,
     /// signs, stalls, washing lines and banners (0 bare streets, 1 full, default 1; v1.24).
     pub props: f32,
@@ -116,6 +119,7 @@ impl Default for Options {
             shafts: 0.0,
             cloud_shadow_km: 6.0,
             wind: 1.0,
+            detail: 1.0,
             props: 1.0,
             profile: false,
             cull: true,
@@ -386,6 +390,7 @@ impl App for Village {
             self.opts.bump,
             self.opts.pom,
             self.opts.wind,
+            self.opts.detail,
         )?;
         self.setup_ms
             .push(("materials and textures", ms_since(started)));

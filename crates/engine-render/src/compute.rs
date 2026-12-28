@@ -588,7 +588,7 @@ pub struct KernelParityRow {
 }
 
 /// Parity rows of the kernels the engine core owns (no planet types).
-pub const CORE_KERNEL_PARITY: [KernelParityRow; 13] = [
+pub const CORE_KERNEL_PARITY: [KernelParityRow; 14] = [
     KernelParityRow {
         kernel: "shadow-instanced-cull",
         shader: "crates/engine-render-wgpu/src/shaders/shadow.wgsl",
@@ -692,5 +692,13 @@ pub const CORE_KERNEL_PARITY: [KernelParityRow; 13] = [
         tolerance: "offsets exact (integer hash); 1e-4 absolute on the weights, the mask and the gain (+ - * / and floor over a 3600 point grid)",
         adapters: "Arc B580 (Vulkan): offsets exact, weights 1.4e-4, mask 1.2e-7; WARP: exact; 3600 points; skips without an adapter",
         test: "crates/engine-render-wgpu/src/anti_tile.rs",
+    },
+    KernelParityRow {
+        kernel: "close-range surface detail (height, albedo gain, fade, slope)",
+        shader: "crates/engine-render-wgpu/src/shaders/detail.wgsl",
+        cpu_twin: "detail_height, detail_gain, detail_fade, detail_slope",
+        tolerance: "2e-4 absolute on the height, the gain, the fade and the slope (value noise of the anti-tiling's integer hash, + - * / floor and one clamp over a 3600 point grid in metres; worst seen 3.8e-7 on the Arc, 1.8e-7 on WARP)",
+        adapters: "Intel Arc B580 (Vulkan) and WARP (DX12 Basic Render Driver); skips without an adapter",
+        test: "crates/engine-render-wgpu/src/detail.rs",
     },
 ];

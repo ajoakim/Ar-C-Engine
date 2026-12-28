@@ -16,6 +16,8 @@ mod cloud_shadow;
 mod cloud_shape;
 mod compute;
 mod denoise;
+#[cfg(test)]
+mod detail;
 mod exposure_hist;
 mod finish;
 mod fog;

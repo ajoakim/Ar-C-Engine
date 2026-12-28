@@ -1029,6 +1029,7 @@ pub fn build(
     bump: bool,
     pom: f32,
     wind: f32,
+    detail: f32,
 ) -> Result<Looks, SdkError> {
     let photo_max_px = photos.and_then(|p| p.max_px);
     let photos = photos.map(|p| p.dir);
@@ -1192,6 +1193,13 @@ pub fn build(
                 parallax: if heightened.is_some() { relief } else { 0.0 },
                 sway: sway_of(s) * wind,
                 anti_tile: anti_tile_of(s),
+                // Plaster walls from the generic material (the tavern, the town's plain walls): fine
+                // relief and mottling near the eye, laid out in metres of the photograph's repeat.
+                detail: if is_wall_plaster(s) { detail } else { 0.0 },
+                detail_metres: {
+                    let m = ph.as_ref().map_or(1.0, |ph| ph.uv.recip());
+                    [m, m]
+                },
                 label: "village",
                 base: map(base),
                 normal: normal.as_ref().map(map),
@@ -1296,6 +1304,13 @@ pub fn build(
                                 parallax: 0.0,
                                 sway: 0.0,
                                 anti_tile: 0.0,
+                                // Fine relief and mottling within a few metres of the eye (ADR-0157): the
+                                // bake is 768 texels over 9 m, one texel is a hand at half a metre.
+                                detail,
+                                detail_metres: [
+                                    texgen::WALL_PERIOD_M * texgen::WALL_SPAN as f32,
+                                    texgen::WALL_PERIOD_M,
+                                ],
                                 label: "village wall",
                                 base: map(&baked.albedo),
                                 normal: Some(map(&if bump {
@@ -1361,6 +1376,8 @@ pub fn build(
         parallax: 0.0,
         sway: 0.0,
         anti_tile: 1.0,
+        detail: 0.0,
+        detail_metres: [1.0, 1.0],
         label: "ground",
         base: map(&g.base),
         normal: g.normal.as_ref().map(map),
@@ -1409,6 +1426,8 @@ pub fn build(
         parallax: 0.0,
         sway: 0.0,
         anti_tile: 0.0,
+        detail: 0.0,
+        detail_metres: [1.0, 1.0],
         label: "rock",
         base: map(&rock_maps.albedo),
         normal: Some(map(&if bump {
@@ -1456,6 +1475,8 @@ pub fn build(
         parallax: 0.0,
         sway: 0.0,
         anti_tile: 0.8,
+        detail: 0.0,
+        detail_metres: [1.0, 1.0],
         label: "mud",
         base: map(mud_sand.as_ref().unwrap_or(&mud_tex)),
         normal: mud_photo.as_ref().map(|p| map(&p.normal)),

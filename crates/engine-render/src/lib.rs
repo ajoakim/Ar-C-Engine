@@ -12,6 +12,7 @@ mod bounce;
 mod camera;
 mod cluster;
 mod compute;
+mod detail;
 mod dfg;
 mod dof;
 mod error;
@@ -81,6 +82,9 @@ pub use compute::{
     BOUND_PAD_M, CORE_KERNEL_PARITY, CULL_PARITY, CULL_WORKGROUP, ComputePath, ComputeWorkload,
     CullBound, CullFrame, CullInput, CullWorkload, GpuCapabilities, HORIZON_SLACK, KernelParityRow,
     ParityReport, Tolerance, compare_field, cull_all_cpu, cull_visible, run_with_fallback,
+};
+pub use detail::{
+    DETAIL_RELIEF_M, DETAIL_STEP, detail_fade, detail_gain, detail_height, detail_slope,
 };
 pub use dfg::dfg;
 pub use dof::{DOF_DISC, DOF_MAX_RADIUS_PX, DOF_TAPS, DepthOfField};

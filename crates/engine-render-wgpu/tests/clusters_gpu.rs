@@ -523,6 +523,8 @@ fn local_shadow_pbr_check(mut b: WgpuBackend) {
             parallax: 0.0,
             sway: 0.0,
             anti_tile: 0.0,
+            detail: 0.0,
+            detail_metres: [1.0, 1.0],
             label: "metal",
             base: PbrMap {
                 width: 2,

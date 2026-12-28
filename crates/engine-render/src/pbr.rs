@@ -324,6 +324,14 @@ pub struct PbrMaterialDesc<'a> {
     /// a texture that repeats every few metres does not show its period. Costs up to three reads
     /// per map where two patches blend.
     pub anti_tile: f32,
+    /// Close-range detail strength (v1.44, ADR-0157), 0 (the default) off: within a few metres of
+    /// the eye the surface gains a fine procedural relief in its normal and a mottling and speckle
+    /// in its albedo ([`detail_height`], [`detail_gain`]), which fades out by about 9 m. 1 is a
+    /// relief of about 1.2 cm. Costs a few noise reads per pixel near the camera and none beyond.
+    pub detail: f32,
+    /// Metres of the surface per uv unit along u and v, which the detail is laid out in (a wall
+    /// bake covers 18.288 by 9.144 m; 1, 1 for a surface whose uv are metres).
+    pub detail_metres: [f32; 2],
 }
 
 /// Layers of the parallax march (the shader's `POM_STEPS` is the same).
@@ -421,6 +429,8 @@ impl PbrMaterialDesc<'_> {
         if !f.iter().all(|x| x.is_finite() && *x >= 0.0)
             || !self.sway.is_finite()
             || !(0.0..=1.0).contains(&self.anti_tile)
+            || !(0.0..=4.0).contains(&self.detail)
+            || !self.detail_metres.iter().all(|m| m.is_finite() && *m > 0.0)
         {
             return Err(crate::RenderError::InvalidLight(
                 "pbr factor not finite or negative",
@@ -598,6 +608,8 @@ mod tests {
             parallax: 0.0,
             sway,
             anti_tile: 0.0,
+            detail: 0.0,
+            detail_metres: [1.0, 1.0],
         };
         assert!(desc(-0.1).validate().is_ok() && desc(0.2).validate().is_ok());
         assert!(desc(f32::NAN).validate().is_err() && desc(f32::INFINITY).validate().is_err());

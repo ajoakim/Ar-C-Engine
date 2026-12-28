@@ -8,7 +8,7 @@ use wgpu::util::DeviceExt;
 /// Bytes of the factor uniform (four `vec4<f32>`): roughness, metallic, clear coat, coat
 /// roughness / reflectance, normal strength, occlusion strength, enabled / has normal, has orm /
 /// alpha cutoff (0 = none) / parallax depth (0 = off).
-pub(crate) const PBR_UNIFORM_BYTES: u64 = 64;
+pub(crate) const PBR_UNIFORM_BYTES: u64 = 80;
 
 /// Defaults bound with every texture that is not a PBR material, plus the anisotropic sampler.
 pub(crate) struct TexBinds {
@@ -316,6 +316,10 @@ pub(crate) fn uniform_bytes(d: &PbrMaterialDesc<'_>) -> [u8; PBR_UNIFORM_BYTES a
         d.emissive[1],
         d.emissive[2],
         d.sway,
+        d.detail,
+        d.detail_metres[0],
+        d.detail_metres[1],
+        0.0,
     ];
     let mut out = [0u8; PBR_UNIFORM_BYTES as usize];
     for (i, v) in f.iter().enumerate() {
@@ -389,6 +393,8 @@ mod tests {
             parallax: 0.0,
             sway: 0.0,
             anti_tile: 0.0,
+            detail: 0.0,
+            detail_metres: [1.0, 1.0],
             label: "t",
             base: PbrMap {
                 width: 1,

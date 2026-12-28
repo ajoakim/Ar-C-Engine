@@ -751,8 +751,20 @@ fn wall_face(
         for j in 0..courses {
             let (y0, y1) = (step * j as f32, step * (j + 1) as f32 - 0.02);
             let w = if j % 2 == 0 { 0.5 } else { 0.3 };
-            dressed_stone(q, [0.0, y0, -0.03], [w, y1, 0.08], 0.018, look.seed + 5000 + 2 * j);
-            dressed_stone(q, [len - w, y0, -0.03], [len, y1, 0.08], 0.018, look.seed + 5001 + 2 * j);
+            dressed_stone(
+                q,
+                [0.0, y0, -0.03],
+                [w, y1, 0.08],
+                0.018,
+                look.seed + 5000 + 2 * j,
+            );
+            dressed_stone(
+                q,
+                [len - w, y0, -0.03],
+                [len, y1, 0.08],
+                0.018,
+                look.seed + 5001 + 2 * j,
+            );
         }
     }
     for (k, s) in slots.iter().enumerate() {
@@ -1020,10 +1032,34 @@ fn plinth(out: &mut Parts, w: f32, d: f32, seed: u32) {
     );
     // (outward direction, rotation about y, start along the run, run length, fixed offset)
     let sides: [(Quat, f32, f32, bool, f32); 4] = [
-        (Quat::from_rotation_y(-FRAC_PI_2), -hw - 2.0 * inset - 0.1, w + 2.0 * (inset + 0.1), true, hd + inset),
-        (Quat::from_rotation_y(FRAC_PI_2), -hw - 2.0 * inset - 0.1, w + 2.0 * (inset + 0.1), true, -hd - inset),
-        (Quat::IDENTITY, -hd - inset, d + 2.0 * inset, false, hw + inset),
-        (Quat::from_rotation_y(PI), -hd - inset, d + 2.0 * inset, false, -hw - inset),
+        (
+            Quat::from_rotation_y(-FRAC_PI_2),
+            -hw - 2.0 * inset - 0.1,
+            w + 2.0 * (inset + 0.1),
+            true,
+            hd + inset,
+        ),
+        (
+            Quat::from_rotation_y(FRAC_PI_2),
+            -hw - 2.0 * inset - 0.1,
+            w + 2.0 * (inset + 0.1),
+            true,
+            -hd - inset,
+        ),
+        (
+            Quat::IDENTITY,
+            -hd - inset,
+            d + 2.0 * inset,
+            false,
+            hw + inset,
+        ),
+        (
+            Quat::from_rotation_y(PI),
+            -hd - inset,
+            d + 2.0 * inset,
+            false,
+            -hw - inset,
+        ),
     ];
     let courses = [(-0.04f32, 0.115f32), (0.125, 0.27)];
     let mut k = 0u32;
@@ -3856,6 +3892,10 @@ mod tests {
             .collect();
         offsets.sort_unstable();
         offsets.dedup();
-        assert!(offsets.len() > 300, "{} distinct texture coordinates", offsets.len());
+        assert!(
+            offsets.len() > 300,
+            "{} distinct texture coordinates",
+            offsets.len()
+        );
     }
 }
