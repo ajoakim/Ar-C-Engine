@@ -2,7 +2,7 @@
 //! `--live` it opens a window.
 //!
 //! `village [--shot <name|all>] [--out <dir>] [--size <w>x<h>] [--weather dry|wet|snow]
-//! [--sun <degrees>] [--azimuth <degrees>] [--time <seconds>] [--frames <n>] [--assets <dir>] [--script <file.rhai>] [--tour <file.ron>] [--no-bump] [--tonemap aces|filmic|neutral|reinhard] [--grain <0..0.5>] [--aberration <0..0.05>] [--dof <0..12>] [--ssr <0..1>] [--pom <0..4>] [--ao <0..2>] [--bounce <0..2>] [--shafts <0..2>] [--cloud-shadow <km 0..20>] [--wind <0..2>] [--props <0..1>] [--procedural-textures] [--photo-assets <dir>] [--model <file.glb> [--model-yaw <degrees>] [--model-dist <metres>] [--model-max-tex <pixels>] [--model-hide <name,name>] [--model-metallic <0..1>] [--model-exposure <stops>]] [--live] [--profile] [--no-cull] [--no-shadow-cache] [--no-shadow-lod] [--bench <file> [--bench-frames <n>]]`
+//! [--sun <degrees>] [--azimuth <degrees>] [--time <seconds>] [--frames <n>] [--assets <dir>] [--script <file.rhai>] [--tour <file.ron>] [--no-bump] [--tonemap aces|filmic|neutral|reinhard] [--grain <0..0.5>] [--aberration <0..0.05>] [--dof <0..12>] [--ssr <0..1>] [--pom <0..4>] [--ao <0..2>] [--bounce <0..2>] [--shafts <0..2>] [--cloud-shadow <km 0..20>] [--wind <0..2>] [--props <0..1>] [--procedural-textures] [--photo-assets <dir>] [--model <file.glb> [--model-yaw <degrees>] [--model-dist <metres>] [--model-max-tex <pixels>] [--model-hide <name,name>] [--model-metallic <0..1>] [--model-exposure <stops>]] [--live] [--profile] [--no-cull] [--no-shadow-cache] [--no-shadow-lod] [--occlusion] [--bench <file> [--bench-frames <n>]] [--closeups <file|default>] [--walk <file|default> [--walk-budget <ms>] [--walk-max <ms>]]`
 #![allow(clippy::result_large_err)]
 
 use std::path::{Path, PathBuf};
@@ -12,7 +12,7 @@ use village_demo::headless::{render, write_png};
 use village_demo::look::Weather;
 use village_demo::scene::{Options, SHOTS, Village};
 
-const USAGE: &str = "usage: village [--shot <name|all>] [--out <dir>] [--size <w>x<h>] [--weather dry|wet|snow] [--sun <degrees>] [--azimuth <degrees>] [--time <seconds>] [--frames <n>] [--assets <dir>] [--no-bump] [--tonemap aces|filmic|neutral|reinhard] [--grain <0..0.5>] [--aberration <0..0.05>] [--dof <0..12>] [--ssr <0..1>] [--pom <0..4>] [--ao <0..2>] [--bounce <0..2>] [--shafts <0..2>] [--cloud-shadow <km 0..20>] [--wind <0..2>] [--props <0..1>] [--procedural-textures] [--photo-assets <dir>] [--model <file.glb> [--model-yaw <degrees>] [--model-dist <metres>] [--model-max-tex <pixels>] [--model-hide <name,name>] [--model-metallic <0..1>] [--model-exposure <stops>]] [--live] [--profile] [--no-cull] [--no-shadow-cache] [--no-shadow-lod] [--bench <file> [--bench-frames <n>]]";
+const USAGE: &str = "usage: village [--shot <name|all>] [--out <dir>] [--size <w>x<h>] [--weather dry|wet|snow] [--sun <degrees>] [--azimuth <degrees>] [--time <seconds>] [--frames <n>] [--assets <dir>] [--no-bump] [--tonemap aces|filmic|neutral|reinhard] [--grain <0..0.5>] [--aberration <0..0.05>] [--dof <0..12>] [--ssr <0..1>] [--pom <0..4>] [--ao <0..2>] [--bounce <0..2>] [--shafts <0..2>] [--cloud-shadow <km 0..20>] [--wind <0..2>] [--props <0..1>] [--procedural-textures] [--photo-assets <dir>] [--model <file.glb> [--model-yaw <degrees>] [--model-dist <metres>] [--model-max-tex <pixels>] [--model-hide <name,name>] [--model-metallic <0..1>] [--model-exposure <stops>]] [--live] [--profile] [--no-cull] [--no-shadow-cache] [--no-shadow-lod] [--occlusion] [--bench <file> [--bench-frames <n>]] [--closeups <file|default>] [--walk <file|default> [--walk-budget <ms>] [--walk-max <ms>]]";
 
 fn default_model() -> village_demo::modelview::ModelOptions {
     village_demo::modelview::ModelOptions {
@@ -27,7 +27,11 @@ fn default_model() -> village_demo::modelview::ModelOptions {
 }
 
 fn args_have_sun() -> bool {
-    std::env::args().any(|a| a == "--sun")
+    args_have("--sun")
+}
+
+fn args_have(flag: &str) -> bool {
+    std::env::args().any(|a| a == flag)
 }
 
 fn run() -> Result<(), String> {
@@ -37,6 +41,9 @@ fn run() -> Result<(), String> {
     let mut model: Option<village_demo::modelview::ModelOptions> = None;
     let mut shot_given = false;
     let (mut bench, mut bench_frames): (Option<PathBuf>, u32) = (None, 3000);
+    let mut closeups: Option<PathBuf> = None;
+    let (mut walk, mut walk_budget, mut walk_max): (Option<PathBuf>, f64, Option<f64>) =
+        (None, 1000.0 / 60.0, None);
     let mut args = std::env::args().skip(1);
     while let Some(flag) = args.next() {
         if flag == "--live" {
@@ -57,6 +64,10 @@ fn run() -> Result<(), String> {
         }
         if flag == "--no-shadow-lod" {
             opts.shadow_lod = false;
+            continue;
+        }
+        if flag == "--occlusion" {
+            opts.occlusion = true;
             continue;
         }
         if flag == "--no-bump" {
@@ -125,6 +136,26 @@ fn run() -> Result<(), String> {
                     .ok_or(USAGE)?;
             }
             "--out" => out = PathBuf::from(v),
+            "--closeups" => {
+                closeups = Some(if v == "default" {
+                    village_demo::qa::default_set()
+                } else {
+                    PathBuf::from(v)
+                });
+            }
+            "--walk" => {
+                walk = Some(if v == "default" {
+                    village_demo::qa::default_walk()
+                } else {
+                    PathBuf::from(v)
+                });
+            }
+            "--walk-budget" => {
+                walk_budget = v.parse().ok().filter(|b: &f64| *b > 0.0).ok_or(USAGE)?;
+            }
+            "--walk-max" => {
+                walk_max = Some(v.parse().ok().filter(|b: &f64| *b > 0.0).ok_or(USAGE)?)
+            }
             "--bench" => bench = Some(PathBuf::from(v)),
             "--bench-frames" => bench_frames = v.parse().ok().filter(|n| *n >= 1).ok_or(USAGE)?,
             "--size" => {
@@ -249,6 +280,35 @@ fn run() -> Result<(), String> {
             "--tour" => opts.tour = Some(PathBuf::from(v)),
             _ => return Err(USAGE.into()),
         }
+    }
+    if let Some(path) = walk {
+        // Walk the path offscreen and fail when the worst frame (p99 and max of the larger of the
+        // CPU and GPU time) is over `--walk-max`.
+        let frames = args_have("--bench-frames").then_some(bench_frames);
+        let r = village_demo::bench::walk(opts, &path, frames, walk_budget)
+            .map_err(|e| e.to_string())?;
+        print!("{}", r.text);
+        if let Some(max) = walk_max
+            && (r.frame.max > max || r.cpu.max > max)
+        {
+            return Err(format!(
+                "the walk has a frame of {:.1} ms (cpu {:.1}), over the {max} ms limit",
+                r.frame.max, r.cpu.max
+            ));
+        }
+        return Ok(());
+    }
+    if let Some(path) = closeups {
+        // Every subject at 0.5, 2 and 10 m and the free views, in one session.
+        let set = village_demo::qa::CloseupSet::load(&path)?;
+        let pictures = village_demo::headless::render_poses(opts, &set.poses(), frames, 1.0 / 60.0)
+            .map_err(|e| e.to_string())?;
+        for (name, frame) in pictures {
+            let file = out.join(format!("{name}.png"));
+            write_png(Path::new(&file), &frame)?;
+            println!("{}", file.display());
+        }
+        return Ok(());
     }
     if let Some(path) = bench {
         let text =

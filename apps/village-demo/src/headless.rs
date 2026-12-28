@@ -124,6 +124,73 @@ pub fn render_on(
     ))
 }
 
+/// A named camera pose in the world.
+#[derive(Debug, Clone)]
+pub struct Pose {
+    /// File stem of the picture.
+    pub name: String,
+    /// Eye.
+    pub eye: engine_sdk::prelude::DVec3,
+    /// Point looked at.
+    pub target: engine_sdk::prelude::DVec3,
+}
+
+/// Render one frame per pose in a single session (one set-up for all of them): the camera is put
+/// at each pose, `frames` frames settle the temporal filters, and the last is read back. Depth of
+/// field is off, as in a flown window.
+///
+/// # Errors
+/// No adapter, a failed setup or frame.
+pub fn render_poses(
+    mut opts: Options,
+    poses: &[Pose],
+    frames: u32,
+    step_s: f64,
+) -> Result<Vec<(String, Frame)>, SdkError> {
+    use std::cell::Cell;
+    use std::rc::Rc;
+    opts.dof = 0.0;
+    let size = opts.size;
+    let (backend, software) = backend(size)?;
+    let at = Rc::new(Cell::new(None));
+    let cur = Rc::clone(&at);
+    let mut app = Tweaked {
+        village: Village::new(opts),
+        tweak: move |scene: &mut SceneState| {
+            if let Some((e, t)) = cur.get()
+                && let Ok(p) = engine_sdk::prelude::WorldPos::new(scene.frames.root(), e)
+            {
+                scene.camera.position = p;
+                scene.camera.orientation = crate::scene::look_at(e, t);
+            }
+        },
+    };
+    let mut rt = Runtime::new(Engine::new(EngineConfig::default()), backend)?;
+    rt.setup(&mut app)?;
+    let device = rt.backend().describe_device();
+    let mut out = Vec::new();
+    for p in poses {
+        at.set(Some((p.eye, p.target)));
+        for _ in 0..frames {
+            rt.frame(&mut app, step_s)?;
+        }
+        let rgba = rt
+            .backend()
+            .read_offscreen_rgba8()
+            .map_err(|e| SdkError::App(e.to_string()))?;
+        out.push((
+            p.name.clone(),
+            Frame {
+                rgba,
+                size,
+                software,
+                device: device.clone(),
+            },
+        ));
+    }
+    Ok(out)
+}
+
 /// One differing pixel: position, left value, right value.
 pub type Mismatch = ((u32, u32), [u8; 4], [u8; 4]);
 

@@ -1,0 +1,15 @@
+---
+name: visual-qa
+description: Required before closing any milestone that changes the village's look or speed: generate, view and pass the close-up set and the walk test.
+---
+A milestone is not done until the close-up set and the walk have been generated, viewed and passed
+(`docs/qa/visual-qa.md`, ADR-0157).
+
+1. `village --closeups default --out target/qa/closeups --size 1920x1080` (every subject at 0.5, 2
+   and 10 m plus the free views). Read the PNGs (a contact sheet is fine, but open the 0.5 m ones
+   at full size) before and after each fix; write what you saw in the SUMMARY.
+2. Ask of every picture: would a player standing 1 m from this say it is a box, flat, banded,
+   repeating, blurry or patchy? Compare relief with the cobbles.
+3. `village --walk default --size 1920x1080` and read cpu / gpu avg, p95, p99, max and the frames
+   over 1.5 budgets; `cargo test -p village-demo --test gpu_village -- the_closeup the_walk`.
+4. Report honestly what is still weak. Never name or copy the reference photographs or games.

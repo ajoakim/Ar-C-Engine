@@ -21,6 +21,10 @@ pub struct Key {
     /// The numbers are in the tavern's own frame instead of the world's.
     #[serde(default)]
     pub tavern: bool,
+    /// The heights are above the terrain under the eye and under the target (a walk at eye
+    /// height), not absolute.
+    #[serde(default)]
+    pub ground: bool,
 }
 
 /// A tour: keyframes and whether it starts again after the last one.
@@ -32,6 +36,10 @@ pub struct Tour {
     /// Start again after the last key (default true).
     #[serde(default = "yes")]
     pub repeat: bool,
+    /// Move at a constant speed between keys and turn at them (a walk), instead of easing to a
+    /// stop at every key.
+    #[serde(default)]
+    pub linear: bool,
 }
 
 fn yes() -> bool {
@@ -98,6 +106,9 @@ impl Tour {
             let (e, g) = (Vec3::from(k.eye), Vec3::from(k.target));
             if k.tavern {
                 (tavern.to_world(e), tavern.to_world(g))
+            } else if k.ground {
+                let up = |p: Vec3| Vec3::new(p.x, p.y + crate::world::height(p.x, p.z), p.z);
+                (up(e), up(g))
             } else {
                 (e, g)
             }
@@ -111,7 +122,11 @@ impl Tour {
             .min(n - 2);
         let (a, b) = (&self.keys[i], &self.keys[i + 1]);
         let u = (((t - a.t) / (b.t - a.t)) as f32).clamp(0.0, 1.0);
-        let u = u * u * (3.0 - 2.0 * u); // the camera stops softly at every key; a straight path cannot overshoot through a wall or the ground
+        let u = if self.linear {
+            u
+        } else {
+            u * u * (3.0 - 2.0 * u)
+        }; // the camera stops softly at every key; a straight path cannot overshoot through a wall or the ground
         let (pa, pb) = (world(a), world(b));
         let (eye, target) = (pa.0.lerp(pb.0, u), pa.1.lerp(pb.1, u));
         (eye.as_dvec3(), target.as_dvec3())
@@ -140,21 +155,25 @@ mod tests {
                     eye: [0.0, 1.0, 0.0],
                     target: [0.0, 1.0, -5.0],
                     tavern: false,
+                    ground: false,
                 },
                 Key {
                     t: 4.0,
                     eye: [8.0, 1.0, 0.0],
                     target: [8.0, 1.0, -5.0],
                     tavern: false,
+                    ground: false,
                 },
                 Key {
                     t: 6.0,
                     eye: [8.0, 5.0, 0.0],
                     target: [0.0, 0.0, 0.0],
                     tavern: true,
+                    ground: false,
                 },
             ],
             repeat: true,
+            linear: false,
         }
     }
 

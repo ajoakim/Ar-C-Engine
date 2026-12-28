@@ -85,6 +85,9 @@ pub struct Options {
     /// The far shadow cascades draw proxy meshes for the instance buckets that have them
     /// (`--no-shadow-lod` turns it off; ADR-0154).
     pub shadow_lod: bool,
+    /// Two-phase occlusion culling of the instance buckets against a depth pyramid
+    /// (`--occlusion`; ADR-0157).
+    pub occlusion: bool,
 }
 
 impl Default for Options {
@@ -118,6 +121,7 @@ impl Default for Options {
             cull: true,
             shadow_cache: true,
             shadow_lod: true,
+            occlusion: false,
         }
     }
 }
@@ -489,6 +493,7 @@ impl App for Village {
         scene.instancing.gpu_cull = true;
         scene.instancing.shadow_cull = self.opts.cull;
         scene.instancing.draw_cull = self.opts.cull;
+        scene.instancing.occlusion = self.opts.occlusion;
         if self.opts.cull && self.opts.shadow_cache {
             // The two far cascades are drawn again only when the camera outruns them (ADR-0150).
             scene.shadows.cache_from = 2;

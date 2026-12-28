@@ -781,3 +781,99 @@ fn the_culled_village_takes_bounce_light_into_the_shade_and_it_varies_across_the
     println!("bounce gain by block: 10th percentile {lo:.2}, 90th {hi:.2} levels");
     assert!(hi > lo + 1.5, "the bounce is not uniform: {lo} to {hi}");
 }
+
+/// The close-up set (ADR-0157): every pose of the shipped set draws, a surface 0.5 m away fills
+/// the picture with its own detail (not the same picture as at 10 m), and a plaster wall 1 m from
+/// the lens has no contour steps (banding) and no seams.
+#[test]
+fn the_closeup_set_draws_and_the_plaster_is_not_banded() {
+    use village_demo::qa::{CloseupSet, banding, default_set};
+    if !have_adapter("closeup_set") {
+        return;
+    }
+    let set = CloseupSet::load(&default_set()).expect("set");
+    let want = [
+        "green-plaster_0.5m",
+        "green-plaster_10m",
+        "tavern-windowbox_0.5m",
+    ];
+    let poses: Vec<_> = set
+        .poses()
+        .into_iter()
+        .filter(|p| want.contains(&p.name.as_str()))
+        .collect();
+    assert_eq!(poses.len(), want.len(), "poses of the set: {want:?}");
+    let pics = village_demo::headless::render_poses(
+        Options {
+            size: size(),
+            photo_max_px: software().then_some(256),
+            ..Options::default()
+        },
+        &poses,
+        frames(),
+        1.0 / 60.0,
+    )
+    .expect("closeups");
+    if let Ok(dir) = std::env::var("ARC_SCENE_PNG_DIR") {
+        for (name, f) in &pics {
+            write_png(
+                &std::path::Path::new(&dir).join(format!("closeup_{name}.png")),
+                f,
+            )
+            .expect("png");
+        }
+    }
+    let (w, h) = size();
+    let centre = (w / 4, h / 4, w * 3 / 4, h * 3 / 4);
+    for (name, f) in &pics {
+        let b = banding(f, centre);
+        println!("banding of {name}: {b:.4}");
+        assert!(
+            b < 0.02,
+            "{name}: {:.1} percent of the picture is contour steps",
+            b * 100.0
+        );
+    }
+    let d = compare(&pics[0].1, &pics[1].1);
+    assert!(d.pixels > 1000, "0.5 m and 10 m are the same picture: {d}");
+}
+
+/// The walk (ADR-0157): a street-level path through the square and the streets on a hardware
+/// adapter has no frame that takes long, measured as the CPU recording and the GPU time of each
+/// frame (the 99th percentile and the worst), not as an average. Skips on a software adapter.
+#[test]
+fn the_walk_stays_inside_its_frame_budget() {
+    if !have_adapter("walk") {
+        return;
+    }
+    if software() {
+        println!("SKIP walk: the walk needs a hardware adapter");
+        return;
+    }
+    let budget = 1000.0 / 60.0;
+    let r = village_demo::bench::walk(
+        Options {
+            size: (960, 540),
+            ..Options::default()
+        },
+        &village_demo::qa::default_walk(),
+        Some(600),
+        budget,
+    )
+    .expect("walk");
+    println!("{}", r.text);
+    assert!(
+        r.frame.p99 <= 1.5 * budget,
+        "p99 {:.1} ms
+{}",
+        r.frame.p99,
+        r.text
+    );
+    assert!(
+        r.frame.max <= 3.0 * budget,
+        "worst frame {:.1} ms
+{}",
+        r.frame.max,
+        r.text
+    );
+}

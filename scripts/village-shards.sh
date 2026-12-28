@@ -13,7 +13,7 @@ SHARDS=(
   "the_gallery_shots_draw"
   "cloud_shadows_darken"
   "bump_maps_and_the_sky"
-  "the_ground_cover_bends the_game_room_changes"
+  "the_ground_cover_bends the_game_room_changes the_closeup_set the_walk_stays"
   "the_village_is_a_dusk snow_brightens"
   "the_tavern_is_lit the_wheel_the_sign the_picture_does_not_depend"
   "the_tour_moves_the_camera wet_cobbles_reflect"

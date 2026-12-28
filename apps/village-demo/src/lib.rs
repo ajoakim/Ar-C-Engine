@@ -12,6 +12,7 @@ pub mod headless;
 pub mod look;
 pub mod modelview;
 pub mod physics;
+pub mod qa;
 pub mod scene;
 pub mod sky;
 pub mod tour;
