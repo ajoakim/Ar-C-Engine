@@ -59,4 +59,16 @@ fix, and record what you saw in the phase SUMMARY. Review questions, asked of ev
   lamp flames and window light are meant to move, so a window keeps off them. Add a pass (eye,
   target, roi; a pair of keys 0.01 s apart is a jump the metric skips) for any new wall type.
 
+- Walking-speed flutter (ADR-0161): `village --flicker apps/village-demo/assets/flicker_walk.ron --flicker-compare --out target/qa/flicker_walk --size 960x540 --flicker-max 0.002`
+  flies the passes of the flicker path at 3.5 m/s twice, normal and with the shadow cache and the
+  shadow level of detail off, and prints per pass the second-difference share of each and the share
+  of window pixels where the two renderings differ by more than 6 levels (the error the far-cascade
+  stagger, cache refit and shadow LOD introduce; camera motion makes the second difference itself
+  large, 0.05 to 0.8, so that is not a limit). The check fails when the worst pass differs above
+  0.002; measured 0.0000 on the shipped code (over the whole `walk.ron`: mean 0.000001, worst frame
+  0.0005), so the cache and the LOD cost nothing visible. `--flicker-ss` compares with a 2x render
+  box-filtered down instead (the aliasing of the textures; its mip choice differs by design, so it
+  is a bisection aid with `--detail 0`, `--pom 0`, `--no-bump`, not a limit). **Look at
+  `compare_<n>_diff.png`.**
+
 A passing check is not a review: the numbers say nothing about a plant that is a box.

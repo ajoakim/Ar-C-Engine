@@ -16,4 +16,7 @@ A milestone is not done until the close-up set and the walk have been generated,
    slow camera passes, temporal second difference of the luminance in each pass's window; read
    `flicker_<n>_diff.png` too (a line or a salt-and-pepper strip on a wall is a crack or a fight
    between faces).
-5. Report honestly what is still weak. Never name or copy the reference photographs or games.
+5. `village --flicker apps/village-demo/assets/flicker_walk.ron --flicker-compare --out target/qa/flicker_walk --size 960x540 --flicker-max 0.002`
+   (ADR-0161): walking-speed passes rendered normal and without the shadow cache/LOD; the share of
+   wall pixels that differ must stay under 0.002. View `compare_<n>_diff.png`.
+6. Report honestly what is still weak. Never name or copy the reference photographs or games.

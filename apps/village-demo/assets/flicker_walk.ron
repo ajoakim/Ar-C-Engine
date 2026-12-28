@@ -1,0 +1,26 @@
+// The walking-speed flicker path (ADR-0161, docs/qa/visual-qa.md): the passes of flicker.ron flown
+// at 3.5 m/s (5.8 cm a frame at 1/60 s) along the same stone, plaster and timbered walls and toward
+// the church tower. Used with `village --flicker <this> --flicker-compare`: camera motion makes the
+// second difference non-zero, so the check compares the normal rendering with one without the
+// shadow cache and shadow level of detail. A pair of keys 0.01 s apart is a jump (not measured).
+(
+    repeat: false,
+    linear: true,
+    keys: [
+        // stone wall at 2.5 m
+        (t: 0.00, eye: (-62.8, 1.5, -28.00), target: (-66.0, 1.4, -28.00), ground: true, roi: Some((0.05, 0.05, 0.7, 0.8))),
+        (t: 2.50, eye: (-62.8, 1.5, -19.25), target: (-66.0, 1.4, -19.25), ground: true),
+        // stone wall at 6 m
+        (t: 2.51, eye: (-59.3, 1.7, -28.00), target: (-65.3, 1.0, -28.00), ground: true, roi: Some((0.0, 0.0, 1.0, 0.6))),
+        (t: 5.01, eye: (-59.3, 1.7, -19.25), target: (-65.3, 1.0, -19.25), ground: true),
+        // church tower, upper section, from the north street
+        (t: 5.02, eye: (4.0, 1.7, -20.00), target: (4.0, 12.0, -36.00), ground: true, roi: Some((0.45, 0.25, 0.57, 0.95))),
+        (t: 7.52, eye: (4.0, 1.7, -28.75), target: (4.0, 12.0, -36.00), ground: true),
+        // green plaster
+        (t: 7.53, eye: (-27.0, 2.0, -8.00), target: (-24.0, 2.0, -8.00), ground: true, roi: Some((0.15, 0.05, 0.6, 0.5))),
+        (t: 10.03, eye: (-27.0, 2.0, 0.75), target: (-24.0, 2.0, 0.75), ground: true),
+        // tavern plaster and timber
+        (t: 10.04, eye: (10.0, 1.7, -2.00), target: (13.0, 1.6, -2.00), ground: true, roi: Some((0.35, 0.2, 0.44, 0.85))),
+        (t: 12.54, eye: (10.0, 1.7, 6.75), target: (13.0, 1.6, 6.75), ground: true),
+    ],
+)
