@@ -500,6 +500,10 @@ pub struct BackendTimings {
     pub uploads: u32,
     /// See `uploads`.
     pub upload_bytes: u64,
+    /// Time `submit` waited for the submission `MAX_FRAMES_IN_FLIGHT` frames back (the frame pacer).
+    pub pace_wait_ms: f64,
+    /// `Device::poll` of the timings collection after the frame (timestamp and readback callbacks).
+    pub poll_ms: f64,
 }
 
 /// Backend-agnostic rendering interface over engine-owned handles.

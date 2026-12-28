@@ -49,6 +49,7 @@ pub use engine_jobs::{
     CancelToken, JobCounter, JobError, JobHandle, JobStats, JobStatus, JobSystem, Priority,
 };
 pub use engine_math::{DQuat, DVec3, FrameId, FrameRegistry, MathError, Vec3, WorldPos};
+pub use engine_platform::{EventStats, enable_event_stats, take_event_stats};
 pub use engine_platform::{InputEvent, KeyCode, MouseButton, WindowConfig};
 /// Deterministic procedural generation (re-export of `engine-procedural`).
 pub use engine_procedural as procedural;

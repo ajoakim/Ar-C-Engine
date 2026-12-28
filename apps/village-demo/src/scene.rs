@@ -91,6 +91,14 @@ pub struct Options {
     /// Two-phase occlusion culling of the instance buckets against a depth pyramid
     /// (`--occlusion`; ADR-0157).
     pub occlusion: bool,
+    /// Write a per-frame CSV of the real window's frames (`--trace <file>`, ADR-0158).
+    pub trace: Option<PathBuf>,
+    /// Quit after this many seconds of wall time (`--trace-secs`; default: when a tour ends).
+    pub trace_secs: Option<f64>,
+    /// Show the elapsed time and frame number in the window title of `--live` (default on; `--no-timer`).
+    pub timer: bool,
+    /// Set by `--live`: there is a window whose title can carry the timer.
+    pub live_window: bool,
 }
 
 impl Default for Options {
@@ -126,6 +134,10 @@ impl Default for Options {
             shadow_cache: true,
             shadow_lod: true,
             occlusion: false,
+            trace: None,
+            trace_secs: None,
+            timer: true,
+            live_window: false,
         }
     }
 }
@@ -274,6 +286,9 @@ pub struct Village {
     profiler: Option<engine_sdk::FrameProfiler>,
     /// The first presented frames in ms (`--profile`; warm-up frames, whose step is 0, are not in it).
     first_frames: Vec<f64>,
+    trace: Option<crate::trace::Trace>,
+    frame_no: u64,
+    live_clock: std::time::Instant,
 }
 
 /// What the slices of `setup` hand on.
@@ -320,6 +335,9 @@ impl Village {
             staging: None,
             profiler: opts_profile.then(|| engine_sdk::FrameProfiler::new(240)),
             first_frames: Vec::new(),
+            trace: None,
+            frame_no: 0,
+            live_clock: std::time::Instant::now(),
         }
     }
 
@@ -753,6 +771,50 @@ impl App for Village {
                     println!("{}", p.text());
                 }
             }
+        }
+        if let Some(path) = self.opts.trace.clone()
+            && self.trace.is_none()
+        {
+            match crate::trace::Trace::create(&path, self.opts.trace_secs) {
+                Ok(mut t) => {
+                    t.note(&format!(
+                        "adapter {} present {:?} monitor_mhz {:?}",
+                        scene.startup.adapter,
+                        scene.startup.present,
+                        scene.startup.monitor_refresh_mhz
+                    ));
+                    self.trace = Some(t);
+                }
+                Err(e) => {
+                    eprintln!("cannot write the trace {}: {e}", path.display());
+                    self.opts.trace = None;
+                }
+            }
+        }
+        if let Some(t) = self.trace.as_mut() {
+            let eye = scene.camera.position.local();
+            t.record(dt, scene, [eye.x, eye.z], f64::from(self.time_s));
+            if t.frames() % 240 == 0 {
+                t.flush();
+            }
+            let tour_over = self
+                .tour
+                .as_ref()
+                .is_some_and(|k| f64::from(self.time_s) > k.end_time() + 1.0 && !k.repeat);
+            if t.limit_s.is_some_and(|l| t.elapsed_s() > l) || (t.limit_s.is_none() && tour_over) {
+                t.flush();
+                self.quit = true;
+            }
+        }
+        self.frame_no += 1;
+        if self.opts.timer && self.frame_no.is_multiple_of(6) && self.opts.live_window {
+            // shortcut: the timer is in the window title (10 Hz), not drawn over the picture;
+            // upgrade when the overlay can draw free text.
+            scene.window_title = Some(format!(
+                "village  {}  frame {}",
+                crate::trace::timer_text(self.live_clock.elapsed().as_secs_f64()),
+                self.frame_no
+            ));
         }
         self.time_s += dt as f32;
         if let (Some(t), Some(b)) = (&self.tour, &self.built) {

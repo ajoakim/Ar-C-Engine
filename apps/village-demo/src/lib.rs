@@ -16,6 +16,7 @@ pub mod qa;
 pub mod scene;
 pub mod sky;
 pub mod tour;
+pub mod trace;
 pub mod world;
 
 pub use scene::{Options, Village};

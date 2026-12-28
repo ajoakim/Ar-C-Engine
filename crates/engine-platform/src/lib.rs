@@ -9,7 +9,10 @@ mod event_loop;
 mod input;
 mod window;
 
-pub use event_loop::{LoopControl, PlatformHandler, WindowConfig, run};
+pub use event_loop::{
+    EventStats, LoopControl, PlatformHandler, WindowConfig, enable_event_stats, run,
+    take_event_stats,
+};
 pub use window::PlatformWindow;
 
 pub use error::{HandlerError, PlatformError};

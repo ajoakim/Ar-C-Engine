@@ -3357,10 +3357,12 @@ impl WgpuBackend {
         if self.in_flight.len() > MAX_FRAMES_IN_FLIGHT
             && let Some(oldest) = self.in_flight.pop_front()
         {
+            let t_wait = std::time::Instant::now();
             let _ = self.device.poll(wgpu::PollType::Wait {
                 submission_index: Some(oldest),
                 timeout: None,
             });
+            timings.pace_wait_ms = ms_since(t_wait);
         }
         if let (Some(t), Some(i), true) = (self.frame_ts.as_mut(), frame_slot, stamped) {
             t.after_submit(i);
@@ -3694,8 +3696,11 @@ impl RenderBackend for WgpuBackend {
 
     fn timings(&mut self) -> BackendTimings {
         // Collect finished timestamp readbacks without waiting.
+        let t_poll = std::time::Instant::now();
         let _ = self.device.poll(wgpu::PollType::Poll);
+        let poll_ms = ms_since(t_poll);
         let mut out = self.cpu_timings;
+        out.poll_ms = poll_ms;
         if let Some(bytes) = self.cull_rb.as_mut().and_then(AsyncReadback::take) {
             let words: Vec<u32> = bytes
                 .as_chunks::<4>()

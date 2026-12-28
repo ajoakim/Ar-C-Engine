@@ -125,6 +125,14 @@ pub struct SceneState {
     pub window_title: Option<String>,
     /// Stage timings of the previous frame (zero before the first frame completes).
     pub timings: FrameTimings,
+    /// Wall time between the end of the previous redraw and the start of this one: the platform
+    /// loop, window events and the compositor (set by the host before the frame; ADR-0158).
+    pub host_between_ms: f64,
+    /// Wall time of the previous whole redraw (the runtime frame, the overlay and the title).
+    pub host_redraw_ms: f64,
+    /// Window events handled since the previous redraw: count, handler time, the slowest and what
+    /// it was, and the time of the redraw request (platform loop; ADR-0158).
+    pub host_events: (u32, f64, f64, String, f64),
     /// The frame timeline (ADR-0030). The runtime advances it once per frame before
     /// [`App::update`]; `update`'s `dt` is its game delta. Apps read fixed ticks, alpha and the
     /// paused flag from `timeline.last()` and may pause, step or rescale it (typically from input).
@@ -191,6 +199,9 @@ impl SceneState {
             startup: StartupInfo::default(),
             window_title: None,
             timings: FrameTimings::default(),
+            host_between_ms: 0.0,
+            host_redraw_ms: 0.0,
+            host_events: (0, 0.0, 0.0, String::new(), 0.0),
             timeline: engine_core::Timeline::default(),
             events: engine_core::Events::new(),
             stage: engine_core::UpdateStage::Input,

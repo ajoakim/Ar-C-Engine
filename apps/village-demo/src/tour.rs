@@ -92,6 +92,12 @@ impl Tour {
         self.keys.last().map_or(0.0, |k| k.t) - self.keys.first().map_or(0.0, |k| k.t)
     }
 
+    /// Time of the last key.
+    #[must_use]
+    pub fn end_time(&self) -> f64 {
+        self.keys.last().map_or(0.0, |k| k.t)
+    }
+
     /// Eye and target at time `t` (repeating or holding the last key), in the world.
     #[must_use]
     pub fn at(&self, t: f64, tavern: &Tavern) -> (DVec3, DVec3) {

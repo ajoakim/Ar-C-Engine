@@ -79,6 +79,46 @@ pub trait PlatformHandler {
     fn exiting(&mut self) {}
 }
 
+/// What the loop's handlers did since the last [`take_event_stats`] (frame diagnostics, ADR-0158).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct EventStats {
+    /// Window events handled other than redraws.
+    pub events: u32,
+    /// Wall time of those handlers in milliseconds.
+    pub total_ms: f64,
+    /// The slowest one and what it was.
+    pub worst_ms: f64,
+    /// Short description of the slowest event.
+    pub worst: String,
+    /// Time `about_to_wait` took (the redraw request).
+    pub wait_ms: f64,
+}
+
+static STATS_ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Turn the event statistics on (off by default: they cost a format and a lock per event).
+pub fn enable_event_stats(on: bool) {
+    STATS_ON.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+static EVENT_STATS: std::sync::Mutex<Option<EventStats>> = std::sync::Mutex::new(None);
+
+fn with_stats(f: impl FnOnce(&mut EventStats)) {
+    if let Ok(mut g) = EVENT_STATS.lock() {
+        f(g.get_or_insert_with(EventStats::default));
+    }
+}
+
+/// The event statistics since the last call, reset.
+#[must_use]
+pub fn take_event_stats() -> EventStats {
+    EVENT_STATS
+        .lock()
+        .ok()
+        .and_then(|mut g| g.take())
+        .unwrap_or_default()
+}
+
 struct Runner<'a> {
     config: WindowConfig,
     handler: &'a mut dyn PlatformHandler,
@@ -112,6 +152,55 @@ impl ApplicationHandler for Runner<'_> {
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+        if matches!(event, WindowEvent::RedrawRequested)
+            || !STATS_ON.load(std::sync::atomic::Ordering::Relaxed)
+        {
+            return self.window_event_inner(event_loop, event);
+        }
+        let label: String = format!("{event:?}").chars().take(48).collect();
+        let t = Instant::now();
+        self.window_event_inner(event_loop, event);
+        let ms = t.elapsed().as_secs_f64() * 1.0e3;
+        with_stats(|s| {
+            s.events += 1;
+            s.total_ms += ms;
+            if ms >= s.worst_ms {
+                s.worst_ms = ms;
+                s.worst = label;
+            }
+        });
+    }
+
+    fn about_to_wait(&mut self, _event_loop: &ActiveEventLoop) {
+        let t = Instant::now();
+        if let Some(w) = &self.window {
+            w.request_redraw();
+        }
+        if STATS_ON.load(std::sync::atomic::Ordering::Relaxed) {
+            let ms = t.elapsed().as_secs_f64() * 1.0e3;
+            with_stats(|s| s.wait_ms += ms);
+        }
+    }
+
+    fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
+        self.handler.exiting();
+    }
+}
+
+impl Runner<'_> {
+    fn redraw_now(&mut self, event_loop: &ActiveEventLoop) {
+        let now = Instant::now();
+        let dt = self
+            .last_redraw
+            .map_or(0.0, |t| now.duration_since(t).as_secs_f64())
+            .clamp(0.0, 0.25);
+        self.last_redraw = Some(now);
+        if self.handler.redraw(dt) == LoopControl::Exit {
+            event_loop.exit();
+        }
+    }
+
+    fn window_event_inner(&mut self, event_loop: &ActiveEventLoop, event: WindowEvent) {
         match event {
             WindowEvent::CloseRequested => {
                 self.handler.input(InputEvent::CloseRequested);
@@ -148,29 +237,9 @@ impl ApplicationHandler for Runner<'_> {
                     self.handler.input(e);
                 }
             }
-            WindowEvent::RedrawRequested => {
-                let now = Instant::now();
-                let dt = self
-                    .last_redraw
-                    .map_or(0.0, |t| now.duration_since(t).as_secs_f64())
-                    .clamp(0.0, 0.25);
-                self.last_redraw = Some(now);
-                if self.handler.redraw(dt) == LoopControl::Exit {
-                    event_loop.exit();
-                }
-            }
+            WindowEvent::RedrawRequested => self.redraw_now(event_loop),
             _ => {}
         }
-    }
-
-    fn about_to_wait(&mut self, _event_loop: &ActiveEventLoop) {
-        if let Some(w) = &self.window {
-            w.request_redraw();
-        }
-    }
-
-    fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
-        self.handler.exiting();
     }
 }
 

@@ -40,6 +40,9 @@ struct Host<A: App> {
     staged: Option<crate::load::Staged>,
     /// Frames still to draw with a zero step after a staged setup (`App::warm_up_frames`).
     warm_left: u32,
+    /// When the previous redraw ended and how long it took (`SceneState::host_between_ms`).
+    last_redraw_end: Option<std::time::Instant>,
+    last_redraw_ms: f64,
     #[cfg(feature = "egui-overlay")]
     overlay: crate::overlay::OverlayHost,
 }
@@ -149,6 +152,17 @@ impl<A: App> PlatformHandler for Host<A> {
         } else {
             dt
         };
+        let redraw_start = std::time::Instant::now();
+        let between = self.last_redraw_end.map_or(0.0, |t| {
+            redraw_start.duration_since(t).as_secs_f64() * 1.0e3
+        });
+        {
+            let scene = rt.scene_mut();
+            scene.host_between_ms = between;
+            scene.host_redraw_ms = self.last_redraw_ms;
+            let e = engine_platform::take_event_stats();
+            scene.host_events = (e.events, e.total_ms, e.worst_ms, e.worst, e.wait_ms);
+        }
         #[cfg(feature = "egui-overlay")]
         let result = {
             let overlay = &mut self.overlay;
@@ -162,6 +176,9 @@ impl<A: App> PlatformHandler for Host<A> {
         };
         #[cfg(not(feature = "egui-overlay"))]
         let result = rt.frame(&mut self.app, dt);
+        let end = std::time::Instant::now();
+        self.last_redraw_ms = end.duration_since(redraw_start).as_secs_f64() * 1.0e3;
+        self.last_redraw_end = Some(end);
         match result {
             Ok(control) => {
                 if let (Some(title), Some(window)) = (rt.take_window_title(), self.window.as_ref())
@@ -229,6 +246,8 @@ pub fn run_app<A: App>(app: A, config: AppConfig) -> Result<(), SdkError> {
         window: None,
         staged: None,
         warm_left: 0,
+        last_redraw_end: None,
+        last_redraw_ms: 0.0,
         #[cfg(feature = "egui-overlay")]
         overlay: crate::overlay::OverlayHost::default(),
     };
