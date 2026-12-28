@@ -907,7 +907,9 @@ fn the_loading_screen_draws_the_stage_and_a_bar() {
     // The amber of the bar (the title and the stage are white and grey).
     let lit = |f: &Frame| {
         f.rgba
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .filter(|p| p[0] > 200 && p[1] > 150 && p[2] < 160)
             .count()
     };
