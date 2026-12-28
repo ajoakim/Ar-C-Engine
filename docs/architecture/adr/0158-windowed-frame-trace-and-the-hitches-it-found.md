@@ -15,6 +15,26 @@ v1.44 could not reproduce the user's windowed hitches (236 ms worst frame) offsc
    - Shadow-cache redraw frames (4000 or more draws) cost 5 to 12 ms more CPU in `submit`; they are not hitches by themselves (25 to 31 ms walls).
 3. The 236 ms frame was not reproduced; the closest are the 782 ms and 150 to 380 ms gaps in the message loop, which are not in the village's code path.
 
+## Cross-vendor A/B (v1.45, same binary, same trace tool, same `walk.ron`, 1920x1080 window)
+
+AMD Radeon RX 6700 XT (RADV, Mesa 25.2.8, Ubuntu 24.04, X11 through Xwayland), Immediate (`--profile`), three plain runs and one with `xdotool` moving the pointer over the window at about 500 Hz, 88 s each (frames after the first 100):
+
+| run | frames | p50 wall | p99 wall | max wall | wall > 25 ms | `queue.submit` > 15 ms | `queue.submit` max | between-redraw > 25 ms |
+|---|---|---|---|---|---|---|---|---|
+| AMD 1 | 6195 | 14.2 | 18.9 | 24.1 | 0 | 0 | 9.6 | 0 |
+| AMD 2 | 6190 | 14.2 | 19.0 | 22.7 | 0 | 0 | 7.1 | 0 |
+| AMD 3 | 6189 | 14.2 | 18.8 | 21.5 | 0 | 0 | 6.6 | 0 |
+| AMD pointer | 6195 | 14.2 | 18.7 | 21.0 | 0 | 0 | 6.5 | 0 (max 0.3) |
+| Intel B580, Windows (six of the earlier runs) | 4200 to 8000 | 10.2 to 20.3 | 19 to 30 | 48 to 782 | 22 to 322 | 3 to 11 | 38 to 60 | 0 to 12 (max 17 to 771) |
+
+Result: the 30 to 60 ms `queue.submit` stalls and the 25 to 780 ms redraw gaps do not occur on AMD/Linux with the same code (about 25 000 frames, no frame over 25 ms, `queue.submit` never over 10 ms, no gap). They are specific to the Intel/Windows path (driver, WDDM or the Windows message loop). On Intel the stalled submits cluster at 30 to 35 ms (a fixed wait, not a spread of work), independent of draws, uploads (39 or 40 per frame, 5.9 MiB or 0.3 MiB with the instance upload off), instance count and `hdr_compile`, and a quarter of them follow a shadow-redraw frame. Nothing in our own counters predicts them, so no fix in this code was proven; none was made.
+
+Limits of this comparison: the rig's desktop session was locked, so the compositor throttled a Fifo window to 1 frame a second (the Fifo arm is not valid and was not run), and the pointer arm may not have reached a locked session; the Immediate arm presents nothing the compositor shows. The offscreen GPU-side numbers (62.7 fps, max 21 ms) agree with the windowed AMD numbers. The Intel side was not re-run in this pass (the user's machine stays free).
+
+## Timer overlay
+
+`m:ss.t  frame N` is drawn by the engine's screen text labels (top left) in `--live` (default on, `.` toggles, `--no-timer` off) and in stills with `--shot --timer` (simulation time); the title bar keeps it too.
+
 ## Honest limits
 
-Nothing in this ADR fixes a hitch. Persistent instance buffers, the tighter walk test, occlusion culling, instanced plants, the windowed close test and the texture flutter and tall-wall shimmer reports were not started in this pass.
+Nothing in this ADR fixes a hitch. Persistent instance buffers, the tighter walk test, occlusion culling, instanced plants, the windowed close test and the texture flutter and tall-wall shimmer reports were not started in this pass (v1.45 stays open on them).

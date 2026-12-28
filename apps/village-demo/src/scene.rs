@@ -97,6 +97,8 @@ pub struct Options {
     pub trace_secs: Option<f64>,
     /// Show the elapsed time and frame number in the window title of `--live` (default on; `--no-timer`).
     pub timer: bool,
+    /// Draw the timer into `--shot` frames too (`--shot --timer`; a still shows the simulation time).
+    pub timer_shot: bool,
     /// Set by `--live`: there is a window whose title can carry the timer.
     pub live_window: bool,
 }
@@ -137,6 +139,7 @@ impl Default for Options {
             trace: None,
             trace_secs: None,
             timer: true,
+            timer_shot: false,
             live_window: false,
         }
     }
@@ -751,6 +754,14 @@ impl App for Village {
         {
             self.quit = true;
         }
+        if let InputEvent::KeyPressed {
+            key: KeyCode::Period,
+            ..
+        } = event
+        {
+            // The timer overlay's toggle (the title bar keeps it for the same flag).
+            self.opts.timer = !self.opts.timer;
+        }
         if let Some(f) = self.fly.as_mut() {
             f.handle_input(event);
         }
@@ -807,6 +818,23 @@ impl App for Village {
             }
         }
         self.frame_no += 1;
+        if self.opts.timer && (self.opts.live_window || self.opts.timer_shot) {
+            // The timer drawn by the engine's screen label path: `m:ss.t  frame N`, so a report can say
+            // "at 1:23 I saw X". Live it is wall time; a `--shot --timer` still shows the simulation time.
+            let s = if self.opts.live_window {
+                self.live_clock.elapsed().as_secs_f64()
+            } else {
+                f64::from(self.time_s)
+            };
+            let mut l = engine_sdk::Label::screen(
+                format!("{}  frame {}", crate::trace::timer_text(s), self.frame_no),
+                8.0,
+                14.0,
+            );
+            l.align = engine_sdk::LabelAlign::Left;
+            l.size = engine_sdk::LabelSize::Scale(if self.opts.size.1 >= 900 { 3 } else { 2 });
+            scene.labels.push(l);
+        }
         if self.opts.timer && self.frame_no.is_multiple_of(6) && self.opts.live_window {
             // shortcut: the timer is in the window title (10 Hz), not drawn over the picture;
             // upgrade when the overlay can draw free text.
