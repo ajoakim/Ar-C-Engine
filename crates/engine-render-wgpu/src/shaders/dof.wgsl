@@ -32,8 +32,10 @@ fn depth_at(p: vec2<i32>) -> f32 {
   let sd = vec2<i32>(textureDimensions(src));
   let dd = vec2<i32>(textureDimensions(depth_tex));
   let q = clamp(p, vec2<i32>(0), sd - vec2<i32>(1));
-  // The depth may be smaller than the frame (an upscaled frame): nearest texel.
-  let r = vec2<i32>(vec2<f32>(q) * vec2<f32>(dd) / vec2<f32>(sd));
+  // The depth may be smaller than the frame (an upscaled frame): nearest texel. Integer maths:
+  // the f32 form `q * dd / sd` divides inexactly on some GPUs (RADV: 1 ulp low, so a same-size
+  // depth was read one texel up and left; ADR-0164).
+  let r = q * dd / sd;
   return textureLoad(depth_tex, r, 0);
 }
 
