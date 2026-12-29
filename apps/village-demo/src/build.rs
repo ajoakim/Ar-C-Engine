@@ -966,8 +966,8 @@ fn horizon_ring(
     scene: &mut SceneState,
     out: &mut Assembled,
 ) -> Result<(), SdkError> {
-    const RAYS: usize = 320;
-    const RINGS: usize = 64;
+    const RAYS: usize = 480;
+    const RINGS: usize = 80;
     const OUTER: f32 = 40.0;
     let h = world::HALF_EXTENT;
     let mut vertices = Vec::with_capacity((RAYS + 1) * (RINGS + 1));
@@ -1019,8 +1019,8 @@ fn horizon_ring(
     let palette = [
         [75, 100, 77, 255],
         [124, 120, 122, 255],
-        [226, 232, 246, 255],
-        [226, 232, 246, 255],
+        [208, 214, 232, 255],
+        [208, 214, 232, 255],
     ];
     let material = cover_material(res, scene, &palette, 0.0)?;
     let mesh = res.create_lit_mesh("horizon", &vertices, &indices)?;

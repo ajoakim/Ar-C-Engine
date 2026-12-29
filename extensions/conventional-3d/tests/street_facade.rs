@@ -613,7 +613,11 @@ fn dbg_coplanar_tris() {
 fn hero_triangle_budgets() {
     use conventional_3d::kit::hero::{HeroKind as K, hero};
     let tris = |k: K, seed| hero(k, &lot_of(k), seed).0.triangles();
-    assert!(tris(K::Burgher, 1) < 60_000, "hero A over budget");
+    assert!(
+        tris(K::Burgher, 1) < 60_000,
+        "hero A over budget {}",
+        tris(K::Burgher, 1)
+    );
     // A street of 14 lots: a mixed run of the eight kinds.
     let run = [
         K::Burgher,

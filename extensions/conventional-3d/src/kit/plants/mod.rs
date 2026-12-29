@@ -23,6 +23,44 @@ pub use rose::rose;
 pub use shrub::shrub;
 pub use window_box::window_box;
 
+/// A ball of `cards` atlas leaves (4 to 6 cm, `LeafHedge`) over the ellipsoid of half sizes `half`
+/// round `centre`, each leaf facing outward with its shading normal bent out of the ball (the
+/// shrub's recipe), for topiary and climbers' clumps. Deterministic for `seed`.
+pub(crate) fn foliage_ball(p: &mut Parts, centre: Vec3, half: Vec3, cards: u32, seed: u32) {
+    let mut rng = Rng::new(seed, 0x70B);
+    let mut planes = Planes::default();
+    for _ in 0..cards {
+        let d = rng.dir();
+        let rad = 0.75 + 0.25 * rng.f().sqrt();
+        let at = centre + d * half * rad;
+        let radial = (d * Vec3::new(1.0 / half.x, 1.0 / half.y, 1.0 / half.z)).normalize_or_zero();
+        let out = (radial + rng.dir() * 0.4).normalize_or_zero();
+        let side = rng.dir();
+        let along = (side - out * side.dot(out)).normalize_or_zero();
+        if out == Vec3::ZERO || along == Vec3::ZERO || !planes.clear(at + along * 0.025, out) {
+            continue;
+        }
+        let s = rng.range(0.045, 0.07);
+        let cell = rng.leaf();
+        card(
+            p.on(Surface::LeafHedge),
+            (at, along, out),
+            s,
+            cell,
+            rng.f() < 0.5,
+            radial,
+        );
+    }
+}
+
+/// A rose bloom of petal cards at `c` opening along `axis` (unit), outer petals of `size` metres.
+pub(crate) fn rose_bloom(p: &mut Parts, c: Vec3, axis: Vec3, size: f32, seed: u32) {
+    let mut rng = Rng::new(seed, 0xB10);
+    let tint = (rng.f() * 8.0) as u32;
+    bloom(p.on(Surface::LeafRose), (c, axis), size, tint, 6, &mut rng);
+}
+
+use self::common::{Planes, Rng, bloom, card};
 use super::audit::{Check, Finding, SizeBand, Subject};
 use super::{Parts, Surface};
 use engine_sdk::Vec3;

@@ -92,22 +92,25 @@ impl Builder {
         }
     }
 
-    /// A vertical, tapering blade facing +Z in its own plane, bent forward by `bend` at the tip,
-    /// then turned by `yaw` and moved to (x, z); both faces. `u0..u1` is the palette run.
+    /// A vertical, tapering blade facing +Z in its own plane, bent forward by `bend` at the tip (a
+    /// parabola, so it arches and does not kink), then turned by `yaw` and moved to (x, z); both
+    /// faces. `u0..u1` is the palette run. Four rows, so three segments, the last a single
+    /// triangle to a point.
     #[allow(clippy::too_many_arguments)]
     fn blade(&mut self, x: f32, z: f32, yaw: f32, h: f32, w: f32, bend: f32, u: (f32, f32)) {
         let (s, c) = yaw.sin_cos();
         let at = |lx: f32, y: f32, lz: f32| [x + lx * c + lz * s, y, z - lx * s + lz * c];
         let dir = |n: [f32; 3]| [n[0] * c + n[2] * s, n[1], -n[0] * s + n[2] * c];
-        // Two segments: the middle bends half of `bend`, the tip all of it.
-        let rows = [(0.0, w, 0.0), (0.5, w * 0.7, bend * 0.25), (1.0, 0.0, bend)];
+        // (height fraction, half width factor); forward offset is bend * t^2.
+        let rows = [(0.0f32, 1.0f32), (0.38, 0.9), (0.72, 0.5), (1.0, 0.0)];
         let mut idx = Vec::new();
-        for (t, half, fwd) in rows {
+        for (t, half) in rows {
             let up = (1.0 - t) * u.0 + t * u.1;
-            // Lean the normal towards +Y so a field of blades shades like a surface.
-            let n = dir([0.0, 0.8, 0.6]);
-            let a = self.vert(at(-half, h * t, fwd), n, up);
-            let b = self.vert(at(half, h * t, fwd), n, up);
+            // The normal follows the arch: it leans further forward and down towards the tip.
+            let slope = 2.0 * bend * t / h.max(1e-4);
+            let n = dir([0.0, 0.8 - 0.2 * t, 0.6 + slope.min(1.0) * 0.4]);
+            let a = self.vert(at(-w * half, h * t, bend * t * t), n, up);
+            let b = self.vert(at(w * half, h * t, bend * t * t), n, up);
             idx.push((a, b));
         }
         for k in 0..2 {
@@ -115,12 +118,15 @@ impl Builder {
             self.tri(a0, b0, b1);
             self.tri(a0, b1, a1);
         }
+        let ((a2, b2), (a3, _)) = (idx[2], idx[3]);
+        self.tri(a2, b2, a3);
         // The back face: own vertices with the normal reversed.
         let back = self.v.len() as u32;
         let first = idx[0].0 as usize;
-        let copy: Vec<VertexPosNormalUv> = self.v[first..first + 6].to_vec();
+        let copy: Vec<VertexPosNormalUv> = self.v[first..first + 8].to_vec();
         for mut p in copy {
-            p.normal = dir([0.0, 0.8, -0.6]);
+            p.normal = [-p.normal[0], p.normal[1], -p.normal[2]];
+            // Mirror the lean about the blade plane: the normal still tilts up.
             self.v.push(p);
         }
         for k in 0..2u32 {
@@ -133,35 +139,91 @@ impl Builder {
             self.tri(a0, b1, b0);
             self.tri(a0, a1, b1);
         }
+        self.tri(back + 4, back + 6, back + 5);
     }
 
-    /// A flat six-sided head of radius `r` at (x, y, z) facing up, with a ring of petals
-    /// (`petal`) round a centre (`centre`) of a third of the radius; both faces.
-    fn head(&mut self, at: [f32; 3], r: f32, yaw: f32, petal: f32, centre: f32) {
-        for (rad, u, lift) in [(r, petal, 0.0), (r * 0.33, centre, 0.004)] {
-            let base = self.v.len() as u32;
-            self.vert([at[0], at[1] + lift, at[2]], [0.0, 1.0, 0.0], u);
-            for k in 0..6 {
-                let a = yaw + TAU * k as f32 / 6.0;
+    /// A cup-shaped head of radius `r` at `at` opening along the unit `axis`: a six-petal star
+    /// (twelve points, the petal tips at `r` and the notches at 0.55 `r`, the rim a little behind
+    /// the centre so it is a shallow cup) round a centre of a third of the radius; both faces.
+    fn head(&mut self, at: [f32; 3], r: f32, yaw: f32, axis: [f32; 3], petal: f32, centre: f32) {
+        let up = if axis[1].abs() < 0.9 {
+            [0.0, 1.0, 0.0]
+        } else {
+            [1.0, 0.0, 0.0]
+        };
+        let cross = |a: [f32; 3], b: [f32; 3]| {
+            [
+                a[1] * b[2] - a[2] * b[1],
+                a[2] * b[0] - a[0] * b[2],
+                a[0] * b[1] - a[1] * b[0],
+            ]
+        };
+        let norm = |a: [f32; 3]| {
+            let l = (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt().max(1e-6);
+            [a[0] / l, a[1] / l, a[2] / l]
+        };
+        let ax = norm(axis);
+        let side = norm(cross(ax, up));
+        let tang = cross(ax, side);
+        for (ring, u, lift) in [(true, petal, 0.0f32), (false, centre, 0.004)] {
+            let pts: Vec<(f32, f32)> = if ring {
+                (0..12)
+                    .map(|k| {
+                        let a = yaw + TAU * k as f32 / 12.0;
+                        let rad = if k % 2 == 0 { r } else { 0.55 * r };
+                        (rad * a.cos(), rad * a.sin())
+                    })
+                    .collect()
+            } else {
+                (0..5)
+                    .map(|k| {
+                        let a = yaw + TAU * k as f32 / 5.0;
+                        (0.33 * r * a.cos(), 0.33 * r * a.sin())
+                    })
+                    .collect()
+            };
+            let pos = |(x, y): (f32, f32), back: f32| {
+                // Tips hang back by 0.15 r, the notches by 0.05 r: the cup.
+                let rho = x.hypot(y) / r;
+                let dip = if ring {
+                    -0.15 * r * (rho - 0.2).max(0.0)
+                } else {
+                    0.0
+                };
+                let d = dip + lift * back;
+                [
+                    at[0] + side[0] * x + tang[0] * y + ax[0] * d,
+                    at[1] + side[1] * x + tang[1] * y + ax[1] * d,
+                    at[2] + side[2] * x + tang[2] * y + ax[2] * d,
+                ]
+            };
+            for (front, nz) in [(true, 1.0f32), (false, -1.0)] {
+                let base = self.v.len() as u32;
+                let tilt = |p: (f32, f32)| {
+                    // The shading normal leans outward a little: a cup, not a plate.
+                    let k = 0.25 * (p.0.hypot(p.1) / r);
+                    norm([
+                        ax[0] * nz + (side[0] * p.0 + tang[0] * p.1) / r * k,
+                        ax[1] * nz + (side[1] * p.0 + tang[1] * p.1) / r * k,
+                        ax[2] * nz + (side[2] * p.0 + tang[2] * p.1) / r * k,
+                    ])
+                };
                 self.vert(
-                    [at[0] + rad * a.cos(), at[1] + lift, at[2] + rad * a.sin()],
-                    [0.0, 1.0, 0.0],
+                    pos((0.0, 0.0), nz),
+                    norm([ax[0] * nz, ax[1] * nz, ax[2] * nz]),
                     u,
                 );
-            }
-            // Up-facing from above (counter-clockwise seen from +y is clockwise in x-z).
-            for k in 0..6u32 {
-                self.tri(base, base + 1 + (k + 1) % 6, base + 1 + k);
-            }
-            let back = self.v.len() as u32;
-            let n = self.v.len();
-            for i in base as usize..n {
-                let mut p = self.v[i];
-                p.normal = [0.0, -1.0, 0.0];
-                self.v.push(p);
-            }
-            for k in 0..6u32 {
-                self.tri(back, back + 1 + k, back + 1 + (k + 1) % 6);
+                for &p in &pts {
+                    self.vert(pos(p, nz), tilt(p), u);
+                }
+                let n = pts.len() as u32;
+                for k in 0..n {
+                    if front {
+                        self.tri(base, base + 1 + k, base + 1 + (k + 1) % n);
+                    } else {
+                        self.tri(base, base + 1 + (k + 1) % n, base + 1 + k);
+                    }
+                }
             }
         }
     }
@@ -323,13 +385,14 @@ fn blades(count: u32, radius: f32, height: f32, width: f32, bend: f32, tip_u: f3
         let a = TAU * unit(k, 1);
         let r = radius * unit(k, 2).sqrt();
         let h = height * (0.65 + 0.35 * unit(k, 3));
+        // Blades differ: some thin and upright, some broad and arching right over.
         b.blade(
             r * a.cos(),
             r * a.sin(),
             TAU * unit(k, 4),
             h,
-            width,
-            bend * (0.5 + unit(k, 5)),
+            width * (0.55 + 0.5 * unit(k, 6)),
+            bend * 1.45 * (0.3 + 1.4 * unit(k, 5) * unit(k, 5)),
             (0.0, tip_u),
         );
     }
@@ -445,16 +508,26 @@ pub fn wildflowers(
     for k in 0..count.clamp(1, 12) {
         let a = TAU * unit(k, 1);
         let r = radius * unit(k, 2).sqrt();
-        let h = height * (0.6 + 0.4 * unit(k, 3));
+        let h = height * (0.72 + 0.28 * unit(k, 3));
         let (x, z, yaw) = (r * a.cos(), r * a.sin(), TAU * unit(k, 4));
-        let bend = height * 0.15 * (0.5 + unit(k, 5));
-        b.blade(x, z, yaw, h, height * 0.025, bend, (0.0, 1.0));
-        // The tip of the stem after its bend (the blade leans along its own +z).
+        let bend = height * 0.3 * (0.4 + unit(k, 5));
+        b.blade(x, z, yaw, h, height * 0.02, bend, (0.0, 1.0));
+        // The tip of the stem after its arch (the blade leans along its own +z), and where it
+        // points there: the head nods out along the stem's end, tilted about 50 degrees from
+        // level on average, never a disc lying flat.
         let (s, c) = yaw.sin_cos();
+        let tip = [x + bend * s, h, z + bend * c];
+        let nod = 0.5 + 0.9 * unit(k, 8);
+        let axis = [
+            s * (2.0 * bend / h).min(1.0) * nod,
+            1.0,
+            c * (2.0 * bend / h).min(1.0) * nod,
+        ];
         b.head(
-            [x + bend * s, h, z + bend * c],
-            height * (0.1 + 0.05 * unit(k, 6)),
+            tip,
+            height * (0.11 + 0.07 * unit(k, 6)),
             TAU * unit(k, 7),
+            axis,
             2.0,
             3.0,
         );
@@ -504,7 +577,8 @@ mod tests {
             let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
             assert!((len - 1.0).abs() < 1e-4);
             assert!(v.position.iter().all(|c| c.is_finite()));
-            assert!(v.position[1] >= -1e-5 && v.position[1] <= max_height + 1e-4);
+            // A flower head nods over the stem's end, so it may rise a head's radius above it.
+            assert!(v.position[1] >= -1e-5 && v.position[1] <= 1.15 * max_height + 1e-4);
             assert!((0.0..=1.0).contains(&v.uv[0]));
         }
     }
@@ -549,7 +623,7 @@ mod tests {
         );
         check(&near, 0.8);
         check(&far, 0.8);
-        assert_eq!(near.mesh.indices.len() / 3, 40 * 8);
+        assert_eq!(near.mesh.indices.len() / 3, 40 * 10);
         assert!(far.mesh.indices.len() * 6 < near.mesh.indices.len());
         let width = |f: &FoliageMesh| {
             let xs = f.mesh.vertices.iter().take(2).map(|v| v.position);
@@ -576,7 +650,8 @@ mod tests {
             tree.mesh.indices.len() / 3
         );
         assert!(broad.mesh.indices.len() / 3 < 400);
-        assert!(grass.mesh.indices.len() / 3 < 100);
+        // Ten triangles a blade (three arched segments, both faces).
+        assert!(grass.mesh.indices.len() / 3 <= 12 * 10);
         assert_eq!(palette_texture(&tree.palette).rgba8.len(), 16);
     }
 
@@ -619,25 +694,36 @@ mod tests {
         let f = wildflowers(6, 0.25, 0.35, [240, 240, 235], [230, 190, 40]);
         check(&f, 0.35);
         assert!(
-            f.mesh.indices.len() / 3 <= 6 * 32,
+            f.mesh.indices.len() / 3 <= 6 * 48,
             "{}",
             f.mesh.indices.len() / 3
         );
         assert_eq!(f.palette[2], [240, 240, 235, 255]);
-        // Heads face up and down (both sides are drawn) and sit on the top of the tuft.
-        let up = f
+        // Heads are cups that nod: both sides are drawn, and no head lies flat or stands on edge.
+        let petal_u = u_of(2.0);
+        let heads: Vec<_> = f
             .mesh
             .vertices
             .iter()
-            .filter(|v| v.normal[1] == 1.0)
-            .count();
-        let down = f
-            .mesh
-            .vertices
-            .iter()
-            .filter(|v| v.normal[1] == -1.0)
-            .count();
-        assert!(up > 0 && up == down, "{up} {down}");
+            .filter(|v| (v.uv[0] - petal_u).abs() < 1e-6)
+            .collect();
+        assert!(heads.len() >= 6 * 2 * 13, "{}", heads.len());
+        let up = heads.iter().filter(|v| v.normal[1] > 0.0).count();
+        assert!(up > 0 && up < heads.len(), "both faces");
+        // The 13 vertices of a face: its centre normal is the head's axis.
+        let tilts: Vec<f32> = heads
+            .chunks(13)
+            .step_by(2)
+            .map(|c| c[0].normal[1].abs())
+            .collect();
+        assert!(
+            tilts.iter().all(|t| (0.35..=0.995).contains(t)),
+            "{tilts:?}"
+        );
+        assert!(
+            tilts.iter().any(|t| *t < 0.9),
+            "some heads are clearly tilted: {tilts:?}"
+        );
         assert_eq!(
             f,
             wildflowers(6, 0.25, 0.35, [240, 240, 235], [230, 190, 40])
