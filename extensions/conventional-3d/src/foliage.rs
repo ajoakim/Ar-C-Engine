@@ -102,7 +102,7 @@ impl Builder {
         let at = |lx: f32, y: f32, lz: f32| [x + lx * c + lz * s, y, z - lx * s + lz * c];
         let dir = |n: [f32; 3]| [n[0] * c + n[2] * s, n[1], -n[0] * s + n[2] * c];
         // (height fraction, half width factor); forward offset is bend * t^2.
-        let rows = [(0.0f32, 1.0f32), (0.38, 0.9), (0.72, 0.5), (1.0, 0.0)];
+        let rows = [(0.0f32, 1.0f32), (0.38, 0.95), (0.72, 0.62), (1.0, 0.0)];
         let mut idx = Vec::new();
         for (t, half) in rows {
             let up = (1.0 - t) * u.0 + t * u.1;
@@ -381,19 +381,31 @@ pub fn broadleaf(height: f32, rings: u32) -> FoliageMesh {
 
 fn blades(count: u32, radius: f32, height: f32, width: f32, bend: f32, tip_u: f32) -> ImportedMesh {
     let mut b = Builder::default();
+    // Blades grow in clumps: five centres, each pulling its blades in and setting their height.
+    let clumps = 5;
     for k in 0..count {
+        let c = k % clumps;
+        let (ca, cr) = (TAU * unit(c, 21), radius * 0.75 * unit(c, 22).sqrt());
+        let spread = radius * 0.4 * unit(k, 2).sqrt();
         let a = TAU * unit(k, 1);
-        let r = radius * unit(k, 2).sqrt();
-        let h = height * (0.65 + 0.35 * unit(k, 3));
-        // Blades differ: some thin and upright, some broad and arching right over.
+        let (x, z) = (
+            ca.cos() * cr + spread * a.cos(),
+            ca.sin() * cr + spread * a.sin(),
+        );
+        let clump_h = 0.75 + 0.25 * unit(c, 23);
+        let h = height * clump_h * (0.5 + 0.5 * unit(k, 3));
+        // Blades differ: thin and upright, broad and arching right over, some lodged low.
+        let lean = unit(k, 5) * unit(k, 5);
+        // The colour runs from a root shade (some darker) to a tip shade (some only mid green).
+        let (u0, u1) = (0.45 * unit(k, 7), tip_u * (0.62 + 0.38 * unit(k, 8)));
         b.blade(
-            r * a.cos(),
-            r * a.sin(),
+            x,
+            z,
             TAU * unit(k, 4),
             h,
-            width * (0.55 + 0.5 * unit(k, 6)),
-            bend * 1.45 * (0.3 + 1.4 * unit(k, 5) * unit(k, 5)),
-            (0.0, tip_u),
+            width * (0.5 + 0.7 * unit(k, 6)),
+            bend * 1.45 * (0.2 + 1.5 * lean),
+            (u0, u1),
         );
     }
     b.finish()
@@ -412,10 +424,10 @@ pub fn grass_tuft(count: u32, radius: f32, height: f32) -> FoliageMesh {
             2.0,
         ),
         palette: [
-            [38, 62, 28, 255],
-            [74, 116, 44, 255],
-            [128, 158, 70, 255],
-            [128, 158, 70, 255],
+            [44, 58, 26, 255],
+            [84, 108, 44, 255],
+            [140, 150, 72, 255],
+            [140, 150, 72, 255],
         ],
     }
 }
@@ -510,8 +522,16 @@ pub fn wildflowers(
         let r = radius * unit(k, 2).sqrt();
         let h = height * (0.72 + 0.28 * unit(k, 3));
         let (x, z, yaw) = (r * a.cos(), r * a.sin(), TAU * unit(k, 4));
-        let bend = height * 0.3 * (0.4 + unit(k, 5));
-        b.blade(x, z, yaw, h, height * 0.02, bend, (0.0, 1.0));
+        let bend = height * 0.45 * (0.15 + unit(k, 5));
+        b.blade(
+            x,
+            z,
+            yaw,
+            h,
+            height * 0.014,
+            bend,
+            (0.0, 0.6 + 0.4 * unit(k, 9)),
+        );
         // The tip of the stem after its arch (the blade leans along its own +z), and where it
         // points there: the head nods out along the stem's end, tilted about 50 degrees from
         // level on average, never a disc lying flat.
@@ -525,7 +545,7 @@ pub fn wildflowers(
         ];
         b.head(
             tip,
-            height * (0.11 + 0.07 * unit(k, 6)),
+            height * (0.09 + 0.09 * unit(k, 6)),
             TAU * unit(k, 7),
             axis,
             2.0,
@@ -732,5 +752,44 @@ mod tests {
             f.mesh,
             wildflowers(7, 0.25, 0.35, [240, 240, 235], [230, 190, 40]).mesh
         );
+    }
+
+    #[test]
+    fn grass_is_olive_and_its_blades_vary_in_colour_height_and_width() {
+        // Saturation (max - min over max) of every palette colour of the grass stays muted.
+        let g = meadow_tuft(64, 0.45, 0.8, 1.0);
+        for c in &g.palette[..3] {
+            let (hi, lo) = (c[..3].iter().max().unwrap(), c[..3].iter().min().unwrap());
+            assert!(f32::from(hi - lo) / f32::from(*hi) < 0.6, "{c:?}");
+            assert!(c[0] >= 28 && c[0] > c[2], "olive: red not below blue {c:?}");
+        }
+        // Blades: tips (the vertices at the peak of each blade) differ in height and colour.
+        let tips: Vec<(f32, f32)> = g
+            .mesh
+            .vertices
+            .chunks(8)
+            .map(|b| (b[6].position[1], b[6].uv[0]))
+            .collect();
+        let var = |f: &dyn Fn(&(f32, f32)) -> f32| {
+            let m = tips.iter().map(f).sum::<f32>() / tips.len() as f32;
+            tips.iter().map(|t| (f(t) - m).powi(2)).sum::<f32>() / tips.len() as f32
+        };
+        assert!(var(&|t| t.0).sqrt() > 0.06, "heights vary");
+        assert!(var(&|t| t.1).sqrt() > 0.03, "tip colours vary");
+        let widths: Vec<f32> = g
+            .mesh
+            .vertices
+            .chunks(8)
+            .map(|b| {
+                (b[1].position[0] - b[0].position[0]).abs()
+                    + (b[1].position[2] - b[0].position[2]).abs()
+            })
+            .collect();
+        let (lo, hi) = widths
+            .iter()
+            .fold((f32::MAX, 0.0f32), |a, w| (a.0.min(*w), a.1.max(*w)));
+        assert!(hi > 1.6 * lo, "widths {lo}..{hi}");
+        // Same triangle count as before the variation (budget): ten a blade.
+        assert_eq!(g.mesh.indices.len() / 3, 64 * 10);
     }
 }

@@ -209,8 +209,18 @@ impl MeshBuilder {
         }
         let at = |k: usize, z: f32| Vec3::new(profile[k][0], profile[k][1], z);
         for k in 1..n - 1 {
-            self.tri([at(0, z1), at(k, z1), at(k + 1, z1)], tile);
-            self.tri([at(0, z0), at(k + 1, z0), at(k, z0)], tile);
+            for t in [
+                [at(0, z1), at(k, z1), at(k + 1, z1)],
+                [at(0, z0), at(k + 1, z0), at(k, z0)],
+            ] {
+                let before = self.vertices.len();
+                self.tri(t, tile);
+                // Planar over the profile, not over the triangle's first edge, so the caps of
+                // neighbouring wedges (voussoirs) keep one texture direction, no bowtie seam.
+                for q in &mut self.vertices[before..] {
+                    q.uv = [q.position[0] / tile, -q.position[1] / tile];
+                }
+            }
         }
     }
 

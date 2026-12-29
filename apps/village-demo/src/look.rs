@@ -424,7 +424,14 @@ fn def(s: Surface) -> Def {
         Surface::CanvasBlue => cloth(dye_factor(lin8(60.0, 80.0, 115.0))),
         Surface::CanvasWhite => cloth(dye_factor(lin8(200.0, 188.0, 160.0))),
         Surface::CanvasYellow => cloth(dye_factor(lin8(190.0, 140.0, 60.0))),
-        Surface::Moss => d("plaster", Src::Flat, [0.1, 0.2, 0.04], 0.97, 0.0, [0.0; 3]),
+        Surface::Moss => d(
+            "plaster",
+            Src::Flat,
+            [0.11, 0.16, 0.05],
+            0.97,
+            0.0,
+            [0.0; 3],
+        ),
         Surface::Snow => d("plaster", Src::Flat, [0.9, 0.93, 1.0], 0.9, 0.0, [0.0; 3]),
         Surface::Fire => d(
             "wood",
@@ -504,7 +511,12 @@ fn def(s: Surface) -> Def {
             [0.0; 3],
         ),
         // The leaf atlas: ivy, rose, hedge and broadleaf cells; the plant builders pick the cell.
-        Surface::LeafIvy | Surface::LeafRose | Surface::LeafHedge => leaf(),
+        Surface::LeafIvy | Surface::LeafRose => leaf(),
+        // Hedge and topiary cards: lighter, yellower green than the shared atlas tint (G3).
+        Surface::LeafHedge => Def {
+            tint: [1.45, 1.5, 1.1],
+            ..leaf()
+        },
         Surface::Grape => d("cloth", Src::Flat, [0.09, 0.03, 0.12], 0.45, 0.0, [0.0; 3]),
         Surface::Soot => d("stone", Src::Flat, [0.03, 0.028, 0.026], 1.0, 0.0, [0.0; 3]),
         Surface::Stain => d(
@@ -705,7 +717,7 @@ fn photo(s: Surface) -> Option<Ph> {
         }
         Surface::Paving => deep(p("cobble_a", [1.0; 3], 0.8, 1.2, dirt), 0.03),
         Surface::Iron => p("iron_rust", [0.16, 0.15, 0.14], 1.0, 1.0, None),
-        Surface::Moss => p("ground_meadow", [0.42, 0.82, 0.26], 0.6, 1.5, None),
+        Surface::Moss => p("ground_meadow", [0.5, 0.55, 0.36], 0.6, 1.5, None),
         Surface::Bark => p("bark_oak", [0.8, 0.75, 0.7], 1.0, 1.2, None),
         _ => None,
     }
@@ -890,7 +902,7 @@ pub const GROUND_TONES: usize = 8;
 /// Colour factor of meadow tone `j` (0 lush and dark green, `GROUND_TONES - 1` dry and yellow).
 fn ground_tone(j: usize) -> [f32; 3] {
     let t = j as f32 / (GROUND_TONES - 1) as f32;
-    [0.8 + 0.4 * t, 1.0 - 0.06 * t, 0.9 - 0.3 * t]
+    [0.8 + 0.3 * t, 1.0 - 0.18 * t, 0.9 - 0.2 * t]
 }
 
 /// How many hue and value variants of each wall material there are; a building takes one.
@@ -1493,8 +1505,7 @@ pub fn build(
             let is_leaf_atlas =
                 matches!(s, Surface::LeafIvy | Surface::LeafRose | Surface::LeafHedge);
             let desc = PbrMaterialDesc {
-                alpha_cutoff: if matches!(s, Surface::VineLeaf | Surface::LeafCard | Surface::Stain)
-                    || is_leaf_atlas
+                alpha_cutoff: if matches!(s, Surface::VineLeaf | Surface::LeafCard) || is_leaf_atlas
                 {
                     0.5
                 } else {
@@ -1565,7 +1576,18 @@ pub fn build(
                 metallic: d.metal,
                 emissive,
                 double_sided: s == Surface::LeafCard || is_leaf_atlas,
+                // Weathering is faint grime blended over the plaster (the sorted transparent
+                // pass, like smoke), never a cut-out shape: a cutout can only be hard-edged.
+                alpha_blend: s == Surface::Stain,
                 ..Material::default()
+            };
+            let mat = if s == Surface::Stain {
+                Material {
+                    base_color: [mat.base_color[0], mat.base_color[1], mat.base_color[2], 0.4],
+                    ..mat
+                }
+            } else {
+                mat
             };
             let m = scene.add_material(mat)?;
             out.insert(s, m);
@@ -1769,7 +1791,7 @@ pub fn build(
         [2.6, 2.7, 3.0]
     } else {
         let k = if ground_photo.is_some() {
-            [0.44, 0.97, 0.36]
+            [0.44, 0.8, 0.36]
         } else {
             [0.5, 0.72, 0.38]
         };

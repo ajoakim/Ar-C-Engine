@@ -307,14 +307,19 @@ pub fn town_wall(len: f32, h: f32, seed: u32) -> Parts {
         let mut i = 0;
         while x + 0.7 <= len - 0.9 {
             let from = m.vertices.len();
-            m.cuboid(v(x, h + 1.0, 0.62 - t), v(x + 0.7, h + 1.55, 0.62), ta);
+            // Merlons differ in width and height; a worn one is lower still.
+            let (mw, mh) = (
+                0.6 + 0.25 * hash01(seed + 5, i),
+                0.4 + 0.3 * hash01(seed + 6, i) - if i % 7 == 3 { 0.2 } else { 0.0 },
+            );
+            m.cuboid(v(x, h + 1.0, 0.62 - t), v(x + mw, h + 1.0 + mh, 0.62), ta);
             m.cuboid(
-                v(x - 0.04, h + 1.55, 0.62 - t - 0.04),
-                v(x + 0.74, h + 1.63, 0.66),
+                v(x - 0.04, h + 1.0 + mh, 0.62 - t - 0.04),
+                v(x + mw + 0.04, h + 1.08 + mh, 0.66),
                 ta,
             );
-            shift_uv(m, from, hash01(seed, i), 0.0);
-            x += 1.2;
+            shift_uv(m, from, hash01(seed, i), hash01(seed + 7, i));
+            x += mw + 0.5 + 0.2 * hash01(seed + 8, i);
             i += 1;
         }
         // Buttresses on the outside every 6 m.
@@ -324,6 +329,15 @@ pub fn town_wall(len: f32, h: f32, seed: u32) -> Parts {
             m.cuboid(v(bx - 0.4, h - 0.5, 0.5), v(bx + 0.4, h - 0.3, 1.1), ta);
             bx += 6.0;
         }
+    }
+    // Arrow slits between the buttresses break up the long face (the batter puts the surface
+    // at z = 0.78 - 0.16 (y + 0.8) / (h + 0.8)).
+    let mut sx = 6.0;
+    while sx < len - 2.0 {
+        let y = h * 0.55;
+        let zs = 0.78 - 0.16 * (y + 0.8) / (h + 0.8);
+        p.place(&slit(), Quat::from_rotation_y(-FRAC_PI_2), v(sx, y, zs));
+        sx += 6.0;
     }
     p.on(Surface::Paving).quad(
         [

@@ -605,25 +605,6 @@ fn crack(c: &Cell, seed: u32, texel: f32) -> f32 {
     }
 }
 
-/// Dark streaks of rain and soot: hard-sided columns 1 to 5 cm wide that start sharp and fade
-/// downwards; 0 outside them.
-fn drips(u: f32, v: f32, tile: f32, texel: f32, seed: u32) -> f32 {
-    let cols = ((tile / 0.10).round() as i32).max(4);
-    let col = (u * cols as f32).floor() as i32;
-    if hash(col, 1, seed) >= 0.16 {
-        return 0.0;
-    }
-    let xc = (col as f32 + 0.25 + 0.5 * hash(col, 2, seed)) / cols as f32;
-    let w = 0.012 + 0.04 * hash(col, 3, seed);
-    let across = w * 0.5 - ((u - xc) * tile).abs();
-    let s = (v - hash(col, 4, seed)).rem_euclid(1.0);
-    let len = (0.3 + 1.2 * hash(col, 5, seed)) / tile;
-    if s >= len {
-        return 0.0;
-    }
-    edge(across, texel) * (1.0 - 0.7 * s / len) * smooth((s * tile / 0.1).min(1.0))
-}
-
 /// One masonry wall map (ashlar, rubble).
 struct Wall {
     tile: f32,
@@ -661,7 +642,8 @@ fn wall_texel(w: &Wall, c: &Cell, u: f32, v: f32, x: i32, y: i32) -> Tx {
     let pn = ((tile / 0.03).round() as i32).max(2);
     let pit_n = fbm(u, v, pn, pn, 3, seed ^ 6);
     let patch = lnoise(c.lx * 9.0 + c.hv * 90.0, c.ly * 9.0, seed ^ 3) - 0.5;
-    let bed = lnoise(c.lx * 2.5 + c.hv * 531.0, c.ly * 75.0, seed ^ 4) - 0.5;
+    // Isotropic mottle (a directional bedding noise read as wood fibre).
+    let bed = lnoise(c.lx * 30.0 + c.hv * 531.0, c.ly * 30.0, seed ^ 4) - 0.5;
     let fine = hash(x, y, seed ^ 7) - 0.5;
     let tone = value * (1.0 + 0.14 * patch + 0.10 * (pit_n - 0.5) + 0.05 * fine + 0.08 * bed);
     let mut col = scale(base, tone);
@@ -685,9 +667,6 @@ fn wall_texel(w: &Wall, c: &Cell, u: f32, v: f32, x: i32, y: i32) -> Tx {
     };
     col = scale(col, 1.0 - 0.08 * damp);
     rough -= 0.12 * damp;
-    // Rain and soot streaks.
-    let streak = drips(u, v, tile, texel, seed ^ 0x5D);
-    col = scale(col, 1.0 - 0.35 * streak);
     // Efflorescence: white salt crust near the joints.
     let eff = if c.d0 > 0.0 && c.d0 < 0.05 && fbm(u, v, 10, 10, 3, seed ^ 0xEF) > 0.66 && rep < 0.5
     {
@@ -747,7 +726,7 @@ fn wall_texel(w: &Wall, c: &Cell, u: f32, v: f32, x: i32, y: i32) -> Tx {
             * (1.0 - 0.3 * pocket)
             * (1.0 + 0.2 * (hash(x, y, seed ^ 9) - 0.5)),
     );
-    mort = scale(mort, (1.0 - 0.18 * damp) * (1.0 - 0.35 * streak));
+    mort = scale(mort, 1.0 - 0.18 * damp);
     mort = mix(mort, moss, moss_on);
     let mut h_m = w.top - rec + 0.0015 * (hash(x, y, seed ^ 0x12) - 0.5);
     if w.pins && c.d0 < -0.004 {
@@ -1003,15 +982,11 @@ pub fn quoin(size: u32, seed: u32) -> MaterialMaps {
         let face_k = smooth(((d0 - 0.04) / (2.0 * texel) + 0.5).clamp(0.0, 1.0));
         let value = 0.84 + 0.32 * id;
         let peck = hash(x, y, seed ^ 3);
-        let chisel = lnoise(u * 160.0, v * 12.0 + id * 40.0, seed ^ 5) - 0.5;
+        let chisel = lnoise(u * 60.0, v * 60.0 + id * 40.0, seed ^ 5) - 0.5;
         let mut col = scale(mix(s0, s1, hash(cx, cy, seed ^ 9)), value);
         col = scale(
             col,
             1.0 + 0.10 * (peck - 0.5) * (1.0 - face_k) + 0.06 * chisel * face_k,
-        );
-        col = scale(
-            col,
-            1.0 - 0.3 * drips(u, v, QUOIN_TILE_M, texel, seed ^ 0x5D),
         );
         let proud = 0.003 * (hash(cx, cy, seed ^ 0x77) * 2.0 - 1.0);
         let dish = 0.003
@@ -1890,7 +1865,8 @@ pub fn wall_stains(size: u32, seed: u32) -> MaterialMaps {
                     )
                 }
             };
-            let a = (d / px * 0.5 + 0.5).clamp(0.0, 1.0);
+            // A feathered rim (about 5 percent of the cell), so the card melts into the plaster.
+            let a = (d / (px * 0.5).max(0.05) * 0.5 + 0.5).clamp(0.0, 1.0);
             // The outermost texels of a cell stay clear so a mip never carries the neighbour in.
             let m = 2.0 * px;
             let a = if lx < m || lx > 1.0 - m || ly < m || ly > 1.0 - m {
