@@ -1409,8 +1409,9 @@ pub(crate) fn roof(out: &mut Parts, s: &RoofSpec) {
         for sx in [-1.0f32, 1.0] {
             if s.shape == RoofShape::Gable {
                 for (n, sz) in [-1.0f32, 1.0].into_iter().enumerate() {
-                    // The two rakes cross at the ridge: the second stands 5 mm further out.
-                    let x = sx * (half + 0.03 + 0.005 * n as f32);
+                    // The two rakes cross at the ridge: the second stands 5 mm further out; both stand clear of
+                    // the 4 cm eave fascia of a hipped wing, whose inner face is at `half`.
+                    let x = sx * (half + 0.035 + 0.005 * n as f32);
                     t.beam(
                         v(x, y_eave - 0.04, sz * hd),
                         v(x, ridge - 0.04, 0.0),

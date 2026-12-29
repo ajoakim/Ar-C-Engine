@@ -203,23 +203,9 @@ pub fn street_audit() -> (String, usize) {
             ));
         }
     }
-    // shortcut: on the placed lots only, a COPLANAR overlap under 5 cm2 (an iron fixing's back
-    // face on a timber face, 14 lots, cause not found) is not counted; the registry subjects keep
-    // the strict 1 cm2 rule. Revisit when the fixing is found (ADR-0172 known limits).
-    let cosmetic = |who: &str, rule: &str, what: &str| {
-        who.starts_with("placed ")
-            && rule == "COPLANAR"
-            && what
-                .split("overlap ")
-                .nth(1)
-                .and_then(|r| r.split(' ').next())
-                .and_then(|a| a.parse::<f32>().ok())
-                .is_some_and(|a| a < 5e-4)
-    };
     let mut findings: Vec<(String, String, String)> = run(&all, &registry())
         .into_iter()
         .map(|(who, f)| (who, f.rule.to_owned(), f.what))
-        .filter(|(who, rule, what)| !cosmetic(who, rule, what))
         .collect();
     findings.extend(wall_hits);
     // R34: nothing stands on a street's walking line (the middle 1.2 m).

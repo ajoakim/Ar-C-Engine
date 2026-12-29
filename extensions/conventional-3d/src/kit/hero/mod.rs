@@ -361,7 +361,7 @@ fn houses(kind: HeroKind, lot: &Lot, seed: u32, roofed: bool) -> townhouse::Buil
 pub fn audit_parts(kind: HeroKind, lot: &Lot, seed: u32) -> Parts {
     match kind {
         HeroKind::Burgher | HeroKind::Merchant | HeroKind::Narrow | HeroKind::Inn => {
-            houses(kind, lot, seed, kind != HeroKind::Merchant).parts
+            houses(kind, lot, seed, true).parts
         }
         _ => public::hero_with(kind, lot, seed, true, false).0,
     }

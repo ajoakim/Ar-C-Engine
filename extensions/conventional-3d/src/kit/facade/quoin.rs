@@ -6,6 +6,9 @@ use crate::kit::{Parts, Surface, hash01};
 
 use super::common::{block, v};
 
+/// How far a quoin stands out of the wall: clear of the 4 cm of a timber frame, so their faces never share a plane.
+const PROUD: f32 = 0.055;
+
 /// Which corner of a wall the run stands on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Corner {
@@ -32,12 +35,12 @@ pub(crate) fn run(p: &mut Parts, corner: Corner, xc: f32, zf: f32, y0: f32, y1: 
         };
         let (ya, yb) = (y0 + dy * j as f32 + 0.004, y0 + dy * (j + 1) as f32 - 0.004);
         // The stone wraps the corner: `a` along the front face, `b` along the side face.
-        let (xa, xb) = (xc - s * 0.04, xc + s * a);
+        let (xa, xb) = (xc - s * PROUD, xc + s * a);
         block(
             p,
             Surface::Quoin,
             v(xa.min(xb), ya, zf - b),
-            v(xa.max(xb), yb, zf + 0.04),
+            v(xa.max(xb), yb, zf + PROUD),
             key.wrapping_mul(31).wrapping_add(j),
         );
     }
