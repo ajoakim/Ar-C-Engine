@@ -265,10 +265,18 @@ impl Parts {
     #[must_use]
     pub fn scaled(&self, k: f32) -> Self {
         let mut out = self.clone();
-        for m in out.0.values_mut() {
+        for (surface, m) in &mut out.0 {
+            // Tiled textures keep their texel density (UVs scale with the size); an atlas cell is
+            // a whole picture, and scaling its UVs would sample the neighbouring cells.
+            let atlas = matches!(
+                surface,
+                Surface::LeafIvy | Surface::LeafRose | Surface::LeafHedge | Surface::SignBoard
+            );
             for v in &mut m.vertices {
                 v.position = v.position.map(|c| c * k);
-                v.uv = v.uv.map(|c| c * k);
+                if !atlas {
+                    v.uv = v.uv.map(|c| c * k);
+                }
             }
         }
         for e in &mut out.1.ends {

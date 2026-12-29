@@ -178,6 +178,49 @@ pub fn ground_mesh(x: f32, z: f32) -> f32 {
     }
 }
 
+/// The shoreline: short segments (x, z) to (x, z) along the terrain mesh's contour at the water
+/// level, found cell by cell (marching squares). A bank of wet earth is laid along them.
+#[must_use]
+pub fn shore_segments() -> Vec<([f32; 2], [f32; 2])> {
+    let n = TERRAIN_CELLS as usize;
+    let step = 2.0 * HALF_EXTENT / TERRAIN_CELLS as f32;
+    let at = |i: usize, j: usize| {
+        [
+            -HALF_EXTENT + i as f32 * step,
+            -HALF_EXTENT + j as f32 * step,
+        ]
+    };
+    let heights: Vec<f32> = (0..=n)
+        .flat_map(|j| (0..=n).map(move |i| (i, j)))
+        .map(|(i, j)| {
+            let p = at(i, j);
+            height(p[0], p[1]) - WATER_LEVEL
+        })
+        .collect();
+    let h = |i: usize, j: usize| heights[j * (n + 1) + i];
+    let mut out = Vec::new();
+    for j in 0..n {
+        for i in 0..n {
+            // Corners counter-clockwise; a crossing on each edge whose ends lie either side.
+            let c = [(i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1)];
+            let mut hits: Vec<[f32; 2]> = Vec::new();
+            for k in 0..4 {
+                let ((ai, aj), (bi, bj)) = (c[k], c[(k + 1) % 4]);
+                let (ha, hb) = (h(ai, aj), h(bi, bj));
+                if (ha < 0.0) != (hb < 0.0) {
+                    let t = ha / (ha - hb);
+                    let (pa, pb) = (at(ai, aj), at(bi, bj));
+                    hits.push([pa[0] + (pb[0] - pa[0]) * t, pa[1] + (pb[1] - pa[1]) * t]);
+                }
+            }
+            for pair in hits.as_chunks::<2>().0 {
+                out.push((pair[0], pair[1]));
+            }
+        }
+    }
+    out
+}
+
 /// The height ribbons of paving, kerbs and paths lie on: the terrain mesh plus 30 percent of the sag of
 /// the ground along one cell (its second difference, along x and along z, whichever is more). A
 /// ribbon 4 cm over the mesh was not enough on a slope that curves (the fall to the mill): the
@@ -1699,6 +1742,20 @@ fn compute_streets() -> Vec<Street> {
     ]
 }
 
+/// Whether (x, z) is on the stepped street, whose own kerbs line it: the lane's kerbs and gutters
+/// stop at its head and foot instead of poking out between the steps.
+#[must_use]
+pub fn on_stepped_street(x: f32, z: f32) -> bool {
+    let p = step_street();
+    let Kind::SteppedStreet(len) = p.kind else {
+        return false;
+    };
+    let (s, c) = p.yaw.sin_cos();
+    let (dx, dz) = (x - p.at[0], z - p.at[1]);
+    (dx * s + dz * c).abs() < len * 0.5
+        && (dx * c - dz * s).abs() < kit::STEP_STREET_WIDTH * 0.5 + 0.1
+}
+
 /// Whether (x, z) lies on the carriageway or kerb of a street other than `own`: the kerbs of a
 /// junction belong to the street that runs through it.
 #[must_use]
@@ -2001,6 +2058,21 @@ mod tests {
                         .any(|b| !matches!(b.kind, Kind::SteppedStreet(_))
                             && b.contains(q[0], q[1], 0.0)),
                     "{q:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_shore_lies_on_the_water_line() {
+        let segs = shore_segments();
+        assert!(segs.len() > 100, "{}", segs.len());
+        for (a, b) in &segs {
+            for p in [a, b] {
+                assert!(
+                    ground_mesh(p[0], p[1]).abs() < 0.01,
+                    "{p:?} {}",
+                    ground_mesh(p[0], p[1])
                 );
             }
         }

@@ -87,6 +87,12 @@ pub fn dressing(street: &StreetSpec, seed: u32) -> Vec<Placed> {
             let (p, d) = at(pts, along);
             let n = [-d[1], d[0]];
             let lateral = half - (0.4 + 0.3 * hash01(seed, 400 + k)) - depth(kind);
+            // The prop's inner edge keeps a metre clear of the centreline (the walking line, 0.6 m
+            // each side, and the lens of a walker): no room, no prop.
+            if lateral - depth(kind) < WALK_CLEAR {
+                reach += extent(kind) + 0.1;
+                continue;
+            }
             let spot = [p[0] + n[0] * lateral * side, p[1] + n[1] * lateral * side];
             let base = (-d[1]).atan2(d[0]);
             // Front towards the street: turn by half a turn on the +n side.
@@ -116,6 +122,9 @@ pub fn dressing(street: &StreetSpec, seed: u32) -> Vec<Placed> {
     }
     out
 }
+
+/// How far from a street's centreline the inner edge of a prop stays (m).
+pub const WALK_CLEAR: f32 = 1.0;
 
 /// Rough footprint along the wall (m) of each kind.
 #[must_use]
