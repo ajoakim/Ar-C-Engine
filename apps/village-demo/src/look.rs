@@ -1505,8 +1505,7 @@ pub fn build(
             let is_leaf_atlas =
                 matches!(s, Surface::LeafIvy | Surface::LeafRose | Surface::LeafHedge);
             let desc = PbrMaterialDesc {
-                alpha_cutoff: if matches!(s, Surface::VineLeaf | Surface::LeafCard | Surface::Stain)
-                    || is_leaf_atlas
+                alpha_cutoff: if matches!(s, Surface::VineLeaf | Surface::LeafCard) || is_leaf_atlas
                 {
                     0.5
                 } else {
@@ -1577,7 +1576,18 @@ pub fn build(
                 metallic: d.metal,
                 emissive,
                 double_sided: s == Surface::LeafCard || is_leaf_atlas,
+                // Weathering is faint grime blended over the plaster (the sorted transparent
+                // pass, like smoke), never a cut-out shape: a cutout can only be hard-edged.
+                alpha_blend: s == Surface::Stain,
                 ..Material::default()
+            };
+            let mat = if s == Surface::Stain {
+                Material {
+                    base_color: [mat.base_color[0], mat.base_color[1], mat.base_color[2], 0.4],
+                    ..mat
+                }
+            } else {
+                mat
             };
             let m = scene.add_material(mat)?;
             out.insert(s, m);
