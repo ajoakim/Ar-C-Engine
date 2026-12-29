@@ -17,5 +17,6 @@ User feedback: the market fountain looked like a hexagon and the chimney smoke l
 - No soft depth fade against geometry (the engine has no depth-sampling transparent material); a puff inside a roof shows a hard edge. Upgrade when a soft-particle material exists.
 - No warm underlight (not cheap without a new shader).
 - One texture for all puffs (variety from roll and size).
-- Triangle and fps numbers were not re-measured on the bench: the added triangles are under about 3000 for the whole village (a few hundred per fountain-class prop), against roughly 8 fewer sphere meshes of 192 triangles per chimney replaced by 2-triangle quads.
-- Close-ups viewed: `fountain_2m.png`, `fountain_10m.png`, `chimney-smoke_5m.png`, `chimney-smoke_30m.png` (dusk only; noon not rendered).
+- Measured on the local Intel Arc B580, `--bench --bench-frames 1500 --size 1920x1080`, 7f8f314 against this change (same machine, same tour): submitted triangles per frame average 29,595,375 against 29,636,314 (+0.14 per cent); mesh item triangles 3,687,332 against 3,671,328; frame wall time average 10.01 ms against 10.05 ms (p95 15.5 against 15.6 ms), so the 55 fps floor holds with large margin by wall time. Not run on the AMD rig.
+- Close-ups viewed (dusk only; noon not rendered, Intel only): `docs/images/adr0167/fountain_2m_before.png` (octagonal basin) and `fountain_2m_after.png` (round), `chimney_smoke_30m_after.png`.
+- The guard test `raised_revolve_segment_counts_do_not_creep_back` reads the kit sources and checks the widest revolve of each raised prop (turret, street lamp, flower pot, cafe set, round tower, face disc, well, hay bale, wheel, waterwheel hub); it parses source text, so a renamed function drops out of the table and the test then fails on the missing name.

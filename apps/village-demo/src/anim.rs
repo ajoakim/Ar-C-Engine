@@ -50,7 +50,7 @@ pub fn puff(chimney: usize, i: usize, top: Vec3, t: f32) -> Puff {
         at: top + Vec3::new(sway, 0.3 + 6.0 * age, 0.0) + wind * (age * LIFE_S * 0.9),
         radius: 0.3 + 1.5 * age,
         level: ((age * LEVELS as f32) as usize).min(LEVELS - 1),
-        roll: phase * 40.0 + age * 0.9 * if chimney % 2 == 0 { 1.0 } else { -1.0 },
+        roll: phase * 40.0 + age * 0.9 * if chimney.is_multiple_of(2) { 1.0 } else { -1.0 },
     }
 }
 

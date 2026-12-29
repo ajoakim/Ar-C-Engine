@@ -3662,6 +3662,87 @@ mod tests {
         az.len()
     }
 
+    /// The segment count (second-to-last argument) of every `revolve(`/`lathe(` call in `src`,
+    /// with the name of the function it sits in.
+    fn revolve_segments(src: &str) -> Vec<(String, u32)> {
+        let mut out = Vec::new();
+        for key in [".revolve(", " lathe("] {
+            for (at, _) in src.match_indices(key) {
+                let rest = &src[at + key.len()..];
+                let (mut depth, mut end) = (1i32, 0);
+                for (i, c) in rest.char_indices() {
+                    depth += i32::from(c == '(' || c == '[') - i32::from(c == ')' || c == ']');
+                    if depth == 0 {
+                        end = i;
+                        break;
+                    }
+                }
+                let (mut d, mut commas) = (0i32, Vec::new());
+                for (i, c) in rest[..end].trim_end().trim_end_matches(',').char_indices() {
+                    d += i32::from(c == '[' || c == '(') - i32::from(c == ']' || c == ')');
+                    if c == ',' && d == 0 {
+                        commas.push(i);
+                    }
+                }
+                let args = rest[..end].trim_end().trim_end_matches(',');
+                let n = commas.len();
+                if n < 2 {
+                    continue;
+                }
+                let Ok(seg) = args[commas[n - 2] + 1..commas[n - 1]].trim().parse::<u32>() else {
+                    continue;
+                };
+                let name = src[..at]
+                    .rfind("fn ")
+                    .map(|f| {
+                        let t = &src[f + 3..];
+                        t[..t.find(['(', '<']).unwrap_or(0)].to_string()
+                    })
+                    .unwrap_or_default();
+                out.push((name, seg));
+            }
+        }
+        out
+    }
+
+    /// Every prop whose faceting was raised keeps at least that many segments on its widest
+    /// revolve (ADR-0167).
+    #[test]
+    fn raised_revolve_segment_counts_do_not_creep_back() {
+        let town = include_str!("town.rs");
+        let props = include_str!("props.rs");
+        let clutter = include_str!("clutter.rs");
+        let buildings = include_str!("buildings.rs");
+        let table: [(&str, &str, u32); 9] = [
+            ("town", "turret", 24),
+            ("town", "street_lamp", 16),
+            ("town", "flower_pot", 16),
+            ("town", "cafe_set", 24),
+            ("town", "round_tower_roofed", 32),
+            ("town", "face_disc", 32),
+            ("props", "well", 32),
+            ("props", "hay_bale", 24),
+            ("clutter", "wheel", 24),
+        ];
+        let all = [("town", town), ("props", props), ("clutter", clutter)];
+        for (file, name, min) in table {
+            let src = all.iter().find(|a| a.0 == file).unwrap().1;
+            let best = revolve_segments(src)
+                .into_iter()
+                .filter(|c| c.0 == name)
+                .map(|c| c.1)
+                .max();
+            assert!(
+                best.is_some_and(|b| b >= min),
+                "{name}: {best:?}, need {min}"
+            );
+        }
+        let hub = revolve_segments(buildings)
+            .into_iter()
+            .find(|c| c.0 == "waterwheel");
+        assert!(hub.as_ref().is_some_and(|c| c.1 >= 20), "{hub:?}");
+    }
+
     /// Round props must read round at 2 m (edge deviation under about 1 cm): minimum segments of
     /// the outermost ring, so faceting cannot creep back (ADR-0167).
     #[test]
