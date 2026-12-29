@@ -424,7 +424,14 @@ fn def(s: Surface) -> Def {
         Surface::CanvasBlue => cloth(dye_factor(lin8(60.0, 80.0, 115.0))),
         Surface::CanvasWhite => cloth(dye_factor(lin8(200.0, 188.0, 160.0))),
         Surface::CanvasYellow => cloth(dye_factor(lin8(190.0, 140.0, 60.0))),
-        Surface::Moss => d("plaster", Src::Flat, [0.1, 0.2, 0.04], 0.97, 0.0, [0.0; 3]),
+        Surface::Moss => d(
+            "plaster",
+            Src::Flat,
+            [0.11, 0.16, 0.05],
+            0.97,
+            0.0,
+            [0.0; 3],
+        ),
         Surface::Snow => d("plaster", Src::Flat, [0.9, 0.93, 1.0], 0.9, 0.0, [0.0; 3]),
         Surface::Fire => d(
             "wood",
@@ -890,7 +897,7 @@ pub const GROUND_TONES: usize = 8;
 /// Colour factor of meadow tone `j` (0 lush and dark green, `GROUND_TONES - 1` dry and yellow).
 fn ground_tone(j: usize) -> [f32; 3] {
     let t = j as f32 / (GROUND_TONES - 1) as f32;
-    [0.8 + 0.4 * t, 1.0 - 0.06 * t, 0.9 - 0.3 * t]
+    [0.8 + 0.3 * t, 1.0 - 0.18 * t, 0.9 - 0.2 * t]
 }
 
 /// How many hue and value variants of each wall material there are; a building takes one.
@@ -1769,7 +1776,7 @@ pub fn build(
         [2.6, 2.7, 3.0]
     } else {
         let k = if ground_photo.is_some() {
-            [0.44, 0.97, 0.36]
+            [0.44, 0.8, 0.36]
         } else {
             [0.5, 0.72, 0.38]
         };
