@@ -161,5 +161,6 @@ To add an ADR, copy `0000-template.md` to the next free number (4-digit zero-pad
 | [0160](0160-flicker-metric-and-the-tower-wall-seams.md) | A temporal flicker metric (`--flicker`), and the seams and fighting faces of the church tower's wall | accepted |
 | [0161](0161-walking-speed-flicker-comparison.md) | A walking-speed comparison of normal and cache-free rendering (`--flicker-compare`); the cache and shadow LOD measure clean | accepted |
 | [0162](0162-persistent-instance-buffers-and-the-rebase-kernel.md) | Persistent instance models: built once per batch, written to the GPU only when a bucket changes, moved to the camera by a kernel; bucket slots, cached cull bind groups; honest numbers on Intel and AMD | accepted |
+| [0163](0163-chimney-courses-roof-tile-poses-walk-bounds-window-close-and-occlusion-data.md) | Chimney courses, roof-tile poses, measured walk bounds, a real window-close test, occlusion data, and a plants experiment that did not pay | accepted |
 
 The LOD transition technique (WS-05) is the combination of [ADR-0010](0010-terrain-lod-skirts-and-shared-border-sampling.md) (skirts, shared-border sampling) and [ADR-0014](0014-vertex-morph-attribute-geomorphing.md) (geomorphing), extended by [ADR-0031](0031-appearance-morph.md) (appearance morph).
