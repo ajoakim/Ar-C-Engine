@@ -994,7 +994,8 @@ fn compute_footpaths() -> Vec<Street> {
             width: 1.3,
         },
         Street {
-            points: vec![[56.0, -27.0], [60.0, -32.0], [59.0, -38.0]],
+            // The first leg runs on straight out of the lane, so the path leaves its end square.
+            points: vec![[56.0, -27.0], [58.0, -27.0], [60.0, -32.0], [59.0, -38.0]],
             width: 1.5,
         },
     ]

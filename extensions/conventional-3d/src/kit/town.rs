@@ -3655,7 +3655,8 @@ pub fn abbey_ruin() -> Parts {
             0.3 + 0.8 * hash01(11, i),
         );
         let mut b = MeshBuilder::new();
-        b.cuboid(v(-sx * 0.5, 0.0, -sz * 0.5), v(sx * 0.5, sy, sz * 0.5), 1.0);
+        // Sunk into the ground: beyond the flagged slab the terrace is not exactly level.
+        b.cuboid(v(-sx * 0.5, -0.6, -sz * 0.5), v(sx * 0.5, sy, sz * 0.5), 1.0);
         rubble.append(&b, Quat::from_rotation_y(hash01(12, i) * PI), v(x, 0.0, z));
     }
     out
