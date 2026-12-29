@@ -726,3 +726,18 @@ fn placed_props_differ_in_size_arrangement_and_turn() {
         .fold((f32::MAX, 0.0f32), |a, h| (a.0.min(*h), a.1.max(*h)));
     assert!(hi > 1.12 * lo, "{lo} {hi}");
 }
+
+#[test]
+fn a_scaled_prop_keeps_its_leaf_cards_inside_their_atlas_cells() {
+    use conventional_3d::kit::Surface;
+    for seed in 124000..124100u32 {
+        let p = street::prop(street::PropKind::Shrub, seed);
+        for v in &p.0[&Surface::LeafHedge].vertices {
+            assert!(
+                v.uv.iter().all(|t| (0.0..=1.0).contains(t)),
+                "seed {seed}: {:?}",
+                v.uv
+            );
+        }
+    }
+}
