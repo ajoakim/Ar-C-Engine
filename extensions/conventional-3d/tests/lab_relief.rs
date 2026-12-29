@@ -8,9 +8,10 @@ use std::sync::Arc;
 use conventional_3d::MaterialData;
 use conventional_3d::import::ImportedTexture;
 use conventional_3d::lab::{
-    Depth, Projection, RenderedImage, Sheet, load_sheet, load_sheet_slots, parse_sheet,
+    Depth, FilterMode, Projection, RenderedImage, Sheet, load_sheet, load_sheet_slots, parse_sheet,
     render_jobs, render_sheet, render_sheet_jobs, sheet_materials_dir, sheet_models_dir,
 };
+use conventional_3d::lab_env::EnvMode;
 use conventional_3d::material_file::parse_material;
 
 /// Deterministic white noise in `0..=255`.
@@ -329,4 +330,61 @@ fn branch_flips_are_the_cpu_noise_floor() {
         worst = worst.max(over);
     }
     assert!(worst <= 4, "{worst}");
+}
+
+/// The same floor on the mesh path (ADR-0164). A sample ray through a shared edge of the model
+/// (a UV or normal seam, or the silhouette) is inside both neighbours or neither to within the
+/// rounding of the Moller-Trumbore test, and which it is changes by a few levels or a whole pixel
+/// sample. Moving the camera by an ulp is enough to flip it on the CPU alone. Returns the most
+/// pixels over 2 levels and the largest channel delta over the three perturbations.
+fn mesh_noise_floor(name: &str, w: u32, h: u32, trilinear_daylight: bool) -> (usize, u8) {
+    let path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("assets/sheets/{name}.sheet.ron"));
+    let mut sheet = load_sheet(&path).unwrap();
+    sheet.resolution = (w, h);
+    sheet.depth = Depth::Standard;
+    sheet.self_shadow = false;
+    sheet.projection = Projection::LatLong;
+    sheet.auto_exposure = false;
+    if trilinear_daylight {
+        sheet.filter = FilterMode::Trilinear;
+        sheet.environment = EnvMode::Daylight;
+    }
+    let mats = load_sheet_slots(
+        &sheet,
+        &sheet_materials_dir(&sheet, Some(&path)),
+        &sheet_models_dir(&sheet, Some(&path)),
+    )
+    .unwrap();
+    let base = render_sheet(&sheet, &mats).unwrap();
+    let (mut over_most, mut max_most) = (0, 0);
+    for k in 1..=3u32 {
+        let mut s = sheet.clone();
+        s.camera.distance = f32::from_bits(s.camera.distance.to_bits() + k);
+        let img = render_sheet(&s, &mats).unwrap();
+        let (mut over, mut max) = (0, 0u8);
+        for (a, b) in base
+            .rgb
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .zip(img.rgb.as_chunks::<3>().0)
+        {
+            let d = (0..3).map(|c| a[c].abs_diff(b[c])).max().unwrap_or(0);
+            over += usize::from(d > 2);
+            max = max.max(d);
+        }
+        println!("{name} +{k} ulp: {over} pixels over 2 levels, max {max}");
+        over_most = over_most.max(over);
+        max_most = max_most.max(max);
+    }
+    (over_most, max_most)
+}
+
+#[test]
+fn mesh_edge_flips_are_the_cpu_noise_floor() {
+    for trilinear_daylight in [false, true] {
+        let (over, max) = mesh_noise_floor("model", 576, 192, trilinear_daylight);
+        assert!(over <= 4 && max <= 64, "{over} pixels, max {max}");
+    }
 }
