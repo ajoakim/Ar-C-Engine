@@ -245,6 +245,9 @@ pub fn street_audit() -> (String, usize) {
         }
     }
     findings.extend(fixtures_in_walls(crate::world::fixtures()));
+    if let Ok(tour) = crate::tour::Tour::load(&crate::tour::street_tour()) {
+        findings.extend(tour_eye_clearance(&tour, crate::world::fixtures()));
+    }
     // R37: each end of a string of bunting is fixed to a facade: outside every building's
     // footprint (not in a wall) and within 0.5 m of one (not floating in the street).
     if crate::world::bunting().len() < 3 {
@@ -315,6 +318,75 @@ pub fn fixtures_in_walls(fixtures: &[crate::world::Fix]) -> Vec<(String, String,
                 format!("fixture {i} {:?} at {:.1},{:.1}", f.what, f.at[0], f.at[1]),
                 "R38".into(),
                 format!("{n} vertices inside a building"),
+            ));
+        }
+    }
+    out
+}
+
+/// R39: no tour key's eye lies within `CAM_CLEAR` of a prop or a wall: the camera must not poke
+/// its near plane through geometry (frame 109 stood inside a plank). Eye height is above the
+/// ground at the eye, props are modelled from the ground at their own foot.
+pub const CAM_CLEAR: f32 = 0.4;
+
+/// Whether the footprint of `kind` is solid walls. The gate and the lane arch have a passage, the
+/// stepped street, jetty, stair, pergola, reeds and rose beds are open or low: a camera in their
+/// footprint is not in a wall.
+fn has_solid_walls(kind: &crate::world::Kind) -> bool {
+    use crate::world::Kind::*;
+    matches!(
+        kind,
+        House(_) | Tavern(_) | Barn(_) | Church | Rathaus | Mill | Tower(..) | Wall(..)
+    )
+}
+
+#[must_use]
+pub fn tour_eye_clearance(
+    tour: &crate::tour::Tour,
+    fixtures: &[crate::world::Fix],
+) -> Vec<(String, String, String)> {
+    use conventional_3d::kit::street;
+    let blds = crate::world::buildings();
+    let mut out = Vec::new();
+    for (i, k) in tour
+        .keys
+        .iter()
+        .enumerate()
+        .filter(|(_, k)| k.ground && !k.tavern)
+    {
+        let [ex, ey, ez] = k.eye;
+        let mut hit = blds
+            .iter()
+            .filter(|q| has_solid_walls(&q.kind))
+            .find(|q| q.contains_at(ex, ez, CAM_CLEAR, false))
+            .map(|q| {
+                format!("a wall of {:?} at {:.1},{:.1}", q.kind, q.at[0], q.at[1])
+                    .chars()
+                    .take(60)
+                    .collect::<String>()
+            });
+        for f in fixtures {
+            if hit.is_some() || (f.at[0] - ex).hypot(f.at[1] - ez) > 6.0 {
+                continue;
+            }
+            let parts = match f.what {
+                crate::world::Fixture::Prop(kind) => street::prop(kind, f.seed),
+                crate::world::Fixture::Stall => street::market_stall(2.8, 1.8, f.seed),
+            };
+            let (sn, cs) = f.yaw.sin_cos();
+            if parts.0.values().flat_map(|m| m.vertices.iter()).any(|v| {
+                let [x, y, z] = v.position;
+                let (wx, wz) = (f.at[0] + cs * x + sn * z, f.at[1] - sn * x + cs * z);
+                (wx - ex).hypot(wz - ez) < CAM_CLEAR && (y - ey).abs() < CAM_CLEAR
+            }) {
+                hit = Some(format!("{:?} at {:.1},{:.1}", f.what, f.at[0], f.at[1]));
+            }
+        }
+        if let Some(what) = hit {
+            out.push((
+                format!("tour key {i} eye {ex:.1},{ez:.1}"),
+                "R39".into(),
+                format!("camera within {CAM_CLEAR} m of {what}"),
             ));
         }
     }
@@ -423,6 +495,21 @@ impl std::fmt::Display for Stats {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_tour_eyes_stay_clear_of_walls_but_not_of_passages() {
+        let tour = crate::tour::Tour::load(&crate::tour::street_tour()).unwrap();
+        assert!(super::tour_eye_clearance(&tour, &[]).is_empty());
+        let mut inside = tour.clone();
+        // The first ground key moved into the town hall (at -5.8, -15.5).
+        let k = inside
+            .keys
+            .iter_mut()
+            .find(|k| k.ground && !k.tavern)
+            .unwrap();
+        k.eye = [-5.8, 1.7, -15.5];
+        assert_eq!(super::tour_eye_clearance(&inside, &[]).len(), 1);
+    }
+
     #[test]
     fn a_stall_moved_into_a_wall_is_found() {
         use crate::world::{Fix, Fixture};

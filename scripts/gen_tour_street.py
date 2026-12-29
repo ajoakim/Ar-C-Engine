@@ -43,10 +43,12 @@ west = [(float(x), bend(float(x))) for x in range(-14, -62, -4)]
 route += [(x, z, None) for x, z in west]
 route += [(x, z, None) for x, z in reversed(west[:-1])]
 # Lane to the mill and back.
-lane = [(-12.0, 12.0), (-18.0, 25.0), (-23.0, 36.0), (-24.0, 44.0), (-25.0, 52.5)]
+lane = [(-13.2, 14.6), (-18.0, 25.0), (-23.0, 36.0), (-24.0, 44.0), (-25.0, 52.5)]
 pts = []
 for a, b in zip(lane, lane[1:]):
     n = max(1, round(math.hypot(b[0] - a[0], b[1] - a[1]) / 4.0))
+    if a == lane[0]:
+        n = 4  # the start moved 1.4 m off the house corner: keep the frame count and numbering
     pts += line(a, b, n)
 route += [(x, z, None) for x, z in pts]
 route += [(x, z, None) for x, z in reversed(pts[:-1])]

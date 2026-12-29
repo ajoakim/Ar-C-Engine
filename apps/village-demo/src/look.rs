@@ -1128,6 +1128,8 @@ pub struct Looks {
     pub ground: MaterialId,
     /// Trodden earth and road edges.
     pub mud: MaterialId,
+    /// The footpaths: sand with an alpha ramp to the edges (blended pass).
+    pub path: MaterialId,
     /// Wind strength the village was built with (v1.31): the sway of the ground cover is fixed
     /// in its materials, like that of the trees.
     pub wind: f32,
@@ -1437,8 +1439,9 @@ pub fn build(
             }
             let (mut tint, mut rough_k) = state_factors(&lib, d.surface, state);
             if std::ptr::eq(state, &burnt) {
-                // Soot over the char.
-                tint = tint.map(|t| t * 0.6);
+                // Soot over the char: charcoal, not black, so the maps' relief still catches the
+                // light (the surface library has darkened the albedo already).
+                tint = tint.map(|t| t * 0.95);
             }
             if weather == Weather::Snow && s == Surface::Paving {
                 // A dusting of snow on the cobbles: lighter, matt.
@@ -1553,6 +1556,9 @@ pub fn build(
                 reflectance: 0.5,
                 normal_strength: if s == Surface::Thatch {
                     1.4
+                } else if std::ptr::eq(state, &burnt) {
+                    // Charred wood is cracked and scaled: deep relief.
+                    d.normal_strength * 1.8
                 } else {
                     d.normal_strength
                 },
@@ -1940,6 +1946,38 @@ pub fn build(
         base_color_texture: Some(mid),
         ..Material::default()
     })?;
+    let path_tex = path_texture();
+    let pid = res.create_pbr_material(&PbrMaterialDesc {
+        alpha_cutoff: 0.0,
+        parallax: 0.0,
+        sway: 0.0,
+        anti_tile: 0.0,
+        detail: 0.0,
+        detail_metres: [1.0, 1.0],
+        casts_shadow: false,
+        label: "footpath",
+        base: map(&path_tex),
+        normal: None,
+        orm: None,
+        roughness: 0.92 * gr,
+        metallic: 0.0,
+        clearcoat: 0.0,
+        clearcoat_roughness: 0.1,
+        reflectance: 0.5,
+        normal_strength: 1.0,
+        occlusion_strength: 1.0,
+        emissive: [0.0; 3],
+    })?;
+    let path = scene.add_material(Material {
+        base_color: if snow {
+            [0.8, 0.82, 0.88, 1.0]
+        } else {
+            [gt[0] * 1.15, gt[1] * 1.15, gt[2] * 1.15, 1.0]
+        },
+        base_color_texture: Some(pid),
+        alpha_blend: true,
+        ..Material::default()
+    })?;
     Ok(Looks {
         uv_scale,
         ground_uv: if ground_photo.is_some() { 3.0 } else { 1.0 },
@@ -1951,12 +1989,43 @@ pub fn build(
         rock,
         ground,
         mud,
+        path,
         wind,
     })
 }
 
 /// Recolour sRGB `rgba8` pixels to `sand` keeping the relative brightness: each pixel's luminance
 /// over the mean luminance scales the sand colour.
+/// The footpath's map: grainy sand with pebbles, `u` across the path. Alpha is 1 over the middle
+/// and falls smoothly to 0 at both edges, so the dirt fades into the meadow.
+fn path_texture() -> ImportedTexture {
+    const N: u32 = 64;
+    let mut rgba8 = Vec::with_capacity((N * N * 4) as usize);
+    for y in 0..N {
+        for x in 0..N {
+            let g = hash01(0x9A7B, y * N + x);
+            let peb = if hash01(0x51, (y / 4) * N + x / 4) > 0.93 {
+                0.75
+            } else {
+                1.0
+            };
+            let k = (0.8 + 0.4 * g) * peb;
+            let s = (2.0 * (x as f32 + 0.5) / N as f32 - 1.0).abs();
+            let t = ((1.0 - s) / 0.45).clamp(0.0, 1.0);
+            let a = t * t * (3.0 - 2.0 * t);
+            for c in [176.0, 142.0, 98.0] {
+                rgba8.push((c * k).min(255.0) as u8);
+            }
+            rgba8.push((a * 255.0) as u8);
+        }
+    }
+    ImportedTexture {
+        width: N,
+        height: N,
+        rgba8,
+    }
+}
+
 fn sandify(rgba8: &mut [u8], sand: [u8; 3]) {
     let lum = |p: &[u8; 4]| 0.3 * f32::from(p[0]) + 0.59 * f32::from(p[1]) + 0.11 * f32::from(p[2]);
     let px = rgba8.as_chunks_mut::<4>().0;
