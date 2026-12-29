@@ -14,11 +14,11 @@ mod townhouse;
 
 use engine_sdk::Vec3;
 
+use self::townhouse::{Dr, House, PipeAt};
 use super::audit::Subject;
 use super::facade::{Brace, DoorSpec, DoorStyle, Head, Rect};
 use super::metal::HardwareKind;
 use super::{Emblem, Parts, Surface, hash01};
-use townhouse::{Dr, House, PipeAt};
 
 /// The hero types A to H of 01-design-brief section 4, by name (the letters of the brief follow
 /// the order: burgher A, merchant B, narrow C, inn D, Rathaus E, church F, gate tower G, mill H;
@@ -368,7 +368,7 @@ pub fn audit_subjects() -> Vec<Subject> {
     HeroKind::ALL
         .iter()
         .map(|&k| {
-            let mut parts = match k {
+            let parts = match k {
                 HeroKind::Burgher | HeroKind::Merchant | HeroKind::Narrow | HeroKind::Inn => {
                     houses(k, &lot, 5, false).parts
                 }
@@ -387,7 +387,7 @@ mod tests {
     fn flipped(p: &Parts) -> Vec<(Surface, Vec3)> {
         let mut out = Vec::new();
         for (s, m) in &p.0 {
-            for t in m.indices.chunks_exact(3) {
+            for t in m.indices.as_chunks::<3>().0.iter() {
                 let q = |k: usize| Vec3::from(m.vertices[t[k] as usize].position);
                 let n = Vec3::from(m.vertices[t[0] as usize].normal);
                 let g = (q(1) - q(0)).cross(q(2) - q(0));

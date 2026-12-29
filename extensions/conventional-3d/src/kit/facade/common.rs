@@ -33,6 +33,7 @@ pub(crate) fn shift_uv(m: &mut MeshBuilder, from: usize, du: f32, dv: f32) {
 
 /// A square-section member from `a` to `b` of `w` across `up` and `d` deep, with its grain along its
 /// length and a random window of the texture (R16, R17).
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn wood(
     parts: &mut Parts,
     s: Surface,
@@ -131,7 +132,7 @@ pub(crate) fn scan(poly: &[[f32; 2]], y: f32) -> Vec<(f32, f32)> {
         }
     }
     xs.sort_by(f32::total_cmp);
-    xs.chunks_exact(2).map(|c| (c[0], c[1])).collect()
+    xs.as_chunks::<2>().0.iter().map(|c| (c[0], c[1])).collect()
 }
 
 /// The signed area of a polygon (positive counter-clockwise).

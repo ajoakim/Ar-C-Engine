@@ -228,10 +228,6 @@ pub(crate) struct Built {
     pub spec: TownSpec,
 }
 
-pub(crate) fn build(h: &House) -> Built {
-    build_with(h, true)
-}
-
 /// [`build`] with or without the roof of `town::roof` (the audit builds without it).
 pub(crate) fn build_with(h: &House, roofed: bool) -> Built {
     let mut out = Parts::new();
@@ -286,15 +282,15 @@ pub(crate) fn build_with(h: &House, roofed: bool) -> Built {
         let sill = if k == 0 { STEP + 0.95 } else { sill_up };
         for i in 0..ncol {
             let cx = front_len * (i as f32 + 0.5) / ncol as f32;
-            if let Some(d) = &door {
-                if (cx - d.cx).abs() < d.spec.rect.w * 0.5 + rect.w * 0.5 + 0.55 {
-                    continue;
-                }
+            if let Some(d) = &door
+                && (cx - d.cx).abs() < d.spec.rect.w * 0.5 + rect.w * 0.5 + 0.55
+            {
+                continue;
             }
-            if let (1, Some(ox)) = (k, h.oriel) {
-                if (x0 + cx - ox).abs() < 1.7 {
-                    continue;
-                }
+            if let (1, Some(ox)) = (k, h.oriel)
+                && (x0 + cx - ox).abs() < 1.7
+            {
+                continue;
             }
             wins.push(mk(cx, sill, rect, i));
         }

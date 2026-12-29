@@ -12,6 +12,7 @@ use crate::kit::{Parts, Surface};
 use super::common::{v, wood};
 
 /// The underside of an overhang of `j` metres across `x0..x1`: bressumer, joists, deck, braces.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn jetty(
     p: &mut Parts,
     timber: Surface,

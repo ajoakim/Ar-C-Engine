@@ -107,7 +107,7 @@ pub(crate) fn frame(
     }
     lines.push(len - pw);
     lines.sort_by(f32::total_cmp);
-    for (bi, pair) in lines.chunks_exact(2).enumerate() {
+    for (bi, pair) in lines.as_chunks::<2>().0.iter().enumerate() {
         let (xa, xb) = (pair[0], pair[1]);
         if xb - xa < 0.7 {
             continue;

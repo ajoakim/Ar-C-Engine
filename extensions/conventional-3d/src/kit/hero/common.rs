@@ -75,6 +75,7 @@ pub(crate) fn finial(p: &mut Parts, at: Vec3, s: f32, h: f32, key: u32) {
 /// A dormer on the front slope of a roof whose ridge runs along x: its front wall stands in the plane
 /// `z_front`, `w` wide, on a slope that rises `pitch` per metre towards the back from the height
 /// `y_slope` at `z_front`. Local x is along the ridge, centred at 0.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn dormer(
     p: &mut Parts,
     w: f32,
@@ -199,7 +200,9 @@ pub(crate) fn dormer(
 pub(crate) fn strip_plane_x(m: &mut MeshBuilder, plane: f32) {
     let keep: Vec<u32> = m
         .indices
-        .chunks_exact(3)
+        .as_chunks::<3>()
+        .0
+        .iter()
         .filter(|t| {
             !t.iter().all(|&i| {
                 let x = m.vertices[i as usize].position[0] - plane;
@@ -301,6 +304,7 @@ pub(crate) fn gable_wall(
 /// thick in front of the gable triangle with a window hole, and finials. `half` is half the gable
 /// width, `y` the wall top, `zf` the front plane; steps rise with `pitch`. Returns the window's
 /// origin.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn stepped_gable(
     p: &mut Parts,
     plaster: Surface,
@@ -380,7 +384,9 @@ pub(crate) fn strip_ground_faces(p: &mut Parts) {
     for m in p.0.values_mut() {
         let keep: Vec<u32> = m
             .indices
-            .chunks_exact(3)
+            .as_chunks::<3>()
+            .0
+            .iter()
             .filter(|t| {
                 !t.iter().all(|&i| {
                     let vx = &m.vertices[i as usize];

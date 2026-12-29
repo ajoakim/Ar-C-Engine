@@ -217,7 +217,7 @@ pub fn window_styled(spec: &WindowSpec, style: &WindowStyle) -> Parts {
         // Leaf frame (stiles and rails), then glass in the middle.
         let lx = (x0 - hinge, x1 - hinge);
         let (y0, y1) = (
-            iy0.min(0.0).max(0.0),
+            0.0_f32,
             if style.frame == FrameKind::Stone {
                 h
             } else {
@@ -469,19 +469,19 @@ fn quarry_lattice(
             rev.reverse();
             let clipped = clip_rect(&rev, x0, y0, x1, y1);
             k += 1;
-            if clipped.len() >= 3 {
-                if let Some(surface) = pane_surface(k) {
-                    let m = p.on(surface);
-                    for f in 1..clipped.len() - 1 {
-                        m.tri(
-                            [
-                                v(clipped[0].0, clipped[0].1, z),
-                                v(clipped[f].0, clipped[f].1, z),
-                                v(clipped[f + 1].0, clipped[f + 1].1, z),
-                            ],
-                            1.0,
-                        );
-                    }
+            if clipped.len() >= 3
+                && let Some(surface) = pane_surface(k)
+            {
+                let m = p.on(surface);
+                for f in 1..clipped.len() - 1 {
+                    m.tri(
+                        [
+                            v(clipped[0].0, clipped[0].1, z),
+                            v(clipped[f].0, clipped[f].1, z),
+                            v(clipped[f + 1].0, clipped[f + 1].1, z),
+                        ],
+                        1.0,
+                    );
                 }
             }
             // The came along the lower-right and upper-right edges (each edge once).
@@ -566,10 +566,8 @@ fn clip_segment(
             }
         }
     }
-    (t0 < t1).then(|| {
-        (
-            (a.0 + d.0 * t0, a.1 + d.1 * t0),
-            (a.0 + d.0 * t1, a.1 + d.1 * t1),
-        )
-    })
+    (t0 < t1).then_some((
+        (a.0 + d.0 * t0, a.1 + d.1 * t0),
+        (a.0 + d.0 * t1, a.1 + d.1 * t1),
+    ))
 }

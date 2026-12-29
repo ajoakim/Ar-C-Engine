@@ -581,7 +581,7 @@ fn dbg_coplanar_tris() {
         shown += 1;
         println!("== {a:?}/{b:?} n={n:.1?} at {at:.3?}");
         for (surf, m) in &s.parts.0 {
-            for t in m.indices.chunks_exact(3) {
+            for t in m.indices.as_chunks::<3>().0.iter() {
                 let q = |k: usize| Vec3::from(m.vertices[t[k] as usize].position);
                 let c = (q(0) + q(1) + q(2)) / 3.0;
                 let nn = (q(1) - q(0)).cross(q(2) - q(0)).normalize_or_zero();
@@ -591,4 +591,70 @@ fn dbg_coplanar_tris() {
             }
         }
     }
+}
+
+// ---- Budgets and rules (run on every `cargo test`) ----
+
+#[test]
+fn hero_triangle_budgets() {
+    use conventional_3d::kit::hero::{HeroKind as K, hero};
+    let tris = |k: K, seed| hero(k, &lot_of(k), seed).0.triangles();
+    assert!(tris(K::Burgher, 1) < 60_000, "hero A over budget");
+    // A street of 14 lots: a mixed run of the eight kinds.
+    let run = [
+        K::Burgher,
+        K::Merchant,
+        K::Narrow,
+        K::Burgher,
+        K::Inn,
+        K::Narrow,
+        K::Rathaus,
+        K::Merchant,
+        K::Narrow,
+        K::Burgher,
+        K::GateTower,
+        K::Inn,
+        K::Mill,
+        K::Burgher,
+    ];
+    let total: usize = run
+        .iter()
+        .enumerate()
+        .map(|(i, k)| tris(*k, i as u32))
+        .sum();
+    assert!(total < 1_200_000, "14 lots use {total} triangles");
+}
+
+#[test]
+fn heroes_use_no_retired_surfaces_and_are_deterministic() {
+    use conventional_3d::kit::hero::{HeroKind, hero};
+    for k in HeroKind::ALL {
+        let (a, _) = hero(k, &lot_of(k), 7);
+        let (b, _) = hero(k, &lot_of(k), 7);
+        assert_eq!(a.triangles(), b.triangles(), "{k:?} not deterministic");
+        for s in [
+            Surface::Window,
+            Surface::PlasterDamp,
+            Surface::VineLeaf,
+            Surface::LeafCard,
+        ] {
+            assert!(!a.0.contains_key(&s), "{k:?} uses retired {s:?}");
+        }
+    }
+}
+
+#[test]
+fn walls_lose_plaster_in_real_patches() {
+    use conventional_3d::kit::hero::{HeroKind, hero};
+    let (p, _) = hero(HeroKind::Burgher, &lot_of(HeroKind::Burgher), 3);
+    let substrate = [
+        Surface::Lath,
+        Surface::Daub,
+        Surface::Brick,
+        Surface::RubbleFill,
+    ];
+    assert!(
+        substrate.iter().any(|s| p.0.contains_key(s)),
+        "no substrate shows where plaster is lost"
+    );
 }

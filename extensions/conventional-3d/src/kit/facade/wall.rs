@@ -97,7 +97,9 @@ pub fn wall(spec: &WallSpec) -> (Parts, Vec<Patch>) {
     // `town::warp` does not tessellate, and it would poke through the patches once the wall bulges.
     let back: Vec<u32> = skin
         .indices
-        .chunks_exact(3)
+        .as_chunks::<3>()
+        .0
+        .iter()
         .filter(|t| skin.vertices[t[0] as usize].normal[2] > -0.9)
         .flatten()
         .copied()
@@ -162,7 +164,7 @@ fn dress_patch(p: &mut Parts, patch: &Patch, key: u32) {
             let mut y = y0 + 0.01;
             let mut row = 0u32;
             while y + bh < y1 {
-                let off = if row % 2 == 0 { 0.0 } else { bl * 0.5 };
+                let off = if row.is_multiple_of(2) { 0.0 } else { bl * 0.5 };
                 let mut x = x0 - off;
                 while x < x1 {
                     let (a, b) = (x.max(x0), (x + bl).min(x1));
