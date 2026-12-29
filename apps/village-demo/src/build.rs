@@ -1129,7 +1129,14 @@ fn mover(
 }
 
 /// Pave a polyline: resampled so the ribbon follows the ground.
-fn pave(paving: &mut MeshBuilder, edges: &mut Parts, points: &[[f32; 2]], width: f32, seed: u32) {
+fn pave(
+    paving: &mut MeshBuilder,
+    edges: &mut Parts,
+    points: &[[f32; 2]],
+    width: f32,
+    seed: u32,
+    covered: &dyn Fn(f32, f32) -> bool,
+) {
     let mut pts = Vec::new();
     for w in points.windows(2) {
         let n = ((w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]) / 1.5)
@@ -1152,7 +1159,14 @@ fn pave(paving: &mut MeshBuilder, edges: &mut Parts, points: &[[f32; 2]], width:
         Vec3::ZERO,
     );
     edges.place_at(
-        &kit::street::road_edge(&pts, width * 0.5 - 0.32, seed, 0.04, &world::paved_ground),
+        &kit::street::road_edge_clear(
+            &pts,
+            width * 0.5 - 0.32,
+            seed,
+            0.04,
+            &world::paved_ground,
+            covered,
+        ),
         Vec3::ZERO,
     );
 }
@@ -1626,7 +1640,15 @@ pub fn assemble(
         Vec3::ZERO,
     );
     for (i, s) in world::streets().iter().enumerate() {
-        pave(&mut paving, &mut edges, &s.points, s.width, 11 + i as u32);
+        let covered = |x: f32, z: f32| world::on_other_street(i, x, z);
+        pave(
+            &mut paving,
+            &mut edges,
+            &s.points,
+            s.width,
+            11 + i as u32,
+            &covered,
+        );
     }
     let mut statics = Statics::new(looks.walls.keys().map(|k| k.0).collect());
     statics
@@ -2074,6 +2096,49 @@ mod tests {
         assert!((world::paved_ground(0.0, 30.0) - world::ground_mesh(0.0, 30.0)).abs() < 1e-3);
         let up = world::paved_ground(-24.0, 43.5) - world::ground_mesh(-24.0, 43.5);
         assert!((0.02..0.12).contains(&up), "{up}");
+    }
+
+    /// At a junction the kerbs belong to the street that runs through it: no kerbstone or gutter of
+    /// one street stands in the middle of another (fixlist 089, 097, 098).
+    #[test]
+    fn kerbs_do_not_cross_another_streets_carriageway() {
+        let (mut crossing, mut kerbs) = (0, 0);
+        for (i, s) in world::streets().iter().enumerate() {
+            let (mut paving, mut edges) = (MeshBuilder::new(), Parts::new());
+            let covered = |x: f32, z: f32| world::on_other_street(i, x, z);
+            pave(
+                &mut paving,
+                &mut edges,
+                &s.points,
+                s.width,
+                11 + i as u32,
+                &covered,
+            );
+            for m in edges.0.values() {
+                for v in &m.vertices {
+                    kerbs += 1;
+                    // Well inside another street's paved band (its kerb line is not).
+                    let inside = world::streets().iter().enumerate().any(|(j, o)| {
+                        j != i
+                            && o.points.windows(2).any(|w| {
+                                let (d, q) = (
+                                    [w[1][0] - w[0][0], w[1][1] - w[0][1]],
+                                    [v.position[0] - w[0][0], v.position[2] - w[0][1]],
+                                );
+                                let t = ((q[0] * d[0] + q[1] * d[1]) / (d[0] * d[0] + d[1] * d[1]))
+                                    .clamp(0.0, 1.0);
+                                (q[0] - d[0] * t).hypot(q[1] - d[1] * t) < o.width * 0.5 - 1.2
+                            })
+                    });
+                    crossing += usize::from(inside);
+                }
+            }
+        }
+        assert!(kerbs > 1000);
+        assert_eq!(
+            crossing, 0,
+            "{crossing} kerb vertices lie on another street"
+        );
     }
 
     /// A tall masonry face is ear-clipped into long triangles; the height fold of the wall UVs is

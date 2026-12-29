@@ -72,6 +72,21 @@ pub fn road_edge(
     lift: f32,
     height: &dyn Fn(f32, f32) -> f32,
 ) -> Parts {
+    road_edge_clear(points, half_width, seed, lift, height, &|_, _| false)
+}
+
+/// [`road_edge`] without the kerbstones and gutters that would lie on another street's
+/// carriageway: `covered(x, z)` says whether a point is on one (a junction's kerb is then the
+/// major street's alone, with no stones across the minor street's mouth or floating in it).
+#[must_use]
+pub fn road_edge_clear(
+    points: &[[f32; 2]],
+    half_width: f32,
+    seed: u32,
+    lift: f32,
+    height: &dyn Fn(f32, f32) -> f32,
+    covered: &dyn Fn(f32, f32) -> bool,
+) -> Parts {
     let mut out = Parts::new();
     let total = length(points);
     let tk = tile(Surface::Kerb);
@@ -108,6 +123,16 @@ pub fn road_edge(
                     corner(pb, db, oa, 0.14),
                     corner(pb, db, ia, 0.14),
                 ];
+                let mid = ground(
+                    at(points, s + l * 0.5).0,
+                    half_width + 0.08,
+                    at(points, s + l * 0.5).1,
+                );
+                if covered(mid.x, mid.z) {
+                    s += l;
+                    i += 1;
+                    continue;
+                }
                 let from = m.vertices.len();
                 block(
                     m,
@@ -138,6 +163,11 @@ pub fn road_edge(
                 );
                 let (pa, da) = at(points, s0 + 0.001);
                 let (pb, db) = at(points, s1 - 0.001);
+                let (pm, dm) = at(points, (s0 + s1) * 0.5);
+                let mid = ground(pm, half_width - 0.1, dm);
+                if covered(mid.x, mid.z) {
+                    continue;
+                }
                 let row = |p: [f32; 2], d: [f32; 2]| {
                     let a = ground(p, half_width - w, d);
                     let b = ground(p, half_width - w * 0.5, d);

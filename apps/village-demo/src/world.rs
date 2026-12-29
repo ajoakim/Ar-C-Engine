@@ -1694,6 +1694,23 @@ fn compute_streets() -> Vec<Street> {
     ]
 }
 
+/// Whether (x, z) lies on the carriageway or kerb of a street other than `own`: the kerbs of a
+/// junction belong to the street that runs through it.
+#[must_use]
+pub fn on_other_street(own: usize, x: f32, z: f32) -> bool {
+    streets().iter().enumerate().any(|(j, s)| {
+        j != own
+            && s.points.windows(2).any(|w| {
+                let (d, q) = (
+                    [w[1][0] - w[0][0], w[1][1] - w[0][1]],
+                    [x - w[0][0], z - w[0][1]],
+                );
+                let t = ((q[0] * d[0] + q[1] * d[1]) / (d[0] * d[0] + d[1] * d[1])).clamp(0.0, 1.0);
+                (q[0] - d[0] * t).hypot(q[1] - d[1] * t) < s.width * 0.5 - 0.32 + 0.2
+            })
+    })
+}
+
 /// Whether (x, z) is built over or paved (nothing grows there), with `margin` metres around.
 #[must_use]
 pub fn occupied(x: f32, z: f32, margin: f32) -> bool {

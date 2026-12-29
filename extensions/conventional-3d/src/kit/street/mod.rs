@@ -24,7 +24,7 @@ use super::{Parts, metal, plants};
 pub use bridge::{arch, bridge};
 pub use dressing::{MIN_APART, dressing};
 pub use fountain::fountain;
-pub use kerb::{paving, plaza_paving, road_edge};
+pub use kerb::{paving, plaza_paving, road_edge, road_edge_clear};
 pub use stairs::{stairs, steps_for};
 pub use stall::{cart, market_stall, sack};
 pub use tower::{gate_tower, round_tower, town_wall};
