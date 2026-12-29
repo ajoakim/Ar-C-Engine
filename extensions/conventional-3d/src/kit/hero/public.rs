@@ -276,10 +276,11 @@ fn rathaus(lot: &Lot, seed: u32, roofed: bool) -> (Parts, Vec<Vec3>) {
         v(hw - 0.01, 0.1, hd - 0.01),
         seed + 9,
     );
-    let (n, spring) = (10u32, 3.3f32);
+    // The vault springs at the arches' crowns, so a low viewer never sees into its masonry.
+    let (n, spring) = (10u32, 2.5 + aw * 0.5 - 0.02);
     for k in 0..n {
         let z = |k: u32| hd - WALL_T - (depth - WALL_T) * k as f32 / n as f32;
-        let y = |k: u32| spring + 0.6 * (PI * k as f32 / n as f32).sin();
+        let y = |k: u32| spring + 0.14 * (PI * k as f32 / n as f32).sin();
         let (z0, z1, y0, y1) = (z(k + 1), z(k), y(k + 1), y(k));
         out.on(Surface::Plaster).quad(
             [

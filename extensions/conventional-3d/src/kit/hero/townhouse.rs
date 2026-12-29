@@ -640,6 +640,13 @@ pub(crate) fn build_with(h: &House, roofed: bool) -> Built {
 
 /// Warp the house as an old one and return it with its lamps.
 pub(crate) fn finish(mut b: Built) -> (Parts, Vec<Vec3>) {
+    // `warp` leaves the faces that look at the house's middle unsplit, and its bulge would open
+    // cracks between them and the bulged faces they border: split them the same way first.
+    for (s, m) in &mut b.parts.0 {
+        if !matches!(s, Surface::Tile | Surface::Slate | Surface::Thatch) {
+            crate::kit::town::subdivide(m, 1.5, &|_, _| false);
+        }
+    }
     warp(&mut b.parts, &b.spec, &b.rigid);
     // The fittings' declarations were made before the walls moved.
     b.parts.1 = crate::kit::Meta::default();

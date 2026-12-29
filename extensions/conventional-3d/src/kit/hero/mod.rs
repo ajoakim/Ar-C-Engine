@@ -452,4 +452,47 @@ mod tests {
             assert!(by.is_empty(), "{kind:?}: {by:?}");
         }
     }
+
+    /// ADR-0159: the wall may bulge, a window may not. Every lead vertex of a window moves by one
+    /// common offset, so its bars keep their size and stay level and plumb.
+    #[test]
+    fn warp_keeps_windows_rigid() {
+        let lot = Lot {
+            width: 6.5,
+            depth: 9.0,
+            floors: 3,
+        };
+        for kind in [HeroKind::Burgher, HeroKind::Merchant] {
+            let b = houses(kind, &lot, 5, true);
+            let (pre, rigid, spec) = (b.parts.clone(), b.rigid.clone(), b.spec.clone());
+            let mut post = pre.clone();
+            crate::kit::town::warp(&mut post, &spec, &rigid);
+            let verts = |p: &Parts| -> Vec<Vec3> {
+                p.0.get(&Surface::Lead)
+                    .map(|m| m.vertices.iter().map(|v| Vec3::from(v.position)).collect())
+                    .unwrap_or_default()
+            };
+            let (pre_v, post_v) = (verts(&pre), verts(&post));
+            assert_eq!(pre_v.len(), post_v.len(), "lead is never subdivided");
+            let mut checked = 0;
+            for r in &rigid {
+                let idx: Vec<usize> = (0..pre_v.len())
+                    .filter(|&i| {
+                        pre_v[i].cmpge(r.lo - Vec3::splat(1e-4)).all()
+                            && pre_v[i].cmple(r.hi + Vec3::splat(1e-4)).all()
+                    })
+                    .collect();
+                if idx.len() < 8 {
+                    continue; // a door or a part without lead
+                }
+                let off = post_v[idx[0]] - pre_v[idx[0]];
+                for &i in &idx {
+                    let d = post_v[i] - pre_v[i] - off;
+                    assert!(d.length() < 1e-4, "{kind:?}: a window bar bent by {d:?}");
+                }
+                checked += 1;
+            }
+            assert!(checked >= 4, "{kind:?}: only {checked} windows checked");
+        }
+    }
 }

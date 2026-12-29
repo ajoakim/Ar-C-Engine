@@ -101,10 +101,13 @@ pub(crate) fn dormer(
             v(x, yh, z_e),
         );
         let m = p.on(plaster);
+        let inner = |q: Vec3| q + Vec3::X * if up { 0.01 } else { -0.01 };
         if up {
             m.tri([a, b, c], 1.6);
+            m.tri([inner(a), inner(c), inner(b)], 1.6);
         } else {
             m.tri([a, c, b], 1.6);
+            m.tri([inner(a), inner(b), inner(c)], 1.6);
         }
     };
     cheek(-hw, true);

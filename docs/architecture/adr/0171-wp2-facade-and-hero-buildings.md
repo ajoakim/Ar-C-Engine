@@ -27,4 +27,10 @@ narrow, inn, Rathaus, gate tower, church, mill) from them plus WP3 metal and WP4
 - Verification pictures are flat-albedo CPU renders (`docs/village-redesign/img/wp2/`), not the GPU
   path with textures and lighting.
 - Not built: passage option for the narrow house, pointed lancet hoods, church lancets are small.
-- Back faces remain only on WP3/WP4 fittings (loose Iron winding), hedge leaves and roof slates.
+- Back faces (CPU render check, all 8 types x 3 angles): none left on WP2 walls. Remaining ones are the
+  frozen `town::roof` (Tile/Slate slopes, gable end faces seen through slits), WP4 hedge cards, WP3
+  metal fittings, and a sliver seen through a lit window at a very oblique angle.
+- `town::warp` leaves faces that look at the house's middle unsplit, which opened cracks beside
+  studs and beams; `townhouse::finish` therefore splits every non-roof face (1.5 m) before the warp.
+- The Rathaus arcade vault springs at the arch crowns and is a shallow segment (0.14 m rise).
+- Not tested: quoin block size (checked in renders only).

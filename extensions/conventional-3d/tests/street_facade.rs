@@ -85,6 +85,7 @@ fn render(items: &[Item], shot: &Shot) -> (Vec<u8>, usize, usize) {
     let mut col = vec![[0.0f32; 3]; w * h];
     let mut depth = vec![f32::MAX; w * h];
     let mut back: Vec<Option<Surface>> = vec![None; w * h];
+    let mut btri: Vec<Option<String>> = vec![None; w * h];
     for (i, c) in col.iter_mut().enumerate() {
         let t = (i / w) as f32 / h as f32;
         *c = [0.55 - 0.2 * t, 0.62 - 0.15 * t, 0.72 - 0.1 * t];
@@ -181,6 +182,16 @@ fn render(items: &[Item], shot: &Shot) -> (Vec<u8>, usize, usize) {
                                 + 0.75 * n.dot(sun).max(0.0)
                                 + 0.25 * n.dot(-f).max(0.0);
                             back[y * w + x] = if front { None } else { Some(*surface) };
+                            if std::env::var("WP2_BACKDBG").is_ok() {
+                                btri[y * w + x] = (!front).then(|| {
+                                    format!(
+                                        "{surface:?} {:.2?} {:.2?} {:.2?}",
+                                        ps[0] + *at,
+                                        ps[1] + *at,
+                                        ps[2] + *at
+                                    )
+                                });
+                            }
                             col[y * w + x] = if front {
                                 a.map(|c| c * lit)
                             } else {
@@ -191,6 +202,9 @@ fn render(items: &[Item], shot: &Shot) -> (Vec<u8>, usize, usize) {
                 }
             }
         }
+    }
+    for t in btri.iter().flatten() {
+        eprintln!("BACKTRI {t}");
     }
     for s in back.iter().flatten() {
         BACK.with(|b| *b.borrow_mut().entry(format!("{s:?}")).or_insert(0) += 1);
@@ -631,7 +645,17 @@ fn heroes_use_no_retired_surfaces_and_are_deterministic() {
     for k in HeroKind::ALL {
         let (a, _) = hero(k, &lot_of(k), 7);
         let (b, _) = hero(k, &lot_of(k), 7);
-        assert_eq!(a.triangles(), b.triangles(), "{k:?} not deterministic");
+        for (surf, m) in &a.0 {
+            let o = &b.0[surf];
+            assert_eq!(m.indices, o.indices, "{k:?} {surf:?} not deterministic");
+            assert!(
+                m.vertices
+                    .iter()
+                    .zip(&o.vertices)
+                    .all(|(p, q)| p.position == q.position),
+                "{k:?} {surf:?} not deterministic"
+            );
+        }
         for s in [
             Surface::Window,
             Surface::PlasterDamp,
