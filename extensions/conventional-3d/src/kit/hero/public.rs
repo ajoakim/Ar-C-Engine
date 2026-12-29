@@ -12,7 +12,7 @@ use engine_sdk::{Quat, Vec3};
 use super::common::{Frame, dormer, finial};
 use super::townhouse::{self, Dr, House, PipeAt};
 use super::{HeroKind, Lot};
-use crate::kit::facade::common::{WALL_T, arched_poly, block, rect_poly, v, wood};
+use crate::kit::facade::common::{WALL_T, arched_poly, block, rect_poly, tile_of, v, wood};
 use crate::kit::facade::quoin::{Corner, run};
 use crate::kit::facade::wall::wall;
 use crate::kit::facade::{
@@ -440,14 +440,15 @@ fn rathaus(lot: &Lot, seed: u32, roofed: bool) -> (Parts, Vec<Vec3>) {
     for k in 0..steps {
         let (z0, z1) = (z_start - 0.3 * (k + 1) as f32, z_start - 0.3 * k as f32);
         let hi = v(hw + 1.3, rise * (k + 1) as f32, z1);
-        block(&mut out, Surface::Stone, v(hw, 0.0, z0), hi, seed + 100 + k);
+        // One stretch of stone under the flight, not a strip per step.
+        let t = tile_of(Surface::Stone);
+        out.on(Surface::Stone)
+            .cuboid_anchored(v(hw, 0.0, z0), hi, t);
     }
-    block(
-        &mut out,
-        Surface::Stone,
+    out.on(Surface::Stone).cuboid_anchored(
         v(hw, 0.0, z_land - 1.4),
         v(hw + 1.3, h0, z_land),
-        seed + 99,
+        tile_of(Surface::Stone),
     );
     // Balustrade: posts and rails along the outer edge of the flight and the landing.
     let ox = hw + 1.18;
