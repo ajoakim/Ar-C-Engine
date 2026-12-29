@@ -22,5 +22,9 @@
         // tavern plaster and timber
         (t: 16.04, eye: (10.0, 1.7, 1.60), target: (13.0, 1.6, 1.60), ground: true, roi: Some((0.35, 0.2, 0.44, 0.85))),
         (t: 20.04, eye: (10.0, 1.7, 1.76), target: (13.0, 1.6, 1.76), ground: true),
+        // oriel on the first upper storey of the green house on the west side of the square, its
+        // timber side panel (ADR-0165: the posts stood flush with the plaster sides and fought them)
+        (t: 20.05, eye: (-4.0, 2.2, -5.50), target: (-8.1, 4.5, -9.25), ground: true, roi: Some((0.485, 0.41, 0.52, 0.52))),
+        (t: 24.05, eye: (-4.0, 2.2, -5.34), target: (-8.1, 4.5, -9.09), ground: true),
     ],
 )

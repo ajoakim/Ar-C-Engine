@@ -2329,11 +2329,24 @@ fn bay(out: &mut Parts, bx: f32, y: f32, zf: f32, spec: &TownSpec) {
 
 fn oriel(out: &mut Parts, ox: f32, y: f32, zf: f32, spec: &TownSpec) {
     let (hw, depth, h) = (0.95, 0.75, 1.7);
-    out.on(spec.plaster)
-        .cuboid(v(ox - hw, y, zf), v(ox + hw, y + h, zf + depth), 1.0);
+    // The plaster body stops inside the top and bottom plates and the posts between the plates
+    // stand 3 cm proud of its sides: faces that share a plane fight for the depth buffer, and the
+    // flush posts made the side panel hatch between wood and plaster (ADR-0165).
+    out.on(spec.plaster).cuboid(
+        v(ox - hw, y + 0.07, zf),
+        v(ox + hw, y + h - 0.07, zf + depth),
+        1.0,
+    );
     let t = out.on(spec.timber);
-    for x in [ox - hw, ox + hw - 0.1] {
-        t.cuboid(v(x, y, zf), v(x + 0.1, y + h, zf + depth + 0.04), 0.5);
+    for (x0, x1) in [
+        (ox - hw - 0.03, ox - hw + 0.1),
+        (ox + hw - 0.1, ox + hw + 0.03),
+    ] {
+        t.cuboid(
+            v(x0, y + 0.14, zf),
+            v(x1, y + h - 0.14, zf + depth + 0.04),
+            0.5,
+        );
     }
     t.cuboid(
         v(ox - hw - 0.05, y + h - 0.14, zf),
@@ -4123,6 +4136,229 @@ mod tests {
             offsets.len() > 300,
             "{} distinct texture coordinates",
             offsets.len()
+        );
+    }
+
+    /// A triangle of a built house, for the coincident-face audit.
+    struct AuditTri {
+        surface: Surface,
+        p: [Vec3; 3],
+        n: Vec3,
+    }
+
+    /// Area of the overlap of two coplanar triangles (square metres), by clipping `b` to `a`.
+    fn overlap_area(a: &AuditTri, b: &AuditTri) -> f32 {
+        let u = (a.p[1] - a.p[0]).normalize();
+        let w = a.n.cross(u);
+        let pd = |a: Vec3, b: Vec3| a.x * b.y - a.y * b.x;
+        let flat = |q: Vec3| Vec3::new((q - a.p[0]).dot(u), (q - a.p[0]).dot(w), 0.0);
+        let mut poly: Vec<Vec3> = b.p.iter().map(|q| flat(*q)).collect();
+        let mut tri: Vec<Vec3> = a.p.iter().map(|q| flat(*q)).collect();
+        // Sutherland-Hodgman needs the clip polygon counter-clockwise.
+        if pd(tri[1] - tri[0], tri[2] - tri[0]) < 0.0 {
+            tri.swap(1, 2);
+        }
+        for i in 0..3 {
+            let (c0, c1) = (tri[i], tri[(i + 1) % 3]);
+            let side = |q: Vec3| pd(c1 - c0, q - c0);
+            let input = std::mem::take(&mut poly);
+            for j in 0..input.len() {
+                let (p, q) = (input[j], input[(j + 1) % input.len()]);
+                let (sp, sq) = (side(p), side(q));
+                if sp >= 0.0 {
+                    poly.push(p);
+                }
+                if (sp >= 0.0) != (sq >= 0.0) {
+                    poly.push(p + (q - p) * (sp / (sp - sq)));
+                }
+            }
+            if poly.is_empty() {
+                return 0.0;
+            }
+        }
+        (0..poly.len())
+            .map(|i| pd(poly[i], poly[(i + 1) % poly.len()]))
+            .sum::<f32>()
+            .abs()
+            * 0.5
+    }
+
+    /// Whether nothing of the house stands within 4 m in front of `at` along `n`: a face that is
+    /// inside a wall, a floor or under a roof is never seen, so two faces fighting there do not count.
+    fn open_above(
+        tris: &[AuditTri],
+        grid: &std::collections::HashMap<(i32, i32, i32), Vec<usize>>,
+        at: Vec3,
+        n: Vec3,
+    ) -> bool {
+        let o = at + n * 0.005;
+        let mut seen = std::collections::HashSet::new();
+        for step in 0..=16 {
+            let q = o + n * (0.25 * step as f32);
+            let key = (q.x.floor() as i32, q.y.floor() as i32, q.z.floor() as i32);
+            for &i in grid.get(&key).into_iter().flatten() {
+                if !seen.insert(i) {
+                    continue;
+                }
+                // Moeller-Trumbore, ray `o + n t` against the triangle, 0 < t < 4.
+                let t = &tris[i];
+                let (e1, e2) = (t.p[1] - t.p[0], t.p[2] - t.p[0]);
+                let pv = n.cross(e2);
+                let det = e1.dot(pv);
+                if det.abs() < 1e-9 {
+                    continue;
+                }
+                let tv = o - t.p[0];
+                let u = tv.dot(pv) / det;
+                let qv = tv.cross(e1);
+                let w = n.dot(qv) / det;
+                let d = e2.dot(qv) / det;
+                if u >= 0.0 && w >= 0.0 && u + w <= 1.0 && d > 0.0 && d < 4.0 {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
+    /// Pairs of triangles of a built house that lie in one plane (within `gap` metres) and overlap by
+    /// more than `min_area`: the same way round they fight for the depth buffer, back to back they
+    /// show through a double-sided material. Returns (surface a, surface b, same way round, area,
+    /// a point of the overlap).
+    fn coincident_faces(
+        parts: &Parts,
+        gap: f32,
+        min_area: f32,
+    ) -> Vec<(Surface, Surface, bool, f32, Vec3, Vec3)> {
+        let mut tris = Vec::new();
+        for (s, m) in &parts.0 {
+            for t in m.indices.chunks_exact(3) {
+                let p = [0, 1, 2].map(|k| Vec3::from(m.vertices[t[k] as usize].position));
+                let c = (p[1] - p[0]).cross(p[2] - p[0]);
+                if c.length() > 2e-4 {
+                    tris.push(AuditTri {
+                        surface: *s,
+                        p,
+                        n: c.normalize(),
+                    });
+                }
+            }
+        }
+        let mut grid: std::collections::HashMap<(i32, i32, i32), Vec<usize>> = Default::default();
+        for (i, t) in tris.iter().enumerate() {
+            let (lo, hi) = (
+                t.p[0].min(t.p[1]).min(t.p[2]),
+                t.p[0].max(t.p[1]).max(t.p[2]),
+            );
+            let cell = |x: f32| x.floor() as i32;
+            for x in cell(lo.x)..=cell(hi.x) {
+                for y in cell(lo.y)..=cell(hi.y) {
+                    for z in cell(lo.z)..=cell(hi.z) {
+                        grid.entry((x, y, z)).or_default().push(i);
+                    }
+                }
+            }
+        }
+        let mut seen = std::collections::HashSet::new();
+        let mut found = Vec::new();
+        for cell in grid.values() {
+            for (k, &i) in cell.iter().enumerate() {
+                for &j in &cell[k + 1..] {
+                    let (a, b) = (&tris[i], &tris[j]);
+                    if a.n.dot(b.n).abs() < 0.9999 || !seen.insert((i, j)) {
+                        continue;
+                    }
+                    if b.p.iter().any(|q| (*q - a.p[0]).dot(a.n).abs() > gap) {
+                        continue;
+                    }
+                    let area = overlap_area(a, b);
+                    if area > min_area {
+                        let at = (a.p[0] + a.p[1] + a.p[2]) / 3.0;
+                        if open_above(&tris, &grid, at, a.n) {
+                            found.push((a.surface, b.surface, a.n.dot(b.n) > 0.0, area, at, a.n));
+                        }
+                    }
+                }
+            }
+        }
+        found
+    }
+
+    /// A row of houses, each with one of the front attachments (an oriel, a bay or a balcony, the
+    /// only parts that stand clear of the wall), as (name, x range of the attachment, z of the wall
+    /// it stands on, the house).
+    fn audit_houses() -> Vec<(String, [f32; 2], f32, Parts)> {
+        let mut houses = Vec::new();
+        for seed in 0..10u32 {
+            let (w, d, floors) = (
+                6.0 + (seed % 5) as f32 * 1.5,
+                7.0 + (seed % 3) as f32,
+                2 + seed % 2,
+            );
+            let mut base = TownSpec::from_seed(seed, w, d, floors);
+            base.wing = None;
+            (base.bay, base.oriel, base.balcony) = (None, None, false);
+            for name in ["oriel", "bay", "balcony"] {
+                let mut spec = base.clone();
+                let cx = match name {
+                    "oriel" => {
+                        spec.oriel = Some(0.5);
+                        0.5
+                    }
+                    "bay" => {
+                        spec.bay = Some(0.5);
+                        0.5
+                    }
+                    _ => {
+                        spec.balcony = true;
+                        -1.2
+                    }
+                };
+                houses.push((
+                    format!("seed {seed} {name}"),
+                    [cx - 1.8, cx + 1.8],
+                    (spec.depth + 2.0 * spec.jetty) * 0.5,
+                    townhouse(&spec).0,
+                ));
+            }
+        }
+        houses
+    }
+
+    /// ADR-0165: the oriel's timber posts stood flush with its plaster sides, so the two materials
+    /// fought for every pixel of the side panel (hatching that flipped between wood and plaster as
+    /// the camera moved). Nothing that stands in front of the wall may share a plane (within 2 mm)
+    /// with another surface's face that a viewer can see.
+    #[test]
+    fn no_two_faces_of_a_front_attachment_lie_in_one_plane_and_overlap() {
+        let mut report = std::collections::BTreeMap::<String, (usize, f32)>::new();
+        for (name, xs, zf, parts) in audit_houses() {
+            let kind = name.rsplit(' ').next().unwrap();
+            for (a, b, same, area, at, n) in coincident_faces(&parts, 0.002, 0.025) {
+                // The wall's own windows, boxes and creepers are not attachments: look in front of
+                // the wall, within the attachment's width.
+                if same && a != b && at.z > zf + 0.1 && at.x > xs[0] && at.x < xs[1] {
+                    let (a, b) = if a < b { (a, b) } else { (b, a) };
+                    let e = report
+                        .entry(format!("{kind} {a:?}/{b:?} n {n:.1?} at {at:.2?}"))
+                        .or_default();
+                    e.0 += 1;
+                    e.1 += area;
+                }
+            }
+        }
+        let lines: Vec<String> = report
+            .iter()
+            .map(|(k, (n, area))| format!("{n:4} pairs {area:.3} m2 {k}"))
+            .collect();
+        assert!(
+            lines.is_empty(),
+            "fighting faces:
+{}",
+            lines.join(
+                "
+"
+            )
         );
     }
 }
