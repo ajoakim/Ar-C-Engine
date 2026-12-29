@@ -102,8 +102,8 @@ pub fn window_styled(spec: &WindowSpec, style: &WindowStyle) -> Parts {
             wood(
                 &mut p,
                 Surface::Timber,
-                v(-hw, h - FRAME_W * 0.5, zc),
-                v(hw, h - FRAME_W * 0.5, zc),
+                v(-hw + FRAME_W, h - FRAME_W * 0.5, zc),
+                v(hw - FRAME_W, h - FRAME_W * 0.5, zc),
                 0.07,
                 FRAME_W,
                 Vec3::Y,
@@ -112,8 +112,8 @@ pub fn window_styled(spec: &WindowSpec, style: &WindowStyle) -> Parts {
             wood(
                 &mut p,
                 Surface::Timber,
-                v(-hw, FRAME_W * 0.5, zc),
-                v(hw, FRAME_W * 0.5, zc),
+                v(-hw + FRAME_W, FRAME_W * 0.5, zc),
+                v(hw - FRAME_W, FRAME_W * 0.5, zc),
                 0.07,
                 FRAME_W,
                 Vec3::Y,
@@ -141,8 +141,8 @@ pub fn window_styled(spec: &WindowSpec, style: &WindowStyle) -> Parts {
             wood(
                 &mut p,
                 Surface::Timber,
-                v(-hw - 0.1, h + 0.07, -0.01),
-                v(hw + 0.1, h + 0.07, -0.01),
+                v(-hw - 0.1, h + 0.074, -0.01),
+                v(hw + 0.1, h + 0.074, -0.01),
                 0.08,
                 0.14,
                 Vec3::Y,
@@ -186,13 +186,16 @@ pub fn window_styled(spec: &WindowSpec, style: &WindowStyle) -> Parts {
                 v(sw, h, zc + 0.04),
                 key + 5,
             );
-            block(
-                &mut p,
-                Surface::Quoin,
-                v(-hw, ty - 0.035, zc - 0.04),
-                v(hw, ty + 0.035, zc + 0.04),
-                key + 6,
-            );
+            // The transom runs between the mullion and the jambs, so no two faces overlap.
+            for (xa, xb, k) in [(-hw, -sw, 6), (sw, hw, 8)] {
+                block(
+                    &mut p,
+                    Surface::Quoin,
+                    v(xa, ty - 0.035, zc - 0.04),
+                    v(xb, ty + 0.035, zc + 0.04),
+                    key + k,
+                );
+            }
             leaves.push((-hw, -sw));
             leaves.push((sw, hw));
         }
@@ -252,8 +255,8 @@ pub fn window_styled(spec: &WindowSpec, style: &WindowStyle) -> Parts {
                     wood(
                         &mut leaf,
                         Surface::Timber,
-                        v(a, y, zc),
-                        v(b, y, zc),
+                        v(a + STILE, y, zc),
+                        v(b - STILE, y, zc),
                         0.045,
                         STILE,
                         Vec3::Y,
@@ -391,8 +394,8 @@ fn glaze(
     for j in 1..ny {
         let y = y0 + dy * j as f32;
         p.on(Surface::Lead).cuboid(
-            v(x0, y - BAR_W * 0.5, z - 0.008),
-            v(x1, y + BAR_W * 0.5, z + 0.008),
+            v(x0, y - BAR_W * 0.5, z - 0.005),
+            v(x1, y + BAR_W * 0.5, z + 0.011),
             1.0,
         );
     }
@@ -482,9 +485,13 @@ fn quarry_lattice(
                 }
             }
             // The came along the lower-right and upper-right edges (each edge once).
-            for (a, b) in [(poly[1], poly[2]), (poly[2], poly[3])] {
+            for (k, (a, b)) in [(poly[1], poly[2]), (poly[2], poly[3])]
+                .into_iter()
+                .enumerate()
+            {
                 if let Some((a, b)) = clip_segment(a, b, x0, y0, x1, y1) {
-                    strip(p.on(Surface::Lead), a, b, z);
+                    // The two directions cross at every node: 3 mm apart in depth.
+                    strip(p.on(Surface::Lead), a, b, z + 0.003 * k as f32);
                 }
             }
         }

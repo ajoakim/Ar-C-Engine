@@ -26,18 +26,18 @@ pub(crate) fn run(p: &mut Parts, corner: Corner, xc: f32, zf: f32, y0: f32, y1: 
         let long = j % 2 == 0;
         let jitter = |k: u32| (hash01(key, j * 5 + k) - 0.5) * 0.04;
         let (a, b) = if long {
-            (0.42 + jitter(0), 0.30 + jitter(1))
+            (0.42 + jitter(0), 0.26 + jitter(1))
         } else {
-            (0.30 + jitter(2), 0.42 + jitter(3))
+            (0.26 + jitter(2), 0.42 + jitter(3))
         };
         let (ya, yb) = (y0 + dy * j as f32 + 0.004, y0 + dy * (j + 1) as f32 - 0.004);
         // The stone wraps the corner: `a` along the front face, `b` along the side face.
-        let (xa, xb) = (xc - s * 0.03, xc + s * a);
+        let (xa, xb) = (xc - s * 0.04, xc + s * a);
         block(
             p,
             Surface::Quoin,
             v(xa.min(xb), ya, zf - b),
-            v(xa.max(xb), yb, zf + 0.03),
+            v(xa.max(xb), yb, zf + 0.04),
             key.wrapping_mul(31).wrapping_add(j),
         );
     }
@@ -54,6 +54,8 @@ pub(crate) fn plinth_front(
     gap: Option<(f32, f32)>,
     key: u32,
 ) {
+    // The ends stand 1 cm in from the corners: no face shares a plane with a side wall.
+    let (x0, x1) = (x0 + 0.01, x1 - 0.01);
     let spans: Vec<(f32, f32)> = match gap {
         Some((a, b)) => vec![(x0, a.max(x0)), (b.min(x1), x1)],
         None => vec![(x0, x1)],
@@ -86,8 +88,8 @@ pub(crate) fn plinth_side(p: &mut Parts, z0: f32, z1: f32, xf: f32, s: f32, h: f
     block(
         p,
         Surface::Stone,
-        v(xa.min(xb), 0.0, z0),
-        v(xa.max(xb), h, z1),
+        v(xa.min(xb), 0.0, z0 + 0.01),
+        v(xa.max(xb), h, z1 - 0.01),
         key,
     );
 }

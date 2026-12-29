@@ -157,7 +157,7 @@ pub fn oriel(w: f32, proj: f32, seed: u32, lit: bool, plaster: Surface, timber: 
         })
         .collect();
     p.on(Surface::Tile)
-        .loft(&[eave, apex], true, tile_of(Surface::Tile));
+        .loft(&[eave, apex], true, tile_of(Surface::Tile) * 0.7);
     let _ = hash01(seed, 0);
     let _ = block;
     p

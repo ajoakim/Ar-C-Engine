@@ -17,14 +17,14 @@ use crate::kit::facade::jetty::jetty;
 use crate::kit::facade::quoin::{Corner, plinth_front, plinth_side, run};
 use crate::kit::facade::wall::wall;
 use crate::kit::facade::{
-    Brace, DoorSpec, DoorStyle, FrameKind, Head, Rect, STEP, ShutterSpec, WallSpec, WindowSpec,
+    Brace, DoorSpec, DoorStyle, FrameKind, Rect, STEP, ShutterSpec, WallSpec, WindowSpec,
     WindowStyle, default_panes, door_hole, door_styled, shutter, window_styled,
 };
 use crate::kit::metal::{self, LanternKind};
 use crate::kit::town::{Rigid, RoofSpec, TownSpec, roof, warp};
 use crate::kit::{Emblem, Parts, RoofShape, Surface, hash01, plants};
 
-use super::common::{Frame, dormer, gable_wall, stepped_gable, strip_plane_x};
+use super::common::{Frame, dormer, gable_wall, stepped_gable, strip_ground_faces, strip_plane_x};
 
 /// One window of a wall.
 #[derive(Clone)]
@@ -140,7 +140,7 @@ pub(crate) fn build_wall(plan: &WallPlan, rigid: &mut Vec<(Vec3, Vec3)>) -> Part
         }
         if w.boxed {
             let b = plants::window_box(w.rect.w + 0.1, w.seed);
-            p.place_at(&b, v(w.cx, w.sill - 0.27, 0.0));
+            p.place_at(&b, v(w.cx, w.sill - 0.28, 0.0));
         }
         if w.grille {
             let g = metal::window_grille(w.rect.w + 0.16, w.rect.h + 0.1, w.seed);
@@ -229,6 +229,11 @@ pub(crate) struct Built {
 }
 
 pub(crate) fn build(h: &House) -> Built {
+    build_with(h, true)
+}
+
+/// [`build`] with or without the roof of `town::roof` (the audit builds without it).
+pub(crate) fn build_with(h: &House, roofed: bool) -> Built {
     let mut out = Parts::new();
     let mut rigid: Vec<Rigid> = Vec::new();
     let mut lamps: Vec<Vec3> = Vec::new();
@@ -276,7 +281,9 @@ pub(crate) fn build(h: &House) -> Built {
             ..h.door.clone()
         });
         let rect = h.win;
-        let sill = if k == 0 { STEP + 0.95 } else { 0.9 };
+        // A stone lintel stands 0.35 over the head: keep it under the storey's top.
+        let sill_up = (hk - h.win.h - 0.4).clamp(0.5, 0.9);
+        let sill = if k == 0 { STEP + 0.95 } else { sill_up };
         for i in 0..ncol {
             let cx = front_len * (i as f32 + 0.5) / ncol as f32;
             if let Some(d) = &door {
@@ -331,7 +338,11 @@ pub(crate) fn build(h: &House) -> Built {
             let wins = if is_side && len > 4.0 {
                 vec![Win {
                     cx: len * 0.5,
-                    sill: if k == 0 { STEP + 0.95 } else { 0.9 },
+                    sill: if k == 0 {
+                        STEP + 0.95
+                    } else {
+                        (hk - h.win.h - 0.4).clamp(0.5, 0.9)
+                    },
                     rect: h.win,
                     stone: false,
                     quarries: false,
@@ -430,7 +441,9 @@ pub(crate) fn build(h: &House) -> Built {
         eave: h.eave,
     };
     let mut r = Parts::new();
-    roof(&mut r, &rs);
+    if roofed {
+        roof(&mut r, &rs);
+    }
     if h.gable_front {
         // The roof builder's own front gable face is replaced by one with a window in it.
         let plane = -rw * 0.5;
@@ -533,7 +546,15 @@ pub(crate) fn build(h: &House) -> Built {
     if let Some(e) = h.sign {
         let s = metal::sign(e, h.seed);
         let side = if door_x < 0.0 { 1.0 } else { -1.0 };
-        out.place_at(&s, v(door_x + side * 1.5, 2.55, gzf));
+        // Hung clear of the bressumer above it, not through it.
+        let ceiling = h.storeys[0]
+            - if h.front.get(1).is_some_and(|f| *f > 0.05) {
+                0.34
+            } else {
+                0.1
+            };
+        let y = (ceiling - s.bounds().1.y).min(2.55);
+        out.place_at(&s, v(door_x + side * 1.5, y, gzf));
     }
     if h.bench {
         // A bench against the wall beside the door: seat and two legs of oak.
@@ -606,16 +627,13 @@ pub(crate) fn build(h: &House) -> Built {
         pitch: h.pitch,
         gable_front: h.gable_front,
         wing: None,
-        bulge: if std::env::var_os("WP2_NOBULGE").is_some() {
-            0.0
-        } else {
-            (0.08 + 0.12 * hash01(h.seed, 30)) * crate::kit::town::CROOKED
-        },
+        bulge: (0.08 + 0.12 * hash01(h.seed, 30)) * crate::kit::town::CROOKED,
         skew: 0.0,
         seed: h.seed,
         ..TownSpec::from_seed(h.seed, h.w, h.d, n as u32)
     };
     let _ = ys;
+    strip_ground_faces(&mut out);
     Built {
         parts: out,
         rigid,
@@ -626,9 +644,7 @@ pub(crate) fn build(h: &House) -> Built {
 
 /// Warp the house as an old one and return it with its lamps.
 pub(crate) fn finish(mut b: Built) -> (Parts, Vec<Vec3>) {
-    if std::env::var_os("WP2_NOWARP").is_none() {
-        warp(&mut b.parts, &b.spec, &b.rigid);
-    }
+    warp(&mut b.parts, &b.spec, &b.rigid);
     // The fittings' declarations were made before the walls moved.
     b.parts.1 = crate::kit::Meta::default();
     (b.parts, b.lamps)

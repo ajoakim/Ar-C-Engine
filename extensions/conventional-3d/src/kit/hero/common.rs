@@ -34,11 +34,6 @@ impl Frame {
             hi: a.max(b) + self.at,
         }
     }
-
-    /// A point of the wall-local frame in house coordinates.
-    pub(crate) fn point(self, p: Vec3) -> Vec3 {
-        self.rot() * p + self.at
-    }
 }
 
 /// A closed roof slab under the polygon `top` (4 points, counter-clockwise seen from above):
@@ -98,7 +93,12 @@ pub(crate) fn dormer(
     // Cheeks: triangles from the front wall back to where the eave line meets the slope.
     let z_e = z_front - (yh - y_slope) / pitch;
     let mut cheek = |x: f32, up: bool| {
-        let (a, b, c) = (v(x, yb, z_front), v(x, yh, z_front), v(x, yh, z_e));
+        // The plate in front is 0.2 m deep and has its own end faces on these planes.
+        let (a, b, c) = (
+            v(x, yb, z_front - 0.2),
+            v(x, yh, z_front - 0.2),
+            v(x, yh, z_e),
+        );
         let m = p.on(plaster);
         if up {
             m.tri([a, b, c], 1.6);
@@ -147,8 +147,8 @@ pub(crate) fn dormer(
         wood(
             p,
             timber,
-            v(s * (hw - 0.05), yb, z_front + 0.02),
-            v(s * (hw - 0.05), yh, z_front + 0.02),
+            v(s * (hw - 0.054), yb + 0.004, z_front + 0.02),
+            v(s * (hw - 0.054), yh, z_front + 0.02),
             0.1,
             0.07,
             Vec3::Z,
@@ -158,8 +158,8 @@ pub(crate) fn dormer(
     wood(
         p,
         timber,
-        v(-hw, yh - 0.05, z_front + 0.02),
-        v(hw, yh - 0.05, z_front + 0.02),
+        v(-hw + 0.104, yh - 0.05, z_front + 0.02),
+        v(hw - 0.104, yh - 0.05, z_front + 0.02),
         0.07,
         0.1,
         Vec3::Y,
@@ -350,7 +350,7 @@ pub(crate) fn stepped_gable(
             block(
                 p,
                 Surface::Stone,
-                v(a.min(b) - 0.03, yl, zf - 0.25),
+                v(a.min(b) - 0.03, yl, zf - 0.22),
                 v(a.max(b) + 0.03, yl + 0.09, zf + 0.09),
                 key + i as u32 * 2 + u32::from(s > 0.0),
             );
@@ -372,4 +372,24 @@ pub(crate) fn stepped_gable(
     }
     finial(p, v(-0.09, top + 0.09, zf - 0.1), 0.18, 0.34, key + 99);
     v(0.0, y + sill, zf + 0.05)
+}
+
+/// Drop the faces that look straight down from the ground plane: nobody sees the underside of a
+/// foundation, and they only fight each other (the audit's COPLANAR rule).
+pub(crate) fn strip_ground_faces(p: &mut Parts) {
+    for m in p.0.values_mut() {
+        let keep: Vec<u32> = m
+            .indices
+            .chunks_exact(3)
+            .filter(|t| {
+                !t.iter().all(|&i| {
+                    let vx = &m.vertices[i as usize];
+                    vx.position[1].abs() < 0.005 && vx.normal[1] < -0.9
+                })
+            })
+            .flatten()
+            .copied()
+            .collect();
+        m.indices = keep;
+    }
 }

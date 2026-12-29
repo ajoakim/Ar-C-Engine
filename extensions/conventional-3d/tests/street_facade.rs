@@ -79,8 +79,6 @@ struct Shot {
     size: (usize, usize),
 }
 
-type ShotList = Vec<(String, Vec<(Parts, Vec3)>, Shot)>;
-
 fn render(items: &[Item], shot: &Shot) -> (Vec<u8>, usize, usize) {
     const SS: usize = 2;
     let (w, h) = (shot.size.0 * SS, shot.size.1 * SS);
@@ -535,4 +533,62 @@ fn render_wp2_view() {
             .unwrap_or(60.0),
         (1280, 800),
     );
+}
+
+/// Where the coplanar faces of one registered subject are: `WP2_SUBJECT=<name>`.
+#[test]
+#[ignore = "debug listing; run on demand"]
+fn dbg_coplanar() {
+    use conventional_3d::kit::audit::{coincident_faces, subjects};
+    let name = std::env::var("WP2_SUBJECT").unwrap();
+    let s = subjects().into_iter().find(|s| s.name == name).unwrap();
+    let mut by: std::collections::BTreeMap<String, (usize, f32)> = Default::default();
+    for (a, b, same, area, at, n) in coincident_faces(&s.parts, 0.002, 1e-4) {
+        if same {
+            let plane = at.dot(n);
+            let k = format!(
+                "{a:?}/{b:?} n={n:.1?} plane {plane:.2} e.g. ({:.2},{:.2},{:.2})",
+                at.x, at.y, at.z
+            );
+            let key = format!(
+                "{a:?}/{b:?} n={n:.1?} plane {plane:.2} at ({:.1},{:.1},{:.1})",
+                at.x, at.y, at.z
+            );
+            let e = by.entry(key).or_default();
+            e.0 += 1;
+            e.1 += area;
+            let _ = k;
+        }
+    }
+    for (k, (c, a)) in by {
+        println!("{c:4} {a:.4} {k}");
+    }
+}
+
+/// The triangles of the first coplanar pairs of a subject: `WP2_SUBJECT`, `WP2_SURF=A/B` filter.
+#[test]
+#[ignore = "debug listing; run on demand"]
+fn dbg_coplanar_tris() {
+    use conventional_3d::kit::audit::{coincident_faces, subjects};
+    let name = std::env::var("WP2_SUBJECT").unwrap();
+    let want = std::env::var("WP2_SURF").unwrap_or_default();
+    let s = subjects().into_iter().find(|s| s.name == name).unwrap();
+    let mut shown = 0;
+    for (a, b, same, _area, at, n) in coincident_faces(&s.parts, 0.002, 1e-4) {
+        if !same || (!want.is_empty() && format!("{a:?}/{b:?}") != want) || shown >= 4 {
+            continue;
+        }
+        shown += 1;
+        println!("== {a:?}/{b:?} n={n:.1?} at {at:.3?}");
+        for (surf, m) in &s.parts.0 {
+            for t in m.indices.chunks_exact(3) {
+                let q = |k: usize| Vec3::from(m.vertices[t[k] as usize].position);
+                let c = (q(0) + q(1) + q(2)) / 3.0;
+                let nn = (q(1) - q(0)).cross(q(2) - q(0)).normalize_or_zero();
+                if nn.dot(n) > 0.99 && (c - at).dot(n).abs() < 0.003 && (c - at).length() < 0.5 {
+                    println!("   {surf:?} {:.3?} {:.3?} {:.3?}", q(0), q(1), q(2));
+                }
+            }
+        }
+    }
 }

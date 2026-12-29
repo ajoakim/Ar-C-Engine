@@ -3,6 +3,8 @@
 //! The material of [`Surface::Interior`] is emissive, so only the back wall uses it; the rest is
 //! dark wood that reads as depth against it.
 
+use engine_sdk::Vec3;
+
 use crate::kit::{Parts, Surface, hash01};
 
 use super::common::{WALL_T, block, v, wood};
@@ -82,27 +84,26 @@ pub(crate) fn interior(w: f32, h: f32, seed: u32, curtain: bool) -> Parts {
         // A curtain tied back to the left: pleats of cloth in front of the back wall.
         let (cx0, cx1) = (-w * 0.5 + 0.02, -w * 0.5 + 0.02 + w * 0.34);
         let zc = z0 - 0.12;
-        let n = 7;
-        let c = p.on(Surface::CanvasWhite);
-        for i in 0..n {
-            let (a, b) = (
-                cx0 + (cx1 - cx0) * i as f32 / n as f32,
-                cx0 + (cx1 - cx0) * (i + 1) as f32 / n as f32,
-            );
-            let (za, zb) = (
-                zc + if i % 2 == 0 { 0.0 } else { 0.035 },
-                zc + if i % 2 == 0 { 0.035 } else { 0.0 },
-            );
-            c.quad(
-                [
-                    v(a, h * 0.1, za),
-                    v(b, h * 0.1, zb),
-                    v(b, h + 0.1, zb),
-                    v(a, h + 0.1, za),
-                ],
-                0.25,
-            );
-        }
+        // Smooth cloth with sine folds (R30), gathered at the tie-back.
+        let (rows, cols) = (8usize, 29usize);
+        let grid: Vec<Vec<Vec3>> = (0..rows)
+            .map(|i| {
+                let y = h * 0.1 + (h + 0.1 - h * 0.1) * i as f32 / (rows - 1) as f32;
+                (0..cols)
+                    .map(|j| {
+                        let t = j as f32 / (cols - 1) as f32;
+                        let fold = 0.03 * (t * 7.0 * std::f32::consts::TAU).sin();
+                        v(cx0 + (cx1 - cx0) * t, y, zc + fold * (1.0 - 0.3 * y / h))
+                    })
+                    .collect()
+            })
+            .collect();
+        crate::kit::cloth::skin::cloth(
+            p.on(Surface::CanvasWhite),
+            &grid,
+            super::common::tile_of(Surface::CanvasWhite),
+            0.01,
+        );
     }
     p
 }

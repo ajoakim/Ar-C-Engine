@@ -191,8 +191,9 @@ fn leaf(p: &mut Parts, spec: &DoorSpec, style: &DoorStyle, width: f32, side: f32
         wood(
             p,
             Surface::Timber,
-            v(0.0, y, LEAF_Z - 0.055),
-            v(dir * width, y, LEAF_Z - 0.055),
+            // 1.2 cm in from both edges: the ends share no plane with the boards' or the straps'.
+            v(dir * 0.012, y, LEAF_Z - 0.055),
+            v(dir * (width - 0.012), y, LEAF_Z - 0.055),
             0.07,
             0.14,
             Vec3::Y,
