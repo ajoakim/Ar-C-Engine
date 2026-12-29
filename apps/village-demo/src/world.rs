@@ -995,13 +995,9 @@ fn compute_footpaths() -> Vec<Street> {
             points: vec![[56.0, -27.0], [58.0, -27.0], [60.0, -32.0], [59.0, -38.0]],
             width: 1.5,
         },
-        // The lanes behind the main streets end in worn paths, not in a square edge of setts.
+        // The east lane ends in a worn path, not in a square edge of setts.
         Street {
             points: vec![[56.0, 36.0], [58.0, 36.0], [62.0, 37.0]],
-            width: 1.5,
-        },
-        Street {
-            points: vec![[-64.0, 36.0], [-66.0, 36.0], [-70.0, 37.0]],
             width: 1.5,
         },
     ]
