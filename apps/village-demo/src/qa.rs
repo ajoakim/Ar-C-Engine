@@ -239,6 +239,33 @@ pub fn street_audit() -> (String, usize) {
             ));
         }
     }
+    // R37: each end of a string of bunting is fixed to a facade: outside every building's
+    // footprint (not in a wall) and within 0.5 m of one (not floating in the street).
+    if crate::world::bunting().len() < 3 {
+        findings.push((
+            "bunting".into(),
+            "R37".into(),
+            "a main street lost its string".into(),
+        ));
+    }
+    for (i, (a, b)) in crate::world::bunting().into_iter().enumerate() {
+        for end in [a, b] {
+            let b = crate::world::buildings();
+            let inside = b.iter().any(|q| q.contains(end[0], end[2], 0.0));
+            let touching = b.iter().any(|q| q.contains(end[0], end[2], 0.5));
+            if inside || !touching {
+                findings.push((
+                    format!("bunting {i} end at {:.1},{:.1}", end[0], end[2]),
+                    "R37".into(),
+                    if inside {
+                        "fixed inside a wall".into()
+                    } else {
+                        "hangs from no facade".into()
+                    },
+                ));
+            }
+        }
+    }
     let mut text = format!(
         "street audit: {} subjects, {} findings
 ",

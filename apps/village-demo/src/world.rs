@@ -1030,13 +1030,27 @@ pub fn cables() -> Vec<([f32; 3], [f32; 3])> {
 /// (x, height above the ground, z) hung from the facades, never at the height of the lamps.
 #[must_use]
 pub fn bunting() -> Vec<([f32; 3], [f32; 3])> {
-    let (x, z1, z2) = (-44.0f32, -27.0f32, 30.0f32);
+    let (x, z1, z2) = (-44.0f32, -27.0f32, 31.25f32);
     let (s1, s2) = (bend_x(z1), bend_x(z2));
-    vec![
-        ([x, 5.3, bend(x) - 2.85], [x, 5.1, bend(x) + 2.85]),
-        ([1.9 + s1, 5.4, z1], [6.1 + s1, 5.2, z1]),
-        ([-2.75 + s2, 5.2, z2], [2.75 + s2, 5.0, z2]),
-    ]
+    let b = buildings();
+    // Each end is where a ray from the street's middle first meets a facade (R37), a hand's
+    // breadth in front of it; a string whose street has no facade at either side is left out.
+    let spans = [
+        ([x, bend(x)], [0.0, 1.0], 5.3, 5.1),
+        ([4.0 + s1, z1], [1.0, 0.0], 5.4, 5.2),
+        ([s2, z2], [1.0, 0.0], 5.2, 5.0),
+    ];
+    spans
+        .into_iter()
+        .filter_map(|(c, d, ya, yb)| {
+            let hit = |sign: f32| {
+                let p = facade(&b, c[0], c[1], d[0] * sign, d[1] * sign, 0.5)?;
+                Some([p[0] - d[0] * sign * 0.06, p[1] - d[1] * sign * 0.06])
+            };
+            let (lo, hi) = (hit(-1.0)?, hit(1.0)?);
+            Some(([lo[0], ya, lo[1]], [hi[0], yb, hi[1]]))
+        })
+        .collect()
 }
 
 /// How far from the first camera position (x, z) no clutter stands in the way of the view.
