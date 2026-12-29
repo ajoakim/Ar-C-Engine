@@ -98,7 +98,7 @@ fn palette(e: f32) -> Palette {
 /// reads as the saturated cyan-blue of a clear day and not as the pale blue of a haze.
 #[must_use]
 pub fn sky_style(elevation_deg: f32) -> ([f32; 3], f32) {
-    const BLUE_HOUR: [f32; 3] = [0.24, 0.13, 3.3];
+    const BLUE_HOUR: [f32; 3] = [0.28, 0.13, 3.3];
     const DAY: [f32; 3] = [0.85, 1.05, 1.25];
     let t = ((2.0 - elevation_deg) / 3.0).clamp(0.0, 1.0);
     let day = ((elevation_deg - 6.0) / 14.0).clamp(0.0, 1.0);
@@ -408,7 +408,7 @@ mod tests {
         // Between the blue hour and the day grade the sky is untouched.
         assert_eq!(sky_style(4.0).0, [1.0; 3]);
         let (r, k) = sky_style(-1.2);
-        assert!(r[2] > 3.2 && r[0] < 0.3 && k > 39.0, "{r:?} {k}");
+        assert!(r[2] > 3.2 && r[0] < 0.4 && k > 39.0, "{r:?} {k}");
         let mut last = sky_style(-5.0);
         for i in -250..2000 {
             let now = sky_style(i as f32 * 0.02);

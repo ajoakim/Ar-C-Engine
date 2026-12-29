@@ -449,8 +449,11 @@ fn bump_maps_and_the_sky_change_the_picture() {
         mean_luma(&noon),
         mean_luma(&dusk)
     );
+    // 1.3 since ADR-0166 (was 1.5): the blue hour's sky now has a bright peach horizon band and the
+    // grade a black point of 0.02, so the dusk picture is about a quarter brighter (barn, 640x360:
+    // noon 78.6 -> 78.7, dusk 44.1 -> 55.3; ratio 1.78 -> 1.42).
     assert!(
-        mean_luma(&noon) > 1.5 * mean_luma(&dusk),
+        mean_luma(&noon) > 1.3 * mean_luma(&dusk),
         "noon is brighter"
     );
 }
