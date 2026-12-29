@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use engine_sdk::prelude::*;
 use engine_sdk::{
-    AtmosphereSettings, AtmosphereTables, CloudQuality, CloudSettings, ClusterSettings,
+    AtmosphereSettings, AtmosphereTables, CloudQuality, CloudSettings, ClusterSettings, ColorLut,
     ContactShadowSettings, Environment, FogSettings, GradeSettings, IblSettings, Light,
     LocalShadowSettings, PostSettings, ShadowSettings, SkyGradient, Tonemap, WaterSettings,
 };
@@ -49,8 +49,8 @@ fn palette(e: f32) -> Palette {
     const STOPS: [(f32, [f32; 3], [f32; 3], f32, f32, f32); 5] = [
         (
             -3.0,
-            [0.03, 0.06, 0.18],
-            [0.2, 0.22, 0.36],
+            [0.035, 0.05, 0.18],
+            [0.2, 0.2, 0.36],
             1.1,
             0.0035,
             0.9,
@@ -98,8 +98,8 @@ fn palette(e: f32) -> Palette {
 /// reads as the saturated cyan-blue of a clear day and not as the pale blue of a haze.
 #[must_use]
 pub fn sky_style(elevation_deg: f32) -> ([f32; 3], f32) {
-    const BLUE_HOUR: [f32; 3] = [0.06, 0.05, 4.0];
-    const DAY: [f32; 3] = [0.5, 1.15, 1.3];
+    const BLUE_HOUR: [f32; 3] = [0.24, 0.13, 3.3];
+    const DAY: [f32; 3] = [0.85, 1.05, 1.25];
     let t = ((2.0 - elevation_deg) / 3.0).clamp(0.0, 1.0);
     let day = ((elevation_deg - 6.0) / 14.0).clamp(0.0, 1.0);
     let mut ray = BLUE_HOUR.map(|k| k.powf(t));
@@ -110,12 +110,63 @@ pub fn sky_style(elevation_deg: f32) -> ([f32; 3], f32) {
 }
 
 /// Saturation and contrast of the grade for a sun elevation (v1.31): neutral at and below the blue
-/// hour (as before), a vivid daylight grade at noon (saturation 1.25, contrast 1.12 about mid grey),
+/// hour (as before), a vivid daylight grade at noon (saturation 1.1 since ADR-0166, contrast 1.12 about mid grey),
 /// so the sun's side is bright and the shade deep and warm, as in a photograph of a clear day.
 #[must_use]
 pub fn day_grade(elevation_deg: f32) -> (f32, f32) {
     let day = ((elevation_deg - 6.0) / 14.0).clamp(0.0, 1.0);
-    (1.05 + 0.2 * day, 1.0 + 0.12 * day)
+    (1.0 + 0.1 * day, 1.0 + 0.12 * day)
+}
+
+/// The ambient light at night (ADR-0166): the physical table leans green, which tinted the hills; from
+/// the blue hour down it moves 80 per cent of the way to a cool blue-violet grey of the same luminance.
+#[must_use]
+pub fn cool_night(ambient: [f32; 3], elevation_deg: f32) -> [f32; 3] {
+    let w = 0.8 * ((-1.2 - elevation_deg) / 3.8).clamp(0.0, 1.0);
+    let luma = 0.2126 * ambient[0] + 0.7152 * ambient[1] + 0.0722 * ambient[2];
+    let cool = [0.75, 0.9, 1.4].map(|k| k * luma);
+    std::array::from_fn(|i| ambient[i] + (cool[i] - ambient[i]) * w)
+}
+
+/// The sun's key on the surfaces: half a stop down (0.71) at and below the golden hour, back to 1
+/// by the time the sky is blue (elevation 20 degrees). The low sun's warm light clipped the sunlit
+/// plaster to white at dusk (ADR-0166); the shade, the sky and the lamps are untouched.
+#[must_use]
+pub fn sun_key(elevation_deg: f32) -> f32 {
+    let day = ((elevation_deg - 6.0) / 14.0).clamp(0.0, 1.0);
+    2.0f32.powf(-0.5 * (1.0 - day))
+}
+
+/// The village's colour grade as a look-up table over the tone-mapped picture (ADR-0166): the
+/// saturation 0.9, a filmic shoulder that rolls the top of the range off to 0.96 (a clipped wall
+/// or window reads as a bright tone and not as flat white), a black point of 0.02 and a faint
+/// teal-violet tint in the shadows only. Built in the app, so no other application's grade changes.
+#[must_use]
+pub fn village_lut() -> ColorLut {
+    const SAT: f32 = 0.9;
+    const KNEE: f32 = 0.72;
+    const TOP: f32 = 0.96;
+    const BLACK: f32 = 0.02;
+    let mut lut = ColorLut::identity(33);
+    for e in &mut lut.data {
+        let luma = 0.2126 * e[0] + 0.7152 * e[1] + 0.0722 * e[2];
+        // The split tone weighs by the input's darkness: nothing above the mid grey is tinted.
+        let shadow = ((0.5 - luma) / 0.5).clamp(0.0, 1.0);
+        let shadow = shadow * shadow;
+        let tint = [0.006, 0.01, 0.026];
+        for (k, v) in e.iter_mut().enumerate() {
+            let c = luma + (*v - luma) * SAT;
+            // Slope 1 at the knee (a / tanh a = (1 - knee) / (top - knee) at a = 0.72), top at 1.
+            let c = if c > KNEE {
+                let t = ((c - KNEE) / (1.0 - KNEE)).min(1.0);
+                KNEE + (TOP - KNEE) * (0.72 * t).tanh() / 0.72f32.tanh()
+            } else {
+                c
+            };
+            *v = (BLACK + c * (1.0 - BLACK) + tint[k] * shadow).clamp(0.0, 1.0);
+        }
+    }
+    lut
 }
 
 /// Factor on the in-scatter over the land that undoes the daylight brightening of the sky (the sky
@@ -202,8 +253,8 @@ pub fn setup(
     scene.light = DirectionalLight {
         direction: -sun_dir(elevation_deg, azimuth_deg),
         color: sun.color,
-        intensity: 1.0,
-        ambient: sun.ambient,
+        intensity: sun_key(elevation_deg),
+        ambient: cool_night(sun.ambient, elevation_deg),
         specular: 0.0,
     };
     scene.clear_color = [0.02, 0.03, 0.06, 1.0];
@@ -248,7 +299,7 @@ pub fn setup(
         exposure_ev: pal.exposure_ev,
         stars: pal.stars,
         tonemap: Tonemap::Aces,
-        bloom_strength: 0.22,
+        bloom_strength: 0.18,
         saturation: day_grade(elevation_deg).0,
         contrast: day_grade(elevation_deg).1,
         atmosphere: Some(a),
@@ -262,6 +313,7 @@ pub fn setup(
         grade: GradeSettings {
             vignette: 0.25,
             vignette_radius: 0.55,
+            lut: Some(village_lut()),
             ..GradeSettings::default()
         },
         ..PostSettings::default()
@@ -301,7 +353,7 @@ pub fn refresh(
         camera_above_m: cam.y as f32 - WATER_LEVEL,
         camera_xz: [cam.x as f32, cam.z as f32],
         time_s,
-        body: [0.02, 0.05, 0.06],
+        body: [0.025, 0.045, 0.065],
         absorption: [0.5, 0.2, 0.15],
         wave_amplitude_m: 0.014,
         foam_width_m: 0.08,
@@ -349,14 +401,14 @@ mod tests {
         let (r, k) = sky_style(40.0);
         // By day the red scattering is cut and the blue raised, the brightness doubled.
         assert!(
-            r[0] < 0.55 && r[2] > 1.25 && (r[1] - 1.15).abs() < 1e-6,
+            r[0] < 0.9 && r[2] > 1.2 && (r[1] - 1.05).abs() < 1e-6,
             "{r:?}"
         );
         assert!((k - 2.0).abs() < 1e-6);
         // Between the blue hour and the day grade the sky is untouched.
         assert_eq!(sky_style(4.0).0, [1.0; 3]);
         let (r, k) = sky_style(-1.2);
-        assert!(r[2] > 3.9 && r[0] < 0.1 && k > 39.0, "{r:?} {k}");
+        assert!(r[2] > 3.2 && r[0] < 0.3 && k > 39.0, "{r:?} {k}");
         let mut last = sky_style(-5.0);
         for i in -250..2000 {
             let now = sky_style(i as f32 * 0.02);
@@ -374,9 +426,24 @@ mod tests {
 
     #[test]
     fn the_day_grade_is_vivid_at_noon_and_neutral_in_the_evening() {
-        assert_eq!(day_grade(40.0), (1.25, 1.12));
-        assert_eq!(day_grade(6.0), (1.05, 1.0));
-        assert_eq!(day_grade(-1.2), (1.05, 1.0));
+        assert_eq!(day_grade(40.0), (1.1, 1.12));
+        assert_eq!(day_grade(6.0), (1.0, 1.0));
+        assert_eq!(day_grade(-1.2), (1.0, 1.0));
+    }
+
+    #[test]
+    fn the_village_lut_is_valid_keeps_a_black_point_rolls_off_the_top_and_leaves_the_mid_greys_neutral()
+     {
+        let lut = village_lut();
+        lut.validate().unwrap();
+        let black = lut.sample([0.0; 3]);
+        assert!(black.iter().all(|v| (0.02..0.05).contains(v)), "{black:?}");
+        let white = lut.sample([1.0; 3]);
+        assert!(white.iter().all(|v| (0.94..=0.97).contains(v)), "{white:?}");
+        let mid = lut.sample([0.6; 3]);
+        assert!(mid.iter().all(|v| (v - 0.6).abs() < 0.03), "{mid:?}");
+        let sat = |c: [f32; 3]| c[0].max(c[1]).max(c[2]) - c[0].min(c[1]).min(c[2]);
+        assert!(sat(lut.sample([0.8, 0.4, 0.2])) < sat([0.8, 0.4, 0.2]));
     }
 
     #[test]

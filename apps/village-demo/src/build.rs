@@ -1008,9 +1008,10 @@ fn horizon_ring(
             }
         }
     }
-    // Forest, rock, snow, and a spare: dark hazy green, grey-brown rock, white snow.
+    // Forest, rock, snow, and a spare: dark hazy green (25 per cent less saturated since ADR-0166,
+    // so the far hills do not read green against the sky), grey-brown rock, white snow.
     let palette = [
-        [70, 104, 72, 255],
+        [75, 100, 77, 255],
         [124, 120, 122, 255],
         [226, 232, 246, 255],
         [226, 232, 246, 255],

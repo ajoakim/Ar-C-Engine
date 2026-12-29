@@ -118,11 +118,11 @@ impl Default for Options {
             photo: Some(look::photo_dir()),
             photo_max_px: None,
             tonemap: Tonemap::Aces,
-            grain: 0.05,
-            aberration: 0.003,
+            grain: 0.01,
+            aberration: 0.0004,
             bump: true,
             pom: 1.0,
-            dof: 2.0,
+            dof: 1.0,
             ssr: 1.0,
             ao: 1.5,
             bounce: 1.5,
@@ -611,8 +611,12 @@ impl Village {
             && self.opts.dof > 0.0
             && let Some(post) = scene.post.as_mut()
         {
+            // An eye-level shot focuses at most 10 m out (ADR-0166): the long street views used to
+            // focus on the far end and blur the near walls; a shot from above keeps its target.
+            let ground = f64::from(crate::world::height(eye.x as f32, eye.z as f32));
+            let reach = if eye.y - ground < 3.0 { 10.0 } else { f32::MAX };
             post.dof = Some(engine_sdk::DepthOfField {
-                focus_m: ((target - eye).length() as f32).max(1.0),
+                focus_m: ((target - eye).length() as f32).clamp(1.0, reach.max(1.0)),
                 radius_px: (self.opts.dof * self.opts.size.1 as f32 / 720.0).min(12.0),
             });
         }

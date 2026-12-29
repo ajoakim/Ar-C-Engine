@@ -271,7 +271,7 @@ fn def(s: Surface) -> Def {
             [0.05, 0.04, 0.03],
             0.3,
             0.0,
-            [2.6, 1.25, 0.42],
+            [1.7, 0.65, 0.15],
         ),
         Surface::Cloth => d("cloth", Src::Flat, [0.5, 0.1, 0.08], 0.95, 0.0, [0.0; 3]),
         Surface::Moss => d("plaster", Src::Flat, [0.1, 0.2, 0.04], 0.97, 0.0, [0.0; 3]),
@@ -652,19 +652,20 @@ pub fn is_wall_plaster(s: Surface) -> bool {
     )
 }
 
-/// The paint of a plaster wall as a linear colour (v1.32, ADR-0145): saturated blue, orange, red
-/// and ochre limewash like a clear-day photograph of a painted old town, plus pale lime and soft
-/// green. `None` for the stone of the castle, which keeps the photograph's colour.
+/// The paint of a plaster wall as a linear colour (v1.32, ADR-0145; ADR-0166 cut the chroma about
+/// 40 per cent): dusty limewashes, a teal-grey blue, ochre, a peach, sage, cream and an oxblood
+/// rose, so a street reads as aged paint and no single hue (or the sky's blue) takes the frame.
+/// `None` for the stone of the castle, which keeps the photograph's colour.
 #[must_use]
 pub fn wall_paint(s: Surface) -> Option<[f32; 3]> {
     Some(match s {
-        Surface::Plaster => [0.8, 0.56, 0.3],
-        Surface::PlasterOchre => [0.68, 0.38, 0.06],
-        Surface::PlasterPeach => [0.64, 0.19, 0.03],
-        Surface::PlasterBlue => [0.04, 0.31, 0.68],
-        Surface::PlasterGreen => [0.2, 0.36, 0.14],
-        Surface::PlasterCream => [0.72, 0.56, 0.3],
-        Surface::PlasterRose => [0.4, 0.05, 0.025],
+        Surface::Plaster => [0.74, 0.58, 0.38],
+        Surface::PlasterOchre => [0.6, 0.38, 0.13],
+        Surface::PlasterPeach => [0.6, 0.29, 0.15],
+        Surface::PlasterBlue => [0.11, 0.27, 0.4],
+        Surface::PlasterGreen => [0.2, 0.29, 0.17],
+        Surface::PlasterCream => [0.72, 0.6, 0.4],
+        Surface::PlasterRose => [0.3, 0.075, 0.06],
         _ => return None,
     })
 }
@@ -1668,7 +1669,7 @@ mod tests {
     }
 
     #[test]
-    fn every_wall_plaster_but_the_castle_has_a_paint_and_the_saturated_ones_are_saturated() {
+    fn every_wall_plaster_but_the_castle_has_a_paint_and_the_washes_are_muted() {
         for s in ALL {
             assert_eq!(
                 wall_paint(s).is_some(),
@@ -1679,13 +1680,16 @@ mod tests {
         let sat = |c: [f32; 3]| {
             (c[0].max(c[1]).max(c[2]) - c[0].min(c[1]).min(c[2])) / c[0].max(c[1]).max(c[2])
         };
+        // The washes are muted (ADR-0166): HSV saturation of the sRGB paint between 0.3 and 0.75.
+        let enc = |v: f32| v.powf(1.0 / 2.2);
         for s in [
             Surface::PlasterBlue,
             Surface::PlasterOchre,
             Surface::PlasterPeach,
             Surface::PlasterRose,
         ] {
-            assert!(sat(wall_paint(s).unwrap()) > 0.8, "{s:?}");
+            let c = wall_paint(s).unwrap().map(enc);
+            assert!((0.3..0.75).contains(&sat(c)), "{s:?} {}", sat(c));
         }
     }
 
