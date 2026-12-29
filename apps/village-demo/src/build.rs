@@ -352,7 +352,8 @@ fn add(statics: &mut Statics, parts: &Parts, yaw: f32, at: Vec3, burnt: bool, sn
                     Variant::Plain
                 },
                 m,
-                true,
+                // An emblem cell is a whole picture: a phase offset would sample its neighbours.
+                *s != Surface::SignBoard,
             );
         }
     }

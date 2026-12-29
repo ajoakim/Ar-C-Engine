@@ -297,7 +297,8 @@ fn def(s: Surface) -> Def {
         Surface::ShutterGreen => boards(MapKind::PlanksGreen, [1.0; 3]),
         Surface::ShutterBlue => boards(MapKind::PlanksBlue, [1.0; 3]),
         Surface::Lath => boards(MapKind::Lath, [1.0; 3]),
-        Surface::SignBoard => boards(MapKind::SignBoard, [1.0; 3]),
+        // Aged paint: a notch under the atlas's fresh colours.
+        Surface::SignBoard => boards(MapKind::SignBoard, [0.72, 0.7, 0.68]),
         Surface::Thatch => d("thatch", Src::Straw, [1.0, 0.95, 0.8], 1.0, 0.0, [0.0; 3]),
         Surface::Tile => Def {
             normal_strength: 1.3,
@@ -353,7 +354,17 @@ fn def(s: Surface) -> Def {
         },
         // Painted iron: dark charcoal paint (a dielectric of roughness 0.5) with wear through to
         // bare metal; metal and roughness are in the map's orm channels.
-        Surface::Iron | Surface::PaintedIron => d(
+        // Rainwater goods: gloss black-green paint, so sun and lamps pick out a highlight along the
+        // round pipe (no wear print on a 10 cm cylinder).
+        Surface::PaintedIron => d(
+            "steel",
+            Src::Flat,
+            lin8(34.0, 40.0, 38.0),
+            0.34,
+            0.0,
+            [0.0; 3],
+        ),
+        Surface::Iron => d(
             "steel",
             Src::Maps(MapKind::Iron),
             [1.0; 3],
@@ -378,7 +389,8 @@ fn def(s: Surface) -> Def {
             [1.0; 3],
             1.0,
             0.0,
-            [0.0; 3],
+            // A faint sky-blue sheen: the reflection of a dusk sky the pane would otherwise lose.
+            [0.012, 0.018, 0.03],
         ),
         Surface::GlassDark => d(
             "glass",

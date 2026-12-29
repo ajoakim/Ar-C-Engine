@@ -1520,8 +1520,9 @@ pub fn glass(size: u32, seed: u32) -> MaterialMaps {
         let w = fbm(u, v, 3, 3, 2, seed) - 0.5;
         let ring = ((fbm(u, v, 2, 2, 2, seed ^ 4) * 14.0).sin()) * 0.5;
         let mut t = Tx::new(scale(
-            rgb(12.0, 14.0, 18.0),
-            1.0 + 0.15 * (hash(x, y, seed) - 0.5),
+            rgb(22.0, 30.0, 44.0),
+            // Wavy sheen: the glass thickens and thins, so the sky shows in broad soft streaks.
+            (1.0 + 1.6 * w.max(0.0)) * (1.0 + 0.15 * (hash(x, y, seed) - 0.5)),
         ));
         t.h = 0.004 * w + 0.0006 * ring;
         t.r = 0.08 + 0.02 * (w + 0.5);

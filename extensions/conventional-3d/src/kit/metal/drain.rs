@@ -162,7 +162,7 @@ pub fn downpipe(h: f32, seed: u32) -> Parts {
 
     // The pipe: straight down, then a 45 degree shoe that ends 15 cm above the ground.
     let bend_r = 0.2;
-    let y_bend = -h + 0.34;
+    let y_bend = -h + 0.26;
     let mut path = vec![v(0.0, -0.20, AXIS), v(0.0, y_bend, AXIS)];
     let steps = 6;
     for k in 1..=steps {
