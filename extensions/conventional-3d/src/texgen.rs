@@ -7,7 +7,10 @@
 
 use crate::import::ImportedTexture;
 
+pub mod emblems;
+pub mod leaf_atlas;
 mod more;
+pub mod street;
 pub use more::*;
 
 /// The three maps of one material.

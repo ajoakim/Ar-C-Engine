@@ -366,7 +366,7 @@ fn tile_courses(m: &mut MeshBuilder, top: &[Vec3], n: Vec3, tile: f32) {
 
 /// A half-disc ring (an arch) in the plane z = 0 with outward +z: centre `(cx, y)`, inner radius
 /// `r0`, outer `r1`, standing `depth` proud.
-fn arch_ring(m: &mut MeshBuilder, cx: f32, y: f32, r0: f32, r1: f32, depth: f32) {
+pub(crate) fn arch_ring(m: &mut MeshBuilder, cx: f32, y: f32, r0: f32, r1: f32, depth: f32) {
     let n = 12;
     for i in 0..n {
         let (a0, a1) = (PI * i as f32 / n as f32, PI * (i + 1) as f32 / n as f32);
@@ -645,10 +645,10 @@ fn infill(t: &mut MeshBuilder, pattern: Pattern, x0: f32, x1: f32, y0: f32, y1: 
 /// bulges. Wall vertices that fall inside the box move with it, so the plaster meets the frame
 /// flush instead of tilting against it.
 #[derive(Clone, Copy, Debug)]
-struct Rigid {
-    at: Vec3,
-    lo: Vec3,
-    hi: Vec3,
+pub(crate) struct Rigid {
+    pub(crate) at: Vec3,
+    pub(crate) lo: Vec3,
+    pub(crate) hi: Vec3,
 }
 
 impl Rigid {
@@ -1224,28 +1224,28 @@ fn plinth(out: &mut Parts, w: f32, d: f32, seed: u32) {
 // Roofs.
 
 #[allow(clippy::too_many_arguments)]
-struct RoofSpec {
-    shape: RoofShape,
+pub(crate) struct RoofSpec {
+    pub(crate) shape: RoofShape,
     /// Length along the ridge (x) of the walls.
-    w: f32,
+    pub(crate) w: f32,
     /// Span across the ridge (z) of the walls.
-    d: f32,
-    y: f32,
-    pitch: f32,
-    surface: Surface,
-    plaster: Surface,
-    timber: Surface,
-    chimney: Option<f32>,
-    dormers: u32,
-    zwerch: Option<f32>,
-    seed: u32,
-    gable_window: bool,
+    pub(crate) d: f32,
+    pub(crate) y: f32,
+    pub(crate) pitch: f32,
+    pub(crate) surface: Surface,
+    pub(crate) plaster: Surface,
+    pub(crate) timber: Surface,
+    pub(crate) chimney: Option<f32>,
+    pub(crate) dormers: u32,
+    pub(crate) zwerch: Option<f32>,
+    pub(crate) seed: u32,
+    pub(crate) gable_window: bool,
     /// Overhang past the eave walls.
-    eave: f32,
+    pub(crate) eave: f32,
 }
 
 /// A roof with the ridge along x and its eaves at z = +-d/2, walls ending at height `y`.
-fn roof(out: &mut Parts, s: &RoofSpec) {
+pub(crate) fn roof(out: &mut Parts, s: &RoofSpec) {
     let th = if s.surface == Surface::Thatch {
         0.36
     } else {
@@ -2013,7 +2013,7 @@ fn townhouse_body(spec: &TownSpec) -> (Parts, Vec<Vec3>, Vec<Rigid>) {
 /// beams and tiles move with the wall they sit on); the eaves stay put, the ridge sags most. The
 /// [`Rigid`] parts (windows, doors, bays) do not bend: each moves as one piece by the displacement
 /// the wall has at its middle, so a window stays an exact, level rectangle in a crooked wall.
-fn warp(out: &mut Parts, spec: &TownSpec, rigid: &[Rigid]) {
+pub(crate) fn warp(out: &mut Parts, spec: &TownSpec, rigid: &[Rigid]) {
     let top = spec.wall_top();
     if spec.bulge > 0.0 {
         for (s, m) in &mut out.0 {
@@ -2124,7 +2124,7 @@ const BULGE_CELL: f32 = 1.5;
 /// cut along its length only. Whether an edge is cut depends on its length alone, so faces that meet
 /// along an edge are cut alike and stay joined; the faces `skip` says no to (the insides of the
 /// walls) are left alone.
-fn subdivide(m: &mut MeshBuilder, max_edge: f32, skip: &dyn Fn(Vec3, Vec3) -> bool) {
+pub(crate) fn subdivide(m: &mut MeshBuilder, max_edge: f32, skip: &dyn Fn(Vec3, Vec3) -> bool) {
     use std::collections::BTreeMap;
     for _ in 0..6 {
         // Midpoints by the ends' indices: the triangles of one face share them.
@@ -4257,151 +4257,6 @@ mod tests {
         );
     }
 
-    /// A triangle of a built house, for the coincident-face audit.
-    struct AuditTri {
-        surface: Surface,
-        p: [Vec3; 3],
-        n: Vec3,
-    }
-
-    /// Area of the overlap of two coplanar triangles (square metres), by clipping `b` to `a`.
-    fn overlap_area(a: &AuditTri, b: &AuditTri) -> f32 {
-        let u = (a.p[1] - a.p[0]).normalize();
-        let w = a.n.cross(u);
-        let pd = |a: Vec3, b: Vec3| a.x * b.y - a.y * b.x;
-        let flat = |q: Vec3| Vec3::new((q - a.p[0]).dot(u), (q - a.p[0]).dot(w), 0.0);
-        let mut poly: Vec<Vec3> = b.p.iter().map(|q| flat(*q)).collect();
-        let mut tri: Vec<Vec3> = a.p.iter().map(|q| flat(*q)).collect();
-        // Sutherland-Hodgman needs the clip polygon counter-clockwise.
-        if pd(tri[1] - tri[0], tri[2] - tri[0]) < 0.0 {
-            tri.swap(1, 2);
-        }
-        for i in 0..3 {
-            let (c0, c1) = (tri[i], tri[(i + 1) % 3]);
-            let side = |q: Vec3| pd(c1 - c0, q - c0);
-            let input = std::mem::take(&mut poly);
-            for j in 0..input.len() {
-                let (p, q) = (input[j], input[(j + 1) % input.len()]);
-                let (sp, sq) = (side(p), side(q));
-                if sp >= 0.0 {
-                    poly.push(p);
-                }
-                if (sp >= 0.0) != (sq >= 0.0) {
-                    poly.push(p + (q - p) * (sp / (sp - sq)));
-                }
-            }
-            if poly.is_empty() {
-                return 0.0;
-            }
-        }
-        (0..poly.len())
-            .map(|i| pd(poly[i], poly[(i + 1) % poly.len()]))
-            .sum::<f32>()
-            .abs()
-            * 0.5
-    }
-
-    /// Whether nothing of the house stands within 4 m in front of `at` along `n`: a face that is
-    /// inside a wall, a floor or under a roof is never seen, so two faces fighting there do not count.
-    fn open_above(
-        tris: &[AuditTri],
-        grid: &std::collections::HashMap<(i32, i32, i32), Vec<usize>>,
-        at: Vec3,
-        n: Vec3,
-    ) -> bool {
-        let o = at + n * 0.005;
-        let mut seen = std::collections::HashSet::new();
-        for step in 0..=16 {
-            let q = o + n * (0.25 * step as f32);
-            let key = (q.x.floor() as i32, q.y.floor() as i32, q.z.floor() as i32);
-            for &i in grid.get(&key).into_iter().flatten() {
-                if !seen.insert(i) {
-                    continue;
-                }
-                // Moeller-Trumbore, ray `o + n t` against the triangle, 0 < t < 4.
-                let t = &tris[i];
-                let (e1, e2) = (t.p[1] - t.p[0], t.p[2] - t.p[0]);
-                let pv = n.cross(e2);
-                let det = e1.dot(pv);
-                if det.abs() < 1e-9 {
-                    continue;
-                }
-                let tv = o - t.p[0];
-                let u = tv.dot(pv) / det;
-                let qv = tv.cross(e1);
-                let w = n.dot(qv) / det;
-                let d = e2.dot(qv) / det;
-                if u >= 0.0 && w >= 0.0 && u + w <= 1.0 && d > 0.0 && d < 4.0 {
-                    return false;
-                }
-            }
-        }
-        true
-    }
-
-    /// Pairs of triangles of a built house that lie in one plane (within `gap` metres) and overlap by
-    /// more than `min_area`: the same way round they fight for the depth buffer, back to back they
-    /// show through a double-sided material. Returns (surface a, surface b, same way round, area,
-    /// a point of the overlap).
-    fn coincident_faces(
-        parts: &Parts,
-        gap: f32,
-        min_area: f32,
-    ) -> Vec<(Surface, Surface, bool, f32, Vec3, Vec3)> {
-        let mut tris = Vec::new();
-        for (s, m) in &parts.0 {
-            for t in m.indices.as_chunks::<3>().0 {
-                let p = t.map(|i| Vec3::from(m.vertices[i as usize].position));
-                let c = (p[1] - p[0]).cross(p[2] - p[0]);
-                if c.length() > 2e-4 {
-                    tris.push(AuditTri {
-                        surface: *s,
-                        p,
-                        n: c.normalize(),
-                    });
-                }
-            }
-        }
-        let mut grid: std::collections::HashMap<(i32, i32, i32), Vec<usize>> = Default::default();
-        for (i, t) in tris.iter().enumerate() {
-            let (lo, hi) = (
-                t.p[0].min(t.p[1]).min(t.p[2]),
-                t.p[0].max(t.p[1]).max(t.p[2]),
-            );
-            let cell = |x: f32| x.floor() as i32;
-            for x in cell(lo.x)..=cell(hi.x) {
-                for y in cell(lo.y)..=cell(hi.y) {
-                    for z in cell(lo.z)..=cell(hi.z) {
-                        grid.entry((x, y, z)).or_default().push(i);
-                    }
-                }
-            }
-        }
-        let mut seen = std::collections::HashSet::new();
-        let mut found = Vec::new();
-        for cell in grid.values() {
-            for (k, &i) in cell.iter().enumerate() {
-                for &j in &cell[k + 1..] {
-                    let (a, b) = (&tris[i], &tris[j]);
-                    if a.n.dot(b.n).abs() < 0.9999 || !seen.insert((i, j)) {
-                        continue;
-                    }
-                    if b.p.iter().any(|q| (*q - a.p[0]).dot(a.n).abs() > gap) {
-                        continue;
-                    }
-                    let area = overlap_area(a, b);
-                    if area > min_area {
-                        let at = (a.p[0] + a.p[1] + a.p[2]) / 3.0;
-                        if open_above(&tris, &grid, at, a.n) {
-                            found.push((a.surface, b.surface, a.n.dot(b.n) > 0.0, area, at, a.n));
-                        }
-                    }
-                }
-            }
-        }
-        found
-    }
-
     /// A row of houses, each with one of the front attachments (an oriel, a bay or a balcony, the
     /// only parts that stand clear of the wall), as (name, x range of the attachment, z of the wall
     /// it stands on, the house).
@@ -4452,7 +4307,9 @@ mod tests {
         let mut report = std::collections::BTreeMap::<String, (usize, f32)>::new();
         for (name, xs, zf, parts) in audit_houses() {
             let kind = name.rsplit(' ').next().unwrap();
-            for (a, b, same, area, at, n) in coincident_faces(&parts, 0.002, 0.025) {
+            for (a, b, same, area, at, n) in
+                crate::kit::audit::coincident_faces(&parts, 0.002, 0.025)
+            {
                 // The wall's own windows, boxes and creepers are not attachments: look in front of
                 // the wall, within the attachment's width.
                 if same && a != b && at.z > zf + 0.1 && at.x > xs[0] && at.x < xs[1] {

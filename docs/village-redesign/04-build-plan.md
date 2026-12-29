@@ -12,25 +12,53 @@ step and only a handful at a time. Repo rules (project-conventions): CRLF preser
 `docs/sdk-usage.md`. Add an ADR per package (ADR-0168 onwards) with measurements and pictures. Never name
 any outside game or pack in code, commit text or docs.
 
-## Step 0: contract commit (one agent, 1 to 2 hours, lands on master first)
+## Step 0: contract commit (landed on master first; this is what it contains)
 
-Adds, with stub bodies that return today's behaviour or empty `Parts`:
-- `Surface` variants: `Glass`, `GlassDark`, `Lead`, `PaintedIron`, `Daub`, `Lath`, `RubbleFill`, `SignBoard`,
-  `LeafIvy`, `LeafRose`, `LeafHedge`, `Interior`, `Quoin`, `Kerb`, `Gutter` (extend `PALETTE`, `ALL`).
-- Module stubs and signatures (all pure CPU, `Parts` out):
-  - `kit::facade::{window(WindowSpec)->Parts, door(DoorSpec)->Parts, shutter(ShutterSpec)->Parts, opening_rect(kind)->Rect}`
-  - `kit::damage::patches(seed, wall_w, wall_h) -> Vec<Patch>` (polygons in wall metres, plus substrate kind)
-  - `kit::metal::{gutter(len,seed), downpipe(h,seed), bracket(kind,seed), lantern(kind), sign(emblem,seed), chain(len)}`
-  - `kit::cloth::{awning(w,d,seed), banner(w,h,emblem,seed), garment(kind,seed), bunting(a,b,seed)}`
-  - `kit::plants::{ivy(wall_w,wall_h,seed), rose(...), shrub(seed,r), window_box(w,seed), grass_tuft(seed)}`
-  - `kit::street::{bridge(...), fountain(r), stairs(...), arch(...), barrel(seed), crate(seed) ...}` (re-exports of today's fns)
-  - `kit::hero::{HeroKind, hero(HeroKind, lot, seed) -> (Parts, Vec<Vec3>)}` (calls `townhouse` today)
-- `Terminal` tag on `Parts` (R4) and `Parts::audit()` hooks returning empty.
-- `MeshBuilder` new primitives owned by step 0 (small): `sweep(path, profile)`, `tube(path, r, sides)`,
-  `loft(rings)`, `extrude_with_holes(outline, holes, depth)`. Tests for each. This is the only change
-  to `builder.rs`; everyone else calls it.
-- A common `StreetKit` test harness in `extensions/conventional-3d/tests/street_audit.rs` that runs R-tests over
-  every public builder (initially trivially passing).
+Everything below is in `extensions/conventional-3d` unless said otherwise. The village renders exactly as
+before: the new `Surface` variants are emitted by nothing and are not in the village `ALL`.
+- `Surface`: `Glass`, `GlassDark`, `Lead`, `PaintedIron`, `Daub`, `Lath`, `RubbleFill`, `SignBoard`, `LeafIvy`,
+  `LeafRose`, `LeafHedge`, `Interior`, `Quoin`, `Kerb`, `Gutter`. Not added to `PALETTE` (that is the plaster
+  colour pool a house draws from; extending it would change every existing house). `look.rs::def` has one
+  neutral arm for them so it compiles; WP1 gives each its look and adds it to `ALL` (a surface in `ALL` costs
+  a prebaked material, so it enters only when it has a real look).
+- `kit/contract.rs` (frozen): `Terminal`, `FreeEnd`, `Contact`, `Round`, `RoundKind`, `Meta`, `Emblem`.
+  `Parts` is now `Parts(map, Meta)`; `Parts::{end, hang, round}` declare facts for the audit and
+  `place`/`scaled` carry them. A builder that declares nothing audits clean.
+- Module APIs (all `Parts` out, pure CPU, empty bodies unless noted):
+  - `kit::facade::{window(&WindowSpec), door(&DoorSpec), shutter(&ShutterSpec), opening_rect(OpeningKind) -> Rect}`
+    (`opening_rect` is a real table), `kit::damage::{patches(seed, wall_w, wall_h) -> Vec<Patch>, Patch, Substrate}`.
+  - `kit::metal::{gutter(len, seed), downpipe(h, seed), bracket(BracketKind, seed), lantern(LanternKind),
+    sign(Emblem, seed), chain(len), door_hardware(HardwareKind)}`.
+  - `kit::cloth::{awning(w, d, seed), banner(w, h, Emblem, seed), garment(GarmentKind, seed), bunting(a, b, seed)}`.
+  - `kit::plants::{ivy(wall_w, wall_h, seed), rose(wall_w, wall_h, seed), shrub(seed, r), window_box(w, seed), grass_tuft(seed)}`.
+  - `kit::street::{bridge, fountain, stairs, arch, barrel(seed), crate_box(seed)}` re-export today's geometry;
+    `PropKind`, `Placed`, `StreetSpec`, `dressing(&StreetSpec, seed) -> Vec<Placed>` (empty until WP5).
+  - `kit::hero::{HeroKind (A..H), Lot, hero(kind, &Lot, seed) -> (Parts, Vec<Vec3>)}` calls `townhouse` today.
+  - `texgen::street::{TexClass, ClassSpec, class_of(Surface)}` (the section F table, used by the audit),
+    `texgen::emblems::cell_uv(Emblem)`, `texgen::leaf_atlas::cell_uv(index)`: the atlas layouts, no pixels yet.
+  - In `town.rs`: `roof`, `arch_ring`, `warp`, `subdivide`, `RoofSpec`, `Rigid` are `pub(crate)` (nobody edits `town.rs`).
+- `MeshBuilder` (the only change to `builder.rs`, with tests): `sweep(path, profile, tile)`, `loft(rings, caps, tile)`,
+  `tube(path, r, sides, tile)`, `extrude_with_holes(outline, holes, depth, tile)`, `recess(hole, z_front, depth, tile)`.
+- `kit/audit.rs` and `tests/street_audit.rs`: `Subject`, `Check`, `Finding`, `SizeBand`, `registry()`, `subjects()`,
+  `run()`, `coincident_faces()` (the ADR-0165 audit, moved out of `town.rs` tests) and `Parts::audit()`. Generic
+  checks: WF, COPLANAR, R4 (declared free ends), R5 (declared hang points), R32 (declared segment counts),
+  R16 (wood texel aspect), F (texel density against `texgen::street::class_of`), R1 (size band). Each package adds
+  checks and subjects only in its own module (`checks()` and `audit_subjects()`); the registry concatenates them, so
+  no two packages edit one file and `tests/street_audit.rs` never changes.
+
+### File ownership after step 0 (one owner per file; `kit/mod.rs`, `kit/contract.rs`, `kit/audit.rs`, `kit/builder.rs`,
+`texgen.rs`'s `mod` lines and `tests/street_audit.rs` are frozen: a change goes in a tiny integration commit)
+
+| Package | Owns (edit freely) |
+|---|---|
+| WP1 | `texgen.rs` bodies, `texgen/street.rs`, `texgen/more.rs`, `apps/village-demo/src/look.rs`, `assets/village_surfaces.ron`, `tests/texgen_street.rs` |
+| WP2 | `kit/facade/*` (incl. `mod.rs`), `kit/damage.rs`, `kit/hero/*` (incl. `mod.rs`), `tests/street_facade.rs` |
+| WP3 | `kit/metal/*`, `kit/cloth/*` (incl. their `mod.rs`), `texgen/emblems.rs`, `tests/street_metal.rs` |
+| WP4 | `kit/plants/*`, `kit/trees.rs`, `foliage.rs`, `texgen/leaf_atlas.rs`, `tests/street_plants.rs` |
+| WP5 | `kit/street/*` (incl. `mod.rs`), `kit/structures.rs`, `kit/props.rs`, `kit/clutter.rs`, `kit/terrain.rs`, `kit/buildings.rs`, `tests/street_structures.rs` |
+| WP6 | `apps/village-demo/src/{world,build,scene,tour,qa}.rs`, `assets/{walk_street,closeups_v2,tour_street}.ron`, `docs/qa/visual-qa.md`, `apps/village-demo/tests/street_acceptance.rs` |
+
+Nobody but the final cleanup edits `kit/town.rs`.
 
 ## The six packages
 
@@ -38,7 +66,7 @@ Adds, with stub bodies that return today's behaviour or empty `Parts`:
 Files owned: `extensions/conventional-3d/src/texgen/street.rs` (new), `texgen/mod` re-exports,
 `texgen.rs` (edit allowed: `cobbles`, `ashlar`, `timber`, `plaster`, `WallWear` replaced),
 `apps/village-demo/src/look.rs` (edit: the surface table `def`/`photo`, remove photo path, hook new
-generators), `apps/village-demo/assets/village_surfaces.ron`, `extensions/conventional-3d/tests/texgen_street.rs` (new).
+generators, give the 15 step-0 surfaces their looks and add them to `ALL`), `apps/village-demo/assets/village_surfaces.ron`, `extensions/conventional-3d/tests/texgen_street.rs` (new).
 Work: every recipe in 03 section 3; `edge()` helper; wet/snow states kept; the 150 MB texture budget test; px/m test.
 Acceptance (CPU, no GPU): determinism, px/m band per class, joint ramp <= 3 texels, per-stone stdev
 0.05..0.2, albedo gamut clamps, wrap-seam, wall panel pool memory. Fails the build if a class is mapped without a tile size.
@@ -49,10 +77,10 @@ sample; leaf atlas sheet. Reads like the cobbles are the bar.
 
 ### WP2 Facade: envelope, openings, plaster layer (owner: facade)
 Files owned: `kit/facade/*.rs` (new: `window.rs`, `door.rs`, `shutter.rs`, `frame.rs`, `jetty.rs`,
-`plaster_layer.rs`, `quoin.rs`, `interior.rs`), `kit/damage.rs` (new), `kit/hero/*.rs` (new: the eight hero builders
+`plaster_layer.rs`, `quoin.rs`, `interior.rs`), `kit/damage.rs`, `kit/hero/*.rs` (the eight hero builders
 composing the parts of WP2, WP3 and WP4 via the step-0 signatures), tests `tests/street_facade.rs`.
 Does not edit `town.rs`: new hero code is written fresh in new files and borrows pure helpers
-(`roof`, `arch_ring`, `warp`, `subdivide`) by making them `pub(crate)` in step 0 (one-line change).
+(`roof`, `arch_ring`, `warp`, `subdivide`), which step 0 already made `pub(crate)`.
 Work: windows per R6 to R10 (all of it), doors per R14, shutters, stone frames, quoins per R9, jetty with
 joists and brackets and bressumer, two-layer plaster wall with `damage::patches` hole-cutting, plinth and
 kerb, thresholds, roofs reused, hero types A to H geometry (house shells, arcade, tower, gate, church).
@@ -66,9 +94,9 @@ underside from 1.7 m looking up; whole hero A, B, C front at 5 m; arcade of E fr
 
 ### WP3 Metalwork, drainage, signs, cloth, lamps (owner: metal)
 Files owned: `kit/metal/*.rs` (new: `drain.rs`, `bracket.rs`, `lantern.rs`, `sign.rs`, `chain.rs`, `grille.rs`),
-`kit/cloth/*.rs` (new: `awning.rs`, `banner.rs`, `garment.rs`, `bunting.rs`), `kit/clutter.rs` edits
-limited to removing `banner`, `laundry_line`, `pennant_line`, `ragged_patch` (they move to cloth), emblem atlas in
-`texgen/emblems.rs` (new, delegated by WP1 contract: WP3 owns it), tests `tests/street_metal.rs`.
+`kit/cloth/*.rs` (new: `awning.rs`, `banner.rs`, `garment.rs`, `bunting.rs`), emblem atlas in
+`texgen/emblems.rs` (WP3 owns it), tests `tests/street_metal.rs`. WP3 does not edit `kit/clutter.rs` (WP5's file):
+the old `banner`, `laundry_line`, `pennant_line`, `ragged_patch` stay there until the final cleanup removes them.
 Work: R11 to R15, R29 to R31. Gutters, downpipes with hopper heads, collars, shoes, clips; all brackets and
 chains; wall lanterns (cage with 8 faces, glass, glow core); the post lamp for the square; sign boards with emblems;
 awnings that sag; bunting catenary; garments; window grilles; door hardware (hinge straps, handles,
@@ -81,8 +109,8 @@ a laundry line, door hardware at 0.5 m, a window grille.
 
 ### WP4 Plants and living things (owner: plants)
 Files owned: `kit/plants/*.rs` (new: `ivy.rs`, `rose.rs`, `shrub.rs`, `box.rs`, `grass.rs`), `kit/trees.rs`
-(edit allowed), `foliage.rs` (edit allowed), `texgen/leaf_atlas.rs` (new), `apps/village-demo/src/build.rs`
-sections for climbers only via the step-0 hook, tests `tests/street_plants.rs`.
+(edit allowed), `foliage.rs` (edit allowed), `texgen/leaf_atlas.rs`, tests `tests/street_plants.rs`. WP4 does not edit
+`apps/village-demo/src/build.rs`: WP6 owns it and calls the `kit::plants` functions from there.
 Work: R23 to R28; ivy that grows from a root point along a wall by a stochastic L-system with the wall plane
 as constraint; roses with canes and blooms; shrub volumes; window boxes; flower and grass tufts; replace the
 flat leaf-card textures with the atlas (alpha-tested leaves with mips); trees keep their kit and get the atlas.
@@ -94,7 +122,7 @@ and 2 m, a window box at 0.5 m, a grass tuft in cobble cracks, a tree crown at 1
 
 ### WP5 Street structures and props (owner: structures)
 Files owned: `kit/structures.rs`, `kit/props.rs`, `kit/clutter.rs` (the prop parts: barrels, crates, carts,
-hay, sacks, firewood, benches, stalls), `kit/terrain.rs`, `kit/street/*.rs` (new: `bridge.rs`, `fountain.rs`, `stairs.rs`,
+hay, sacks, firewood, benches, stalls), `kit/terrain.rs`, `kit/street/*.rs` (`mod.rs` exists; new: `bridge.rs`, `fountain.rs`, `stairs.rs`,
 `quay.rs`, `well.rs`, `kerb.rs`), `kit/buildings.rs` (retire: mill, bridge, church become new files in
 `kit/street/`), tests `tests/street_structures.rs`.
 Work: stone bridge with cutwaters, voussoir ring (stones as geometry), parapet 0.9 m with coping, soffit stone; the

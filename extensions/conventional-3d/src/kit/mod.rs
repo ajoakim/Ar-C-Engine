@@ -7,10 +7,19 @@
 //! middle of its footprint at ground level, the front faces +Z, units metres. Geometry is
 //! deterministic: the same specification gives the same bits.
 
+pub mod audit;
 mod builder;
 mod buildings;
+pub mod cloth;
 mod clutter;
+mod contract;
+pub mod damage;
+pub mod facade;
+pub mod hero;
+pub mod metal;
+pub mod plants;
 mod props;
+pub mod street;
 mod structures;
 mod terrain;
 mod town;
@@ -28,6 +37,7 @@ pub use clutter::{
     banner, barrel_stack, crate_stack, firewood_stack, hand_cart, hay_heap, laundry_line,
     market_stall, pennant_line, ragged_patch, sack_pile, sign_post,
 };
+pub use contract::{Contact, Emblem, FreeEnd, Meta, Round, RoundKind, Terminal};
 pub use props::{
     Hearth, barrel, bench, bottle, bucket, crate_box, fence, hay_bale, lantern_post, sign_board,
     skittle, stall, table, tankard, tavern_interior, well,
@@ -140,6 +150,38 @@ pub enum Surface {
     Soot,
     /// A film of standing water on the paving; drawn only in the wet state (v1.24).
     Puddle,
+    // The village redesign (docs/village-redesign, step 0). None is in the village's `ALL` list or
+    // look table yet: the owner of each (see 04-build-plan.md) adds its look when it first emits it.
+    /// Clear window glass: dark and reflective, with the interior behind it (WP1 look, WP2 use).
+    Glass,
+    /// Dark window glass reflecting the sky: one window in four (R8).
+    GlassDark,
+    /// Lead cames between the panes (R6).
+    Lead,
+    /// Iron painted charcoal: pipes, gutters, brackets (R12); not shiny, not metal.
+    PaintedIron,
+    /// Daub: the exposed layer under lost plaster (R18).
+    Daub,
+    /// Lath under lost plaster (R18).
+    Lath,
+    /// Rubble fill under lost plaster (R18).
+    RubbleFill,
+    /// Painted sign boards with an emblem cell (R29).
+    SignBoard,
+    /// Ivy leaf cards with a leaf-shaped alpha (R24).
+    LeafIvy,
+    /// Rose leaflets (R25).
+    LeafRose,
+    /// Hedge and shrub leaves (R26).
+    LeafHedge,
+    /// The room behind a window: floor, ceiling beam, back wall, glow patch (R6).
+    Interior,
+    /// One quoin or dressing stone with its own texture (R9).
+    Quoin,
+    /// Kerbstones at the foot of a facade (R35).
+    Kerb,
+    /// The paved gutter channel beside the kerb (R35).
+    Gutter,
 }
 
 impl Surface {
@@ -160,9 +202,10 @@ impl Surface {
     ];
 }
 
-/// One mesh builder per surface.
+/// One mesh builder per surface, plus what the builder declares about its own geometry for the
+/// audit ([`Meta`]; empty for every builder that declares nothing).
 #[derive(Debug, Clone, Default, PartialEq)]
-pub struct Parts(pub BTreeMap<Surface, MeshBuilder>);
+pub struct Parts(pub BTreeMap<Surface, MeshBuilder>, pub Meta);
 
 impl Parts {
     /// Nothing yet.
@@ -176,11 +219,37 @@ impl Parts {
         self.0.entry(surface).or_default()
     }
 
+    /// Declare a free end at `at` facing `dir`, finished by `terminal` or meeting a wall (R4).
+    pub fn end(&mut self, at: Vec3, dir: Vec3, terminal: Option<Terminal>) {
+        self.1.ends.push(FreeEnd { at, dir, terminal });
+    }
+
+    /// Declare a point at `at` that must touch a support in direction `dir` (R5).
+    pub fn hang(&mut self, at: Vec3, dir: Vec3) {
+        self.1.hangs.push(Contact { at, dir });
+    }
+
+    /// Declare a round part with `segments` around (R32).
+    pub fn round(&mut self, kind: RoundKind, segments: u32) {
+        self.1.rounds.push(Round { kind, segments });
+    }
+
     /// Append every part of `other` rotated by `rotation` and moved by `at`.
     pub fn place(&mut self, other: &Parts, rotation: Quat, at: Vec3) {
         for (s, m) in &other.0 {
             self.on(*s).append(m, rotation, at);
         }
+        let moved = |p: Vec3| rotation * p + at;
+        self.1.ends.extend(other.1.ends.iter().map(|e| FreeEnd {
+            at: moved(e.at),
+            dir: rotation * e.dir,
+            ..*e
+        }));
+        self.1.hangs.extend(other.1.hangs.iter().map(|c| Contact {
+            at: moved(c.at),
+            dir: rotation * c.dir,
+        }));
+        self.1.rounds.extend_from_slice(&other.1.rounds);
     }
 
     /// Append every part of `other` moved by `at`.
@@ -198,6 +267,12 @@ impl Parts {
                 v.position = v.position.map(|c| c * k);
                 v.uv = v.uv.map(|c| c * k);
             }
+        }
+        for e in &mut out.1.ends {
+            e.at *= k;
+        }
+        for c in &mut out.1.hangs {
+            c.at *= k;
         }
         out
     }

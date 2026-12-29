@@ -375,6 +375,23 @@ fn def(s: Surface) -> Def {
             0.0,
             [0.0; 3],
         ),
+        // Redesign surfaces (docs/village-redesign step 0): nothing emits them yet and they are not
+        // in `ALL`, so this neutral grey is never drawn. WP1 gives each its look and adds it to `ALL`.
+        Surface::Glass
+        | Surface::GlassDark
+        | Surface::Lead
+        | Surface::PaintedIron
+        | Surface::Daub
+        | Surface::Lath
+        | Surface::RubbleFill
+        | Surface::SignBoard
+        | Surface::LeafIvy
+        | Surface::LeafRose
+        | Surface::LeafHedge
+        | Surface::Interior
+        | Surface::Quoin
+        | Surface::Kerb
+        | Surface::Gutter => d("stone", Src::Flat, [0.5; 3], 1.0, 0.0, [0.0; 3]),
     }
 }
 
