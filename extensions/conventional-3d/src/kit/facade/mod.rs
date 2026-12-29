@@ -320,6 +320,7 @@ pub fn audit_subjects() -> Vec<Subject> {
             bands: vec![2.0],
             seed: 11,
             margin: 0.4,
+            foot: true,
         });
         v.push(Subject::new(name, p));
     }

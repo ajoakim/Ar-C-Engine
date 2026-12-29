@@ -11,7 +11,7 @@ use std::f32::consts::{FRAC_PI_2, TAU};
 use engine_sdk::{Quat, Vec3};
 
 use super::audit::{Check, SizeBand, Subject};
-use super::hash01;
+use super::{Surface, hash01};
 
 mod bridge;
 mod checks;
@@ -118,7 +118,25 @@ pub fn prop(kind: PropKind, seed: u32) -> Parts {
         PropKind::Shrub => plants::shrub(seed, 0.28 + 0.1 * h(1)),
         PropKind::Cart => cart(seed),
     };
-    built.scaled(0.92 + 0.2 * h(8))
+    // A shrub's size is its own (and scaling would move its leaf-atlas UVs out of their cells).
+    let mut built = if kind == PropKind::Shrub {
+        built
+    } else {
+        built.scaled(0.92 + 0.2 * h(8))
+    };
+    // One crate or bench in five was painted once (green or blue), the rest are bare oak.
+    if matches!(kind, PropKind::Crate | PropKind::Bench)
+        && h(9) < 0.2
+        && let Some(m) = built.0.remove(&Surface::Plank)
+    {
+        let to = if h(10) < 0.5 {
+            Surface::ShutterGreen
+        } else {
+            Surface::ShutterBlue
+        };
+        built.on(to).append_at(&m, Vec3::ZERO);
+    }
+    built
 }
 
 /// WP5's checks for the audit registry (stairs, watertight bridge).

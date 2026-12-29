@@ -101,6 +101,7 @@ enum MapKind {
     SignBoard,
     LeafAtlas,
     Brick,
+    Stains,
 }
 
 /// Whether the photographic sets are used at all. They are switched off (the village is drawn from
@@ -158,6 +159,7 @@ fn generate(k: MapKind, puddles: bool) -> MaterialMaps {
         MapKind::SignBoard => street::sign_board(256, 14),
         MapKind::LeafAtlas => street::leaf_atlas(1024, 15),
         MapKind::Brick => texgen::brick(256, [0.59, 0.33, 0.24], 4),
+        MapKind::Stains => street::wall_stains(1024, 21),
     }
 }
 
@@ -505,6 +507,14 @@ fn def(s: Surface) -> Def {
         Surface::LeafIvy | Surface::LeafRose | Surface::LeafHedge => leaf(),
         Surface::Grape => d("cloth", Src::Flat, [0.09, 0.03, 0.12], 0.45, 0.0, [0.0; 3]),
         Surface::Soot => d("stone", Src::Flat, [0.03, 0.028, 0.026], 1.0, 0.0, [0.0; 3]),
+        Surface::Stain => d(
+            "cloth",
+            Src::Maps(MapKind::Stains),
+            [1.0; 3],
+            1.0,
+            0.0,
+            [0.0; 3],
+        ),
         Surface::Puddle => d(
             "glass",
             Src::Flat,
@@ -1160,7 +1170,7 @@ fn wet_gloss(orm: &ImportedTexture) -> ImportedTexture {
 }
 
 /// Every surface the town draws.
-pub const ALL: [Surface; 60] = [
+pub const ALL: [Surface; 61] = [
     Surface::Plaster,
     Surface::PlasterOchre,
     Surface::PlasterPeach,
@@ -1206,6 +1216,7 @@ pub const ALL: [Surface; 60] = [
     Surface::VineLeaf,
     Surface::LeafCard,
     Surface::Puddle,
+    Surface::Stain,
     // The redesign surfaces, each with a real look (docs/village-redesign/03).
     Surface::Glass,
     Surface::GlassDark,
@@ -1482,7 +1493,8 @@ pub fn build(
             let is_leaf_atlas =
                 matches!(s, Surface::LeafIvy | Surface::LeafRose | Surface::LeafHedge);
             let desc = PbrMaterialDesc {
-                alpha_cutoff: if matches!(s, Surface::VineLeaf | Surface::LeafCard) || is_leaf_atlas
+                alpha_cutoff: if matches!(s, Surface::VineLeaf | Surface::LeafCard | Surface::Stain)
+                    || is_leaf_atlas
                 {
                     0.5
                 } else {
@@ -1503,8 +1515,10 @@ pub fn build(
                     [m, m]
                 },
                 // Details a few centimetres proud cast no shadow worth its triangles.
-                casts_shadow: !matches!(s, Surface::LeafCard | Surface::Course | Surface::Quoin)
-                    && !is_leaf_atlas,
+                casts_shadow: !matches!(
+                    s,
+                    Surface::LeafCard | Surface::Course | Surface::Quoin | Surface::Stain
+                ) && !is_leaf_atlas,
                 label: "village",
                 base: map(base),
                 normal: normal.as_ref().map(map),

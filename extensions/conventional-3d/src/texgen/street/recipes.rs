@@ -1093,13 +1093,15 @@ pub fn plaster_wall(size: u32, seed: u32) -> MaterialMaps {
     bake(size, PLASTER_TILE_M, PLASTER_RELIEF, |u, v, x, y| {
         let grain = hash(x, y, seed) - 0.5;
         let sand = fbm(u, v, 160, 160, 2, seed ^ 2) - 0.5;
-        let trowel = vnoise(u, v, 6, 100, seed ^ 3) - 0.5;
-        let sweep = vnoise(u, v, 3, 40, seed ^ 4) - 0.5;
+        // Isotropic mottling (a float leaves blotches, not planks): lime-wash tone at 60 cm, 25 cm
+        // and 1.2 m.
+        let trowel = fbm(u, v, 20, 20, 3, seed ^ 3) - 0.5;
+        let sweep = fbm(u, v, 8, 8, 2, seed ^ 4) - 0.5;
         let low = fbm(u, v, 4, 4, 3, seed ^ 5) - 0.5;
-        let mut tone = 1.0 + 0.05 * grain + 0.06 * sand + 0.05 * trowel + 0.04 * sweep + 0.10 * low;
+        let mut tone = 1.0 + 0.05 * grain + 0.06 * sand + 0.09 * trowel + 0.06 * sweep + 0.14 * low;
         // Trowel undulation: waves 40 cm across (8 mm), sweeps of the float (2.5 mm), sand grain.
         let und = fbm(u, v, 10, 10, 3, seed ^ 0x16) - 0.5;
-        let mut h = 0.0012 * sand + 0.0025 * trowel + 0.0010 * sweep + 0.0006 * grain + 0.008 * und;
+        let h = 0.0012 * sand + 0.0025 * trowel + 0.0010 * sweep + 0.0006 * grain + 0.008 * und;
         // Rain streaks: columns 12.5 cm wide, some active, hard side edges, fading downwards.
         let col = (u * 32.0).floor() as i32;
         if hash(col, 1, seed ^ 0x70) < 0.22 {
@@ -1115,42 +1117,22 @@ pub fn plaster_wall(size: u32, seed: u32) -> MaterialMaps {
                 tone *= 1.0 - (0.10 - 0.07 * t) * head * edge(across, texel);
             }
         }
-        // Hairline cracks in the places a wall moves.
-        let cr = fbm(u, v, 5, 5, 3, seed ^ 0x80);
-        let zone = vnoise(u, v, 3, 3, seed ^ 0x81);
-        let crack = if zone > 0.55 && (cr - 0.5).abs() < 0.0022 {
-            1.0
-        } else {
-            0.0
-        };
-        tone *= 1.0 - 0.28 * crack;
-        h -= 0.0025 * crack;
         let mut t = Tx::new(scale([base; 3], tone));
         t.h = h;
         t.r = 0.9 + 0.06 * sand;
-        // Damp halo on the plaster around the large patches, then the patches and chips.
-        let (dl, hl) = blobs(u, v, 8, PLASTER_TILE_M, 0.03, (0.09, 0.2), seed ^ 0x90);
-        let (dc, hc) = blobs(u, v, 16, PLASTER_TILE_M, 0.05, (0.02, 0.065), seed ^ 0xA0);
-        let halo = 0.05 + 0.07 * hl;
-        if dl > -halo && dl <= 0.0 {
-            // Outer edge is a hard step 9 cm out.
-            let k = edge(dl + halo, texel);
-            t.c = scale(t.c, 1.0 - 0.08 * k);
-        }
-        for (d, step, hid) in [(dl, 0.02f32, hl), (dc, 0.008, hc)] {
-            if d > -0.005 {
-                let inside = edge(d, texel);
-                // Chalk lip just outside the edge, dark undercut line just inside.
-                let lip = edge(d + 0.004, texel) * (1.0 - inside);
-                let under = inside * (1.0 - edge(d - 0.004, texel));
-                let grit = lnoise(u * 300.0, v * 300.0, seed ^ 0xB0) - 0.5;
-                let sub = scale(coat, 0.85 + 0.3 * hid + 0.18 * grit);
-                t.c = mix(t.c, sub, inside);
-                t.c = scale(t.c, 1.0 + 0.05 * lip - 0.45 * under);
-                t.h = t.h * (1.0 - inside) + (-step + 0.0012 * grit) * inside;
-                t.ao = (1.0 - 0.6 * under).min(t.ao);
-                t.r = t.r * (1.0 - inside) + 0.95 * inside;
-            }
+        // Chips where the render has come away: small, sparse, angular, a hard step showing the
+        // scratch coat. The big patches, cracks and damp are placed geometry (WP2, kit/damage.rs).
+        let (dc, hc) = blobs(u, v, 16, PLASTER_TILE_M, 0.025, (0.015, 0.04), seed ^ 0xA0);
+        if dc > -0.005 {
+            let inside = edge(dc, texel);
+            let under = inside * (1.0 - edge(dc - 0.003, texel));
+            let grit = lnoise(u * 300.0, v * 300.0, seed ^ 0xB0) - 0.5;
+            let sub = scale(coat, 0.9 + 0.25 * hc + 0.18 * grit);
+            t.c = mix(t.c, sub, inside);
+            t.c = scale(t.c, 1.0 - 0.25 * under);
+            t.h = t.h * (1.0 - inside) + (-0.008 + 0.0012 * grit) * inside;
+            t.ao = (1.0 - 0.4 * under).min(t.ao);
+            t.r = t.r * (1.0 - inside) + 0.95 * inside;
         }
         t
     })
@@ -1754,6 +1736,152 @@ pub fn leaf_atlas(size: u32, seed: u32) -> MaterialMaps {
             row[i] = (c[0].clamp(0.0, 1.0) * 255.0).round() as u8;
             row[i + 1] = (c[1].clamp(0.0, 1.0) * 255.0).round() as u8;
             row[i + 2] = (c[2].clamp(0.0, 1.0) * 255.0).round() as u8;
+            row[i + 3] = (a * 255.0).round() as u8;
+        }
+    });
+    let (normal, orm) = flat_pair();
+    MaterialMaps {
+        albedo: ImportedTexture {
+            width: size,
+            height: size,
+            rgba8,
+        },
+        normal,
+        orm,
+    }
+}
+
+/// Cells of the wall-stain atlas: 2 x 2.
+pub const STAIN_CELLS: u32 = 2;
+
+/// Cell of the stain atlas: 0 rising damp (ragged tide line on top), 1 a rain or soot streak
+/// hanging from the top, 2 a repair of mismatched plaster, 3 moss.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stain {
+    /// Rising damp at the wall foot.
+    Damp = 0,
+    /// A streak running down from a sill, gutter or lamp.
+    Streak = 1,
+    /// A patch of plaster mended in another lime coat.
+    Repair = 2,
+    /// Moss on a damp foot.
+    Moss = 3,
+}
+
+/// `[u0, v0, u1, v1]` of a stain's cell, inset a texel so the mips of the neighbour do not bleed.
+#[must_use]
+pub fn stain_uv(k: Stain) -> [f32; 4] {
+    let (cx, cy) = (
+        (k as u32 % STAIN_CELLS) as f32,
+        (k as u32 / STAIN_CELLS) as f32,
+    );
+    let n = STAIN_CELLS as f32;
+    [cx / n, cy / n, (cx + 1.0) / n, (cy + 1.0) / n]
+}
+
+/// Weathering that depends on where a wall is, as alpha-cut cards laid on it (a tiling plaster
+/// cannot know its foot from its eaves): the tide line of rising damp, hanging rain and soot
+/// streaks, a repair in a different lime coat, moss. Every outline is hard and ragged (a tide
+/// line and a rain run have crisp edges), the tone inside is graded: darkest where the water
+/// starts, fading to the plaster's own value. See [`Stain`] for the cells; `v` runs down.
+#[must_use]
+pub fn wall_stains(size: u32, seed: u32) -> MaterialMaps {
+    let cell = (size / STAIN_CELLS) as i32;
+    let n = size as usize;
+    let mut rgba8 = vec![0u8; n * n * 4];
+    par_rows(&mut rgba8, n * 4, |y, row| {
+        for x in 0..n {
+            let (cx, cy) = (x as i32 / cell, y as i32 / cell);
+            let kind = (cy * STAIN_CELLS as i32 + cx) as u32;
+            let (lx, ly) = (
+                ((x as i32 % cell) as f32 + 0.5) / cell as f32,
+                ((y as i32 % cell) as f32 + 0.5) / cell as f32,
+            );
+            let sd = seed.wrapping_add(kind * 101);
+            let px = 1.0 / cell as f32;
+            // (colour, signed distance inside the outline in cell units, positive inside).
+            let (col, d): ([f32; 3], f32) = match kind {
+                0 => {
+                    let top =
+                        0.34 + 0.08 * lnoise(lx * 6.0, 0.5, sd) + 0.03 * lnoise(lx * 21.0, 1.5, sd);
+                    let ends = ((0.06 - lx).max(0.0) + (lx - 0.94).max(0.0)) * 2.5;
+                    let d = ly - top - ends;
+                    let t = (d / (1.0 - top)).clamp(0.0, 1.0);
+                    let mott = lnoise(lx * 18.0, ly * 18.0, sd ^ 7) - 0.5;
+                    let c = mix(rgb(100.0, 94.0, 84.0), rgb(68.0, 62.0, 54.0), t);
+                    (scale(c, 1.0 + 0.16 * mott), d)
+                }
+                1 => {
+                    // One broad run and two thin ones; each wobbles as the water finds its way.
+                    let mut best = -1.0f32;
+                    let mut tone = 0.0;
+                    for (i, (c0, w0, l0)) in [
+                        (0.5f32, 0.2f32, 0.95f32),
+                        (0.14, 0.05, 0.6),
+                        (0.86, 0.06, 0.72),
+                    ]
+                    .into_iter()
+                    .enumerate()
+                    {
+                        let wob = 0.045 * (lnoise(ly * 5.0, i as f32 * 3.0, sd) - 0.5) * 2.0;
+                        let w = w0
+                            * (1.0 + 0.5 * (lnoise(ly * 11.0, 9.0 + i as f32, sd) - 0.5))
+                            * (1.0 - 0.7 * (ly / l0).min(1.0));
+                        let len = l0 - 0.05 * lnoise(lx * 9.0, 20.0 + i as f32, sd);
+                        let d = (w - (lx - c0 - wob).abs()).min(len - ly);
+                        if d > best {
+                            best = d;
+                            tone = (ly / len).clamp(0.0, 1.0);
+                        }
+                    }
+                    let mott = lnoise(lx * 14.0, ly * 30.0, sd ^ 3) - 0.5;
+                    (
+                        scale(
+                            mix(rgb(46.0, 42.0, 36.0), rgb(84.0, 78.0, 70.0), tone),
+                            1.0 + 0.2 * mott,
+                        ),
+                        best,
+                    )
+                }
+                2 => {
+                    let wob = |t: f32, k: u32| 0.03 * (lnoise(t * 7.0, k as f32, sd) - 0.5);
+                    let dx = 0.45 + wob(ly, 1) - (lx - 0.5).abs();
+                    let dy = 0.42 + wob(lx, 2) - (ly - 0.5).abs();
+                    let d = dx.min(dy);
+                    let stroke = lnoise(lx * 4.0, ly * 22.0, sd ^ 5) - 0.5;
+                    let grit = hash(x as i32, y as i32, sd) - 0.5;
+                    let rim = if d < 0.03 { 0.9 } else { 1.0 };
+                    (
+                        scale(
+                            rgb(226.0, 216.0, 196.0),
+                            rim * (1.0 + 0.07 * stroke + 0.05 * grit),
+                        ),
+                        d,
+                    )
+                }
+                _ => {
+                    let dens = 0.55 * lnoise(lx * 16.0, ly * 16.0, sd)
+                        + 0.25 * lnoise(lx * 40.0, ly * 40.0, sd ^ 1)
+                        + 0.45 * ly;
+                    let tone = lnoise(lx * 25.0, ly * 25.0, sd ^ 2);
+                    (
+                        mix(rgb(52.0, 78.0, 34.0), rgb(98.0, 120.0, 56.0), tone),
+                        (dens - 0.68) * 0.5,
+                    )
+                }
+            };
+            let a = (d / px * 0.5 + 0.5).clamp(0.0, 1.0);
+            // The outermost texels of a cell stay clear so a mip never carries the neighbour in.
+            let m = 2.0 * px;
+            let a = if lx < m || lx > 1.0 - m || ly < m || ly > 1.0 - m {
+                0.0
+            } else {
+                a
+            };
+            let i = x * 4;
+            for k in 0..3 {
+                row[i + k] = (col[k].clamp(0.0, 1.0) * 255.0).round() as u8;
+            }
             row[i + 3] = (a * 255.0).round() as u8;
         }
     });

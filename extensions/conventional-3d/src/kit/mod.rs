@@ -150,6 +150,9 @@ pub enum Surface {
     Soot,
     /// A film of standing water on the paving; drawn only in the wet state (v1.24).
     Puddle,
+    /// Place-dependent weathering laid on a wall as alpha-cut cards (damp foot, rain and soot
+    /// streaks, a mended patch, moss): the `texgen::street::Stain` atlas.
+    Stain,
     // The village redesign (docs/village-redesign, step 0). None is in the village's `ALL` list or
     // look table yet: the owner of each (see 04-build-plan.md) adds its look when it first emits it.
     /// Clear window glass: dark and reflective, with the interior behind it (WP1 look, WP2 use).

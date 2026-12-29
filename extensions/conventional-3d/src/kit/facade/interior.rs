@@ -85,7 +85,8 @@ pub(crate) fn interior(w: f32, h: f32, seed: u32, curtain: bool) -> Parts {
         let (cx0, cx1) = (-w * 0.5 + 0.02, -w * 0.5 + 0.02 + w * 0.34);
         let zc = z0 - 0.12;
         // Smooth cloth with sine folds (R30), gathered at the tie-back.
-        let (rows, cols) = (8usize, 29usize);
+        // Folds run down the cloth, so three rows are enough; the columns carry the pleats.
+        let (rows, cols) = (3usize, 29usize);
         let grid: Vec<Vec<Vec3>> = (0..rows)
             .map(|i| {
                 let y = h * 0.1 + (h + 0.1 - h * 0.1) * i as f32 / (rows - 1) as f32;
