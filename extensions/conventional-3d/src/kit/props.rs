@@ -91,7 +91,7 @@ pub fn hay_bale(r: f32, len: f32) -> Parts {
             [r, len * 0.5],
             [0.0, len * 0.5],
         ],
-        14,
+        24,
         0.4,
     );
     out.on(Surface::Thatch)
@@ -141,7 +141,7 @@ pub fn well(r: f32) -> Parts {
         Surface::Stone,
         Vec3::ZERO,
         &[[r, 0.0], [r, h], [r - 0.35, h], [r - 0.35, -1.5]],
-        20,
+        32,
         0.8,
     );
     let t = out.on(Surface::Timber);
@@ -196,7 +196,7 @@ pub fn bucket(r: f32) -> Parts {
             [r - 0.02, r * 1.5],
             [r * 0.78, 0.02],
         ],
-        12,
+        16,
         0.3,
     );
     lathe(
@@ -209,7 +209,7 @@ pub fn bucket(r: f32) -> Parts {
             [r * 0.93 + 0.015, r * 0.7],
             [r * 0.93 + 0.003, r * 0.7],
         ],
-        12,
+        16,
         0.2,
     );
     out

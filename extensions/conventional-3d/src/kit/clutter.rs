@@ -53,7 +53,7 @@ fn wheel(out: &mut Parts, r: f32, t: f32) {
             [r, t * 0.5],
             [r - 0.03, t * 0.5],
         ],
-        14,
+        24,
         0.3,
     );
     out.on(Surface::Iron)

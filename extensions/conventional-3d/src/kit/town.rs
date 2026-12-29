@@ -551,7 +551,7 @@ fn face_disc(m: &mut MeshBuilder, c: Vec3, r: f32, depth: f32) {
     d.revolve(
         Vec3::ZERO,
         &[[0.0, 0.0], [r, 0.0], [r, depth], [0.0, depth]],
-        20,
+        32,
         0.5,
     );
     m.append(&d, Quat::from_rotation_x(FRAC_PI_2), c);
@@ -2420,18 +2420,18 @@ fn turret(out: &mut Parts, x: f32, y: f32, zf: f32, top: f32, spec: &TownSpec) {
     m.revolve(
         Vec3::ZERO,
         &[[0.0, y - 1.4], [0.25, y - 1.4], [0.7, y - 0.5], [r, y]],
-        8,
+        24,
         0.8,
     );
     let mut shaft = MeshBuilder::new();
-    shaft.revolve(Vec3::ZERO, &[[r, y], [r, top + 0.6]], 8, 1.6);
+    shaft.revolve(Vec3::ZERO, &[[r, y], [r, top + 0.6]], 24, 1.6);
     out.on(spec.timber).append_at(&m, at);
     out.on(spec.plaster).append_at(&shaft, at);
     let mut band = MeshBuilder::new();
     band.revolve(
         Vec3::ZERO,
         &[[r + 0.04, y + 0.9], [r + 0.04, y + 1.05], [0.0, y + 1.05]],
-        8,
+        24,
         0.6,
     );
     out.on(spec.timber).append_at(&band, at);
@@ -2467,7 +2467,7 @@ fn turret(out: &mut Parts, x: f32, y: f32, zf: f32, top: f32, spec: &TownSpec) {
             [0.1, yt + 3.8],
             [0.0, yt + 4.2],
         ],
-        8,
+        24,
         1.0,
     );
     out.on(Surface::Slate).append_at(&roof, at);
@@ -2631,7 +2631,7 @@ pub fn street_lamp(h: f32) -> (Parts, Vec3) {
             [0.045, h - 0.7],
             [0.0, h - 0.7],
         ],
-        10,
+        16,
         0.5,
     );
     p.on(Surface::Iron).append_at(&m, Vec3::ZERO);
@@ -2673,7 +2673,7 @@ pub fn flower_pot(seed: u32) -> Parts {
             [0.22, 0.36],
             [0.0, 0.36],
         ],
-        10,
+        16,
         0.4,
     );
     p.on(Surface::Tile).append_at(&pot, Vec3::ZERO);
@@ -2720,7 +2720,7 @@ pub fn cafe_set(seed: u32) -> Parts {
     top.revolve(
         Vec3::ZERO,
         &[[0.0, 0.74], [0.42, 0.74], [0.42, 0.78], [0.0, 0.78]],
-        14,
+        24,
         0.5,
     );
     p.on(Surface::Plank).append_at(&top, Vec3::ZERO);
@@ -2761,7 +2761,7 @@ pub fn fountain(r: f32) -> Parts {
             [r - 0.35, 0.5],
             [0.0, 0.5],
         ],
-        8,
+        48,
         1.0,
     );
     p.on(Surface::Ashlar).append_at(&b, Vec3::ZERO);
@@ -2777,12 +2777,12 @@ pub fn fountain(r: f32) -> Parts {
             [0.7, 2.7],
             [0.0, 2.75],
         ],
-        12,
+        32,
         0.8,
     );
     p.on(Surface::Ashlar).append_at(&c, Vec3::ZERO);
     let mut w = MeshBuilder::new();
-    w.disc(v(0.0, 0.72, 0.0), r - 0.36, 16, false, 1.0);
+    w.disc(v(0.0, 0.72, 0.0), r - 0.36, 48, false, 1.0);
     p.on(Surface::Ceramic).append_at(&w, Vec3::ZERO);
     p
 }
@@ -3084,7 +3084,7 @@ fn round_tower_roofed(
     m.revolve(
         Vec3::ZERO,
         &[[r + 0.15, -1.0], [r + 0.15, 0.6], [r, 0.7], [r, h]],
-        14,
+        32,
         1.6,
     );
     out.on(wall).append_at(&m, Vec3::ZERO);
@@ -3092,7 +3092,7 @@ fn round_tower_roofed(
     band.revolve(
         Vec3::ZERO,
         &[[r + 0.1, h - 0.9], [r + 0.1, h - 0.6], [r, h - 0.6]],
-        14,
+        32,
         1.0,
     );
     out.on(Surface::Ashlar).append_at(&band, Vec3::ZERO);
@@ -3115,7 +3115,7 @@ fn round_tower_roofed(
             [0.0, h + roof_h],
         ]
     };
-    cr.revolve(Vec3::ZERO, &prof, 14, 1.0);
+    cr.revolve(Vec3::ZERO, &prof, 32, 1.0);
     out.on(roof).append_at(&cr, Vec3::ZERO);
     for k in 0..4u32 {
         let a = FRAC_PI_2 * k as f32;
@@ -3636,6 +3636,43 @@ mod tests {
                 let n = Vec3::from(vx.normal);
                 assert!((n.length() - 1.0).abs() < 1e-3, "{n:?}");
             }
+        }
+    }
+
+    /// Distinct azimuths (about the y axis) of the outermost ring of a prop's vertices.
+    fn outer_ring_segments(p: &Parts) -> usize {
+        let pts: Vec<(f32, f32)> =
+            p.0.values()
+                .flat_map(|m| m.vertices.iter())
+                .map(|vx| {
+                    (
+                        vx.position[0].hypot(vx.position[2]),
+                        vx.position[2].atan2(vx.position[0]),
+                    )
+                })
+                .collect();
+        let rmax = pts.iter().fold(0.0f32, |a, q| a.max(q.0));
+        let mut az: Vec<i32> = pts
+            .iter()
+            .filter(|q| q.0 > rmax - 1e-3)
+            .map(|q| ((q.1.rem_euclid(std::f32::consts::TAU)) * 1000.0).round() as i32 % 6283)
+            .collect();
+        az.sort_unstable();
+        az.dedup();
+        az.len()
+    }
+
+    /// Round props must read round at 2 m (edge deviation under about 1 cm): minimum segments of
+    /// the outermost ring, so faceting cannot creep back (ADR-0167).
+    #[test]
+    fn round_props_keep_their_minimum_segment_counts() {
+        let table: [(&str, Parts, usize); 2] = [
+            ("fountain", fountain(2.4), 48),
+            ("barrel", crate::kit::props::barrel(1.0, 0.4), 16),
+        ];
+        for (name, p, min) in &table {
+            let n = outer_ring_segments(p);
+            assert!(n >= *min, "{name}: {n} segments, need {min}");
         }
     }
 

@@ -839,7 +839,7 @@ pub fn waterwheel(radius: f32, width: f32, paddles: u32) -> Parts {
             [0.18, hw + 0.3],
             [0.0, hw + 0.3],
         ],
-        12,
+        20,
         0.5,
     );
     out.on(Surface::Iron)
