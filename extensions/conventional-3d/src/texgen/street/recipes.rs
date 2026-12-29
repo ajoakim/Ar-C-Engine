@@ -1769,6 +1769,23 @@ pub fn leaf_atlas(size: u32, seed: u32) -> MaterialMaps {
     }
 }
 
+/// The emblem atlas (`texgen::emblems`) as the material of the painted signs and banners: each
+/// sign maps its own cell (`emblems::cell_uv`).
+#[must_use]
+pub fn sign_atlas() -> MaterialMaps {
+    use crate::texgen::emblems::{CELL, COLUMNS, ROWS};
+    let (normal, orm) = flat_pair();
+    MaterialMaps {
+        albedo: ImportedTexture {
+            width: COLUMNS * CELL,
+            height: ROWS * CELL,
+            rgba8: crate::texgen::emblems::render_atlas(),
+        },
+        normal,
+        orm,
+    }
+}
+
 /// Bytes the maps take on the GPU with their mip chains (a third more than the base level).
 #[must_use]
 pub fn resident_bytes(m: &MaterialMaps) -> usize {

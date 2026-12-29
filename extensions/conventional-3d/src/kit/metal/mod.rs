@@ -328,11 +328,18 @@ fn sign_checks(s: &Subject) -> Vec<Finding> {
                     hi[k] = hi[k].max(v.uv[k]);
                 }
             }
+            // One whole cell of the emblem atlas: a cell wide and on a cell boundary.
+            let cell = [
+                1.0 / crate::texgen::emblems::COLUMNS as f32,
+                1.0 / crate::texgen::emblems::ROWS as f32,
+            ];
             let span = [hi[0] - lo[0], hi[1] - lo[1]];
-            if span.iter().any(|d| (d - 1.0).abs() > 1e-3) {
+            let on_grid =
+                (0..2).all(|k| ((lo[k] / cell[k]).round() * cell[k] - lo[k]).abs() < 1e-3);
+            if (0..2).any(|k| (span[k] - cell[k]).abs() > 1e-3) || !on_grid {
                 out.push(finding(
                     "R29",
-                    format!("board maps {span:.3?} of its emblem cell, not all of it"),
+                    format!("board maps {span:.3?} from {lo:.3?}, not one whole atlas cell"),
                 ));
             }
         }

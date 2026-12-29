@@ -17,7 +17,7 @@ fn v(x: f32, y: f32, z: f32) -> Vec3 {
     Vec3::new(x, y, z)
 }
 
-pub fn banner(w: f32, h: f32, _emblem: Emblem, seed: u32) -> Parts {
+pub fn banner(w: f32, h: f32, emblem: Emblem, seed: u32) -> Parts {
     let (w, h) = (w.max(0.3), h.max(0.5));
     let mut p = Parts::new();
 
@@ -89,7 +89,11 @@ pub fn banner(w: f32, h: f32, _emblem: Emblem, seed: u32) -> Parts {
     // The painting maps the whole cell: u to the viewer's right (-x), v down.
     for (k, vert) in m.vertices[base..].iter_mut().enumerate() {
         let (i, j) = (k / (n + 1), k % (n + 1));
-        vert.uv = [j as f32 / n as f32, i as f32 / n as f32];
+        let [u0, v0, u1, v1] = crate::texgen::emblems::cell_uv(emblem);
+        vert.uv = [
+            u0 + (u1 - u0) * j as f32 / n as f32,
+            v0 + (v1 - v0) * i as f32 / n as f32,
+        ];
     }
     p
 }
@@ -112,7 +116,9 @@ mod tests {
                 uhi[k] = uhi[k].max(q.uv[k]);
             }
         }
-        assert_eq!((ulo, uhi), ([0.0; 2], [1.0; 2]));
+        // One whole cell of the emblem atlas (Crown is the fourth cell of the first row, 0.25 wide).
+        let [u0, v0, u1, v1] = crate::texgen::emblems::cell_uv(Emblem::Crown);
+        assert_eq!((ulo, uhi), ([u0, v0], [u1, v1]));
         assert_eq!(b.1.hangs.len(), 2, "two plates on the wall");
         assert!(b.triangles() < 5000, "{}", b.triangles());
     }

@@ -155,7 +155,7 @@ fn generate(k: MapKind, puddles: bool) -> MaterialMaps {
         MapKind::Daub => street::daub(512, 4),
         MapKind::Glass => street::glass(256, 12),
         MapKind::Cloth => street::cloth(128, 13),
-        MapKind::SignBoard => street::sign_board(256, 14),
+        MapKind::SignBoard => street::sign_atlas(),
         MapKind::LeafAtlas => street::leaf_atlas(1024, 15),
         MapKind::Brick => texgen::brick(256, [0.59, 0.33, 0.24], 4),
     }

@@ -66,7 +66,8 @@ impl TexClass {
             Self::RoofTile | Self::Slate => (250.0, 512, 2.0),
             Self::Iron => (400.0, 256, 0.5),
             Self::Cloth => (350.0, 128, 0.25),
-            Self::SignBoard => (300.0, 256, 0.6),
+            // The emblem atlas: 4 x 4 cells of 256 px, one cell per board.
+            Self::SignBoard => (300.0, 1024, 0.6),
             Self::Leaves => (600.0, 1024, 1.7),
             Self::Grass => (150.0, 512, 4.0),
         };

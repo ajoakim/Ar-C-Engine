@@ -538,10 +538,12 @@ fn render_wp3_closeups() {
             None
         };
         let tex: Tex = emblem.map(|e| {
-            let rgba = conventional_3d::texgen::emblems::render_cell(e);
+            let _ = e;
+            let rgba = conventional_3d::texgen::emblems::render_atlas();
             (
                 rgba.chunks(4).flat_map(|p| [p[0], p[1], p[2]]).collect(),
-                conventional_3d::texgen::emblems::CELL as usize,
+                (conventional_3d::texgen::emblems::CELL * conventional_3d::texgen::emblems::COLUMNS)
+                    as usize,
             )
         });
         let mut items = vec![Item(&wall, Vec3::ZERO)];

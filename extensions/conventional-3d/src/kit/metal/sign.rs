@@ -38,7 +38,7 @@ fn quad_out(m: &mut MeshBuilder, q: [Vec3; 4], out: Vec3) {
     m.tri([q[0], q[2], q[3]], 1.0);
 }
 
-pub fn sign(_emblem: Emblem, seed: u32) -> Parts {
+pub fn sign(emblem: Emblem, seed: u32) -> Parts {
     let mut p = bracket(BracketKind::Sign, seed);
     // The eye rings under the arm have their bottom wire at y = -(0.0125 + 0.011 + 0.011).
     let origin = -(0.0125 + 0.011 + 0.011) + 0.0075;
@@ -86,12 +86,14 @@ pub fn sign(_emblem: Emblem, seed: u32) -> Parts {
     // The painted panels and their bevels, one each side.
     let (pw, ph) = (w - INSET, h - INSET);
     let (y0, y1, z0, z1) = (yc - ph, yc + ph, zc - pw, zc + pw);
+    let [cu0, cv0, cu1, cv1] = crate::texgen::emblems::cell_uv(emblem);
     for sx in [1.0f32, -1.0] {
         let x_face = sx * (HALF_T + RAISE);
         let uv = |zq: f32, yq: f32| {
             // Seen from outside: left to right is +z to -z on the +x face, -z to +z on the -x face.
             let u = if sx > 0.0 { z1 - zq } else { zq - z0 } / (2.0 * pw);
-            [u, (y1 - yq) / (2.0 * ph)]
+            let v = (y1 - yq) / (2.0 * ph);
+            [cu0 + u * (cu1 - cu0), cv0 + v * (cv1 - cv0)]
         };
         let corners = [(z0, y0), (z0, y1), (z1, y1), (z1, y0)];
         let pts = corners.map(|(zq, yq)| v(x_face, yq, zq));
