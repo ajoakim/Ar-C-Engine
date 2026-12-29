@@ -986,16 +986,22 @@ fn compute_footpaths() -> Vec<Street> {
     let foot = [f.at[0] + s * len * 0.5, f.at[1] + c * len * 0.5];
     vec![
         Street {
-            points: vec![
-                foot,
-                [(foot[0] + j[0]) * 0.5 - 0.6, (foot[1] + j[1]) * 0.5 + 0.3],
-                j,
-            ],
+            // Straight: a bend this short folds the verge over itself into jagged shards.
+            points: vec![foot, j],
             width: 1.3,
         },
         Street {
             // The first leg runs on straight out of the lane, so the path leaves its end square.
             points: vec![[56.0, -27.0], [58.0, -27.0], [60.0, -32.0], [59.0, -38.0]],
+            width: 1.5,
+        },
+        // The lanes behind the main streets end in worn paths, not in a square edge of setts.
+        Street {
+            points: vec![[56.0, 36.0], [58.0, 36.0], [62.0, 37.0]],
+            width: 1.5,
+        },
+        Street {
+            points: vec![[-64.0, 36.0], [-66.0, 36.0], [-70.0, 37.0]],
             width: 1.5,
         },
     ]
