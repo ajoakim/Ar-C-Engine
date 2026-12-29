@@ -245,6 +245,9 @@ pub fn street_audit() -> (String, usize) {
         }
     }
     findings.extend(fixtures_in_walls(crate::world::fixtures()));
+    if let Ok(tour) = crate::tour::Tour::load(&crate::tour::street_tour()) {
+        findings.extend(tour_eye_clearance(&tour, crate::world::fixtures()));
+    }
     // R37: each end of a string of bunting is fixed to a facade: outside every building's
     // footprint (not in a wall) and within 0.5 m of one (not floating in the street).
     if crate::world::bunting().len() < 3 {
@@ -315,6 +318,50 @@ pub fn fixtures_in_walls(fixtures: &[crate::world::Fix]) -> Vec<(String, String,
                 format!("fixture {i} {:?} at {:.1},{:.1}", f.what, f.at[0], f.at[1]),
                 "R38".into(),
                 format!("{n} vertices inside a building"),
+            ));
+        }
+    }
+    out
+}
+
+/// R39: no tour key's eye lies within `CAM_CLEAR` of a prop or a wall: the camera must not poke
+/// its near plane through geometry (frame 109 stood inside a plank). Eye height is above the
+/// ground at the eye, props are modelled from the ground at their own foot.
+pub const CAM_CLEAR: f32 = 0.4;
+
+#[must_use]
+pub fn tour_eye_clearance(
+    tour: &crate::tour::Tour,
+    fixtures: &[crate::world::Fix],
+) -> Vec<(String, String, String)> {
+    use conventional_3d::kit::street;
+    let blds = crate::world::buildings();
+    let mut out = Vec::new();
+    for (i, k) in tour.keys.iter().enumerate().filter(|(_, k)| k.ground && !k.tavern) {
+        let [ex, ey, ez] = k.eye;
+        let mut hit = blds.iter().any(|q| q.contains_at(ex, ez, CAM_CLEAR, false)).then(|| "wall".to_owned());
+        for f in fixtures {
+            if hit.is_some() || (f.at[0] - ex).hypot(f.at[1] - ez) > 6.0 {
+                continue;
+            }
+            let parts = match f.what {
+                crate::world::Fixture::Prop(kind) => street::prop(kind, f.seed),
+                crate::world::Fixture::Stall => street::market_stall(2.8, 1.8, f.seed),
+            };
+            let (sn, cs) = f.yaw.sin_cos();
+            if parts.0.values().flat_map(|m| m.vertices.iter()).any(|v| {
+                let [x, y, z] = v.position;
+                let (wx, wz) = (f.at[0] + cs * x + sn * z, f.at[1] - sn * x + cs * z);
+                (wx - ex).hypot(wz - ez) < CAM_CLEAR && (y - ey).abs() < CAM_CLEAR
+            }) {
+                hit = Some(format!("{:?} at {:.1},{:.1}", f.what, f.at[0], f.at[1]));
+            }
+        }
+        if let Some(what) = hit {
+            out.push((
+                format!("tour key {i} eye {ex:.1},{ez:.1}"),
+                "R39".into(),
+                format!("camera within {CAM_CLEAR} m of {what}"),
             ));
         }
     }
