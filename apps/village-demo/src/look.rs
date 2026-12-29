@@ -354,7 +354,17 @@ fn def(s: Surface) -> Def {
         },
         // Painted iron: dark charcoal paint (a dielectric of roughness 0.5) with wear through to
         // bare metal; metal and roughness are in the map's orm channels.
-        Surface::Iron | Surface::PaintedIron => d(
+        // Rainwater goods: gloss black-green paint, so sun and lamps pick out a highlight along the
+        // round pipe (no wear print on a 10 cm cylinder).
+        Surface::PaintedIron => d(
+            "steel",
+            Src::Flat,
+            lin8(34.0, 40.0, 38.0),
+            0.34,
+            0.0,
+            [0.0; 3],
+        ),
+        Surface::Iron => d(
             "steel",
             Src::Maps(MapKind::Iron),
             [1.0; 3],
