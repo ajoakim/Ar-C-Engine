@@ -696,15 +696,32 @@ fn wall_texel(w: &Wall, c: &Cell, u: f32, v: f32, x: i32, y: i32) -> Tx {
     let mn = fbm(u, v, 6, 6, 3, seed ^ 0xB1);
     let crev = 1.0 - smooth((c.d0 / 0.035).clamp(0.0, 1.0));
     let frag = vnoise(u, v, pn * 2, pn * 2, seed ^ 0xB3) - 0.5;
-    let moss_on = if ((mn - 0.58) * 6.0).clamp(0.0, 1.0) * (0.25 + 0.75 * crev) + 0.3 * frag > 0.34
+    // Damp clusters: a slow mask (a patch or two per tile) gates the joint moss, so most of the
+    // wall stays clean and the moss gathers where the wall holds water.
+    let damp_zone = smooth(((fbm(u, v, 2, 2, 3, seed ^ 0xB5) - 0.52) / 0.12).clamp(0.0, 1.0));
+    let moss_on = if ((mn - 0.58) * 6.0).clamp(0.0, 1.0) * (0.25 + 0.75 * crev) * damp_zone
+        + 0.3 * frag * damp_zone
+        > 0.34
         && rep < 0.5
     {
         1.0
     } else {
         0.0
     };
+    // Hue per patch: dark green, olive, or a yellow-grey lichen, all muted.
+    let hue = fbm(u, v, 5, 5, 2, seed ^ 0xB7);
+    let mut mcol = mix(
+        [0.20, 0.28, 0.15],
+        [0.38, 0.41, 0.22],
+        smooth(((hue - 0.4) / 0.2).clamp(0.0, 1.0)),
+    );
+    mcol = mix(
+        mcol,
+        [0.52, 0.52, 0.38],
+        smooth(((hue - 0.6) / 0.1).clamp(0.0, 1.0)),
+    );
     let moss = scale(
-        MOSS,
+        mcol,
         0.65 + 0.7 * (0.6 * frag + 0.4 * hash(x, y, seed ^ 0x2B) + 0.5),
     );
     col = mix(col, moss, moss_on);
