@@ -1676,7 +1676,8 @@ fn compute_streets() -> Vec<Street> {
         ),
         // The south road, over the bridge.
         s(
-            &(0..=46)
+            // On through the gate's passage (z 55 to 59) to the bridge deck.
+            &(0..=50)
                 .map(|i| {
                     let z = 10.0 + i as f32;
                     [bend_x(z), z]
