@@ -72,6 +72,21 @@ pub fn road_edge(
     lift: f32,
     height: &dyn Fn(f32, f32) -> f32,
 ) -> Parts {
+    road_edge_clear(points, half_width, seed, lift, height, &|_, _| false)
+}
+
+/// [`road_edge`] without the kerbstones and gutters that would lie on another street's
+/// carriageway: `covered(x, z)` says whether a point is on one (a junction's kerb is then the
+/// major street's alone, with no stones across the minor street's mouth or floating in it).
+#[must_use]
+pub fn road_edge_clear(
+    points: &[[f32; 2]],
+    half_width: f32,
+    seed: u32,
+    lift: f32,
+    height: &dyn Fn(f32, f32) -> f32,
+    covered: &dyn Fn(f32, f32) -> bool,
+) -> Parts {
     let mut out = Parts::new();
     let total = length(points);
     let tk = tile(Surface::Kerb);
@@ -108,6 +123,16 @@ pub fn road_edge(
                     corner(pb, db, oa, 0.14),
                     corner(pb, db, ia, 0.14),
                 ];
+                let mid = ground(
+                    at(points, s + l * 0.5).0,
+                    half_width + 0.08,
+                    at(points, s + l * 0.5).1,
+                );
+                if covered(mid.x, mid.z) {
+                    s += l;
+                    i += 1;
+                    continue;
+                }
                 let from = m.vertices.len();
                 block(
                     m,
@@ -138,6 +163,11 @@ pub fn road_edge(
                 );
                 let (pa, da) = at(points, s0 + 0.001);
                 let (pb, db) = at(points, s1 - 0.001);
+                let (pm, dm) = at(points, (s0 + s1) * 0.5);
+                let mid = ground(pm, half_width - 0.1, dm);
+                if covered(mid.x, mid.z) {
+                    continue;
+                }
                 let row = |p: [f32; 2], d: [f32; 2]| {
                     let a = ground(p, half_width - w, d);
                     let b = ground(p, half_width - w * 0.5, d);
@@ -247,13 +277,49 @@ pub fn paving(
     }
     let mut m = MeshBuilder::new();
     let uv = |p: Vec3| [p.x / tile, p.z / tile];
+    // A strip of two vertices a row is straight across, so over a crowned or hollow slope the ground
+    // came up through its middle (a grass patch on the cobbles): sample it every metre across and
+    // along instead.
+    let col = |(l, r): (Vec3, Vec3), j: usize, nc: usize| {
+        let t = j as f32 / nc as f32;
+        let (x, z) = (l.x + (r.x - l.x) * t, l.z + (r.z - l.z) * t);
+        Vec3::new(x, height(x, z) + lift, z)
+    };
+    let mut skirt: Vec<Vec3> = Vec::new();
     for w in rows.windows(2) {
         let ((l0, r0), (l1, r1)) = (w[0], w[1]);
-        let q = [l0, r0, r1, l1];
-        super::util::facing_quad(&mut m, q, Vec3::Y, q.map(uv));
+        let nc = ((l0.distance(r0).max(l1.distance(r1))) / 1.0)
+            .ceil()
+            .max(1.0) as usize;
+        let na = (((l0 + r0) * 0.5).distance((l1 + r1) * 0.5) / 1.0)
+            .ceil()
+            .max(1.0) as usize;
+        let at = |i: usize, j: usize| {
+            let t = i as f32 / na as f32;
+            let (a, b) = (l0 + (l1 - l0) * t, r0 + (r1 - r0) * t);
+            let mut p = col((a, b), j, nc);
+            if i == 0 || i == na {
+                // The rows themselves stay on the corners the caller (and the plaza) expects.
+                let (e0, e1) = if i == 0 { (l0, r0) } else { (l1, r1) };
+                let q = e0 + (e1 - e0) * (j as f32 / nc as f32);
+                p.x = q.x;
+                p.z = q.z;
+                p.y = height(q.x, q.z) + lift;
+            }
+            p
+        };
+        for i in 0..na {
+            for j in 0..nc {
+                let q = [at(i, j), at(i, j + 1), at(i + 1, j + 1), at(i + 1, j)];
+                super::util::facing_quad(&mut m, q, Vec3::Y, q.map(uv));
+            }
+        }
+        if snap.is_some() && std::ptr::eq(w, &rows[rows.len() - 2..]) {
+            skirt = (0..=nc).map(|j| at(na, j)).collect();
+        }
     }
-    if snap.is_some() {
-        let (l, r) = rows[rows.len() - 1];
+    for pair in skirt.windows(2) {
+        let (l, r) = (pair[0], pair[1]);
         let (l2, r2) = (l - Vec3::Y * 0.12, r - Vec3::Y * 0.12);
         for flip in [false, true] {
             let q = if flip { [r, l, l2, r2] } else { [l, r, r2, l2] };

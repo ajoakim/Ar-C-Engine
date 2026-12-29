@@ -88,6 +88,23 @@ impl MeshBuilder {
         self.indices.extend_from_slice(&[base, base + 1, base + 2]);
     }
 
+    /// A box whose UVs are its position over `tile` projected along each face's normal, so boxes that
+    /// stand side by side (the steps of a stair) show one unbroken stretch of the texture.
+    pub fn cuboid_anchored(&mut self, min: Vec3, max: Vec3, tile: f32) {
+        let from = self.vertices.len();
+        self.cuboid(min, max, tile);
+        for v in &mut self.vertices[from..] {
+            let (p, n) = (v.position, v.normal);
+            v.uv = if n[0].abs() > 0.5 {
+                [-p[2] * n[0].signum() / tile, -p[1] / tile]
+            } else if n[2].abs() > 0.5 {
+                [p[0] * n[2].signum() / tile, -p[1] / tile]
+            } else {
+                [p[0] / tile, p[2] / tile]
+            };
+        }
+    }
+
     /// An axis-aligned box from `min` to `max`.
     pub fn cuboid(&mut self, min: Vec3, max: Vec3, tile: f32) {
         let (a, b) = (min, max);
@@ -903,6 +920,28 @@ mod tests {
             v.normal[0] > 0.99 && (v.position[0] - 1.0).abs() < 1e-5 && v.position[1] > 1.4
         });
         assert!(jamb);
+    }
+
+    #[test]
+    fn anchored_boxes_side_by_side_share_one_texture_on_their_common_face() {
+        let (mut m, tile) = (MeshBuilder::new(), 1.5);
+        m.cuboid_anchored(Vec3::new(0.0, 0.0, 0.0), Vec3::new(1.0, 1.0, 0.3), tile);
+        m.cuboid_anchored(Vec3::new(0.0, 0.0, 0.3), Vec3::new(1.0, 2.0, 0.6), tile);
+        // On the +x face, the uv of a position is the same whichever box it belongs to.
+        let uv_at = |z: f32, y: f32| -> Vec<[f32; 2]> {
+            m.vertices
+                .iter()
+                .filter(|v| {
+                    v.normal[0] > 0.99
+                        && (v.position[2] - z).abs() < 1e-6
+                        && (v.position[1] - y).abs() < 1e-6
+                })
+                .map(|v| v.uv)
+                .collect()
+        };
+        let seam = uv_at(0.3, 0.0);
+        assert_eq!(seam.len(), 2);
+        assert_eq!(seam[0], seam[1]);
     }
 
     #[test]
