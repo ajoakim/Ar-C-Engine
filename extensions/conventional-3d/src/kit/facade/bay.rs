@@ -63,9 +63,14 @@ pub fn oriel(w: f32, proj: f32, seed: u32, lit: bool, plaster: Surface, timber: 
         let pt = plan(w, proj * (t as f32 + 1.0) / 4.0);
         let y1 = -0.14 - 0.12 * (3 - t) as f32 + 0.0;
         let y0 = y1 - 0.12;
-        let top = ring(&pt, y1, 0.0);
-        let bot = ring(&pt, y0, 0.0);
-        p.on(timber).loft(&[bot, top], true, tile_of(timber));
+        // Each slab is chamfered under its nose (5 cm in, 5 cm up) so the underside catches light
+        // as a sloped face, not a flat dark box.
+        let rings = [
+            ring(&pt, y0, -0.05),
+            ring(&pt, y0 + 0.05, 0.0),
+            ring(&pt, y1, 0.0),
+        ];
+        p.on(timber).loft(&rings, true, tile_of(timber));
     }
     // Floor slab, apron, head panel.
     let (slab0, slab1) = (ring(&pts, -0.14, 0.04), ring(&pts, 0.0, 0.04));
