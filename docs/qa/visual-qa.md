@@ -72,3 +72,7 @@ fix, and record what you saw in the phase SUMMARY. Review questions, asked of ev
   `compare_<n>_diff.png`.**
 
 A passing check is not a review: the numbers say nothing about a plant that is a box.
+
+## Street acceptance walk (ADR-0172)
+
+`village --street-audit` must print 0 findings. `village --tour-frames apps/village-demo/assets/tour_street.ron --out <dir> --size 1920x1080` renders the 142-key walk; log defects in `docs/qa/street_v2/defects.csv`. Live: `village --live --tour default`.

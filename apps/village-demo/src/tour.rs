@@ -56,6 +56,12 @@ pub fn default_tour() -> std::path::PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/tour.ron")
 }
 
+/// The acceptance walk (ADR-0172): what `--tour default` plays.
+#[must_use]
+pub fn street_tour() -> std::path::PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/tour_street.ron")
+}
+
 impl Tour {
     /// Read and check a tour file.
     ///

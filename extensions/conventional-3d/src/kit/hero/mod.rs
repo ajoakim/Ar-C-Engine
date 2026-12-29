@@ -354,6 +354,19 @@ fn houses(kind: HeroKind, lot: &Lot, seed: u32, roofed: bool) -> townhouse::Buil
     townhouse::build_with(&h, roofed)
 }
 
+/// A hero as the street audit sees it: built for `lot` and `seed`, roofed but not warped, so the
+/// fittings the builders declared (`Meta`) still stand where they were declared. The merchant
+/// house is audited without its roof (see `audit_subjects`).
+#[must_use]
+pub fn audit_parts(kind: HeroKind, lot: &Lot, seed: u32) -> Parts {
+    match kind {
+        HeroKind::Burgher | HeroKind::Merchant | HeroKind::Narrow | HeroKind::Inn => {
+            houses(kind, lot, seed, kind != HeroKind::Merchant).parts
+        }
+        _ => public::hero_with(kind, lot, seed, true, false).0,
+    }
+}
+
 /// WP2's subjects for the audit registry: the roofed but unwarped buildings (the warp moves
 /// vertices, not the declared fittings).
 #[must_use]
@@ -365,17 +378,7 @@ pub fn audit_subjects() -> Vec<Subject> {
     };
     HeroKind::ALL
         .iter()
-        .map(|&k| {
-            let parts = match k {
-                HeroKind::Burgher | HeroKind::Merchant | HeroKind::Narrow | HeroKind::Inn => {
-                    // shortcut: the merchant is audited without its roof (five COPLANAR Timber/Quoin
-                    // findings at the wall top beside the roof, WP2's facade, not `town::roof`).
-                    houses(k, &lot, 5, k != HeroKind::Merchant).parts
-                }
-                _ => public::hero_with(k, &lot, 5, true, false).0,
-            };
-            Subject::new(format!("hero {k:?}"), parts)
-        })
+        .map(|&k| Subject::new(format!("hero {k:?}"), audit_parts(k, &lot, 5)))
         .collect()
 }
 

@@ -270,8 +270,15 @@ pub fn pergola(len: f32, seed: u32) -> Parts {
         for j in 0..2 {
             let dir = v(r(5 + j) - 0.5, r(7 + j) - 0.4, r(9 - j) - 0.5).normalize_or_zero();
             let f = c + dir * s * 0.6;
-            out.on(Surface::Flower)
-                .cuboid(f - Vec3::splat(0.055), f + Vec3::splat(0.055), 0.2);
+            // A flat six-petal dome, not a cube: a bloom seen from the street is round.
+            let mut bloom = MeshBuilder::new();
+            bloom.revolve(
+                Vec3::ZERO,
+                &[[0.0, 0.035], [0.05, 0.028], [0.085, 0.0], [0.0, 0.0]],
+                6,
+                0.2,
+            );
+            out.on(Surface::Flower).append_at(&bloom, f);
         }
         k += 1;
     };

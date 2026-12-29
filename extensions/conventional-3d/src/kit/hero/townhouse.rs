@@ -144,7 +144,8 @@ pub(crate) fn build_wall(plan: &WallPlan, rigid: &mut Vec<(Vec3, Vec3)>) -> Part
         }
         if w.grille {
             let g = metal::window_grille(w.rect.w + 0.16, w.rect.h + 0.1, w.seed);
-            p.place_at(&g, v(w.cx - w.rect.w * 0.5 - 0.08, w.sill - 0.05, 0.0));
+            // 1.2 cm proud, off the plane of the stone frame's face.
+            p.place_at(&g, v(w.cx - w.rect.w * 0.5 - 0.08, w.sill - 0.05, 0.012));
         }
         let hw = w.rect.w * 0.5
             + 0.3

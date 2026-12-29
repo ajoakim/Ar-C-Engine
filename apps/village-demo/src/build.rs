@@ -1207,8 +1207,8 @@ pub fn houses() -> Houses {
         let place = |p: Vec3| rot * p + at;
         match &b.kind {
             Kind::House(spec) => {
-                let (kind, lot) = world::hero_lot(spec);
-                let (mut parts, lamps) = kit::hero::hero(kind, &lot, spec.seed);
+                let (kind, lot, seed) = world::hero_of(b).expect("a house is a hero");
+                let (mut parts, lamps) = kit::hero::hero(kind, &lot, seed);
                 // Ivy or a climbing rose on a front corner of some houses (R24, R25): the plant
                 // grows from the ground up the wall plane, 6 cm out at the most.
                 let w = lot.width.clamp(5.5, 9.5);
@@ -1240,24 +1240,16 @@ pub fn houses() -> Houses {
             }
             Kind::Barn(spec) => put!(kit::house(spec), b.yaw, at, true),
             Kind::Church => {
-                let lot = kit::hero::Lot {
-                    width: world::CHURCH_HALF[0] * 2.0,
-                    depth: world::CHURCH_HALF[1] * 2.0,
-                    floors: 1,
-                };
-                let (parts, lamps) = kit::hero::hero(kit::hero::HeroKind::Church, &lot, 9);
+                let (kind, lot, seed) = world::hero_of(b).expect("the church is a hero");
+                let (parts, lamps) = kit::hero::hero(kind, &lot, seed);
                 for l in lamps {
                     lights.push((place(l), [1.0, 0.6, 0.26], 8.0));
                 }
                 put_new!(parts, b.yaw, at);
             }
             Kind::Rathaus => {
-                let lot = kit::hero::Lot {
-                    width: world::RATHAUS_HALF[0] * 2.0,
-                    depth: world::RATHAUS_HALF[1] * 2.0,
-                    floors: 2,
-                };
-                let (parts, lamps) = kit::hero::hero(kit::hero::HeroKind::Rathaus, &lot, 5);
+                let (kind, lot, seed) = world::hero_of(b).expect("the Rathaus is a hero");
+                let (parts, lamps) = kit::hero::hero(kind, &lot, seed);
                 for l in lamps {
                     lights.push((place(l), [1.0, 0.6, 0.26], 8.0));
                 }
@@ -1268,12 +1260,8 @@ pub fn houses() -> Houses {
             }
             Kind::Gate(g) if g[2] > 12.0 => {
                 // The town gate: the hero tower with a 5 m wing of wall on each side.
-                let lot = kit::hero::Lot {
-                    width: g[0],
-                    depth: g[1],
-                    floors: 3,
-                };
-                let (parts, lamps) = kit::hero::hero(kit::hero::HeroKind::GateTower, &lot, 3);
+                let (kind, lot, seed) = world::hero_of(b).expect("the town gate is a hero");
+                let (parts, lamps) = kit::hero::hero(kind, &lot, seed);
                 for l in lamps {
                     lights.push((place(l), [1.0, 0.6, 0.26], 8.0));
                 }
@@ -1340,12 +1328,8 @@ pub fn houses() -> Houses {
             Kind::Mill => {
                 // The hero mill with its own wheel taken out: the wheel turns (a mover), so it
                 // is built apart, on the same axle, from the old kit's water wheel.
-                let lot = kit::hero::Lot {
-                    width: 8.0,
-                    depth: 8.0,
-                    floors: 2,
-                };
-                let (mut parts, lamps) = kit::hero::hero(kit::hero::HeroKind::Mill, &lot, 8);
+                let (kind, lot, seed) = world::hero_of(b).expect("the mill is a hero");
+                let (mut parts, lamps) = kit::hero::hero(kind, &lot, seed);
                 strip_beyond_x(&mut parts, lot.width * 0.5 + 0.08);
                 for l in lamps {
                     lights.push((place(l), [1.0, 0.6, 0.26], 8.0));

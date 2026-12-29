@@ -1638,7 +1638,7 @@ pub(crate) fn roof(out: &mut Parts, s: &RoofSpec) {
                 &mut black,
                 v(c, 0.0, 0.0),
                 hw,
-                (s.y - 0.5, hi, hi - 0.45),
+                (s.y - 0.5 - 0.1 * hash01(s.seed, 712), hi, hi - 0.45),
                 course,
                 s.seed.wrapping_add(k as u32 * 77),
             );

@@ -548,6 +548,38 @@ pub fn hero_lot(spec: &TownSpec) -> (HeroKind, kit::hero::Lot) {
     )
 }
 
+/// The hero a placed building is built as, with its lot and seed: houses by their width, the
+/// church, the Rathaus, the town gate (the tall one) and the mill. `None` for everything built by
+/// the older or the plain street kit. The build and the street audit both read this, so what is
+/// audited is what stands.
+#[must_use]
+pub fn hero_of(p: &Placed) -> Option<(HeroKind, kit::hero::Lot, u32)> {
+    let lot = |width: f32, depth: f32, floors: u32| kit::hero::Lot {
+        width,
+        depth,
+        floors,
+    };
+    match &p.kind {
+        Kind::House(s) => {
+            let (k, l) = hero_lot(s);
+            Some((k, l, s.seed))
+        }
+        Kind::Church => Some((
+            HeroKind::Church,
+            lot(CHURCH_HALF[0] * 2.0, CHURCH_HALF[1] * 2.0, 1),
+            9,
+        )),
+        Kind::Rathaus => Some((
+            HeroKind::Rathaus,
+            lot(RATHAUS_HALF[0] * 2.0, RATHAUS_HALF[1] * 2.0, 2),
+            5,
+        )),
+        Kind::Gate(g) if g[2] > 12.0 => Some((HeroKind::GateTower, lot(g[0], g[1], 3), 3)),
+        Kind::Mill => Some((HeroKind::Mill, lot(8.0, 8.0, 2), 8)),
+        _ => None,
+    }
+}
+
 /// A row of houses along a street edge: `p0` is the left end of the line seen from the street,
 /// `yaw` the way the fronts face, `len` the length to fill. Every lot is one of the hero house
 /// types and as wide as the type is built (`hero_kind`): the lots are laid with widths about
@@ -1084,7 +1116,8 @@ pub fn fixtures() -> &'static [Fix] {
                 });
             }
         }
-        for (k, z) in [-5.0f32, 0.0, 5.0].into_iter().enumerate() {
+        // Clear of the `square` shot, whose eye stands at x -11, z 2.
+        for (k, z) in [-9.0f32, -5.5, 6.0].into_iter().enumerate() {
             out.push(Fix {
                 what: Fixture::Stall,
                 at: [-9.6, z],

@@ -63,8 +63,11 @@ pub fn shutter(spec: &ShutterSpec) -> Parts {
             } else {
                 (hinge - len, hinge)
             };
-            p.on(Surface::Iron)
-                .cuboid(v(xa, y - 0.018, T), v(xb, y + 0.018, T + 0.008), 0.5);
+            p.on(Surface::Iron).cuboid(
+                v(xa, y - 0.018, T - 0.003),
+                v(xb, y + 0.018, T + 0.008),
+                0.5,
+            );
             // Pintle: a short round pin on the jamb side.
             p.on(Surface::Iron).tube(
                 &[v(hinge, y - 0.045, T * 0.5), v(hinge, y + 0.045, T * 0.5)],
@@ -77,7 +80,7 @@ pub fn shutter(spec: &ShutterSpec) -> Parts {
             // A shutter dog on the wall beside the free edge.
             let x = free + s * 0.04;
             p.on(Surface::Iron).cuboid(
-                v(x - 0.012, h * 0.5 - 0.04, 0.0),
+                v(x - 0.012, h * 0.5 - 0.04, -0.02),
                 v(x + 0.012, h * 0.5 + 0.04, 0.03),
                 0.5,
             );
