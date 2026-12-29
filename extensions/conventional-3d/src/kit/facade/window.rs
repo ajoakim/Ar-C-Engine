@@ -53,7 +53,9 @@ impl WindowStyle {
             frame: FrameKind::Timber,
             lit,
             ajar: hash01(seed, 32) < 0.17,
-            curtain: lit && hash01(seed, 33) < 0.4,
+            // A dark cloth against a glowing back wall reads as a black bar across the lit glass
+            // (nothing lights the room); only a hand-built style asks for one.
+            curtain: false,
             room: true,
         }
     }

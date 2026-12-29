@@ -403,7 +403,7 @@ fn def(s: Surface) -> Def {
             [0.08, 0.05, 0.03],
             1.0,
             0.0,
-            [0.55, 0.2, 0.04],
+            [0.42, 0.2, 0.07],
         ),
         Surface::Daub => Def {
             uv: 1.0 / street::DAUB_TILE_M,
