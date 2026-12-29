@@ -300,6 +300,9 @@ pub fn compare(
         reference.shadow_cache = false;
         reference.shadow_lod = false;
     }
+    // The reference never culls by occlusion: `--occlusion` puts its pop-in into the difference
+    // (ADR-0163).
+    reference.occlusion = false;
     let mut refs: Vec<(Vec3, Vec<u8>)> = Vec::new();
     let mut ref_poses = Vec::new();
     fly(reference, path, frames, |_, pose, l| {
