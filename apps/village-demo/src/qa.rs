@@ -209,7 +209,7 @@ pub fn street_audit() -> (String, usize) {
         .collect();
     findings.extend(wall_hits);
     // R34: nothing stands on a street's walking line (the middle 1.2 m).
-    let near_line = |p: [f32; 2]| {
+    let near_line = |p: [f32; 2], clear: f32| {
         crate::world::streets().iter().any(|s| {
             s.points.windows(2).any(|w| {
                 let (a, b) = (w[0], w[1]);
@@ -217,12 +217,17 @@ pub fn street_audit() -> (String, usize) {
                 let t = ((ap[0] * ab[0] + ap[1] * ab[1])
                     / (ab[0] * ab[0] + ab[1] * ab[1]).max(1e-6))
                 .clamp(0.0, 1.0);
-                (p[0] - a[0] - ab[0] * t).hypot(p[1] - a[1] - ab[1] * t) < 0.6
+                (p[0] - a[0] - ab[0] * t).hypot(p[1] - a[1] - ab[1] * t) < clear
             })
         })
     };
     for f in crate::world::fixtures() {
-        if near_line(f.at) && !matches!(f.what, crate::world::Fixture::Stall) {
+        // A prop's inner edge, not only its centre, keeps the walking margin.
+        let margin = match f.what {
+            crate::world::Fixture::Prop(k) => street::WALK_CLEAR + street::prop_depth(k),
+            _ => 0.6,
+        };
+        if near_line(f.at, margin) && !matches!(f.what, crate::world::Fixture::Stall) {
             findings.push((
                 format!("fixture at {:.1},{:.1}", f.at[0], f.at[1]),
                 "R34".into(),
@@ -231,7 +236,7 @@ pub fn street_audit() -> (String, usize) {
         }
     }
     for l in crate::world::POST_LAMPS {
-        if near_line(l) {
+        if near_line(l, 0.6) {
             findings.push((
                 format!("lamp at {l:?}"),
                 "R34".into(),

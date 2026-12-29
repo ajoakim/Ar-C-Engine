@@ -1608,6 +1608,32 @@ pub fn assemble(
             );
         }
     }
+    // The bank: a strip of wet earth along the waterline, so the water meets the ground in a
+    // shore and not at a straight pale edge (fixlist 091, 094, 132).
+    {
+        let mut m = MeshBuilder::new();
+        let tile = 6.0 / looks.ground_uv;
+        for (a, b) in world::shore_segments() {
+            let d = [b[0] - a[0], b[1] - a[1]];
+            let l = d[0].hypot(d[1]);
+            if l < 1e-4 {
+                continue;
+            }
+            let n = [-d[1] / l * 0.9, d[0] / l * 0.9];
+            let up = |p: [f32; 2]| Vec3::new(p[0], world::ground_mesh(p[0], p[1]) + 0.04, p[1]);
+            let q = [
+                up([a[0] - n[0], a[1] - n[1]]),
+                up([a[0] + n[0], a[1] + n[1]]),
+                up([b[0] + n[0], b[1] + n[1]]),
+                up([b[0] - n[0], b[1] - n[1]]),
+            ];
+            m.quad_uv(q, Vec3::Y, q.map(|p| [p.x / tile, p.z / tile]));
+        }
+        let mesh = res.create_lit_mesh("bank", &m.vertices, &m.indices)?;
+        scene.items.push(
+            RenderItem::new(mesh, WorldPos::new(root, DVec3::ZERO)?).with_material(looks.mud),
+        );
+    }
     // The bare rock: each triangle on its own vertices with UVs projected along its dominant axis
     // (the strata keep horizontal on a steep face, which the terrain's top-down UVs would smear),
     // grouped by tone.
@@ -1657,7 +1683,8 @@ pub fn assemble(
         Vec3::ZERO,
     );
     for (i, s) in world::streets().iter().enumerate() {
-        let covered = |x: f32, z: f32| world::on_other_street(i, x, z);
+        let covered =
+            |x: f32, z: f32| world::on_other_street(i, x, z) || world::on_stepped_street(x, z);
         pave(
             &mut paving,
             &mut edges,
@@ -2122,7 +2149,8 @@ mod tests {
         let (mut crossing, mut kerbs) = (0, 0);
         for (i, s) in world::streets().iter().enumerate() {
             let (mut paving, mut edges) = (MeshBuilder::new(), Parts::new());
-            let covered = |x: f32, z: f32| world::on_other_street(i, x, z);
+            let covered =
+                |x: f32, z: f32| world::on_other_street(i, x, z) || world::on_stepped_street(x, z);
             pave(
                 &mut paving,
                 &mut edges,

@@ -817,3 +817,63 @@ fn masonry_is_irregular_block_sizes_vary_and_faces_are_not_flat() {
         );
     }
 }
+
+#[test]
+fn the_wall_stains_have_hard_outlines_and_every_cell_has_a_shape() {
+    let m = street::wall_stains(512, 21);
+    let n = 512usize;
+    let cell = n / 2;
+    for (cx, cy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+        let (mut clear, mut solid, mut half) = (0, 0, 0);
+        for y in cy * cell..(cy + 1) * cell {
+            for x in cx * cell..(cx + 1) * cell {
+                match px(&m, x, y)[3] {
+                    0 => clear += 1,
+                    255 => solid += 1,
+                    _ => half += 1,
+                }
+            }
+        }
+        let total = cell * cell;
+        assert!(solid > total / 40, "cell {cx},{cy}: {solid} solid texels");
+        assert!(clear > total / 8, "cell {cx},{cy}: {clear} clear texels");
+        // Hard: the ramp between clear and solid is a few texels wide.
+        assert!(half * 10 < total, "cell {cx},{cy}: {half} soft texels");
+    }
+}
+
+#[test]
+fn plaster_is_mottled_lime_wash_with_no_scribbled_hairlines() {
+    let m = street::plaster_wall(WALL, 5);
+    let n = WALL as usize;
+    // A hairline crack is a run of texels much darker than their surroundings: count texels that
+    // are darker than both neighbours two texels to the left and right by 12 percent.
+    let mut dark = 0;
+    for y in 4..n - 4 {
+        for x in 4..n - 4 {
+            let c = lum(px(&m, x, y));
+            if c < 0.88 * lum(px(&m, x - 3, y)) && c < 0.88 * lum(px(&m, x + 3, y)) {
+                dark += 1;
+            }
+        }
+    }
+    assert!(dark < n * n / 150, "{dark} dark thin-line texels");
+    // Mottled: the 20 cm blocks differ in mean tone.
+    let blk = 51;
+    let mut means = Vec::new();
+    for by in 0..n / blk {
+        for bx in 0..n / blk {
+            let mut s = 0.0;
+            for y in by * blk..(by + 1) * blk {
+                for x in bx * blk..(bx + 1) * blk {
+                    s += lum(px(&m, x, y));
+                }
+            }
+            means.push(s / (blk * blk) as f32);
+        }
+    }
+    let (lo, hi) = means
+        .iter()
+        .fold((9.0f32, 0.0f32), |(a, b), &v| (a.min(v), b.max(v)));
+    assert!(hi / lo > 1.12, "tone range {lo}..{hi}");
+}

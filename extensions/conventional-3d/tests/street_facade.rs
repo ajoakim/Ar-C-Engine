@@ -326,6 +326,7 @@ fn render_wp2_parts() {
         bands: vec![],
         seed: 11,
         margin: 0.25,
+        foot: true,
     };
     let (wp, patches) = wall(&spec);
     println!("patches: {}", patches.len());
@@ -424,6 +425,7 @@ fn render_wp2_plaster() {
                 bands: vec![],
                 seed,
                 margin: 0.25,
+                foot: true,
             };
             let (w, kept) = wall(&spec);
             let q = kept
@@ -685,4 +687,44 @@ fn walls_lose_plaster_in_real_patches() {
         substrate.iter().any(|s| p.0.contains_key(s)),
         "no substrate shows where plaster is lost"
     );
+}
+
+#[test]
+fn weathering_cards_sit_under_sills_and_at_the_foot_of_a_ground_storey_only() {
+    use conventional_3d::kit::facade::{WallSpec, wall};
+    let rect = |x0: f32, y0: f32, x1: f32, y1: f32| vec![[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+    let spec = |foot, seed| WallSpec {
+        len: 6.0,
+        h: 3.2,
+        holes: vec![rect(1.0, 1.1, 1.8, 2.1), rect(3.6, 0.0, 4.6, 2.2)],
+        outer: Surface::PlasterCream,
+        damage: false,
+        bands: vec![],
+        seed,
+        margin: 0.25,
+        foot,
+    };
+    let cards = |foot, seed| {
+        let (p, _) = wall(&spec(foot, seed));
+        p.0.get(&Surface::Stain)
+            .map(|m| m.vertices.iter().map(|v| v.position).collect::<Vec<_>>())
+            .unwrap_or_default()
+    };
+    let (mut ground, mut upper) = (Vec::new(), Vec::new());
+    for seed in 0..12 {
+        ground.extend(cards(true, seed));
+        upper.extend(cards(false, seed));
+    }
+    assert!(
+        ground.len() > upper.len(),
+        "{} vs {}",
+        ground.len(),
+        upper.len()
+    );
+    // An upper storey has streaks only, all hanging from a sill (nothing at the foot).
+    assert!(!upper.is_empty() && upper.iter().all(|p| p[1] > 0.09));
+    // Nothing is laid across the door (x 3.6..4.6) below its head.
+    for p in &ground {
+        assert!(!(p[0] > 3.65 && p[0] < 4.55 && p[1] < 2.1), "{p:?}");
+    }
 }

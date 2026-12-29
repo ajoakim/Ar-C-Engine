@@ -150,6 +150,9 @@ pub enum Surface {
     Soot,
     /// A film of standing water on the paving; drawn only in the wet state (v1.24).
     Puddle,
+    /// Place-dependent weathering laid on a wall as alpha-cut cards (damp foot, rain and soot
+    /// streaks, a mended patch, moss): the `texgen::street::Stain` atlas.
+    Stain,
     // The village redesign (docs/village-redesign, step 0). None is in the village's `ALL` list or
     // look table yet: the owner of each (see 04-build-plan.md) adds its look when it first emits it.
     /// Clear window glass: dark and reflective, with the interior behind it (WP1 look, WP2 use).
@@ -289,10 +292,11 @@ impl Parts {
     pub fn scaled(&self, k: f32) -> Self {
         let mut out = self.clone();
         for (surface, m) in &mut out.0 {
-            // An atlas card maps one whole cell: its uv is not a world-size tiling.
+            // Tiled textures keep their texel density (UVs scale with the size); an atlas cell is
+            // a whole picture, and scaling its UVs would sample the neighbouring cells.
             let atlas = matches!(
                 surface,
-                Surface::LeafIvy | Surface::LeafRose | Surface::LeafHedge
+                Surface::LeafIvy | Surface::LeafRose | Surface::LeafHedge | Surface::SignBoard
             );
             for v in &mut m.vertices {
                 v.position = v.position.map(|c| c * k);

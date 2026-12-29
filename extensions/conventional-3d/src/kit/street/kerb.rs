@@ -318,9 +318,16 @@ pub fn paving(
             skirt = (0..=nc).map(|j| at(na, j)).collect();
         }
     }
+    let into = {
+        let (a, b) = (rows[rows.len() - 2], rows[rows.len() - 1]);
+        let d = (b.0 + b.1) * 0.5 - (a.0 + a.1) * 0.5;
+        Vec3::new(d.x, 0.0, d.z).normalize_or_zero() * 0.12
+    };
     for pair in skirt.windows(2) {
         let (l, r) = (pair[0], pair[1]);
-        let (l2, r2) = (l - Vec3::Y * 0.12, r - Vec3::Y * 0.12);
+        // The skirt leans into the plaza, under its paving: the row on the boundary stays the only
+        // vertices there, and a crack between the two surfaces shows the skirt, not the ground.
+        let (l2, r2) = (l - Vec3::Y * 0.12 + into, r - Vec3::Y * 0.12 + into);
         for flip in [false, true] {
             let q = if flip { [r, l, l2, r2] } else { [l, r, r2, l2] };
             let n = (q[1] - q[0]).cross(q[3] - q[0]).normalize_or_zero();

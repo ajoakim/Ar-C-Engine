@@ -10,6 +10,7 @@ use engine_sdk::Vec3;
 
 use crate::kit::damage::{Patch, Substrate, patches};
 use crate::kit::{MeshBuilder, Parts, Surface, hash01};
+use crate::texgen::street::{Stain, stain_uv};
 
 use super::common::{PLASTER_T, WALL_T, bbox, block, inside, rect_poly, scan, tile_of, v, wood};
 
@@ -33,6 +34,8 @@ pub struct WallSpec {
     /// How far a patch keeps from an opening, metres (the reach of the rigid box the warp holds
     /// round it, plus a hand).
     pub margin: f32,
+    /// The wall stands on the ground (its foot gets rising damp; an upper storey's does not).
+    pub foot: bool,
 }
 
 fn is_masonry(s: Surface) -> bool {
@@ -109,6 +112,7 @@ pub fn wall(spec: &WallSpec) -> (Parts, Vec<Patch>) {
     for (i, k) in kept.iter().enumerate() {
         dress_patch(&mut p, k, spec.seed.wrapping_add(i as u32 * 131));
     }
+    weather(&mut p, spec, &kept);
     for (i, &y) in spec.bands.iter().enumerate() {
         block(
             &mut p,
@@ -216,6 +220,114 @@ fn dress_patch(p: &mut Parts, patch: &Patch, key: u32) {
                 }
                 y += sh;
                 row += 1;
+            }
+        }
+    }
+}
+
+/// One weathering card on the outer face: `[x0, y0, x1, y1]` of the wall, the atlas cell of `kind`
+/// (`flip` mirrors it along the wall). A hair proud of the plaster, so it is no hole and no step.
+fn stain(p: &mut Parts, kind: Stain, [x0, y0, x1, y1]: [f32; 4], flip: bool) {
+    let [u0, v0, u1, v1] = stain_uv(kind);
+    let (ul, ur) = if flip { (u1, u0) } else { (u0, u1) };
+    // Each kind on its own plane (more than the 2 mm of the coplanar audit apart), so the moss
+    // over the damp and a streak over either never fight for the depth buffer.
+    let z = match kind {
+        Stain::Damp => 0.005,
+        Stain::Streak => 0.013,
+        Stain::Repair | Stain::Moss => 0.020,
+    };
+    p.on(Surface::Stain).quad_uv(
+        [v(x0, y0, z), v(x1, y0, z), v(x1, y1, z), v(x0, y1, z)],
+        Vec3::Z,
+        [[ul, v1], [ur, v1], [ur, v0], [ul, v0]],
+    );
+}
+
+/// Weathering that depends on where on the wall it is (a tiling texture cannot): a damp foot with
+/// a tide line and some moss (ground storey only) and rain and soot streaks from the sills. Nothing is laid across an opening, a lost patch or another card.
+fn weather(p: &mut Parts, spec: &WallSpec, kept: &[Patch]) {
+    let hash = |i: u32| hash01(spec.seed.wrapping_add(0x5757), i);
+    let holes: Vec<[f32; 4]> = spec
+        .holes
+        .iter()
+        .map(|h| {
+            let b = bbox(h);
+            [b.0, b.1, b.2, b.3]
+        })
+        .chain(kept.iter().map(|k| {
+            let b = bbox(&k.outline);
+            [b.0, b.1, b.2, b.3]
+        }))
+        .collect();
+    let free = |r: [f32; 4], m: f32| {
+        holes
+            .iter()
+            .all(|o| r[2] + m < o[0] || r[0] - m > o[2] || r[3] + m < o[1] || r[1] - m > o[3])
+    };
+    let mut placed: Vec<[f32; 4]> = Vec::new();
+    // The foot: spans between the doors (a hole that reaches the ground), cards 1.2 to 1.8 m wide.
+    let mut doors: Vec<(f32, f32)> = spec
+        .holes
+        .iter()
+        .map(|h| bbox(h))
+        .filter(|b| b.1 < 0.3)
+        .map(|b| (b.0 - 0.1, b.2 + 0.1))
+        .collect();
+    doors.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut spans = Vec::new();
+    let mut x = 0.05;
+    for (a, b) in doors.into_iter().chain([(spec.len + 1.0, spec.len + 1.0)]) {
+        if a - x > 0.4 {
+            spans.push((x, a.min(spec.len - 0.05)));
+        }
+        x = x.max(b);
+    }
+    let mut k = 0;
+    for (a, b) in spans.into_iter().filter(|_| spec.foot) {
+        let n = (((b - a) / 1.5).ceil() as u32).max(1);
+        for i in 0..n {
+            let w = (b - a) / n as f32;
+            let (x0, x1) = (a + w * i as f32, a + w * (i + 1) as f32);
+            let hh = 0.4 + 0.45 * hash(10 + k);
+            // Cards may not cover a window sill lower than the tide line.
+            let r = [x0, 0.0, x1, hh];
+            if free(r, 0.0) {
+                stain(p, Stain::Damp, r, hash(30 + k) < 0.5);
+                placed.push(r);
+                if hash(50 + k) < 0.3 {
+                    let mw = (0.5 + 0.5 * hash(70 + k)).min(w);
+                    let mx = x0 + (w - mw) * hash(90 + k);
+                    stain(
+                        p,
+                        Stain::Moss,
+                        [mx, 0.0, mx + mw, 0.3 + 0.2 * hash(110 + k)],
+                        hash(120 + k) < 0.5,
+                    );
+                }
+            }
+            k += 1;
+        }
+    }
+    // Streaks under every sill, one from each end of it, and from the eaves.
+    for (i, h) in spec.holes.iter().enumerate() {
+        let b = bbox(h);
+        if b.1 < 0.5 || hash(200 + i as u32) < 0.2 {
+            continue;
+        }
+        let ww = b.2 - b.0;
+        for (j, cx) in [b.0 + 0.1, b.2 - 0.1].into_iter().enumerate() {
+            let drop = 0.5 + 0.9 * hash(220 + 2 * i as u32 + j as u32);
+            let r = [cx - 0.14, (b.1 - drop).max(0.1), cx + 0.14, b.1 + 0.02];
+            let blocked = holes.iter().any(|o| {
+                (o[0] != b.0 || o[1] != b.1)
+                    && r[2] > o[0]
+                    && r[0] < o[2]
+                    && r[3] > o[1]
+                    && r[1] < o[3]
+            });
+            if ww > 0.3 && !blocked {
+                stain(p, Stain::Streak, r, j == 1);
             }
         }
     }
