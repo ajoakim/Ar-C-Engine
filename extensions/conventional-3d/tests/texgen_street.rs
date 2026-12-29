@@ -323,9 +323,16 @@ fn every_stone_has_its_own_colour_and_the_spread_is_inside_the_band() {
         assert!(means.len() > 40, "{kind:?}: {} stones", means.len());
         let mu = means.iter().sum::<f32>() / means.len() as f32;
         let sd = (means.iter().map(|m| (m - mu).powi(2)).sum::<f32>() / means.len() as f32).sqrt();
-        // R19: the spread of per-stone mean luminance, relative to the mean, is 0.05 to 0.2.
+        // R19: the spread of per-stone mean luminance, relative to the mean, is 0.05 to 0.2;
+        // the weathered walls (WP1b, ADR-0173) carry repaired stones of another rock and a slow
+        // drift over the wall on purpose, so their band reaches 0.28.
         let cv = sd / mu;
-        assert!((0.05..=0.2).contains(&cv), "{kind:?}: cv {cv}");
+        let top = if kind == StoneKind::Cobbles {
+            0.2
+        } else {
+            0.28
+        };
+        assert!((0.05..=top).contains(&cv), "{kind:?}: cv {cv}");
         // And it is stone against stone, not a gradient: within one stone the luminance varies
         // far less than between stones.
         let mut within = 0.0f32;
@@ -707,4 +714,106 @@ fn crop(path: &std::path::Path, m: &MaterialMaps, x0: usize, y0: usize, win: usi
         }
     }
     write_png(path, 512, 512, &img);
+}
+
+/// Height (orm alpha, 1 = high) of a texel of the maps' parallax channel.
+fn height(m: &MaterialMaps, i: usize) -> f32 {
+    f32::from(m.orm.rgba8[i * 4 + 3]) / 255.0
+}
+
+#[test]
+fn every_relief_recipe_stores_a_height_and_the_joints_lie_below_the_stones() {
+    // WP1b: the parallax march reads the height from the orm alpha, so a map without one has no
+    // relief however good its normals are.
+    for (kind, maps, seed) in [
+        (StoneKind::Cobbles, street::cobble_setts(BIG, 1, false), 1),
+        (StoneKind::Ashlar, street::ashlar_courses(BIG, 7), 7),
+        (StoneKind::Rubble, street::rubble_wall(WALL, 11), 11),
+    ] {
+        let ids = street::stone_ids(kind, maps.albedo.width, seed);
+        let (mut stone, mut joint, mut ns, mut nj) = (0.0f32, 0.0f32, 0, 0);
+        for (i, id) in ids.iter().enumerate() {
+            if *id > 0 {
+                stone += height(&maps, i);
+                ns += 1;
+            } else {
+                joint += height(&maps, i);
+                nj += 1;
+            }
+        }
+        let (stone, joint) = (stone / ns as f32, joint / nj as f32);
+        assert!(
+            stone > joint + 0.15,
+            "{kind:?}: stones {stone} against joints {joint}"
+        );
+    }
+    for (name, m) in [
+        ("plaster", street::plaster_wall(WALL, 5)),
+        ("planks", street::plank_boards(512, 6, None)),
+        ("beam", street::beam_timber(512, 5)),
+        ("lath", street::lath(512, 9)),
+        ("daub", street::daub(512, 4)),
+        ("quoin", street::quoin(512, 3)),
+        ("tiles", street::clay_tiles(512, 3)),
+    ] {
+        let n = m.orm.rgba8.len() / 4;
+        let hs: Vec<f32> = (0..n).map(|i| height(&m, i)).collect();
+        let mu = hs.iter().sum::<f32>() / n as f32;
+        let sd = (hs.iter().map(|h| (h - mu).powi(2)).sum::<f32>() / n as f32).sqrt();
+        assert!(sd > 0.02, "{name}: height varies by only {sd}");
+    }
+}
+
+#[test]
+fn masonry_is_irregular_block_sizes_vary_and_faces_are_not_flat() {
+    for (kind, maps, seed, min_cv) in [
+        (
+            StoneKind::Cobbles,
+            street::cobble_setts(BIG, 1, false),
+            1,
+            0.3,
+        ),
+        (StoneKind::Ashlar, street::ashlar_courses(BIG, 7), 7, 0.4),
+        (StoneKind::Rubble, street::rubble_wall(WALL, 11), 11, 0.4),
+    ] {
+        let n = maps.albedo.width as usize;
+        let ids = street::stone_ids(kind, n as u32, seed);
+        // Area per stone (whole stones only) varies like real masonry, not like a grid.
+        let mut area = std::collections::BTreeMap::<u32, u32>::new();
+        for id in ids.iter().filter(|i| **i > 0) {
+            *area.entry(*id).or_default() += 1;
+        }
+        let a: Vec<f32> = area
+            .values()
+            .filter(|n| **n > 400)
+            .map(|n| *n as f32)
+            .collect();
+        let mu = a.iter().sum::<f32>() / a.len() as f32;
+        let sd = (a.iter().map(|x| (x - mu).powi(2)).sum::<f32>() / a.len() as f32).sqrt();
+        assert!(sd / mu > min_cv, "{kind:?}: block area cv {}", sd / mu);
+        // Faces carry relief: the slope of the normal inside stones (away from the joints) is
+        // not a flat plane; an arris and a joint alone would leave it under this.
+        let (mut sum, mut cnt) = (0.0f32, 0u32);
+        for y in 8..n - 8 {
+            for x in 8..n - 8 {
+                let i = y * n + x;
+                if ids[i] > 0 && ids[i - 6] == ids[i] && ids[i + 6] == ids[i] {
+                    let nx = f32::from(maps.normal.rgba8[i * 4]) / 255.0 * 2.0 - 1.0;
+                    let ny = f32::from(maps.normal.rgba8[i * 4 + 1]) / 255.0 * 2.0 - 1.0;
+                    sum += nx.hypot(ny);
+                    cnt += 1;
+                }
+            }
+        }
+        let face_slope = sum / cnt as f32;
+        assert!(face_slope > 0.04, "{kind:?}: face slope {face_slope}");
+        // Hard edges: the share of texels whose normal leans steeply is small and the joints are
+        // where they are (an edge density band: some, not a soft gradient over everything).
+        let steep =
+            maps.normal.rgba8.chunks(4).filter(|p| p[2] < 170).count() as f32 / (n * n) as f32;
+        assert!(
+            (0.01..0.35).contains(&steep),
+            "{kind:?}: steep share {steep}"
+        );
+    }
 }
