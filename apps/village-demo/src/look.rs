@@ -389,7 +389,8 @@ fn def(s: Surface) -> Def {
             [1.0; 3],
             1.0,
             0.0,
-            [0.0; 3],
+            // A faint sky-blue sheen: the reflection of a dusk sky the pane would otherwise lose.
+            [0.012, 0.018, 0.03],
         ),
         Surface::GlassDark => d(
             "glass",
