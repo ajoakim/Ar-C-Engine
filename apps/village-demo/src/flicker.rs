@@ -495,8 +495,8 @@ mod tests {
         let t = crate::tour::Tour::load(&default_path()).unwrap();
         assert!(!t.repeat && t.linear);
         let windows = t.keys.iter().filter(|k| k.roi.is_some()).count();
-        assert_eq!(windows, 5);
-        assert!(t.keys.windows(2).filter(|w| w[1].t - w[0].t < 0.05).count() >= 4);
+        assert_eq!(windows, 6);
+        assert!(t.keys.windows(2).filter(|w| w[1].t - w[0].t < 0.05).count() >= 5);
         assert!(t.roi_at(0.5).is_some() && t.roi_at(0.0).is_some());
     }
 }

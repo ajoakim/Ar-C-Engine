@@ -47,7 +47,7 @@ fix, and record what you saw in the phase SUMMARY. Review questions, asked of ev
 - Flicker (ADR-0160): `village --flicker default --out target/qa/flicker --size 1280x720 --flicker-max 0.03`
   flies `assets/flicker.ron` (slow passes, well under a pixel of camera motion per frame: the stone
   town wall at 2.5 and 6 m, the church tower from the north street, a plaster wall, a timbered
-  front) and measures the temporal second difference of the luminance, `|L(t-1) - 2 L(t) + L(t+1)|`,
+  front, an oriel's timber side panel: ADR-0165, the fault shows only on an adapter whose depth tie-break moves, so run it on the AMD rig too) and measures the temporal second difference of the luminance, `|L(t-1) - 2 L(t) + L(t+1)|`,
   in the window (`roi` of the pass's first key) of each pass. A filtered picture moves smoothly
   under so small a step and its second difference is near zero; under-sampled detail, a crack
   between two meshes or two faces fighting for a pixel flip from frame to frame. The result is the

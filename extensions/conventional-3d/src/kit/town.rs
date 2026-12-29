@@ -4232,8 +4232,8 @@ mod tests {
     ) -> Vec<(Surface, Surface, bool, f32, Vec3, Vec3)> {
         let mut tris = Vec::new();
         for (s, m) in &parts.0 {
-            for t in m.indices.chunks_exact(3) {
-                let p = [0, 1, 2].map(|k| Vec3::from(m.vertices[t[k] as usize].position));
+            for t in m.indices.as_chunks::<3>().0 {
+                let p = t.map(|i| Vec3::from(m.vertices[i as usize].position));
                 let c = (p[1] - p[0]).cross(p[2] - p[0]);
                 if c.length() > 2e-4 {
                     tris.push(AuditTri {
