@@ -17,7 +17,7 @@ the user's view of a plaster wall with a window box, a stone course, cobbles, a 
 a table). It renders every picture in one session, depth of field off, as a flown window looks.
 Subjects: plaster walls (ochre, green), a stone wall, window boxes, roof tiles, a table with
 chairs, crates and barrels, an ivy cottage with potted bushes, meadow grass, the water edge and
-cobbles for reference. Add a subject when a new material or prop type appears.
+cobbles for reference, the market fountain (round basin, ADR-0167) and chimney smoke at 5 m and 30 m. Add a subject when a new material or prop type appears.
 
 **Look at the pictures yourself** (open them, do not only count pixels) before and after each
 fix, and record what you saw in the phase SUMMARY. Review questions, asked of every picture:

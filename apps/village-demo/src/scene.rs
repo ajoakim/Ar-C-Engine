@@ -382,6 +382,8 @@ impl Village {
                     continue;
                 };
                 let mut it = RenderItem::new(*mesh, pos).with_material(levels[p.level]);
+                // A camera-facing sprite: the quad's +Z is turned to the viewer.
+                it.rotation = scene.camera.orientation * Quat::from_rotation_z(p.roll);
                 it.scale = Vec3::splat(p.radius);
                 scene.items.push(it);
             }
@@ -637,14 +639,32 @@ impl Village {
         self.surfaces = looks.surface.clone();
         self.static_items = scene.items.len();
         self.meshes = Some(crate::physics::Meshes::new(res)?);
-        // Smoke: a unit sphere and a material per alpha level (the transparent pass sorts them).
-        let ball = conventional_3d::procedural::sphere_mesh(1.0, 8, 12);
-        let mesh = res.create_lit_mesh("smoke", &ball.vertices, &ball.indices)?;
+        // Smoke: one camera-facing unit quad, a soft procedural puff texture and a material per
+        // alpha level (the transparent pass sorts them; ADR-0167).
+        let q = |x: f32, y: f32, u: f32, w: f32| VertexPosNormalUv {
+            position: [x, y, 0.0],
+            normal: [0.0, 0.0, 1.0],
+            uv: [u, w],
+        };
+        let mesh = res.create_lit_mesh(
+            "smoke",
+            &[
+                q(-1.0, -1.0, 0.0, 1.0),
+                q(1.0, -1.0, 1.0, 1.0),
+                q(1.0, 1.0, 1.0, 0.0),
+                q(-1.0, 1.0, 0.0, 0.0),
+            ],
+            &[0, 1, 2, 0, 2, 3],
+        )?;
+        let tex = res.create_texture("smoke puff", 128, 128, &crate::anim::smoke_texture(128))?;
         let mut levels = Vec::new();
         for l in 0..crate::anim::LEVELS {
             levels.push(scene.add_material(Material {
-                base_color: [0.42, 0.4, 0.4, crate::anim::level_alpha(l)],
+                base_color: [1.0, 1.0, 1.0, crate::anim::level_alpha(l)],
+                base_color_texture: Some(tex),
                 roughness: 1.0,
+                alpha_blend: true,
+                double_sided: true,
                 ..Material::default()
             })?);
         }
