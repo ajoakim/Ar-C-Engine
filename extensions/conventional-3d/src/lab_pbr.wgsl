@@ -376,7 +376,38 @@ fn tri_plane_uv(t0: u32, o: vec3<f32>, dir: vec3<f32>) -> vec3<f32> {
     return r;
 }
 
-// Closest triangle (Moller-Trumbore), the CPU `mesh_geo`, interpolated at the hit.
+// Edge function of two sheared points in a canonical order (CPU `lab_bvh::edge`).
+fn tri_edge(p: vec2<f32>, q: vec2<f32>) -> f32 {
+    if p.x < q.x || (p.x == q.x && p.y < q.y) {
+        return p.x * q.y - p.y * q.x;
+    }
+    return -(q.x * p.y - q.y * p.x);
+}
+
+// Watertight ray/triangle test (CPU `lab_bvh::tri_hit`, ADR-0164). `k` holds the permutation and
+// `sh` the shear of the ray. Returns (s, bu, bv, hit).
+fn tri_hit(t0: u32, o: vec3<f32>, k: vec3<u32>, sh: vec3<f32>) -> vec4<f32> {
+    let pa = mw3(t0) - o;
+    let pb = mw3(t0 + 12u) - o;
+    let pc = mw3(t0 + 24u) - o;
+    let a = vec2<f32>(pa[k.x] - sh.x * pa[k.z], pa[k.y] - sh.y * pa[k.z]);
+    let b = vec2<f32>(pb[k.x] - sh.x * pb[k.z], pb[k.y] - sh.y * pb[k.z]);
+    let c = vec2<f32>(pc[k.x] - sh.x * pc[k.z], pc[k.y] - sh.y * pc[k.z]);
+    let u = tri_edge(b, c);
+    let v = tri_edge(c, a);
+    let w = tri_edge(a, b);
+    let pos = u >= 0.0 && v >= 0.0 && w >= 0.0;
+    let neg = u <= 0.0 && v <= 0.0 && w <= 0.0;
+    let det = u + v + w;
+    if !(pos || neg) || abs(det) < 1.0e-30 {
+        return vec4<f32>(0.0);
+    }
+    let inv = 1.0 / det;
+    let s = (u * (sh.z * pa[k.z]) + v * (sh.z * pb[k.z]) + w * (sh.z * pc[k.z])) * inv;
+    return vec4<f32>(s, v * inv, w * inv, 1.0);
+}
+
+// Closest triangle, the CPU `mesh_geo`, interpolated at the hit.
 fn mesh_geo(mb: u32, o: vec3<f32>, dir: vec3<f32>, dx: vec3<f32>, dy: vec3<f32>, tri: bool) -> Geo {
     let count = mats[mb + 38u];
     let off = mats[mb + 39u];
@@ -385,31 +416,23 @@ fn mesh_geo(mb: u32, o: vec3<f32>, dir: vec3<f32>, dx: vec3<f32>, dy: vec3<f32>,
     var hit_i = 0u;
     var hit_u = 0.0;
     var hit_v = 0.0;
+    let ad = abs(dir);
+    var kz = 2u;
+    if ad.x >= ad.y && ad.x >= ad.z {
+        kz = 0u;
+    } else if ad.y >= ad.z {
+        kz = 1u;
+    }
+    let k = vec3<u32>((kz + 1u) % 3u, (kz + 2u) % 3u, kz);
+    let sh = vec3<f32>(dir[k.x] / dir[kz], dir[k.y] / dir[kz], 1.0 / dir[kz]);
     for (var i = 0u; i < count; i = i + 1u) {
-        let t0 = off + 36u * i;
-        let a = mw3(t0);
-        let e1 = mw3(t0 + 12u) - a;
-        let e2 = mw3(t0 + 24u) - a;
-        let pv = cross(dir, e2);
-        let det = dot(e1, pv);
-        if abs(det) >= 1.0e-12 {
-            let inv = 1.0 / det;
-            let tv = o - a;
-            let bu = dot(tv, pv) * inv;
-            if bu >= 0.0 && bu <= 1.0 {
-                let qv = cross(tv, e1);
-                let bv = dot(dir, qv) * inv;
-                if bv >= 0.0 && bu + bv <= 1.0 {
-                    let s = dot(e2, qv) * inv;
-                    if s > 1.0e-4 && s < best {
-                        best = s;
-                        found = true;
-                        hit_i = i;
-                        hit_u = bu;
-                        hit_v = bv;
-                    }
-                }
-            }
+        let h = tri_hit(off + 36u * i, o, k, sh);
+        if h.w > 0.5 && h.x > 1.0e-4 && h.x < best {
+            best = h.x;
+            found = true;
+            hit_i = i;
+            hit_u = h.y;
+            hit_v = h.z;
         }
     }
     var g: Geo;

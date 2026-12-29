@@ -15,29 +15,54 @@ const PAD: f32 = 1e-4;
 /// Most triangles in a leaf.
 const LEAF: usize = 4;
 
-/// Moller-Trumbore for one triangle: `(s, bu, bv)` of the hit with `s > 1e-4`.
+/// Edge function of the two sheared points, evaluated in a canonical order of the points so the
+/// two triangles sharing an edge get exactly opposite values from the same expression on the same
+/// operands (a fused multiply-add or not, the same code gives the same bits).
+fn edge(p: [f32; 2], q: [f32; 2]) -> f32 {
+    if p[0] < q[0] || (p[0] == q[0] && p[1] < q[1]) {
+        p[0] * q[1] - p[1] * q[0]
+    } else {
+        -(q[0] * p[1] - q[1] * p[0])
+    }
+}
+
+/// Watertight ray/triangle test (Woop, Benthin, Wald 2013, ADR-0164) for one triangle:
+/// `(s, bu, bv)` of the hit with `s > 1e-4`. The vertices are moved to the ray origin, the axes
+/// permuted so the ray runs along the dominant one and the other two sheared to the ray; the hit
+/// is inside when the three edge functions have one sign (zero counts for both). A ray through a
+/// shared edge or vertex therefore lands in at least one of the neighbours on every adapter,
+/// which Moller-Trumbore, whose edge tests round differently per triangle, did not (the RADV
+/// parity failure of the model scene).
 pub(crate) fn tri_hit(tri: &[LabVertex; 3], o: Vec3, dir: Vec3) -> Option<(f32, f32, f32)> {
-    let a = Vec3::from(tri[0].p);
-    let e1 = Vec3::from(tri[1].p) - a;
-    let e2 = Vec3::from(tri[2].p) - a;
-    let pv = dir.cross(e2);
-    let det = e1.dot(pv);
-    if det.abs() < 1e-12 {
+    let ad = dir.abs();
+    let kz = if ad.x >= ad.y && ad.x >= ad.z {
+        0
+    } else if ad.y >= ad.z {
+        1
+    } else {
+        2
+    };
+    let (kx, ky) = ((kz + 1) % 3, (kz + 2) % 3);
+    if dir[kz] == 0.0 {
+        return None;
+    }
+    let (sx, sy, sz) = (dir[kx] / dir[kz], dir[ky] / dir[kz], 1.0 / dir[kz]);
+    let shear = |v: [f32; 3]| {
+        let a = Vec3::from(v) - o;
+        ([a[kx] - sx * a[kz], a[ky] - sy * a[kz]], sz * a[kz])
+    };
+    let ((a, az), (b, bz), (c, cz)) = (shear(tri[0].p), shear(tri[1].p), shear(tri[2].p));
+    let (u, v, w) = (edge(b, c), edge(c, a), edge(a, b));
+    if !((u >= 0.0 && v >= 0.0 && w >= 0.0) || (u <= 0.0 && v <= 0.0 && w <= 0.0)) {
+        return None;
+    }
+    let det = u + v + w;
+    if det.abs() < 1e-30 {
         return None;
     }
     let inv = 1.0 / det;
-    let tv = o - a;
-    let bu = tv.dot(pv) * inv;
-    if !(0.0..=1.0).contains(&bu) {
-        return None;
-    }
-    let qv = tv.cross(e1);
-    let bv = dir.dot(qv) * inv;
-    if bv < 0.0 || bu + bv > 1.0 {
-        return None;
-    }
-    let s = e2.dot(qv) * inv;
-    (s > 1e-4).then_some((s, bu, bv))
+    let s = (u * az + v * bz + w * cz) * inv;
+    (s > 1e-4).then_some((s, v * inv, w * inv))
 }
 
 /// Texture coordinate where the ray meets the plane of `tri` (barycentrics unchecked, so it also
