@@ -87,11 +87,11 @@ pub(crate) fn pipe_clip(p: &mut Parts, y: f32) {
         TILE,
     );
     m.append_at(&band, v(0.0, y, AXIS));
-    // The stem from the band back to the plate on the wall; its end stays inside the band ring
-    // and 2.5 mm clear of a timber face 3.6 cm out from the wall (no coplanar face).
+    // The stem from the band back to the plate on the wall; its end is buried in the pipe on its axis,
+    // so its end face is coplanar with no timber face (frame faces stand 3.2 to 4 cm out).
     m.cuboid(
         v(-0.011, y - 0.012, 0.004),
-        v(0.011, y + 0.012, STANDOFF - 0.0015),
+        v(0.011, y + 0.012, AXIS),
         TILE,
     );
     m.cuboid(v(-0.03, y - 0.03, -0.006), v(0.03, y + 0.03, 0.0125), TILE);
