@@ -939,7 +939,7 @@ mod tests {
                 .map(|v| v.uv)
                 .collect()
         };
-        let seam = uv_at(0.3, 1.0);
+        let seam = uv_at(0.3, 0.0);
         assert_eq!(seam.len(), 2);
         assert_eq!(seam[0], seam[1]);
     }
