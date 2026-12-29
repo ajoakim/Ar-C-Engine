@@ -213,7 +213,7 @@ pub fn shore_segments() -> Vec<([f32; 2], [f32; 2])> {
                     hits.push([pa[0] + (pb[0] - pa[0]) * t, pa[1] + (pb[1] - pa[1]) * t]);
                 }
             }
-            for pair in hits.chunks_exact(2) {
+            for pair in hits.as_chunks::<2>().0 {
                 out.push((pair[0], pair[1]));
             }
         }
@@ -2070,9 +2070,9 @@ mod tests {
         for (a, b) in &segs {
             for p in [a, b] {
                 assert!(
-                    height(p[0], p[1]).abs() < 0.25,
+                    ground_mesh(p[0], p[1]).abs() < 0.01,
                     "{p:?} {}",
-                    height(p[0], p[1])
+                    ground_mesh(p[0], p[1])
                 );
             }
         }
