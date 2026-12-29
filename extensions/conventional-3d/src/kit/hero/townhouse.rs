@@ -41,6 +41,28 @@ pub(crate) struct Win {
     pub seed: u32,
 }
 
+/// The stretch of wall along x that a window takes, with its frame and open shutters.
+fn win_block(w: &Win) -> (f32, f32) {
+    let hw = w.rect.w * 0.5
+        + 0.25
+        + if w.shutters == Some(true) {
+            w.rect.w
+        } else {
+            0.0
+        };
+    (w.cx - hw, w.cx + hw)
+}
+
+/// The first of `base + offs` where a fitting whose parts span `lo..hi` along x (its bounds, 10 cm
+/// of margin added) meets none of `blocks`.
+fn clear_x(base: f32, offs: &[f32], blocks: &[(f32, f32)], (lo, hi): (f32, f32)) -> Option<f32> {
+    offs.iter().map(|o| base + o).find(|x| {
+        blocks
+            .iter()
+            .all(|b| x + hi + 0.1 < b.0 || x + lo - 0.1 > b.1)
+    })
+}
+
 /// The door of a wall.
 #[derive(Clone)]
 pub(crate) struct Dr {
@@ -158,10 +180,19 @@ pub(crate) fn build_wall(plan: &WallPlan, rigid: &mut Vec<(Vec3, Vec3)>) -> Part
             v(w.cx - hw, w.sill - 0.35, -1.25),
             v(w.cx + hw, w.sill + w.rect.h + 0.5, 0.45),
         ));
+        let (b0, b1) = win_block(w);
+        p.keepout(
+            v(b0, w.sill - 0.1, -0.3),
+            v(b1, w.sill + w.rect.h + 0.25, 0.3),
+        );
     }
     if let Some(d) = &plan.door {
         p.place_at(&door_styled(&d.spec, &d.style), v(d.cx, STEP, 0.0));
         let hw = d.spec.rect.w * 0.5 + 0.35;
+        p.keepout(
+            v(d.cx - hw + 0.15, 0.0, -0.3),
+            v(d.cx + hw - 0.15, STEP + d.spec.rect.h + 0.3, 0.3),
+        );
         rigid.push((
             v(d.cx - hw, 0.0, -1.2),
             v(d.cx + hw, STEP + d.spec.rect.h + 0.6, 0.55),
@@ -241,6 +272,17 @@ pub(crate) fn build_with(h: &House, roofed: bool) -> Built {
     let mut ys = Vec::new();
     let mut top_front = h.d * 0.5;
     let mut top_right = h.w * 0.5;
+    // Where the openings (with open shutters and frames) stand along each wall, so a pipe, a
+    // lantern or a sign is hung in a clear stretch of wall: along the front from `x0`, along the
+    // right wall from the front corner, along the left wall from the back corner.
+    let mut front_blocks: Vec<(f32, f32)> = Vec::new();
+    let mut right_blocks: Vec<(f32, f32)> = Vec::new();
+    let mut left_blocks: Vec<(f32, f32)> = Vec::new();
+    // The corners are blocked too: a bracket plate there would share a plane with the side wall.
+    let mut ground_blocks: Vec<(f32, f32)> = vec![
+        (f32::MIN, x0 + 0.3),
+        (h.w * 0.5 + h.right[0] - 0.3, f32::MAX),
+    ];
     for k in 0..n {
         let hk = h.storeys[k];
         ys.push(y0);
@@ -294,6 +336,21 @@ pub(crate) fn build_with(h: &House, roofed: bool) -> Built {
                 continue;
             }
             wins.push(mk(cx, sill, rect, i));
+        }
+        for w in &wins {
+            let b = win_block(w);
+            front_blocks.push(b);
+            if k == 0 {
+                ground_blocks.push((b.0 + x0, b.1 + x0));
+            }
+        }
+        if let Some(d) = &door {
+            let hw = d.spec.rect.w * 0.5 + 0.2;
+            front_blocks.push((d.cx - hw, d.cx + hw));
+            ground_blocks.push((x0 + d.cx - hw, x0 + d.cx + hw));
+        }
+        if let (1, Some(ox)) = (k, h.oriel) {
+            front_blocks.push((ox - x0 - 1.4, ox - x0 + 1.4));
         }
         let plan = WallPlan {
             len: front_len,
@@ -373,6 +430,14 @@ pub(crate) fn build_with(h: &House, roofed: bool) -> Built {
                     })
                 })
                 .collect();
+            for w in &wins {
+                let b = win_block(w);
+                if yaw > 0.0 && is_side {
+                    right_blocks.push((b.0 - h.front[k], b.1 - h.front[k]));
+                } else if is_side {
+                    left_blocks.push(b);
+                }
+            }
             let plan = WallPlan {
                 len,
                 h: hk,
@@ -564,6 +629,7 @@ pub(crate) fn build_with(h: &House, roofed: bool) -> Built {
     // Fittings on the ground front: sign, lantern, downpipe.
     let (gx0, gzf) = (x0, h.d * 0.5);
     let door_x = gx0 + (h.w * h.door_x).clamp(1.0, h.w - 1.0);
+    let mut sign_x = None;
     if let Some(e) = h.sign {
         let s = metal::sign(e, h.seed);
         let side = if door_x < 0.0 { 1.0 } else { -1.0 };
@@ -575,7 +641,16 @@ pub(crate) fn build_with(h: &House, roofed: bool) -> Built {
                 0.1
             };
         let y = (ceiling - s.bounds().1.y).min(2.55);
-        out.place_at(&s, v(door_x + side * 1.5, y, gzf));
+        // In a clear stretch of the ground front (bracket arm and board), or none.
+        if let Some(sx) = clear_x(
+            door_x,
+            &[side * 1.5, side * 1.9, -side * 1.6, -side * 2.0],
+            &ground_blocks,
+            (s.bounds().0.x, s.bounds().1.x),
+        ) {
+            sign_x = Some((sx + s.bounds().0.x, sx + s.bounds().1.x));
+            out.place_at(&s, v(sx, y, gzf));
+        }
     }
     if h.bench {
         // A bench against the wall beside the door: seat and two legs of oak.
@@ -598,19 +673,36 @@ pub(crate) fn build_with(h: &House, roofed: bool) -> Built {
     if h.lantern {
         let side = if door_x < 0.0 { -1.0 } else { 1.0 };
         let l = metal::lantern(LanternKind::Wall);
-        let at = v(door_x + side * 1.0, 2.5, gzf);
-        out.place_at(&l, at);
-        lamps.push(at + v(0.0, -0.2, 0.3));
+        // Bracket arm and lamp, by their bounds: never over a window, its shutters or the sign.
+        let mut blocks = ground_blocks.clone();
+        blocks.extend(sign_x);
+        if let Some(x) = clear_x(
+            door_x,
+            &[
+                side * 1.0,
+                side * 1.25,
+                -side * 1.0,
+                -side * 1.25,
+                side * 1.5,
+            ],
+            &blocks,
+            (l.bounds().0.x, l.bounds().1.x),
+        ) {
+            let at = v(x, 2.5, gzf);
+            out.place_at(&l, at);
+            lamps.push(at + v(0.0, -0.2, 0.3));
+        }
     }
     if let Some(p) = h.pipe {
         let wall_top = top - 0.1;
-        let (frame, off, glen) = match p {
+        let (frame, blocks, wall_len, glen) = match p {
             PipeAt::FrontLeft => (
                 Frame {
                     yaw: 0.0,
                     at: v(x0, 0.0, top_front),
                 },
-                0.45,
+                &front_blocks,
+                top_right - x0,
                 (top_right - x0 - 0.9).max(1.0),
             ),
             PipeAt::RightFront => (
@@ -618,7 +710,8 @@ pub(crate) fn build_with(h: &House, roofed: bool) -> Built {
                     yaw: FRAC_PI_2,
                     at: v(top_right, 0.0, h.d * 0.5 - t),
                 },
-                0.45,
+                &right_blocks,
+                h.d,
                 (h.d - 0.9).max(1.0),
             ),
             PipeAt::LeftBack => (
@@ -626,17 +719,29 @@ pub(crate) fn build_with(h: &House, roofed: bool) -> Built {
                     yaw: -FRAC_PI_2,
                     at: v(x0, 0.0, zb + t),
                 },
-                0.45,
+                &left_blocks,
+                h.d,
                 (h.d - 0.9).max(1.0),
             ),
         };
-        let mut local = Parts::new();
-        local.place_at(
-            &metal::downpipe(wall_top - 0.15, h.seed),
-            v(off, wall_top, 0.0),
-        );
-        local.place_at(&metal::gutter(glen, h.seed), v(off, wall_top, 0.0));
-        frame.put(&mut out, &local);
+        // The pipe (and its clips) hang in a stretch of wall with no window, shutter or door
+        // in front of it: the first such place from the corner, none if the wall has none.
+        let offs: Vec<f32> = (0..)
+            .map(|i| 0.45 + 0.05 * i as f32)
+            .take_while(|o| *o < wall_len - 0.45)
+            .collect();
+        if let Some(off) = clear_x(0.0, &offs, blocks, (-0.12, 0.12)) {
+            let mut local = Parts::new();
+            local.place_at(
+                &metal::downpipe(wall_top - 0.15, h.seed),
+                v(off, wall_top, 0.0),
+            );
+            local.place_at(
+                &metal::gutter(glen.min(wall_len - off - 0.45).max(1.0), h.seed),
+                v(off, wall_top, 0.0),
+            );
+            frame.put(&mut out, &local);
+        }
     }
     let spec = TownSpec {
         width: h.w,

@@ -92,6 +92,11 @@ pub struct Meta {
     pub hangs: Vec<Contact>,
     /// Round parts (R32).
     pub rounds: Vec<Round>,
+    /// Where wall fittings (downpipe clips, lantern and sign brackets) are fixed to a wall (R36).
+    pub mounts: Vec<Vec3>,
+    /// Boxes (low, high) of the openings of a wall with their frames and open shutters: no
+    /// mount may stand in one (R36).
+    pub keepouts: Vec<(Vec3, Vec3)>,
 }
 
 /// The painted emblems of signs and banners (R29): one cell each of the atlas in `texgen::emblems`.

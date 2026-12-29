@@ -181,24 +181,26 @@ pub(crate) fn bezier(p: [Vec3; 4], n: u32) -> Vec<Vec3> {
         .collect()
 }
 
-/// A wall plate (1.6 cm thick, its back 6 mm inside the wall) centred on `at` with four domed
+/// A wall plate (1.85 cm thick, its back 6 mm inside the wall, its face 2.5 mm clear of a 1 cm
+/// plaster patch) centred on `at` with four domed
 /// rivets, declared as a fixing against the wall.
 pub(crate) fn wall_plate(p: &mut Parts, at: Vec3, half: f32) {
     let m = p.on(Surface::Iron);
     m.cuboid(
         at + Vec3::new(-half, -half, -0.006),
-        at + Vec3::new(half, half, 0.01),
+        at + Vec3::new(half, half, 0.0125),
         TILE,
     );
     for (sx, sy) in [(-1.0f32, -1.0f32), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
         rivet(
             m,
-            at + Vec3::new(sx * half * 0.62, sy * half * 0.62, 0.01),
+            at + Vec3::new(sx * half * 0.62, sy * half * 0.62, 0.0125),
             Vec3::Z,
             0.008,
         );
     }
     p.hang(at, -Vec3::Z);
+    p.mount(at);
 }
 
 /// A finial ball of radius `r` closing a bar that ends at `at` and leaves along `dir`.

@@ -54,7 +54,9 @@ fn hollow_pipe(m: &mut MeshBuilder, path: &[Vec3], r_out: f32, r_in: f32, sides:
             .collect()
     };
     let (outer, inner) = (rings(r_out), rings(r_in));
-    skin(m, &outer, TILE, false, true);
+    // A 10 cm pipe carries the wear map at a quarter of the usual size: the blotches stay
+    // blotches of a few centimetres, not polka dots as wide as the pipe.
+    skin(m, &outer, TILE * 0.5, false, true);
     skin(m, &inner, TILE, true, true);
     let last = path.len() - 1;
     skin(
@@ -92,11 +94,12 @@ pub(crate) fn pipe_clip(p: &mut Parts, y: f32) {
         v(0.011, y + 0.012, STANDOFF - 0.0015),
         TILE,
     );
-    m.cuboid(v(-0.03, y - 0.03, -0.006), v(0.03, y + 0.03, 0.008), TILE);
+    m.cuboid(v(-0.03, y - 0.03, -0.006), v(0.03, y + 0.03, 0.0125), TILE);
     for sx in [-1.0f32, 1.0] {
-        rivet(m, v(sx * 0.018, y, 0.008), Vec3::Z, 0.007);
+        rivet(m, v(sx * 0.018, y, 0.0125), Vec3::Z, 0.007);
     }
     p.hang(v(0.0, y, 0.0), -Vec3::Z);
+    p.mount(v(0.0, y, 0.0));
 }
 
 /// The rainwater head: a flared box on the wall, open on top (soot inside) with a lip, and a plate

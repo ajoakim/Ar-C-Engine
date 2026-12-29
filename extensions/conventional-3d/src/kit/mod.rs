@@ -229,6 +229,16 @@ impl Parts {
         self.1.hangs.push(Contact { at, dir });
     }
 
+    /// Declare a wall fixing at `at` (R36).
+    pub fn mount(&mut self, at: Vec3) {
+        self.1.mounts.push(at);
+    }
+
+    /// Declare the box of an opening with its frame and shutters (R36).
+    pub fn keepout(&mut self, lo: Vec3, hi: Vec3) {
+        self.1.keepouts.push((lo, hi));
+    }
+
     /// Declare a round part with `segments` around (R32).
     pub fn round(&mut self, kind: RoundKind, segments: u32) {
         self.1.rounds.push(Round { kind, segments });
@@ -250,6 +260,22 @@ impl Parts {
             dir: rotation * c.dir,
         }));
         self.1.rounds.extend_from_slice(&other.1.rounds);
+        self.1
+            .mounts
+            .extend(other.1.mounts.iter().map(|m| moved(*m)));
+        self.1
+            .keepouts
+            .extend(other.1.keepouts.iter().map(|(lo, hi)| {
+                let corners = (0..8).map(|k| {
+                    moved(Vec3::new(
+                        if k & 1 == 0 { lo.x } else { hi.x },
+                        if k & 2 == 0 { lo.y } else { hi.y },
+                        if k & 4 == 0 { lo.z } else { hi.z },
+                    ))
+                });
+                let init = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
+                corners.fold(init, |(a, b), c| (a.min(c), b.max(c)))
+            }));
     }
 
     /// Append every part of `other` moved by `at`.
@@ -262,10 +288,17 @@ impl Parts {
     #[must_use]
     pub fn scaled(&self, k: f32) -> Self {
         let mut out = self.clone();
-        for m in out.0.values_mut() {
+        for (surface, m) in &mut out.0 {
+            // An atlas card maps one whole cell: its uv is not a world-size tiling.
+            let atlas = matches!(
+                surface,
+                Surface::LeafIvy | Surface::LeafRose | Surface::LeafHedge
+            );
             for v in &mut m.vertices {
                 v.position = v.position.map(|c| c * k);
-                v.uv = v.uv.map(|c| c * k);
+                if !atlas {
+                    v.uv = v.uv.map(|c| c * k);
+                }
             }
         }
         for e in &mut out.1.ends {
@@ -273,6 +306,12 @@ impl Parts {
         }
         for c in &mut out.1.hangs {
             c.at *= k;
+        }
+        for m in &mut out.1.mounts {
+            *m *= k;
+        }
+        for (lo, hi) in &mut out.1.keepouts {
+            (*lo, *hi) = (*lo * k, *hi * k);
         }
         out
     }

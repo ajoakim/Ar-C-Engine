@@ -138,6 +138,11 @@ pub fn generic_checks() -> Vec<Check> {
         ),
         c("R4", "no part ends inside a wall", free_ends),
         c("R5", "no floaters", floaters),
+        c(
+            "R36",
+            "no wall fitting in an opening",
+            mounts_clear_of_openings,
+        ),
         c("R32", "minimum segment counts", segment_minimums),
         c("R16", "wood texels are isotropic", wood_isotropy),
         c("F", "texel density band", texel_density),
@@ -403,6 +408,26 @@ fn supported_in(s: &Subject, p: Vec3, dir: Vec3) -> bool {
     supported(&s.parts, p, dir) || s.context.as_ref().is_some_and(|c| supported(c, p, dir))
 }
 
+/// R36: no declared wall fixing (a downpipe clip, a bracket plate) stands inside the box of an
+/// opening: its window or door with the frame and the open shutters, 30 cm in and out of the wall.
+fn mounts_clear_of_openings(s: &Subject) -> Vec<Finding> {
+    let m = &s.parts.1;
+    m.mounts
+        .iter()
+        .flat_map(|p| {
+            m.keepouts
+                .iter()
+                .filter(|(lo, hi)| p.cmpge(*lo).all() && p.cmple(*hi).all())
+                .map(move |_| {
+                    finding(
+                        "R36",
+                        format!("a wall fitting stands in an opening at {p:.2?}"),
+                    )
+                })
+        })
+        .collect()
+}
+
 /// R4: every declared free end without a terminal is within 2 cm of a surface other than its own
 /// end face.
 fn free_ends(s: &Subject) -> Vec<Finding> {
@@ -598,6 +623,26 @@ mod tests {
             Vec3::new(0.0, 0.0, 0.03),
         );
         assert_eq!(count(Subject::new("t", apart), "COPLANAR"), 0);
+    }
+
+    #[test]
+    fn a_wall_fitting_in_an_opening_is_found() {
+        let at = |x: f32| {
+            let mut p = Parts::new();
+            p.keepout(Vec3::new(-0.8, 1.0, -0.3), Vec3::new(0.8, 2.4, 0.3));
+            p.mount(Vec3::new(x, 1.5, 0.0));
+            Subject::new("t", p)
+        };
+        assert_eq!(count(at(0.5), "R36"), 1); // a clip on the shutter
+        assert_eq!(count(at(1.2), "R36"), 0); // beside the window
+        // A rotated placement moves the box with the mount.
+        let mut q = Parts::new();
+        q.place(
+            &at(0.5).parts,
+            engine_sdk::Quat::from_rotation_y(1.0),
+            Vec3::new(3.0, 0.0, 0.0),
+        );
+        assert_eq!(count(Subject::new("t", q), "R36"), 1);
     }
 
     #[test]
