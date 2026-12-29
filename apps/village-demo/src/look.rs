@@ -297,7 +297,8 @@ fn def(s: Surface) -> Def {
         Surface::ShutterGreen => boards(MapKind::PlanksGreen, [1.0; 3]),
         Surface::ShutterBlue => boards(MapKind::PlanksBlue, [1.0; 3]),
         Surface::Lath => boards(MapKind::Lath, [1.0; 3]),
-        Surface::SignBoard => boards(MapKind::SignBoard, [1.0; 3]),
+        // Aged paint: a notch under the atlas's fresh colours.
+        Surface::SignBoard => boards(MapKind::SignBoard, [0.72, 0.7, 0.68]),
         Surface::Thatch => d("thatch", Src::Straw, [1.0, 0.95, 0.8], 1.0, 0.0, [0.0; 3]),
         Surface::Tile => Def {
             normal_strength: 1.3,
