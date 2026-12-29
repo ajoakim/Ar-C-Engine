@@ -135,7 +135,11 @@ pub fn fountain(r: f32) -> Parts {
         let n = 96u32;
         for k in 0..n {
             let (a0, a1) = (TAU * k as f32 / n as f32, TAU * (k + 1) as f32 / n as f32);
-            let top = |a: f32| 0.28 + 0.03 + 0.26 * noise1(11, a * 5.0).powf(1.6);
+            let top = |a: f32| 0.28 + 0.04 + 0.24 * noise1(11, a * 5.0).powf(2.2);
+            // Patches, not a ribbon: skip the stretches where a slow noise is low.
+            if noise1(23, (a0 + a1) * 1.5) < 0.42 {
+                continue;
+            }
             let (t0, t1) = (top(a0), top(a1));
             let rr = r + 0.052;
             let q = |a: f32, y: f32| v(rr * a.cos(), y, rr * a.sin());

@@ -321,7 +321,7 @@ pub fn slate(size: u32, seed: u32) -> MaterialMaps {
         let col = cu.floor() as i32;
         let (fu, fv) = (cu - col as f32, v * rows as f32 - row as f32);
         let id = hash(col.rem_euclid(cols), row, seed);
-        let ledge = smooth(((fv - 0.88) / 0.12).clamp(0.0, 1.0));
+        let ledge = smooth(((fv - 0.78) / 0.22).clamp(0.0, 1.0));
         let gap = 1.0 - smooth((((fu.min(1.0 - fu)) - 0.0) / 0.06).clamp(0.0, 1.0));
         let flake = fbm(u, v, 40, 40, 3, seed ^ 5);
         *h =
@@ -333,7 +333,7 @@ pub fn slate(size: u32, seed: u32) -> MaterialMaps {
         *r = 0.52 + 0.2 * flake;
         *ao = 1.0 - 0.5 * ledge - 0.4 * gap;
     });
-    f.finish(1.2)
+    f.finish(0.8)
 }
 
 /// Dark oak planks with long grain and a few knots; grain runs along `v`.
