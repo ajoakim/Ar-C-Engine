@@ -120,6 +120,9 @@ pub struct TownSpec {
     /// How far the walls pillow and sag between their corners, metres (v1.39): a smooth, seeded
     /// displacement of the wall planes, tessellated so it shows in the silhouette and the shading.
     pub bulge: f32,
+    /// Height up to which the walls are masonry (0 for none): stone does not pillow, so the bulge
+    /// fades in only above it (fixlist 109, 018, 019: stone courses tilted and a crack opened).
+    pub masonry_to: f32,
     /// A gabled wall dormer (a Zwerchhaus, v1.40) on the front eave line, centred at this x from
     /// the middle: its front stands flush with the eave and its ridge runs back to meet the main
     /// slope. Only on a gabled roof whose ridge runs along the street.
@@ -211,6 +214,7 @@ impl TownSpec {
             shed: h(29) > 0.7,
             bay: None,
             bulge: (0.08 + 0.12 * h(30)) * CROOKED,
+            masonry_to: 0.0,
             zwerch: None,
             seed,
         }
@@ -2231,7 +2235,14 @@ fn bulge_at(p: Vec3, spec: &TownSpec, top: f32) -> Vec3 {
             + 0.38 * (y * 1.7 + u * 0.35 + h(k + 2)).sin()
             + 0.25 * (u * 2.2 + y * 1.9 + h(k + 3)).sin()
     };
-    let k = spec.bulge * band(p.y);
+    // Stone does not pillow: the bulge fades in above the masonry storey.
+    let stone = if spec.masonry_to > 0.0 {
+        let t = ((p.y - spec.masonry_to) / 0.8).clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    } else {
+        1.0
+    };
+    let k = spec.bulge * band(p.y) * stone;
     Vec3::new(
         k * field(p.z, p.y, 4) * (p.x / w).clamp(-1.0, 1.0),
         0.0,
@@ -4051,6 +4062,22 @@ mod tests {
         kept.cuboid(v(0.0, 0.0, 0.0), v(8.0, 3.0, 0.3), 1.0);
         subdivide(&mut kept, 1.5, &|_, _| true);
         assert_eq!(kept.triangles(), 12);
+    }
+
+    #[test]
+    fn a_masonry_storey_does_not_bulge() {
+        let mut spec = TownSpec::from_seed(7, 6.0, 8.0, 3);
+        spec.bulge = 0.2;
+        let top = spec.wall_top();
+        let probe = |spec: &TownSpec, y: f32| {
+            (0..40)
+                .map(|i| bulge_at(Vec3::new(-3.0 + i as f32 * 0.15, y, 4.0), spec, top).length())
+                .fold(0.0f32, f32::max)
+        };
+        assert!(probe(&spec, 2.0) > 0.02, "a plaster wall bulges at 2 m");
+        spec.masonry_to = 2.9;
+        assert!(probe(&spec, 2.0) < 1e-6, "a stone storey does not");
+        assert!(probe(&spec, 5.0) > 0.02, "the plaster above it does");
     }
 
     #[test]
