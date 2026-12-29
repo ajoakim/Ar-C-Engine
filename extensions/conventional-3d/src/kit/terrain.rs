@@ -97,7 +97,7 @@ pub fn ribbon(
 
 /// A worn footpath along `points` (x, z), `width` wide on average, draped on `height` plus `lift`,
 /// UV in metres over `tile`. The two edges wander independently by up to 35 percent of the width
-/// (smooth noise along the path, so the verge looks trodden, not ruled) and the ends taper, so a
+/// (smooth noise along the path, so the verge looks trodden, not ruled) and the far end tapers, so a
 /// path laid under a slightly wider one of another ground reads as worn into the grass.
 #[must_use]
 pub fn worn_path(
@@ -144,7 +144,8 @@ pub fn worn_path(
         );
         let dir = Vec3::new(r[0] - q[0], 0.0, r[1] - q[1]).normalize_or_zero();
         let side = Vec3::new(-dir.z, 0.0, dir.x);
-        let taper = ((a / 2.0).min((along - a) / 2.0)).clamp(0.25, 1.0);
+        // Only the far end tapers: the start joins paving at full width, not in a wedge.
+        let taper = ((along - a) / 2.0).clamp(0.25, 1.0);
         let edge = |s: f32, salt: u32| {
             let half = width * 0.5 * (0.65 + 0.7 * noise(a / 2.5, salt)) * taper;
             let (x, z) = (p[0] + side.x * half * s, p[1] + side.z * half * s);
