@@ -239,6 +239,7 @@ pub fn street_audit() -> (String, usize) {
             ));
         }
     }
+    findings.extend(fixtures_in_walls(crate::world::fixtures()));
     // R37: each end of a string of bunting is fixed to a facade: outside every building's
     // footprint (not in a wall) and within 0.5 m of one (not floating in the street).
     if crate::world::bunting().len() < 3 {
@@ -279,6 +280,40 @@ pub fn street_audit() -> (String, usize) {
         ));
     }
     (text, findings.len())
+}
+
+/// R38: nothing placed on the street (stall, awning, cloth, prop) reaches into a building: no
+/// vertex above the ground lies inside a ground-storey footprint (a jetty leaves room under it).
+#[must_use]
+pub fn fixtures_in_walls(fixtures: &[crate::world::Fix]) -> Vec<(String, String, String)> {
+    use conventional_3d::kit::street;
+    let blds = crate::world::buildings();
+    let mut out = Vec::new();
+    for (i, f) in fixtures.iter().enumerate() {
+        let parts = match f.what {
+            crate::world::Fixture::Prop(kind) => street::prop(kind, f.seed),
+            crate::world::Fixture::Stall => street::market_stall(2.8, 1.8, f.seed),
+        };
+        let (sn, cs) = f.yaw.sin_cos();
+        let n = parts
+            .0
+            .values()
+            .flat_map(|m| m.vertices.iter())
+            .filter(|v| {
+                let [x, y, z] = v.position;
+                let (wx, wz) = (f.at[0] + cs * x + sn * z, f.at[1] - sn * x + cs * z);
+                y > 0.3 && blds.iter().any(|q| q.contains_at(wx, wz, 0.0, false))
+            })
+            .count();
+        if n > 0 {
+            out.push((
+                format!("fixture {i} {:?} at {:.1},{:.1}", f.what, f.at[0], f.at[1]),
+                "R38".into(),
+                format!("{n} vertices inside a building"),
+            ));
+        }
+    }
+    out
 }
 
 /// Banding of a smooth area: the share of the rectangle's pixels that lie on a contour step, that
@@ -383,6 +418,26 @@ impl std::fmt::Display for Stats {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_stall_moved_into_a_wall_is_found() {
+        use crate::world::{Fix, Fixture};
+        // Into the town hall (at -5.8, -15.5, half 7.2 x 5.5) from the street.
+        let inside = Fix {
+            what: Fixture::Stall,
+            at: [-5.8, -15.5],
+            yaw: 0.0,
+            seed: 70,
+        };
+        let clear = Fix {
+            what: Fixture::Stall,
+            at: [-9.6, 6.0],
+            yaw: std::f32::consts::FRAC_PI_2,
+            seed: 70,
+        };
+        assert_eq!(fixtures_in_walls(&[inside]).len(), 1);
+        assert!(fixtures_in_walls(&[clear]).is_empty());
+    }
+
     use super::*;
 
     fn frame(w: u32, h: u32, f: impl Fn(u32, u32) -> u8) -> Frame {

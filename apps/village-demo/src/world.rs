@@ -400,9 +400,17 @@ impl Placed {
     /// Half sizes (x, z) of the footprint before turning (the walls, not the eaves).
     #[must_use]
     pub fn half(&self) -> [f32; 2] {
+        self.half_at(true)
+    }
+
+    /// The half extents of the footprint: with the jetties of the upper floors, or (`jetties` false)
+    /// the ground storey's walls only, where a stall may stand under the overhang.
+    #[must_use]
+    pub fn half_at(&self, jetties: bool) -> [f32; 2] {
+        let j = |jetty: f32| if jetties { jetty } else { 0.0 };
         match &self.kind {
-            Kind::House(s) => [s.width * 0.5, s.depth * 0.5 + s.jetty],
-            Kind::Tavern(s) | Kind::Barn(s) => [s.width * 0.5, s.depth * 0.5 + s.jetty],
+            Kind::House(s) => [s.width * 0.5, s.depth * 0.5 + j(s.jetty)],
+            Kind::Tavern(s) | Kind::Barn(s) => [s.width * 0.5, s.depth * 0.5 + j(s.jetty)],
             Kind::Church => [CHURCH_HALF[0], CHURCH_HALF[1]],
             Kind::Rathaus => RATHAUS_HALF,
             Kind::Mill => [5.8, 4.1],
@@ -424,11 +432,17 @@ impl Placed {
     /// Whether the point (x, z) is inside the footprint grown by `margin`.
     #[must_use]
     pub fn contains(&self, x: f32, z: f32, margin: f32) -> bool {
+        self.contains_at(x, z, margin, true)
+    }
+
+    /// [`Self::contains`] by the footprint [`Self::half_at`] gives.
+    #[must_use]
+    pub fn contains_at(&self, x: f32, z: f32, margin: f32, jetties: bool) -> bool {
         let (dx, dz) = (x - self.at[0], z - self.at[1]);
         let (s, c) = self.yaw.sin_cos();
         // Into the building's frame: the inverse of "turn by yaw".
         let (lx, lz) = (c * dx - s * dz, s * dx + c * dz);
-        let h = self.half();
+        let h = self.half_at(jetties);
         lx.abs() < h[0] + margin && lz.abs() < h[1] + margin
     }
 }
@@ -1184,7 +1198,7 @@ pub fn fixtures() -> &'static [Fix] {
             }
         }
         // Clear of the `square` shot, whose eye stands at x -11, z 2.
-        for (k, z) in [-9.0f32, -5.5, 6.0].into_iter().enumerate() {
+        for (k, z) in [-8.0f32, -4.9, 6.0].into_iter().enumerate() {
             out.push(Fix {
                 what: Fixture::Stall,
                 at: [-9.6, z],
@@ -1563,9 +1577,14 @@ pub fn lines(props: f32, eye: [f32; 2], dir: [f32; 2]) -> (Vec<Line>, Vec<Banner
                 let (px, pz) = (a[0] + (c[0] - a[0]) * f, a[1] + (c[1] - a[1]) * f);
                 let key = si * 1000 + k;
                 let (nx, nz) = (-tz, tx);
-                let l = facade(b, px, pz, -nx, -nz, 1.0);
-                let r = facade(b, px, pz, nx, nz, 1.0);
-                let near = blocks_view([px, pz], eye, dir);
+                // The first point inside a footprint, a hand's breadth back into the street.
+                let l =
+                    facade(b, px, pz, -nx, -nz, 1.0).map(|q| [q[0] + nx * 0.06, q[1] + nz * 0.06]);
+                let r =
+                    facade(b, px, pz, nx, nz, 1.0).map(|q| [q[0] - nx * 0.06, q[1] - nz * 0.06]);
+                // Not from inside a building (the street's own middle can pass through a gate).
+                let near =
+                    blocks_view([px, pz], eye, dir) || b.iter().any(|q| q.contains(px, pz, 0.0));
                 if let (Some(l), Some(r), false) = (l, r, near) {
                     let u = hash01(90, key);
                     if u < density * 0.45 {
@@ -2125,6 +2144,24 @@ mod tests {
         let (ls, bs) = lines(1.0, none, [0.0; 2]);
         assert!(!ls.is_empty() && !bs.is_empty());
         assert!(ls.iter().any(|l| l.pennants) && ls.iter().any(|l| !l.pennants));
+        // A banner's pole leaves the facade in the air, never inside a wall (the footprint with
+        // its jetties: the banners hang at the height of the upper floors), and the line ends
+        // too.
+        for banner in &bs {
+            assert!(
+                !b.iter()
+                    .any(|q| q.contains(banner.at[0], banner.at[2], 0.0)),
+                "{banner:?} in a wall"
+            );
+        }
+        for l in &ls {
+            for e in [l.a, l.b] {
+                assert!(
+                    !b.iter().any(|q| q.contains(e[0], e[2], 0.0)),
+                    "{l:?} in a wall"
+                );
+            }
+        }
         assert!(puddles().len() >= 30);
     }
 
