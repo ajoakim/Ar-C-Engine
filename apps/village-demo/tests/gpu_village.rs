@@ -877,10 +877,14 @@ fn the_walk_stays_inside_its_frame_budget() {
         r.frame.p99,
         r.text
     );
-    // shortcut: 100 ms, not 50. Isolated CPU spikes of 40 to 56 ms (about 0.5 s and 3.3 s into the
-    // walk) are measured and unexplained (ADR-0157); this bound catches the 100 to 236 ms class.
+    // Four budgets (66.7 ms). Measured on release builds, 600 frames at 960x540 (ADR-0163): AMD RX
+    // 6700 XT, worst frame 13.3, 13.6 and 13.8 ms (p99 10.5) and 14.4 ms over the whole 5287-frame
+    // walk; Intel Arc B580 on the development PC, 24.7, 28.1, 42.5 ms (p99 15.5 to 17.9) in three
+    // runs, with isolated CPU spikes in the first seconds that are not explained (ADR-0157) and
+    // that the PC's other load moves. 66.7 ms is 1.6 times the worst local frame and 4.6 times the
+    // AMD one; it still catches the 100 to 236 ms hitch class this test is here for.
     assert!(
-        r.frame.max <= 6.0 * budget,
+        r.frame.max <= 4.0 * budget,
         "worst frame {:.1} ms
 {}",
         r.frame.max,

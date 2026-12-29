@@ -41,7 +41,7 @@ fix, and record what you saw in the phase SUMMARY. Review questions, asked of ev
   at their ends) offscreen on a hardware adapter and reports avg, p95, p99, max and the number of
   frames over 1.5 times the budget, for the CPU recording, the GPU time and the larger of the two.
   `the_walk_stays_inside_its_frame_budget` fails when the p99 is over 1.5 budgets or the worst frame
-  over 3. `ARC_WALK_CSV=<file>` writes one line per frame with the position, to find a hitch.
+  over 4 (ADR-0163 has the measured numbers behind both). `ARC_WALK_CSV=<file>` writes one line per frame with the position, to find a hitch.
   Pair it with `village --live --profile --tour apps/village-demo/assets/walk.ron` in a window.
 
 - Flicker (ADR-0160): `village --flicker default --out target/qa/flicker --size 1280x720 --flicker-max 0.03`
