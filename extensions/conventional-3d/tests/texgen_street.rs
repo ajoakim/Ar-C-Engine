@@ -507,8 +507,11 @@ fn plaster_loss_is_a_height_step_with_a_dark_undercut_line() {
             }
         }
     }
+    // Master's plaster (area C) keeps only small, sparse, angular chips (the big patches, cracks and
+    // damp are placed geometry), so a tile has tens of steep texels, not hundreds; none would mean
+    // the chips are gone.
     assert!(
-        edges > 150,
+        edges > 15,
         "{edges} steep texels: no plaster loss in the tile"
     );
     // Hard: a run of 5 steep texels in a row would be a ramp wider than 2 texels.
@@ -524,7 +527,9 @@ fn plaster_loss_is_a_height_step_with_a_dark_undercut_line() {
         .map(|p| lum([p[0], p[1], p[2], 255]))
         .collect();
     ls.sort_by(|a, b| a.partial_cmp(b).unwrap());
-    assert!(ls[ls.len() / 400] < ls[ls.len() / 2] * 0.7);
+    // The undercut darkens by a quarter (x0.75) inside a chip's edge: the darkest 0.25 % sits well
+    // under the mean, if less than the older 45 % undercut of the big patches.
+    assert!(ls[ls.len() / 400] < ls[ls.len() / 2] * 0.85);
 }
 
 #[test]
