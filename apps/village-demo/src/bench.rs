@@ -185,6 +185,8 @@ pub struct WalkReport {
     pub gpu: crate::qa::Stats,
     /// The larger of the two per frame, which is what a pipelined renderer's frame takes.
     pub frame: crate::qa::Stats,
+    /// Bytes uploaded to the GPU per frame, in KiB (`max` is the worst burst).
+    pub upload_kib: crate::qa::Stats,
     /// The report text.
     pub text: String,
 }
@@ -267,6 +269,8 @@ pub fn walk(
     let cpu: Vec<f64> = rows.iter().map(|r| r.1).collect();
     let gpu: Vec<f64> = rows.iter().map(|r| r.2).filter(|g| *g > 0.0).collect();
     let both: Vec<f64> = rows.iter().map(|r| r.1.max(r.2)).collect();
+    let kib: Vec<f64> = rows.iter().map(|r| r.5).collect();
+    let upload_s = Stats::of(&kib, budget_ms);
     let (cpu_s, gpu_s, frame_s) = (
         Stats::of(&cpu, budget_ms),
         Stats::of(&gpu, budget_ms),
@@ -295,17 +299,20 @@ pub fn walk(
     let text = format!(
         "village walk: {frames} frames of {} at {}x{} on {device}, budget {budget_ms:.1} ms\n\
          cpu   {cpu_s}\ngpu   {gpu_s}\nframe {frame_s}\n\
-         uploads per frame: avg {up_avg:.1} calls, {kib_avg:.0} KiB\n\
+         uploads per frame: avg {up_avg:.1} calls, {kib_avg:.0} KiB, p99 {:.0}, max {:.0} KiB\n\
          slowest:\n  {}\n",
         path.display(),
         village.opts.size.0,
         village.opts.size.1,
+        upload_s.p99,
+        upload_s.max,
         worst.join("\n  ")
     );
     Ok(WalkReport {
         cpu: cpu_s,
         gpu: gpu_s,
         frame: frame_s,
+        upload_kib: upload_s,
         text,
     })
 }
