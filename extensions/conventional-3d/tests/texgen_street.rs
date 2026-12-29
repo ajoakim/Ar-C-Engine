@@ -841,6 +841,23 @@ fn the_wall_stains_have_feathered_outlines_and_every_cell_has_a_shape() {
             }
         }
         let total = cell * cell;
+        if (cx, cy) == (1, 0) {
+            // The rain streak has no outline at all (a card edge read as a pale rectangle): its
+            // alpha is a soft grime, never fully solid, and no texel steps hard from its
+            // neighbour.
+            assert_eq!(solid, 0, "streak: {solid} solid texels");
+            let (mut strong, mut step) = (0, 0u8);
+            for y in cy * cell..(cy + 1) * cell {
+                for x in cx * cell..(cx + 1) * cell - 1 {
+                    let (a, b) = (px(&m, x, y)[3], px(&m, x + 1, y)[3]);
+                    strong += usize::from(a > 64);
+                    step = step.max(a.abs_diff(b));
+                }
+            }
+            assert!(strong > total / 40, "streak: {strong} visible texels");
+            assert!(step < 24, "streak: alpha steps {step} between texels");
+            continue;
+        }
         assert!(solid > total / 40, "cell {cx},{cy}: {solid} solid texels");
         // The feathered rim (about a tenth of a cell wide) takes clear area, hence 1/20 and not 1/8.
         assert!(clear > total / 20, "cell {cx},{cy}: {clear} clear texels");

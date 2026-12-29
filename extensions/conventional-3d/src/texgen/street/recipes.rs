@@ -1777,9 +1777,9 @@ pub fn stain_uv(k: Stain) -> [f32; 4] {
 
 /// Weathering that depends on where a wall is, as alpha-cut cards laid on it (a tiling plaster
 /// cannot know its foot from its eaves): the tide line of rising damp, hanging rain and soot
-/// streaks, a repair in a different lime coat, moss. Every outline is hard and ragged (a tide
-/// line and a rain run have crisp edges), the tone inside is graded: darkest where the water
-/// starts, fading to the plaster's own value. See [`Stain`] for the cells; `v` runs down.
+/// streaks, a repair in a different lime coat, moss. The tide line, repair and moss have ragged
+/// outlines; a rain streak has none, it is a feathered run of grime, darkest where the water
+/// starts and fading out below. See [`Stain`] for the cells; `v` runs down.
 #[must_use]
 pub fn wall_stains(size: u32, seed: u32) -> MaterialMaps {
     let cell = (size / STAIN_CELLS) as i32;
@@ -1795,7 +1795,9 @@ pub fn wall_stains(size: u32, seed: u32) -> MaterialMaps {
             );
             let sd = seed.wrapping_add(kind * 101);
             let px = 1.0 / cell as f32;
-            // (colour, signed distance inside the outline in cell units, positive inside).
+            // (colour, signed distance inside the outline in cell units, positive inside); a
+            // cell with no outline sets `soft`, its alpha, instead.
+            let mut soft: Option<f32> = None;
             let (col, d): ([f32; 3], f32) = match kind {
                 0 => {
                     let top =
@@ -1808,11 +1810,14 @@ pub fn wall_stains(size: u32, seed: u32) -> MaterialMaps {
                     (scale(c, 1.0 + 0.16 * mott), d)
                 }
                 1 => {
-                    // One broad run and two thin ones; each wobbles as the water finds its way.
-                    let mut best = -1.0f32;
+                    // Run-off grime: one broad run and two thin ones, each wobbling as the water
+                    // finds its way. There is no outline: the strength is feathered across the
+                    // run, eased in at the top and a long fade at the bottom, so no card edge
+                    // shows (a rain run has no crisp edge, unlike a tide line).
+                    let mut strength = 0.0f32;
                     let mut tone = 0.0;
                     for (i, (c0, w0, l0)) in [
-                        (0.5f32, 0.2f32, 0.95f32),
+                        (0.5f32, 0.26f32, 0.95f32),
                         (0.14, 0.05, 0.6),
                         (0.86, 0.06, 0.72),
                     ]
@@ -1822,21 +1827,27 @@ pub fn wall_stains(size: u32, seed: u32) -> MaterialMaps {
                         let wob = 0.045 * (lnoise(ly * 5.0, i as f32 * 3.0, sd) - 0.5) * 2.0;
                         let w = w0
                             * (1.0 + 0.5 * (lnoise(ly * 11.0, 9.0 + i as f32, sd) - 0.5))
-                            * (1.0 - 0.7 * (ly / l0).min(1.0));
+                            * (1.0 - 0.5 * (ly / l0).min(1.0));
                         let len = l0 - 0.05 * lnoise(lx * 9.0, 20.0 + i as f32, sd);
-                        let d = (w - (lx - c0 - wob).abs()).min(len - ly);
-                        if d > best {
-                            best = d;
+                        let across = smooth(((w - (lx - c0 - wob).abs()) / w).clamp(0.0, 1.0));
+                        let top = smooth((ly / 0.12).clamp(0.0, 1.0));
+                        let fade = (1.0 - ly / len).clamp(0.0, 1.0).powf(0.9);
+                        // Water leaves vertical rills in the grime.
+                        let rill = 0.9 + 0.5 * (lnoise(lx * 40.0, ly * 3.0, sd ^ 11) - 0.5);
+                        let s = across * top * fade * rill;
+                        if s > strength {
+                            strength = s;
                             tone = (ly / len).clamp(0.0, 1.0);
                         }
                     }
+                    soft = Some(strength.clamp(0.0, 1.0));
                     let mott = lnoise(lx * 14.0, ly * 30.0, sd ^ 3) - 0.5;
                     (
                         scale(
                             mix(rgb(46.0, 42.0, 36.0), rgb(84.0, 78.0, 70.0), tone),
                             1.0 + 0.2 * mott,
                         ),
-                        best,
+                        0.0,
                     )
                 }
                 2 => {
@@ -1867,7 +1878,7 @@ pub fn wall_stains(size: u32, seed: u32) -> MaterialMaps {
                 }
             };
             // A feathered rim (about 5 percent of the cell), so the card melts into the plaster.
-            let a = (d / (px * 0.5).max(0.05) * 0.5 + 0.5).clamp(0.0, 1.0);
+            let a = soft.unwrap_or_else(|| (d / (px * 0.5).max(0.05) * 0.5 + 0.5).clamp(0.0, 1.0));
             // The outermost texels of a cell stay clear so a mip never carries the neighbour in.
             let m = 2.0 * px;
             let a = if lx < m || lx > 1.0 - m || ly < m || ly > 1.0 - m {

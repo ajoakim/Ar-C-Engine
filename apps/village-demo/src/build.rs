@@ -352,8 +352,9 @@ fn add(statics: &mut Statics, parts: &Parts, yaw: f32, at: Vec3, burnt: bool, sn
                     Variant::Plain
                 },
                 m,
-                // An emblem cell is a whole picture: a phase offset would sample its neighbours.
-                *s != Surface::SignBoard,
+                // An emblem or stain cell is a whole picture: a phase offset would sample its
+                // neighbours (a stain card showed the cream "repair" cell as a hard rectangle).
+                !matches!(*s, Surface::SignBoard | Surface::Stain),
             );
         }
     }
