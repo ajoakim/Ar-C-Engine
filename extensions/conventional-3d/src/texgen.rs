@@ -381,14 +381,16 @@ pub fn bark(size: u32, seed: u32) -> MaterialMaps {
         let fine = fbm(u, v, 40, 16, 2, seed ^ 4);
         *h = (0.2 + 0.55 * furrow.powi(2) + 0.2 * ridge2 + 0.1 * fine).clamp(0.0, 1.0);
         let moss = smooth(((fbm(u, v, 3, 3, 3, seed ^ 9) - 0.6) / 0.1).clamp(0.0, 1.0));
-        let base = mix([0.14, 0.11, 0.085], [0.34, 0.29, 0.24], furrow.powi(2));
+        // Oak bark is grey-brown, not black: the furrows are the dark part, the ridges 0.3 or more
+        // (split logs in a stack read as black with the deeper values).
+        let base = mix([0.2, 0.16, 0.12], [0.38, 0.32, 0.26], furrow.powi(2));
         *c = mix(
             scale(base, 0.8 + 0.5 * fine),
             [0.2, 0.28, 0.12],
             0.35 * moss,
         );
         *r = 0.95;
-        *ao = 0.35 + 0.65 * furrow;
+        *ao = 0.5 + 0.5 * furrow;
     });
     f.finish(1.5)
 }

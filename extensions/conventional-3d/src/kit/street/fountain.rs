@@ -184,7 +184,40 @@ pub fn fountain(r: f32) -> Parts {
                     dir * rr + v(0.0, y, 0.0)
                 })
                 .collect();
-            m.tube(&path, 0.012, 8, 0.5);
+            // A ribbon, not a wire: a flat sheet 5 cm wide that follows the arc, seen from both
+            // sides, widening a little as it falls.
+            let side = v(-a.sin(), 0.0, a.cos());
+            let tl = tile(Surface::PlasterBlue);
+            let arc: Vec<f32> = path
+                .iter()
+                .scan((Vec3::ZERO, 0.0f32), |st, p| {
+                    let d = if st.1 == 0.0 && st.0 == Vec3::ZERO {
+                        0.0
+                    } else {
+                        (*p - st.0).length()
+                    };
+                    st.1 += d;
+                    st.0 = *p;
+                    Some(st.1)
+                })
+                .collect();
+            for (i, w) in path.windows(2).enumerate() {
+                let (h0, h1) = (0.02 + 0.008 * i as f32, 0.02 + 0.008 * (i + 1) as f32);
+                let q = [
+                    w[0] - side * h0,
+                    w[0] + side * h0,
+                    w[1] + side * h1,
+                    w[1] - side * h1,
+                ];
+                let n = (q[1] - q[0]).cross(q[3] - q[0]).normalize_or_zero();
+                // Metres along the arc and across it, so the texels are square.
+                let (s0, s1) = (arc[i] / tl, arc[i + 1] / tl);
+                let (wd0, wd1) = (h0 / tl, h1 / tl);
+                let uv = [[-wd0, s0], [wd0, s0], [wd1, s1], [-wd1, s1]];
+                let jet = p.on(Surface::PlasterBlue);
+                jet.quad_uv(q, n, uv);
+                jet.quad_uv([q[0], q[3], q[2], q[1]], -n, [uv[0], uv[3], uv[2], uv[1]]);
+            }
         }
     }
     p.round(RoundKind::Fountain, SEGMENTS);

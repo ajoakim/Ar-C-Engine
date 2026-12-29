@@ -1267,8 +1267,7 @@ fn wood(o: &Oak, u: f32, v: f32) -> Tx {
     let mut tx = Tx::new(col);
     // The fine noise stays out of the height: its lattice is 2 texels across the grain, and a
     // normal map made of it shows as a diamond hatch over the beams (moire, ADR-0172).
-    tx.h = 0.0014 * (fibre - 0.5) - 0.003 * check - 0.002 * knot_core
-        + 0.0012 * (ring - 0.5);
+    tx.h = 0.0014 * (fibre - 0.5) - 0.003 * check - 0.002 * knot_core + 0.0012 * (ring - 0.5);
     tx.r = 0.84 + 0.08 * (fine - 0.5);
     tx.ao = 1.0 - 0.5 * check;
     if gap > 0.0 {
