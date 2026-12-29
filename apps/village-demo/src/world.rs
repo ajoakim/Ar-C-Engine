@@ -144,6 +144,53 @@ pub fn height(x: f32, z: f32) -> f32 {
     h + (talus - h) * w
 }
 
+/// Cells across the terrain mesh (`kit::tiled_terrain`).
+pub const TERRAIN_CELLS: u32 = 346;
+
+/// The height of the terrain *mesh* at (x, z): `height` at the mesh's nodes, linear inside each of
+/// its triangles (the quad's diagonal runs from its +x corner to its +z corner, as
+/// `kit::tiled_terrain` splits it). Paving and kerbs lie on this, not on `height`: on a slope
+/// that curves, the analytic ground is a few centimetres off the mesh between nodes, and the
+/// grass came up through the cobbles.
+#[must_use]
+pub fn ground_mesh(x: f32, z: f32) -> f32 {
+    let step = 2.0 * HALF_EXTENT / TERRAIN_CELLS as f32;
+    let (fx, fz) = ((x + HALF_EXTENT) / step, (z + HALF_EXTENT) / step);
+    let last = (TERRAIN_CELLS - 1) as f32;
+    let (i, j) = (fx.floor().clamp(0.0, last), fz.floor().clamp(0.0, last));
+    let (u, v) = (fx - i, fz - j);
+    let node = |di: f32, dj: f32| {
+        height(
+            -HALF_EXTENT + (i + di) * step,
+            -HALF_EXTENT + (j + dj) * step,
+        )
+    };
+    let (a, b, c, d) = (
+        node(0.0, 0.0),
+        node(1.0, 0.0),
+        node(0.0, 1.0),
+        node(1.0, 1.0),
+    );
+    if u + v <= 1.0 {
+        a + u * (b - a) + v * (c - a)
+    } else {
+        d + (1.0 - u) * (c - d) + (1.0 - v) * (b - d)
+    }
+}
+
+/// The height ribbons of paving, kerbs and paths lie on: the terrain mesh plus 30 percent of the sag of
+/// the ground along one cell (its second difference, along x and along z, whichever is more). A
+/// ribbon 4 cm over the mesh was not enough on a slope that curves (the fall to the mill): the
+/// grass came up through the cobbles in patches. Flat ground adds nothing.
+#[must_use]
+pub fn paved_ground(x: f32, z: f32) -> f32 {
+    let s = 2.0 * HALF_EXTENT / TERRAIN_CELLS as f32;
+    let h = ground_mesh(x, z);
+    let d2x = (ground_mesh(x + s, z) + ground_mesh(x - s, z) - 2.0 * h).abs();
+    let d2z = (ground_mesh(x, z + s) + ground_mesh(x, z - s) - 2.0 * h).abs();
+    h + 0.3 * d2x.max(d2z).min(0.5)
+}
+
 /// How far from the footing the talus blends into the hill.
 const CASTLE_TALUS_REACH: f32 = 22.0;
 

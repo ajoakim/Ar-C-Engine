@@ -1148,11 +1148,11 @@ fn pave(paving: &mut MeshBuilder, edges: &mut Parts, points: &[[f32; 2]], width:
     // strip between the facade and the setts, 01-design-brief section 2).
     let sq = world::SQUARE;
     paving.append_at(
-        &kit::street::paving(&pts, width, 1.6, 0.04, &world::height, Some(sq)),
+        &kit::street::paving(&pts, width, 1.6, 0.04, &world::paved_ground, Some(sq)),
         Vec3::ZERO,
     );
     edges.place_at(
-        &kit::street::road_edge(&pts, width * 0.5 - 0.32, seed, 0.04, &world::height),
+        &kit::street::road_edge(&pts, width * 0.5 - 0.32, seed, 0.04, &world::paved_ground),
         Vec3::ZERO,
     );
 }
@@ -1377,10 +1377,19 @@ pub fn houses() -> Houses {
                 // Sampled from the terrain along its axis (cells of 0.5 m), relative to its middle.
                 let n = (*len / 0.5).ceil() as usize;
                 let cell = *len / n as f32;
+                // The highest ground across the whole width (the street is 3.4 m wide and the slope
+                // falls sideways too), on the terrain mesh, so no tread is buried under a bank.
                 let ground: Vec<f32> = (0..=n)
                     .map(|i| {
-                        let p = at + rot * Vec3::new(0.0, 0.0, (i as f32 - n as f32 * 0.5) * cell);
-                        ground_at(p.x, p.z) - at.y
+                        let z = (i as f32 - n as f32 * 0.5) * cell;
+                        [-1.7f32, -0.85, 0.0, 0.85, 1.7]
+                            .iter()
+                            .map(|&x| {
+                                let p = at + rot * Vec3::new(x, 0.0, z);
+                                world::ground_mesh(p.x, p.z)
+                            })
+                            .fold(f32::MIN, f32::max)
+                            - at.y
                     })
                     .collect();
                 put!(kit::stepped_street(&ground, cell), b.yaw, at, false);
@@ -1481,7 +1490,7 @@ pub fn assemble(
     // Terrain.
     let terrain = kit::tiled_terrain(
         world::HALF_EXTENT,
-        346,
+        world::TERRAIN_CELLS,
         6.0 / looks.ground_uv,
         &world::height,
     );
@@ -1560,7 +1569,7 @@ pub fn assemble(
                 n as u32 * 2 + u32::from(extra == 0.0),
                 6.0 / looks.ground_uv,
                 lift,
-                &world::height,
+                &world::paved_ground,
             );
             let mesh = res.create_lit_mesh(name, &m.vertices, &m.indices)?;
             scene.items.push(
@@ -1613,7 +1622,7 @@ pub fn assemble(
     let mut edges = Parts::new();
     let sq = world::SQUARE;
     paving.append_at(
-        &kit::street::plaza_paving(sq, 1.6, 1.6, 0.05, &world::height),
+        &kit::street::plaza_paving(sq, 1.6, 1.6, 0.05, &world::paved_ground),
         Vec3::ZERO,
     );
     for (i, s) in world::streets().iter().enumerate() {
@@ -2005,6 +2014,66 @@ mod tests {
         // Another building gets another offset into the bake.
         let (other, _) = split_walls(&m, 0.0, Vec3::new(-23.0, 0.0, 7.0));
         assert_ne!(other[0].vertices[0].uv[0], walls[0].vertices[0].uv[0]);
+    }
+
+    /// The ground the paving lies on is the terrain mesh itself, not the analytic height.
+    #[test]
+    fn ground_mesh_is_the_height_of_the_terrain_mesh() {
+        let t = kit::tiled_terrain(
+            world::HALF_EXTENT,
+            world::TERRAIN_CELLS,
+            1.0,
+            &world::height,
+        );
+        let side = world::TERRAIN_CELLS + 1;
+        let step = 2.0 * world::HALF_EXTENT / world::TERRAIN_CELLS as f32;
+        for (x, z) in [
+            (-24.0f32, 44.3f32),
+            (-23.1, 47.9),
+            (0.3, 12.2),
+            (31.7, -9.4),
+        ] {
+            let (i, j) = (
+                ((x + world::HALF_EXTENT) / step) as u32,
+                ((z + world::HALF_EXTENT) / step) as u32,
+            );
+            // Of the quad's two triangles, the one holding the point.
+            let q = [
+                j * side + i,
+                j * side + i + 1,
+                (j + 1) * side + i,
+                (j + 1) * side + i + 1,
+            ];
+            let mut best = f32::MAX;
+            let mut got = 0.0;
+            for tri in t.indices.as_chunks::<3>().0 {
+                if !tri.iter().all(|k| q.contains(k)) {
+                    continue;
+                }
+                let p = tri.map(|k| t.vertices[k as usize].position);
+                let (a, b, c) = ([p[0][0], p[0][2]], [p[1][0], p[1][2]], [p[2][0], p[2][2]]);
+                let det = (b[1] - c[1]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[1] - c[1]);
+                let w0 = ((b[1] - c[1]) * (x - c[0]) + (c[0] - b[0]) * (z - c[1])) / det;
+                let w1 = ((c[1] - a[1]) * (x - c[0]) + (a[0] - c[0]) * (z - c[1])) / det;
+                let w2 = 1.0 - w0 - w1;
+                let outside = (-w0).max(-w1).max(-w2);
+                if outside < best {
+                    best = outside;
+                    got = w0 * p[0][1] + w1 * p[1][1] + w2 * p[2][1];
+                }
+            }
+            assert!(best < 1e-3, "{x} {z}");
+            assert!((world::ground_mesh(x, z) - got).abs() < 1e-3, "{x} {z}");
+        }
+    }
+
+    /// Paving lies on the terrain mesh, and higher where the ground curves (the fall to the mill's
+    /// terrace), where the grass's relief showed through the cobbles (fixlist 091, 093).
+    #[test]
+    fn paving_rides_higher_on_curving_ground_and_not_on_flat_ground() {
+        assert!((world::paved_ground(0.0, 30.0) - world::ground_mesh(0.0, 30.0)).abs() < 1e-3);
+        let up = world::paved_ground(-24.0, 43.5) - world::ground_mesh(-24.0, 43.5);
+        assert!((0.02..0.12).contains(&up), "{up}");
     }
 
     /// A tall masonry face is ear-clipped into long triangles; the height fold of the wall UVs is
