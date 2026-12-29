@@ -151,9 +151,9 @@ impl Gen {
                 * (0.1 + 0.7 * depth + 0.2 * top + 0.25 * (jitter - 0.5)).clamp(0.0, 1.0);
             let corners = [
                 (p - along * s, [0.0, 0.5]),
-                (p + across * s * 0.55, [0.5, 0.0]),
+                (p + across * s * 0.64, [0.5, 0.0]),
                 (p + along * s, [1.0, 0.5]),
-                (p - across * s * 0.55, [0.5, 1.0]),
+                (p - across * s * 0.64, [0.5, 1.0]),
             ];
             let base = self.leaves.v.len() as u32;
             for (q, uv) in corners {
@@ -375,8 +375,10 @@ pub fn tree(kind: TreeKind, seed: u32) -> TreeMeshes {
         centre: Vec3::ZERO,
         crown_r: 4.0,
         sides: 7,
-        leaf_size: 0.5,
-        leaf_count: 16,
+        // Smaller, more numerous, rounder leaves: a crown of 22 cards per twig tip at 0.42 m reads
+        // as foliage, not as cut paper (the same leaf area as 16 at 0.5).
+        leaf_size: 0.42,
+        leaf_count: 22,
         max_y: 0.0,
     };
     let h = |g: &mut Gen, a: f32, b: f32| a + (b - a) * g.rnd();
@@ -390,20 +392,20 @@ pub fn tree(kind: TreeKind, seed: u32) -> TreeMeshes {
         TreeKind::Round => {
             g.crown_r = h(&mut g, 3.8, 4.6);
             g.centre = Vec3::new(0.0, 6.0, 0.0);
-            g.leaf_size = 0.45;
+            g.leaf_size = 0.38;
             let l = h(&mut g, 2.4, 3.0);
             g.grow(Vec3::ZERO, Vec3::Y, l, 0.26, 4, 0.0);
         }
         TreeKind::Poplar => {
             g.crown_r = 2.2;
             g.centre = Vec3::new(0.0, 8.0, 0.0);
-            g.leaf_size = 0.4;
+            g.leaf_size = 0.34;
             g.grow(Vec3::ZERO, Vec3::Y, 4.2, 0.2, 3, 0.0);
         }
         TreeKind::Elm => {
             g.crown_r = h(&mut g, 4.2, 5.0);
             g.centre = Vec3::new(0.0, 8.0, 0.0);
-            g.leaf_size = 0.42;
+            g.leaf_size = 0.36;
             let l = h(&mut g, 3.0, 3.6);
             g.grow(Vec3::ZERO, Vec3::Y, l, 0.28, 4, 0.0);
         }

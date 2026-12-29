@@ -61,6 +61,8 @@ pub(crate) struct WallPlan {
     pub bands: Vec<f32>,
     pub damage: bool,
     pub seed: u32,
+    /// Stands on the ground (storey 0).
+    pub foot: bool,
 }
 
 /// Build a wall with its openings, frame and fittings; `rigid` collects the parts the warp must
@@ -85,6 +87,7 @@ pub(crate) fn build_wall(plan: &WallPlan, rigid: &mut Vec<(Vec3, Vec3)>) -> Part
         holes,
         outer: plan.outer,
         damage: plan.damage,
+        foot: plan.foot,
         bands: plan.bands.clone(),
         seed: plan.seed,
         margin: 0.6
@@ -305,6 +308,7 @@ pub(crate) fn build_with(h: &House, roofed: bool) -> Built {
             door,
             bands: bands.clone(),
             damage: h.damage && !masonry,
+            foot: k == 0,
             seed,
         };
         let mut boxes = Vec::new();
@@ -332,15 +336,15 @@ pub(crate) fn build_with(h: &House, roofed: bool) -> Built {
             (PI, v(x1, y0, zb), front_len, false),
             (-FRAC_PI_2, v(x0, y0, zb + t), side_len, true),
         ] {
-            // End walls are not blank: a window about every 3 m, never in a line with its
+            // End walls are not blank: a window about every 2.8 m, never in a line with its
             // neighbour above (the column is hashed, so floors do not align like a stack of
             // boxes), a storey now and then left without, some shuttered. The back wall, seen down the lanes,
             // is dressed the same way, a little sparser.
             let ww = h.win.w;
-            let cols = if len < 3.4 {
+            let cols = if len < 2.8 {
                 0
             } else {
-                (((len - 2.0) / 4.5).round() as u32).clamp(1, 3)
+                (((len - 1.6) / 2.8).round() as u32).clamp(1, 4)
             };
             let sill = if k == 0 {
                 STEP + 0.95
@@ -355,7 +359,7 @@ pub(crate) fn build_with(h: &House, roofed: bool) -> Built {
                     let cx = (pitch * (i as f32 + 0.5) + jit)
                         .clamp(1.0 + ww * 0.5, len - 1.0 - ww * 0.5);
                     // The back and the top storeys of a side lose a window now and then.
-                    let skip = if is_side { 0.12 } else { 0.45 } * (1 + k) as f32 * 0.7;
+                    let skip = if is_side { 0.1 } else { 0.25 };
                     (hash01(key, 2) >= skip).then(|| Win {
                         cx,
                         sill,
@@ -385,6 +389,7 @@ pub(crate) fn build_with(h: &House, roofed: bool) -> Built {
                 // Patches cost triangles (every dressed one is a recess with relief): the side walls
                 // of the ground storey, where the foot and corner patches are seen from the street.
                 damage: is_side && k == 0 && !masonry && h.damage,
+                foot: k == 0,
                 seed: seed.wrapping_add(7 + 977 * (yaw as u32)),
             };
             let mut boxes = Vec::new();
