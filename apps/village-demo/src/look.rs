@@ -1427,8 +1427,9 @@ pub fn build(
             }
             let (mut tint, mut rough_k) = state_factors(&lib, d.surface, state);
             if std::ptr::eq(state, &burnt) {
-                // Soot over the char.
-                tint = tint.map(|t| t * 0.6);
+                // Soot over the char: charcoal, not black, so the maps' relief still catches the
+                // light (the surface library has darkened the albedo already).
+                tint = tint.map(|t| t * 0.95);
             }
             if weather == Weather::Snow && s == Surface::Paving {
                 // A dusting of snow on the cobbles: lighter, matt.
@@ -1543,6 +1544,9 @@ pub fn build(
                 reflectance: 0.5,
                 normal_strength: if s == Surface::Thatch {
                     1.4
+                } else if std::ptr::eq(state, &burnt) {
+                    // Charred wood is cracked and scaled: deep relief.
+                    d.normal_strength * 1.8
                 } else {
                     d.normal_strength
                 },
