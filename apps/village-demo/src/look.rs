@@ -504,7 +504,12 @@ fn def(s: Surface) -> Def {
             [0.0; 3],
         ),
         // The leaf atlas: ivy, rose, hedge and broadleaf cells; the plant builders pick the cell.
-        Surface::LeafIvy | Surface::LeafRose | Surface::LeafHedge => leaf(),
+        Surface::LeafIvy | Surface::LeafRose => leaf(),
+        // Hedge and topiary cards: lighter, yellower green than the shared atlas tint (G3).
+        Surface::LeafHedge => Def {
+            tint: [1.45, 1.5, 1.1],
+            ..leaf()
+        },
         Surface::Grape => d("cloth", Src::Flat, [0.09, 0.03, 0.12], 0.45, 0.0, [0.0; 3]),
         Surface::Soot => d("stone", Src::Flat, [0.03, 0.028, 0.026], 1.0, 0.0, [0.0; 3]),
         Surface::Stain => d(
