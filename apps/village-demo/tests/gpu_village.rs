@@ -880,6 +880,16 @@ fn the_walk_stays_inside_its_frame_budget() {
         r.frame.p99,
         r.text
     );
+    // Upload bursts (ADR-0174): a level bucket of the meadow used to be written whole whenever a
+    // tuft changed level (4.8 MiB in every fourth frame, 1096 KiB a frame on average); now only
+    // the changed slots are (309 KiB average, worst frame 866 KiB). 1.5 MiB bound for the worst frame.
+    assert!(
+        r.upload_kib.max <= 1536.0,
+        "an upload burst of {:.0} KiB in one frame
+{}",
+        r.upload_kib.max,
+        r.text
+    );
     // Four budgets (66.7 ms). Measured on release builds, 600 frames at 960x540 (ADR-0163): AMD RX
     // 6700 XT, worst frame 13.3, 13.6 and 13.8 ms (p99 10.5) and 14.4 ms over the whole 5287-frame
     // walk; Intel Arc B580 on the development PC, 24.7, 28.1, 42.5 ms (p99 15.5 to 17.9) in three

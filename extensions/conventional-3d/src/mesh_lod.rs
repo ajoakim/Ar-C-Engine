@@ -236,6 +236,11 @@ pub struct LodBatch {
     /// The instances.
     pub items: Vec<InstanceTransform>,
     prev: Vec<u8>,
+    /// The item indices of each level in bucket order, and each item's place in its bucket. An
+    /// item that changes level leaves by swap-remove and joins the end of its new bucket, so the
+    /// other items keep their places and the renderer rewrites a few slots, not the bucket's tail.
+    members: Vec<Vec<u32>>,
+    pos: Vec<u32>,
     /// The last selection with the cell of the camera, the view and the item count it was made for.
     cached: Option<(CacheKey, Vec<InstanceBatch>)>,
 }
@@ -262,6 +267,8 @@ impl LodBatch {
         }
         let prev = vec![u8::MAX; items.len()];
         Ok(Self {
+            members: vec![Vec::new(); levels.len()],
+            pos: vec![0; items.len()],
             levels,
             material,
             items,
@@ -297,14 +304,30 @@ impl LodBatch {
 
     fn select_now(&mut self, camera: DVec3, v: &LodView) -> Vec<InstanceBatch> {
         let errors: Vec<f32> = self.levels.iter().map(|l| l.error).collect();
-        let mut buckets: Vec<Vec<InstanceTransform>> = vec![Vec::new(); self.levels.len()];
         for (i, t) in self.items.iter().enumerate() {
             let d = (t.position.local() - camera).length() as f32;
             let prev = (self.prev[i] != u8::MAX).then_some(self.prev[i] as usize);
             let level = select_level(&errors, t.scale.max_element(), d, prev, v);
+            if prev == Some(level) {
+                continue;
+            }
+            if let Some(p) = prev {
+                let m = &mut self.members[p];
+                let at = self.pos[i] as usize;
+                m.swap_remove(at);
+                if let Some(&moved) = m.get(at) {
+                    self.pos[moved as usize] = at as u32;
+                }
+            }
             self.prev[i] = level as u8;
-            buckets[level].push(*t);
+            self.pos[i] = self.members[level].len() as u32;
+            self.members[level].push(i as u32);
         }
+        let buckets: Vec<Vec<InstanceTransform>> = self
+            .members
+            .iter()
+            .map(|m| m.iter().map(|&i| self.items[i as usize]).collect())
+            .collect();
         buckets
             .into_iter()
             .zip(&self.levels)
