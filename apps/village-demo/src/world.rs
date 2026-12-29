@@ -234,6 +234,27 @@ pub fn paved_ground(x: f32, z: f32) -> f32 {
     h + 0.3 * d2x.max(d2z).min(0.5)
 }
 
+/// Distance in metres from (x, z) to the paving of the streets and the square (0 on it): the
+/// meadow's worn edge along the kerbs is drawn by this.
+#[must_use]
+pub fn paving_distance(x: f32, z: f32) -> f32 {
+    let [x0, z0, x1, z1] = SQUARE;
+    let mut best = (x0 - x)
+        .max(x - x1)
+        .max(0.0)
+        .hypot((z0 - z).max(z - z1).max(0.0));
+    for st in streets() {
+        for w in st.points.windows(2) {
+            let (a, d) = (w[0], [w[1][0] - w[0][0], w[1][1] - w[0][1]]);
+            let l2 = (d[0] * d[0] + d[1] * d[1]).max(1e-6);
+            let t = (((x - a[0]) * d[0] + (z - a[1]) * d[1]) / l2).clamp(0.0, 1.0);
+            let dist = (x - a[0] - t * d[0]).hypot(z - a[1] - t * d[1]);
+            best = best.min((dist - st.width * 0.5).max(0.0));
+        }
+    }
+    best
+}
+
 /// How far from the footing the talus blends into the hill.
 const CASTLE_TALUS_REACH: f32 = 22.0;
 
@@ -2235,6 +2256,16 @@ mod tests {
             }
         }
         assert!(puddles().len() >= 30);
+    }
+
+    #[test]
+    fn paving_distance_is_zero_on_the_street_and_grows_away_from_it() {
+        assert_eq!(paving_distance(0.0, 0.0), 0.0);
+        let s = &streets()[0];
+        let p = s.points[3];
+        assert_eq!(paving_distance(p[0], p[1]), 0.0);
+        let d = paving_distance(p[0], p[1] + s.width * 0.5 + 2.0);
+        assert!((0.0..=2.1).contains(&d) && d > 0.0, "{d}");
     }
 
     #[test]
