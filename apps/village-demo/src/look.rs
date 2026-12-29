@@ -126,7 +126,7 @@ fn generate(k: MapKind, puddles: bool) -> MaterialMaps {
     match k {
         MapKind::Plaster => street::plaster_wall(1280, 5),
         MapKind::Timber => street::beam_timber(512, 5),
-        MapKind::Tiles => texgen::clay_tiles(MAP_SIZE * 2, 3),
+        MapKind::Tiles => street::clay_tiles(MAP_SIZE * 2, 3),
         MapKind::Slate => texgen::slate(MAP_SIZE * 2, 4),
         MapKind::Ashlar => street::ashlar_courses(1024, 7),
         MapKind::Cobbles => street::cobble_setts(1024, 1, puddles),
@@ -158,6 +158,27 @@ fn generate(k: MapKind, puddles: bool) -> MaterialMaps {
         MapKind::SignBoard => street::sign_board(256, 14),
         MapKind::LeafAtlas => street::leaf_atlas(1024, 15),
         MapKind::Brick => texgen::brick(256, [0.59, 0.33, 0.24], 4),
+    }
+}
+
+/// Depth of the parallax relief of a procedural map in uv units of the map (the map stores its
+/// height in the orm alpha, `texgen::street`): metres of depth over metres of tile, the same
+/// measure the photographic sets gave (6 cm for cobbles, 2 to 4 cm for stone).
+fn map_relief(k: MapKind) -> f32 {
+    match k {
+        MapKind::Cobbles => street::COBBLE_DEPTH_M / street::COBBLE_TILE_M,
+        MapKind::Ashlar => street::ASHLAR_DEPTH_M / street::ASHLAR_TILE_M,
+        MapKind::Rubble => street::RUBBLE_DEPTH_M / street::RUBBLE_TILE_M,
+        MapKind::Quoin => street::QUOIN_DEPTH_M / street::QUOIN_TILE_M,
+        MapKind::Plaster => street::PLASTER_DEPTH_M / street::PLASTER_TILE_M,
+        MapKind::Timber | MapKind::Planks | MapKind::PlanksGreen | MapKind::PlanksBlue => {
+            street::WOOD_DEPTH_M / street::WOOD_TILE_M
+        }
+        MapKind::Lath => street::LATH_DEPTH_M / street::WOOD_TILE_M,
+        MapKind::Daub => street::DAUB_DEPTH_M / street::DAUB_TILE_M,
+        // The tile map has its height in the orm alpha, but the march smears at the grazing
+        // angles of a roof: its relief is the normal map's.
+        _ => 0.0,
     }
 }
 
@@ -1436,6 +1457,11 @@ pub fn build(
             let orm = wet_orm.as_ref().or(orm);
             // Parallax occlusion mapping reads the height from the orm alpha.
             let relief = ph.as_ref().map_or(0.0, |ph| ph.relief) * pom;
+            // The procedural maps carry their height in the orm alpha already.
+            let map_depth = match d.src {
+                Src::Maps(k) if ph.is_none() => map_relief(k) * pom,
+                _ => 0.0,
+            };
             let heightened = (relief > 0.0)
                 .then(|| {
                     let h = ph
@@ -1462,7 +1488,11 @@ pub fn build(
                 } else {
                     0.0
                 },
-                parallax: if heightened.is_some() { relief } else { 0.0 },
+                parallax: if heightened.is_some() {
+                    relief
+                } else {
+                    map_depth
+                },
                 sway: sway_of(s) * wind,
                 anti_tile: anti_tile_of(s),
                 // Plaster walls from the generic material (the tavern, the town's plain walls): fine
@@ -1570,7 +1600,7 @@ pub fn build(
                 };
                 let desc = PbrMaterialDesc {
                     alpha_cutoff: 0.0,
-                    parallax: 0.0,
+                    parallax: map_relief(k) * pom,
                     sway: 0.0,
                     anti_tile: 0.0,
                     // Fine relief and mottling within a few metres of the eye (ADR-0157), in
