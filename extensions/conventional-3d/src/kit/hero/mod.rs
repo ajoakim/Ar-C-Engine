@@ -355,8 +355,7 @@ fn houses(kind: HeroKind, lot: &Lot, seed: u32, roofed: bool) -> townhouse::Buil
 }
 
 /// A hero as the street audit sees it: built for `lot` and `seed`, roofed but not warped, so the
-/// fittings the builders declared (`Meta`) still stand where they were declared. The merchant
-/// house is audited without its roof (see `audit_subjects`).
+/// fittings the builders declared (`Meta`) still stand where they were declared.
 #[must_use]
 pub fn audit_parts(kind: HeroKind, lot: &Lot, seed: u32) -> Parts {
     match kind {

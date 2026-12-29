@@ -1409,9 +1409,10 @@ pub(crate) fn roof(out: &mut Parts, s: &RoofSpec) {
         for sx in [-1.0f32, 1.0] {
             if s.shape == RoofShape::Gable {
                 for (n, sz) in [-1.0f32, 1.0].into_iter().enumerate() {
-                    // The two rakes cross at the ridge: the second stands 5 mm further out; both stand clear of
-                    // the 4 cm eave fascia of a hipped wing, whose inner face is at `half`.
-                    let x = sx * (half + 0.035 + 0.005 * n as f32);
+                    // The two rakes cross at the ridge: the second stands 5 mm further out. 2.1 cm is the
+                    // offset whose faces (6 cm board) clear, by 2.5 mm, the fascia and every member of
+                    // the gable truss when the roof has no overhang (audit COPLANAR).
+                    let x = sx * (half + 0.021 + 0.005 * n as f32);
                     t.beam(
                         v(x, y_eave - 0.04, sz * hd),
                         v(x, ridge - 0.04, 0.0),
@@ -1632,6 +1633,13 @@ pub(crate) fn roof(out: &mut Parts, s: &RoofSpec) {
         // Courses of masonry (v1.45); the flue end is soot, with a tongue down the front.
         let course = if mat == Surface::Brick { 0.075 } else { 0.2 };
         let (mut shaft, mut black) = (MeshBuilder::new(), MeshBuilder::new());
+        // The top of a course must not lie in the plane of the ridge cap's top (ridge + 0.15, audit
+        // COPLANAR): move the foot half a course if it would.
+        let mut y_foot = s.y - 0.5 - 0.1 * hash01(s.seed, 712);
+        let phase = ((ridge + 0.15 - y_foot) / course).rem_euclid(1.0) * course;
+        if phase < 0.005 || course - phase < 0.005 {
+            y_foot -= 0.5 * course;
+        }
         for (k, dx) in stacks.iter().enumerate() {
             let c = stack_x(dx);
             structures::masonry_shaft(
@@ -1639,7 +1647,7 @@ pub(crate) fn roof(out: &mut Parts, s: &RoofSpec) {
                 &mut black,
                 v(c, 0.0, 0.0),
                 hw,
-                (s.y - 0.5 - 0.1 * hash01(s.seed, 712), hi, hi - 0.45),
+                (y_foot, hi, hi - 0.45),
                 course,
                 s.seed.wrapping_add(k as u32 * 77),
             );
