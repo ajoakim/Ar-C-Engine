@@ -1265,7 +1265,9 @@ fn wood(o: &Oak, u: f32, v: f32) -> Tx {
     };
     col = scale(col, 1.0 - 0.5 * check);
     let mut tx = Tx::new(col);
-    tx.h = 0.0014 * (fibre - 0.5) + 0.0006 * (fine - 0.5) - 0.003 * check - 0.002 * knot_core
+    // The fine noise stays out of the height: its lattice is 2 texels across the grain, and a
+    // normal map made of it shows as a diamond hatch over the beams (moire, ADR-0172).
+    tx.h = 0.0014 * (fibre - 0.5) - 0.003 * check - 0.002 * knot_core
         + 0.0012 * (ring - 0.5);
     tx.r = 0.84 + 0.08 * (fine - 0.5);
     tx.ao = 1.0 - 0.5 * check;
@@ -1305,8 +1307,10 @@ pub fn beam_timber(size: u32, seed: u32) -> MaterialMaps {
             u,
             v,
         );
-        let w = lnoise(u * 40.0, v * 3.0, seed ^ 0x61);
-        t.h += 0.0012 * ((u * 38.0 + 1.5 * w) * std::f32::consts::TAU).sin();
+        // Adze marks across the grain: slow and shallow. At 38 ridges to the metre and 1.2 mm
+        // (13 texels, a slope of 0.29) they crossed the fibres as a diamond hatch over every beam.
+        let w = lnoise(u * 8.0, v * 3.0, seed ^ 0x61);
+        t.h += 0.0004 * ((u * 7.0 + 1.5 * w) * std::f32::consts::TAU).sin();
         t
     })
 }

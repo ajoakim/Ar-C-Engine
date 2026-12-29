@@ -1290,30 +1290,28 @@ pub fn houses() -> Houses {
                 let front = lot.depth * 0.5;
                 // The plant stands where no window, door or open shutter of the wall is in its
                 // way (R36), the corner first; none grows if the wall has no such stretch.
-                let clear = |from: f32, step: f32, width: f32| {
+                // The plant's own extent counts, not its nominal width: ivy leans and spreads.
+                let clear = |plant: &kit::Parts, from: f32, step: f32| {
+                    let (lo, hi) = plant.bounds();
                     (0..24).map(|i| from + step * i as f32).find(|x| {
-                        *x >= -w * 0.5 + 0.15
-                            && x + width <= w * 0.5 - 0.15
-                            && parts.1.keepouts.iter().all(|(lo, hi)| {
-                                lo.y > 3.8 || x + width < lo.x - 0.1 || *x > hi.x + 0.1
+                        x + lo.x >= -w * 0.5 + 0.15
+                            && x + hi.x <= w * 0.5 - 0.15
+                            && parts.1.keepouts.iter().all(|(klo, khi)| {
+                                klo.y > 3.8 || x + hi.x < klo.x - 0.1 || x + lo.x > khi.x + 0.1
                             })
                     })
                 };
                 match (kit::hash01(spec.seed, 810) * 100.0) as u32 {
                     0..22 => {
-                        if let Some(x) = clear(-w * 0.5 + 0.15, 0.2, 1.5) {
-                            parts.place_at(
-                                &kit::plants::ivy(1.5, 3.6, spec.seed),
-                                Vec3::new(x, 0.0, front + 0.01),
-                            );
+                        let plant = kit::plants::ivy(1.5, 3.6, spec.seed);
+                        if let Some(x) = clear(&plant, -w * 0.5 + 0.15, 0.2) {
+                            parts.place_at(&plant, Vec3::new(x, 0.0, front + 0.01));
                         }
                     }
                     22..32 => {
-                        if let Some(x) = clear(w * 0.5 - 1.45, -0.2, 1.3) {
-                            parts.place_at(
-                                &kit::plants::rose(1.3, 3.0, spec.seed),
-                                Vec3::new(x, 0.0, front + 0.01),
-                            );
+                        let plant = kit::plants::rose(1.3, 3.0, spec.seed);
+                        if let Some(x) = clear(&plant, w * 0.5 - 1.45, -0.2) {
+                            parts.place_at(&plant, Vec3::new(x, 0.0, front + 0.01));
                         }
                     }
                     _ => {}
