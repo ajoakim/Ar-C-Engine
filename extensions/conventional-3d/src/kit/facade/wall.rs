@@ -312,7 +312,8 @@ fn weather(p: &mut Parts, spec: &WallSpec, kept: &[Patch]) {
     // Streaks under every sill, one from each end of it, and from the eaves.
     for (i, h) in spec.holes.iter().enumerate() {
         let b = bbox(h);
-        if b.1 < 0.5 || hash(200 + i as u32) < 0.2 {
+        // Ground storey only: grime on an upper wall reads as blocks floating under the eaves.
+        if !spec.foot || b.1 < 0.5 || hash(200 + i as u32) < 0.2 {
             continue;
         }
         let ww = b.2 - b.0;

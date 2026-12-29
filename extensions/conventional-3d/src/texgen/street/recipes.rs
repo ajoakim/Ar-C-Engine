@@ -1865,7 +1865,8 @@ pub fn wall_stains(size: u32, seed: u32) -> MaterialMaps {
                     )
                 }
             };
-            let a = (d / px * 0.5 + 0.5).clamp(0.0, 1.0);
+            // A feathered rim (about 5 percent of the cell), so the card melts into the plaster.
+            let a = (d / (px * 0.5).max(0.05) * 0.5 + 0.5).clamp(0.0, 1.0);
             // The outermost texels of a cell stay clear so a mip never carries the neighbour in.
             let m = 2.0 * px;
             let a = if lx < m || lx > 1.0 - m || ly < m || ly > 1.0 - m {
