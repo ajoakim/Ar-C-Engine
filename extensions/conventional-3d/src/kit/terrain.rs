@@ -96,7 +96,8 @@ pub fn ribbon(
 }
 
 /// A worn footpath along `points` (x, z), `width` wide on average, draped on `height` plus `lift`,
-/// UV in metres over `tile`. The two edges wander independently by up to 35 percent of the width
+/// UV: `u` runs across the path from 0 (left edge) to 1 (right), so a texture can fade its alpha
+/// to the edges; `v` is metres along over `tile`. The two edges wander independently by up to 35 percent of the width
 /// (smooth noise along the path, so the verge looks trodden, not ruled) and the far end tapers, so a
 /// path laid under a slightly wider one of another ground reads as worn into the grass.
 #[must_use]
@@ -155,11 +156,10 @@ pub fn worn_path(
     }
     for w in rows.windows(2) {
         let ((l0, r0, a0), (l1, r1, a1)) = (w[0], w[1]);
-        let uv = |p: Vec3, a: f32| [p.x / tile, a / tile];
         m.quad_uv(
             [l0, r0, r1, l1],
             Vec3::Y,
-            [uv(l0, a0), uv(r0, a0), uv(r1, a1), uv(l1, a1)],
+            [[0.0, a0 / tile], [1.0, a0 / tile], [1.0, a1 / tile], [0.0, a1 / tile]],
         );
     }
     m

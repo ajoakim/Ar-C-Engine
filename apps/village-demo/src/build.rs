@@ -1605,27 +1605,22 @@ pub fn assemble(
             dress.cells,
         )?;
     }
-    // Footpaths (v1.34): a dry verge of the meadow's driest tone under a core of trodden earth, both
-    // with edges that wander along the path, so the dirt reads as worn into the grass.
-    let verge = looks.ground_tones[tones - 1];
+    // Footpaths (v1.34): trodden earth with edges that wander along the path and fade out to the
+    // meadow (the blended pass, alpha from the texture's across-the-path ramp), so the dirt reads
+    // as worn into the grass and not as a dark polygon laid on it.
     for (n, p) in world::footpaths().iter().enumerate() {
-        for (extra, lift, material, name) in [
-            (1.1, 0.05, verge, "verge"),
-            (0.0, 0.08, looks.mud, "footpath"),
-        ] {
-            let m = kit::worn_path(
-                &p.points,
-                p.width + extra,
-                n as u32 * 2 + u32::from(extra == 0.0),
-                6.0 / looks.ground_uv,
-                lift,
-                &world::paved_ground,
-            );
-            let mesh = res.create_lit_mesh(name, &m.vertices, &m.indices)?;
-            scene.items.push(
-                RenderItem::new(mesh, WorldPos::new(root, DVec3::ZERO)?).with_material(material),
-            );
-        }
+        let m = kit::worn_path(
+            &p.points,
+            p.width + 0.9,
+            n as u32 * 2 + 1,
+            3.0,
+            0.07,
+            &world::paved_ground,
+        );
+        let mesh = res.create_lit_mesh("footpath", &m.vertices, &m.indices)?;
+        scene.items.push(
+            RenderItem::new(mesh, WorldPos::new(root, DVec3::ZERO)?).with_material(looks.path),
+        );
     }
     // The bank: a strip of wet earth along the waterline, so the water meets the ground in a
     // shore and not at a straight pale edge (fixlist 091, 094, 132).
