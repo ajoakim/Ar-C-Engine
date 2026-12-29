@@ -19,4 +19,7 @@ A milestone is not done until the close-up set and the walk have been generated,
 5. `village --flicker apps/village-demo/assets/flicker_walk.ron --flicker-compare --out target/qa/flicker_walk --size 960x540 --flicker-max 0.002`
    (ADR-0161): walking-speed passes rendered normal and without the shadow cache/LOD; the share of
    wall pixels that differ must stay under 0.002. View `compare_<n>_diff.png`.
-6. Report honestly what is still weak. Never name or copy the reference photographs or games.
+6. For a look-changing milestone, or when the user says it "feels off", run the `visual-review` skill
+   (specialist `visual-reviewer` lenses, `visual-accuracy-researcher` for sourced values) and act on its
+   ranked list; stills cannot judge motion, so keep steps 3-5.
+7. Report honestly what is still weak. Never name or copy the reference photographs or games.
