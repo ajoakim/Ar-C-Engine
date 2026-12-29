@@ -1992,7 +1992,11 @@ fn path_texture() -> ImportedTexture {
     for y in 0..N {
         for x in 0..N {
             let g = hash01(0x9A7B, y * N + x);
-            let peb = if hash01(0x51, (y / 4) * N + x / 4) > 0.93 { 0.75 } else { 1.0 };
+            let peb = if hash01(0x51, (y / 4) * N + x / 4) > 0.93 {
+                0.75
+            } else {
+                1.0
+            };
             let k = (0.8 + 0.4 * g) * peb;
             let s = (2.0 * (x as f32 + 0.5) / N as f32 - 1.0).abs();
             let t = ((1.0 - s) / 0.45).clamp(0.0, 1.0);
@@ -2003,7 +2007,11 @@ fn path_texture() -> ImportedTexture {
             rgba8.push((a * 255.0) as u8);
         }
     }
-    ImportedTexture { width: N, height: N, rgba8 }
+    ImportedTexture {
+        width: N,
+        height: N,
+        rgba8,
+    }
 }
 
 fn sandify(rgba8: &mut [u8], sand: [u8; 3]) {

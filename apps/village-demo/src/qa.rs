@@ -334,7 +334,10 @@ pub const CAM_CLEAR: f32 = 0.4;
 /// footprint is not in a wall.
 fn has_solid_walls(kind: &crate::world::Kind) -> bool {
     use crate::world::Kind::*;
-    matches!(kind, House(_) | Tavern(_) | Barn(_) | Church | Rathaus | Mill | Tower(..) | Wall(..))
+    matches!(
+        kind,
+        House(_) | Tavern(_) | Barn(_) | Church | Rathaus | Mill | Tower(..) | Wall(..)
+    )
 }
 
 #[must_use]
@@ -345,13 +348,23 @@ pub fn tour_eye_clearance(
     use conventional_3d::kit::street;
     let blds = crate::world::buildings();
     let mut out = Vec::new();
-    for (i, k) in tour.keys.iter().enumerate().filter(|(_, k)| k.ground && !k.tavern) {
+    for (i, k) in tour
+        .keys
+        .iter()
+        .enumerate()
+        .filter(|(_, k)| k.ground && !k.tavern)
+    {
         let [ex, ey, ez] = k.eye;
         let mut hit = blds
             .iter()
             .filter(|q| has_solid_walls(&q.kind))
             .find(|q| q.contains_at(ex, ez, CAM_CLEAR, false))
-            .map(|q| format!("a wall of {:?} at {:.1},{:.1}", q.kind, q.at[0], q.at[1]).chars().take(60).collect::<String>());
+            .map(|q| {
+                format!("a wall of {:?} at {:.1},{:.1}", q.kind, q.at[0], q.at[1])
+                    .chars()
+                    .take(60)
+                    .collect::<String>()
+            });
         for f in fixtures {
             if hit.is_some() || (f.at[0] - ex).hypot(f.at[1] - ez) > 6.0 {
                 continue;
@@ -488,7 +501,11 @@ mod tests {
         assert!(super::tour_eye_clearance(&tour, &[]).is_empty());
         let mut inside = tour.clone();
         // The first ground key moved into the town hall (at -5.8, -15.5).
-        let k = inside.keys.iter_mut().find(|k| k.ground && !k.tavern).unwrap();
+        let k = inside
+            .keys
+            .iter_mut()
+            .find(|k| k.ground && !k.tavern)
+            .unwrap();
         k.eye = [-5.8, 1.7, -15.5];
         assert_eq!(super::tour_eye_clearance(&inside, &[]).len(), 1);
     }

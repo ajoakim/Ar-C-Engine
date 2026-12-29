@@ -159,7 +159,12 @@ pub fn worn_path(
         m.quad_uv(
             [l0, r0, r1, l1],
             Vec3::Y,
-            [[0.0, a0 / tile], [1.0, a0 / tile], [1.0, a1 / tile], [0.0, a1 / tile]],
+            [
+                [0.0, a0 / tile],
+                [1.0, a0 / tile],
+                [1.0, a1 / tile],
+                [0.0, a1 / tile],
+            ],
         );
     }
     m
