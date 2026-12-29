@@ -814,10 +814,10 @@ pub fn assemble_foliage(
         let mut tuft = foliage::grass_tuft(12, 0.2, 0.32);
         // Lush and dark where the meadow tone is low.
         tuft.palette = [
-            [26, 50, 26, 255],
-            [48, 92, 40, 255],
-            [96, 140, 62, 255],
-            [96, 140, 62, 255],
+            [30, 46, 24, 255],
+            [58, 84, 38, 255],
+            [108, 128, 60, 255],
+            [108, 128, 60, 255],
         ];
         upload(res, scene, &tuft, grass(37), 0.07, &GRASS_LODS, &|x, z| {
             world::meadow_tone(x, z) < 0.38
@@ -827,20 +827,20 @@ pub fn assemble_foliage(
             (0.38..0.66).contains(&world::meadow_tone(x, z))
         })?;
         tuft.palette = [
-            [56, 64, 28, 255],
-            [100, 126, 50, 255],
-            [150, 164, 78, 255],
-            [150, 164, 78, 255],
+            [64, 62, 30, 255],
+            [118, 118, 54, 255],
+            [166, 160, 88, 255],
+            [166, 160, 88, 255],
         ];
         upload(res, scene, &tuft, grass(39), 0.07, &GRASS_LODS, &|x, z| {
             world::meadow_tone(x, z) >= 0.66
         })?;
         // Wildflowers: white, yellow, violet and red, each in its own clumps.
         for (k, (petals, centre)) in [
-            ([240, 240, 232], [235, 190, 40]),
-            ([245, 215, 60], [200, 120, 20]),
-            ([140, 100, 200], [240, 220, 120]),
-            ([225, 70, 90], [250, 230, 140]),
+            ([236, 232, 216], [226, 180, 48]),
+            ([232, 200, 70], [186, 116, 30]),
+            ([142, 112, 188], [232, 212, 124]),
+            ([208, 78, 88], [240, 220, 136]),
         ]
         .into_iter()
         .enumerate()
@@ -871,13 +871,25 @@ pub fn assemble_foliage(
         // flowers already follow. They bend with the wind from a third of a metre up.
         // Tall meadow grass by distance: sixty-four thin blades close up, fourteen and three wider ones
         // further out (the level of detail picks by the size of the error on the screen).
-        let palette = [
-            [30, 58, 24, 255],
-            [66, 118, 34, 255],
-            [138, 170, 58, 255],
-            [138, 170, 58, 255],
+        // Two patches of colour by the meadow's tone: olive, and a drier, yellower green.
+        let palettes = [
+            [
+                [40, 62, 28, 255],
+                [86, 118, 46, 255],
+                [140, 156, 70, 255],
+                [140, 156, 70, 255],
+            ],
+            [
+                [54, 64, 28, 255],
+                [110, 124, 50, 255],
+                [158, 160, 76, 255],
+                [158, 160, 76, 255],
+            ],
         ];
-        let material = cover_material(res, scene, &palette, 0.14 * wind)?;
+        let materials = [
+            cover_material(res, scene, &palettes[0], 0.14 * wind)?,
+            cover_material(res, scene, &palettes[1], 0.14 * wind)?,
+        ];
         let mut levels = Vec::new();
         for (blades, width, error) in [(64, 1.0, 0.0), (14, 2.1, 0.12), (3, 4.0, 0.5)] {
             let tuft = foliage::meadow_tuft(blades, 0.45, 0.8, width);
@@ -892,38 +904,45 @@ pub fn assemble_foliage(
                 triangles: tuft.mesh.indices.len() / 3,
             });
         }
-        let items = scatter_transforms(
-            root,
-            DVec3::ZERO,
-            &region,
-            &ScatterSettings {
-                seed: 41,
-                cell: 0.65,
-                min_spacing: 0.35,
-                density: 0.9,
-                scale: [0.6, 1.3],
-                tilt_max: 0.3,
-                ..ScatterSettings::default()
-            },
-            &|x, z| {
-                (!world::built(x as f32, z as f32, 0.5))
+        let mut meadows = Vec::new();
+        for (patch, material) in materials.into_iter().enumerate() {
+            let items = scatter_transforms(
+                root,
+                DVec3::ZERO,
+                &region,
+                &ScatterSettings {
+                    seed: 41,
+                    cell: 0.65,
+                    min_spacing: 0.35,
+                    density: 0.9,
+                    scale: [0.6, 1.3],
+                    tilt_max: 0.3,
+                    ..ScatterSettings::default()
+                },
+                &|x, z| {
+                    ((world::meadow_tone(x as f32, z as f32) >= 0.5) == (patch == 1)
+                        && !world::built(x as f32, z as f32, 0.5))
                     .then(|| open_ground(x, z))
                     .flatten()
-            },
-        )
-        .map_err(|e| SdkError::App(e.to_string()))?;
-        let meadow = LodBatch::new(levels, material, items).map_err(|e| SdkError::App(e.into()))?;
+                },
+            )
+            .map_err(|e| SdkError::App(e.to_string()))?;
+            meadows.push(
+                LodBatch::new(levels.clone(), material, items)
+                    .map_err(|e| SdkError::App(e.into()))?,
+            );
+        }
         for (k, (petals, centre)) in [
-            ([214, 28, 34], [60, 20, 20]),
-            ([150, 90, 214], [240, 220, 120]),
-            ([246, 244, 236], [235, 190, 40]),
+            ([196, 52, 52], [70, 30, 24]),
+            ([146, 106, 196], [232, 212, 124]),
+            ([238, 234, 218], [226, 180, 48]),
         ]
         .into_iter()
         .enumerate()
         {
             let mut clump = foliage::wildflowers(12, 0.5, 0.55, petals, centre);
             // A clump is flowers among leaves: the second palette colour is the stem and the leaf.
-            clump.palette[0] = [40, 78, 30, 255];
+            clump.palette[0] = [46, 70, 30, 255];
             upload(
                 res,
                 scene,
@@ -945,7 +964,7 @@ pub fn assemble_foliage(
                 },
             )?;
         }
-        out.lod.push(meadow);
+        out.lod.extend(meadows);
     }
     if part == 4 {
         if OLD_CLIMBERS {
