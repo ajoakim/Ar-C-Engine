@@ -124,8 +124,10 @@ pub fn crate_stack(seed: u32) -> Parts {
         let s = if i < 2 { big } else { big * 0.85 };
         out.place(
             &crate_box(s),
-            Quat::from_rotation_y((hash01(seed, 10 + i) - 0.5) * 0.35),
-            v(x, y, 0.0),
+            Quat::from_rotation_y((hash01(seed, 10 + i) - 0.5) * 0.5)
+                * Quat::from_rotation_z((hash01(seed, 20 + i) - 0.5) * 0.05)
+                * Quat::from_rotation_x((hash01(seed, 30 + i) - 0.5) * 0.05),
+            v(x + (hash01(seed, 40 + i) - 0.5) * 0.05, y, 0.0),
         );
     }
     out
@@ -159,15 +161,13 @@ pub fn firewood_stack(len: f32, h: f32, seed: u32) -> Parts {
     let mut out = Parts::new();
     let r = 0.075;
     let mut log = MeshBuilder::new();
-    log.revolve(
-        Vec3::ZERO,
-        &[[0.0, -0.3], [r, -0.3], [r, 0.3], [0.0, 0.3]],
-        7,
-        0.3,
-    );
+    log.revolve(Vec3::ZERO, &[[r, -0.3], [r, 0.3]], 7, 0.3);
+    // Pale cut ends (plank grain) instead of dark bark-textured caps.
+    let mut ends = MeshBuilder::new();
+    ends.revolve(Vec3::ZERO, &[[0.0, -0.301], [r * 0.97, -0.301]], 7, 0.3);
+    ends.revolve(Vec3::ZERO, &[[r * 0.97, 0.301], [0.0, 0.301]], 7, 0.3);
     let rows = (h / (r * 1.8)).floor().max(1.0) as u32;
     let cols = (len / (r * 2.1)).floor().max(1.0) as u32;
-    let b = out.on(Surface::Bark);
     for j in 0..rows {
         for i in 0..cols {
             let jitter = hash01(seed, j * 64 + i);
@@ -177,7 +177,11 @@ pub fn firewood_stack(len: f32, h: f32, seed: u32) -> Parts {
                 r * rr + j as f32 * r * 1.85,
                 (hash01(seed, 5000 + j * 64 + i) - 0.5) * 0.06,
             );
-            b.append(&log, Quat::from_rotation_x(FRAC_PI_2), at);
+            // Each log sits a little skewed, not on a grid.
+            let q = Quat::from_rotation_y((hash01(seed, 9000 + j * 64 + i) - 0.5) * 0.12)
+                * Quat::from_rotation_x(FRAC_PI_2 + (jitter - 0.5) * 0.1);
+            out.on(Surface::Bark).append(&log, q, at);
+            out.on(Surface::Plank).append(&ends, q, at);
         }
     }
     let t = out.on(Surface::Timber);

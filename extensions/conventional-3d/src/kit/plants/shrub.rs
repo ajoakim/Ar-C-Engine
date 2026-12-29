@@ -98,7 +98,8 @@ pub fn shrub(seed: u32, r: f32) -> Parts {
             for _ in 0..2 {
                 let d = (rng.dir() + Vec3::Y * 0.6).normalize();
                 let c = centre + d * rc * 1.0;
-                bloom(p.on(Surface::LeafHedge), (c, d), 0.04, tint, 5, &mut rng);
+                // Rose material: the hedge tint would wash the petals flat pink.
+                bloom(p.on(Surface::LeafRose), (c, d), 0.04, tint, 5, &mut rng);
             }
         }
     }

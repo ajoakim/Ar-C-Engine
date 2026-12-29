@@ -249,7 +249,7 @@ pub fn maps(kind: LeafKind, seed: u32) -> super::MaterialMaps {
                     1.0 - 0.12 * tip + 0.5 * vein * 0.3
                 };
                 *c = base.map(|q| (q * shade).clamp(0.0, 1.0));
-                *r = if petal { 0.7 } else { 0.5 };
+                *r = if petal { 0.7 } else { 0.62 };
                 *ao = 0.7 + 0.3 * tip;
             }
             None => {
