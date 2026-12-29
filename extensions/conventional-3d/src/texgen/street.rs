@@ -4,6 +4,9 @@
 
 use crate::kit::Surface;
 
+mod recipes;
+pub use recipes::*;
+
 /// The street-level texture classes of 02-detail-rules section F.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum TexClass {
@@ -19,6 +22,8 @@ pub enum TexClass {
     Timber,
     /// Doors and planks.
     Planks,
+    /// Daub seen through a hole in the plaster.
+    Daub,
     /// Clay roof tile.
     RoofTile,
     /// Slate.
@@ -54,7 +59,8 @@ impl TexClass {
             Self::Cobbles => (400.0, 1024, 2.56),
             Self::Ashlar => (400.0, 1024, 3.0),
             Self::Quoin => (500.0, 512, 1.0),
-            Self::Plaster => (250.0, 1024, 4.0),
+            Self::Plaster => (250.0, 1280, 5.0),
+            Self::Daub => (400.0, 512, 1.28),
             Self::Timber => (400.0, 512, 1.0),
             Self::Planks => (400.0, 512, 1.0),
             Self::RoofTile | Self::Slate => (250.0, 512, 2.0),
@@ -79,9 +85,8 @@ pub fn class_of(s: Surface) -> Option<TexClass> {
     use crate::kit::Surface as S;
     Some(match s {
         S::Paving => TexClass::Cobbles,
-        S::Ashlar | S::CastleStone | S::Stone | S::RubbleFill | S::Kerb | S::Gutter => {
-            TexClass::Ashlar
-        }
+        S::Ashlar | S::CastleStone | S::Stone | S::RubbleFill | S::Kerb => TexClass::Ashlar,
+        S::Gutter => TexClass::Cobbles,
         S::Course | S::Quoin => TexClass::Quoin,
         S::Plaster
         | S::PlasterOchre
@@ -91,8 +96,8 @@ pub fn class_of(s: Surface) -> Option<TexClass> {
         | S::PlasterCream
         | S::PlasterRose
         | S::PlasterDamp
-        | S::Trim
-        | S::Daub => TexClass::Plaster,
+        | S::Trim => TexClass::Plaster,
+        S::Daub => TexClass::Daub,
         S::Timber | S::TimberRed | S::Lath => TexClass::Timber,
         S::Plank | S::ShutterGreen | S::ShutterBlue => TexClass::Planks,
         S::Tile => TexClass::RoofTile,

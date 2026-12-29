@@ -497,13 +497,15 @@ fn step(a: f32, b: f32, x: f32) -> f32 {
     smooth(((x - a) / (b - a)).clamp(0.0, 1.0))
 }
 
-/// Edge of the weathered wall's lookup table in metres of wall (both ways); the village maps a
-/// wall to it with `u` along the wall and `v` the height above the ground.
-pub const WALL_PERIOD_M: f32 = 9.144;
+/// Edge of a wall map in metres of wall (both ways); the village maps a wall to it with `u` along
+/// the wall and `v` the height above the ground (mirrored above one period). 5 m, so a 1280
+/// texel plaster map has 256 px/m (02-detail-rules section F; the 9.144 m of the photographic
+/// bake were 84 px/m).
+pub const WALL_PERIOD_M: f32 = 5.0;
 
-/// How many periods wide the wall bake is: its weathering does not repeat for 18.3 m of wall
-/// (v1.26), so a long wall shows no 9 m tiling (ADR-0138).
-pub const WALL_SPAN: u32 = 2;
+/// How many periods wide the wall bake is. One: the procedural plaster is unique over 4 m and
+/// each building starts at its own offset along it (5 m: a 1280 texel map is 256 px/m).
+pub const WALL_SPAN: u32 = 1;
 
 /// Per-texel weathering of one wall bake.
 #[derive(Clone, Copy, Default)]
@@ -1080,10 +1082,13 @@ mod tests {
         let shade = weathered_wall(&src, WALL_PERIOD_M, 1.0, 7);
         assert_eq!(sun, weathered_wall(&src, WALL_PERIOD_M, 0.0, 7));
         assert_ne!(sun, weathered_wall(&src, WALL_PERIOD_M, 0.0, 8));
-        assert_eq!((sun.albedo.width, sun.albedo.height), (512, 256));
+        assert_eq!(
+            (sun.albedo.width, sun.albedo.height),
+            (256 * WALL_SPAN, 256)
+        );
         let lum = |t: &ImportedTexture, lo, hi| band(t, lo, hi, 1);
         assert!(
-            lum(&sun.albedo, 0.0, 0.5) < 0.85 * lum(&sun.albedo, 3.0, 5.0),
+            lum(&sun.albedo, 0.0, 0.5) < 0.85 * lum(&sun.albedo, 2.5, 4.0),
             "damp foot is darker"
         );
         let greenness = |t: &ImportedTexture| band(t, 0.0, 1.5, 1) / band(t, 0.0, 1.5, 0);
@@ -1115,7 +1120,7 @@ mod tests {
         assert!(tilted > 100, "{tilted} edge texels");
         // Higher up there is less stone than down at the foot.
         let reds = |lo, hi| band(&w.albedo, lo, hi, 0) - band(&w.albedo, lo, hi, 2);
-        assert!(reds(0.0, 3.0) > reds(5.0, 8.0) - 6.0);
+        assert!(reds(0.0, 1.5) > reds(2.5, 4.0) - 6.0);
     }
 
     #[test]
