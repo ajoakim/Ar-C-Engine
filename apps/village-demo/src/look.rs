@@ -911,11 +911,16 @@ const COBBLE_TONES: [[f32; 3]; 10] = [
 /// How many tone variants of the meadow ground there are, from lush to dry.
 pub const GROUND_TONES: usize = 8;
 
-/// Colour factor of meadow tone `j` (0 lush and dark green, `GROUND_TONES - 1` dry and yellow).
+/// Colour factor of meadow tone `j` (0 lush and dark olive, `GROUND_TONES - 1` dry and straw): mostly
+/// a change of value with a small drift of hue, so the ground stays olive like the grass cards on it
+/// (a hue swing from green to yellow read as neon in the low sun).
 fn ground_tone(j: usize) -> [f32; 3] {
     let t = j as f32 / (GROUND_TONES - 1) as f32;
-    [0.8 + 0.3 * t, 1.0 - 0.18 * t, 0.9 - 0.2 * t]
+    [0.78 + 0.32 * t, 0.78 + 0.24 * t, 0.9 + 0.0 * t]
 }
+
+/// Colour factor of bare soil: the ground texture turned to dry brown earth.
+const SOIL_TINT: [f32; 3] = [1.3, 0.95, 0.75];
 
 /// How many hue and value variants of each wall material there are; a building takes one.
 pub const WALL_TONES: u8 = 6;
@@ -1122,6 +1127,8 @@ pub struct Looks {
     pub tints: BTreeMap<Surface, Vec<MaterialId>>,
     /// The ground by meadow tone (the ground texture with a tint per tone).
     pub ground_tones: Vec<MaterialId>,
+    /// Bare dry earth: patches in the meadow, its worn edge along the paving and the crag's foot.
+    pub soil: MaterialId,
     /// The crag's rock by tone (`ROCK_TONES`): the procedural rock bake with a tint per tone.
     pub rock: Vec<MaterialId>,
     /// The terrain.
@@ -1809,9 +1816,9 @@ pub fn build(
         [2.6, 2.7, 3.0]
     } else {
         let k = if ground_photo.is_some() {
-            [0.44, 0.8, 0.36]
+            [0.36, 0.5, 0.3]
         } else {
-            [0.5, 0.72, 0.38]
+            [0.42, 0.52, 0.32]
         };
         [k[0] * gt[0], k[1] * gt[1], k[2] * gt[2]]
     };
@@ -1863,6 +1870,16 @@ pub fn build(
             })
         })
         .collect::<Result<Vec<_>, _>>()?;
+    let soil = scene.add_material(Material {
+        base_color: [
+            (ground_tint[0] * SOIL_TINT[0]).min(1.0),
+            (ground_tint[1] * SOIL_TINT[1]).min(1.0),
+            (ground_tint[2] * SOIL_TINT[2]).min(1.0),
+            1.0,
+        ],
+        base_color_texture: Some(gid),
+        ..Material::default()
+    })?;
     // The crag's rock: beds, cracks, lichen and moss baked once, a tint per tone.
     let (rock_wet, rock_rough) = state_factors(&lib, "stone", &wet);
     let rock_maps = rock_maps();
@@ -1986,6 +2003,7 @@ pub fn build(
         walls,
         tints,
         ground_tones,
+        soil,
         rock,
         ground,
         mud,

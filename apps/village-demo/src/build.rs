@@ -1570,14 +1570,21 @@ pub fn assemble(
         } else if rock > 0.2 {
             tones
         } else {
-            (world::meadow_tone(x, z) * (tones - 1) as f32).round() as usize
+            // Bare earth in patches about 6 m across, and along the kerbs, where it thins out to the
+            // grass within three metres (so the strip does not stop at the stone like a lawn).
+            let worn = 0.3 * (1.0 - world::paving_distance(x, z) / 3.0).clamp(0.0, 1.0);
+            if world::ground_noise(x, z, 6.0, 53) + worn > 0.8 {
+                tones
+            } else {
+                (world::meadow_tone(x, z) * (tones - 1) as f32).round() as usize
+            }
         };
         buckets[slot].extend_from_slice(t);
     }
     for (material, indices) in looks
         .ground_tones
         .iter()
-        .chain([&looks.ground_tones[tones - 1], &looks.mud])
+        .chain([&looks.soil, &looks.mud])
         .zip(&buckets)
     {
         if indices.is_empty() {
