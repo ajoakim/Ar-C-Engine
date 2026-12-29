@@ -279,7 +279,10 @@ pub fn horizon_height(x: f32, z: f32) -> f32 {
 #[must_use]
 pub fn horizon_tone(x: f32, z: f32, h: f32, up: f32) -> f32 {
     let line = 1500.0 + 260.0 * (ground_noise(x, z, 380.0, 41) - 0.5) + 900.0 * (0.9 - up);
-    let snow = smooth(line - 160.0, line + 160.0, h) * smooth(0.55, 0.8, up);
+    // Gullies and wind-scoured faces keep bare rock showing through (about 350 m across), so the
+    // snow is streaked, not one pale sheet.
+    let streak = smooth(0.3, 0.6, ground_noise(x, z, 350.0, 43));
+    let snow = smooth(line - 160.0, line + 160.0, h) * smooth(0.55, 0.8, up) * streak;
     smooth(500.0, 900.0, h) + snow
 }
 

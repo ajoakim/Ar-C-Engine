@@ -93,6 +93,7 @@ pub fn dressing(street: &StreetSpec, seed: u32) -> Vec<Placed> {
             let toward = if side > 0.0 { PI } else { 0.0 };
             let jitter = match kind {
                 PropKind::Bench | PropKind::Cart | PropKind::Firewood => 0.0,
+                PropKind::Crate => (hash01(seed, 500 + k) - 0.5) * 1.5,
                 _ => (hash01(seed, 500 + k) - 0.5) * 0.8,
             };
             let placed = Placed {

@@ -6,7 +6,12 @@
 //! Texture rule (R16): UVs are metres over the texture class tile on both axes, and on wood `u`
 //! runs along the grain.
 
+use std::f32::consts::{FRAC_PI_2, TAU};
+
+use engine_sdk::{Quat, Vec3};
+
 use super::audit::{Check, SizeBand, Subject};
+use super::hash01;
 
 mod bridge;
 mod checks;
@@ -78,14 +83,42 @@ pub struct StreetSpec {
 /// The geometry of a placed prop of `kind`, built from its `seed` (a handcart, bench, barrel, ...).
 #[must_use]
 pub fn prop(kind: PropKind, seed: u32) -> Parts {
-    match kind {
-        PropKind::Barrel => barrel(seed),
+    let h = |k: u32| hash01(seed, 7000 + k);
+    // Arrangements: a crate often carries a smaller one turned a little, a barrel sometimes lies
+    // on its side; every prop is 8 percent smaller to 12 percent larger than its neighbour.
+    let built = match kind {
+        PropKind::Barrel if h(1) < 0.15 => {
+            let mut p = Parts::new();
+            // Axis along the frontage (local x), resting on its bilge; the hoops and staves turn
+            // with it, so the grain faces up as it was rolled.
+            let rot = Quat::from_rotation_z(FRAC_PI_2) * Quat::from_rotation_y(h(2) * TAU);
+            p.place(&barrel(seed), rot, Vec3::new(0.0, 0.335, 0.0));
+            p
+        }
+        PropKind::Barrel => {
+            let mut p = Parts::new();
+            p.place(&barrel(seed), Quat::from_rotation_y(h(2) * TAU), Vec3::ZERO);
+            p
+        }
+        PropKind::Crate if h(1) < 0.45 => {
+            let mut p = crate_box(seed);
+            let top = (p.bounds().1.y, 0.8 + 0.1 * h(3));
+            let (dx, dz) = ((h(4) - 0.5) * 0.12, (h(5) - 0.5) * 0.12);
+            let upper = crate_box(seed.wrapping_add(17)).scaled(top.1);
+            p.place(
+                &upper,
+                Quat::from_rotation_y((h(6) - 0.5) * 0.9),
+                Vec3::new(dx, top.0, dz),
+            );
+            p
+        }
         PropKind::Crate => crate_box(seed),
         PropKind::Bench => bench(seed),
         PropKind::Firewood => firewood(seed),
-        PropKind::Shrub => plants::shrub(seed, 0.32),
+        PropKind::Shrub => plants::shrub(seed, 0.28 + 0.1 * h(1)),
         PropKind::Cart => cart(seed),
-    }
+    };
+    built.scaled(0.92 + 0.2 * h(8))
 }
 
 /// WP5's checks for the audit registry (stairs, watertight bridge).

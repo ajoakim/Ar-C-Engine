@@ -244,41 +244,33 @@ pub fn pergola(len: f32, seed: u32) -> Parts {
         let r = |j: u32| hash01(seed, k * 11 + j);
         let s = size * (0.9 + 0.7 * r(0));
         let c = c + v(r(1) - 0.5, r(2) - 0.5, r(3) - 0.5) * 0.18;
+        // A smooth, slightly squashed lump of 14 sides under a ball of atlas leaves, with
+        // blooms among them opening outward (cups of petals, never a flat dome).
         let mut blob = MeshBuilder::new();
+        let squash = 0.8 + 0.4 * r(4);
         blob.revolve(
             Vec3::ZERO,
-            &[
-                [0.0, -0.6],
-                [0.5, -0.3],
-                [0.62, 0.0],
-                [0.45, 0.4],
-                [0.0, 0.62],
-            ]
-            .map(|[a, b]| [a * s, b * s]),
-            7,
+            &(0..=8)
+                .map(|i| {
+                    let a = std::f32::consts::PI * (i as f32 / 8.0 - 0.5);
+                    [0.55 * s * a.cos(), 0.55 * s * squash * a.sin()]
+                })
+                .collect::<Vec<_>>(),
+            14,
             0.5,
         );
         out.on(Surface::Leaf).append_at(&blob, c);
-        leaf_clump(
-            out.on(Surface::LeafCard),
+        super::plants::foliage_ball(
+            out,
             c,
-            v(0.6 * s, 0.6 * s, 0.6 * s),
-            40,
-            0.06,
+            v(0.62 * s, 0.62 * s * squash, 0.62 * s),
+            70,
             seed + k * 3,
         );
-        for j in 0..2 {
+        for j in 0..3 {
             let dir = v(r(5 + j) - 0.5, r(7 + j) - 0.4, r(9 - j) - 0.5).normalize_or_zero();
-            let f = c + dir * s * 0.6;
-            // A flat six-petal dome, not a cube: a bloom seen from the street is round.
-            let mut bloom = MeshBuilder::new();
-            bloom.revolve(
-                Vec3::ZERO,
-                &[[0.0, 0.035], [0.05, 0.028], [0.085, 0.0], [0.0, 0.0]],
-                6,
-                0.2,
-            );
-            out.on(Surface::Flower).append_at(&bloom, f);
+            let f = c + dir * s * 0.62;
+            super::plants::rose_bloom(out, f, dir, 0.055, seed + k * 7 + j);
         }
         k += 1;
     };

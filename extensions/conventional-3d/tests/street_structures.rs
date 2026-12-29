@@ -693,3 +693,36 @@ fn a_barrel_has_its_declared_staves_and_stairs_have_even_steps() {
     assert!(n >= 6);
     assert!((0.139..=0.181).contains(&rise));
 }
+
+#[test]
+fn placed_props_differ_in_size_arrangement_and_turn() {
+    use street::PropKind::{Barrel, Crate};
+    let sizes = |kind| -> Vec<(f32, f32)> {
+        (0..60)
+            .map(|seed| {
+                let (lo, hi) = street::prop(kind, seed).bounds();
+                (hi.y - lo.y, hi.x - lo.x)
+            })
+            .collect()
+    };
+    let crates = sizes(Crate);
+    let (h_min, h_max) = crates
+        .iter()
+        .fold((f32::MAX, 0.0f32), |a, c| (a.0.min(c.0), a.1.max(c.0)));
+    // A stack of two is about 1.8 times a single crate, and a third or more are stacks.
+    assert!(h_max > 1.5 * h_min, "{h_min} {h_max}");
+    let stacks = crates.iter().filter(|c| c.0 > 0.95).count();
+    assert!(
+        (15..=40).contains(&stacks),
+        "{stacks} of 60 crates are stacks"
+    );
+    // Barrels: some lie on their side (wider than tall), sizes spread by about 20 percent.
+    let barrels = sizes(Barrel);
+    let lying = barrels.iter().filter(|b| b.1 > b.0).count();
+    assert!((3..=20).contains(&lying), "{lying} of 60 barrels lie");
+    let upright: Vec<f32> = barrels.iter().filter(|b| b.1 <= b.0).map(|b| b.0).collect();
+    let (lo, hi) = upright
+        .iter()
+        .fold((f32::MAX, 0.0f32), |a, h| (a.0.min(*h), a.1.max(*h)));
+    assert!(hi > 1.12 * lo, "{lo} {hi}");
+}
