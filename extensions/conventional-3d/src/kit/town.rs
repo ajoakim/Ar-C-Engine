@@ -277,8 +277,17 @@ fn slab_with(m: &mut MeshBuilder, top: &[Vec3], thick: f32, tile: f32, courses: 
     }
 }
 
+/// Width in metres of a run of tiles that is laid with its own pose (v1.45, ADR-0163): about
+/// four tiles. A pose per tile would be 8 times the triangles of the roofs again; this keeps
+/// them at about 4 times and still breaks the ruled lines of every course.
+const TILE_RUN: f32 = 0.55;
+
 /// The courses of a roof slope: `top[0]`-`top[1]` is the eave, the rest is the ridge (a quad) or
-/// the apex (a triangle). `n` is the unit normal of the slope.
+/// the apex (a triangle). `n` is the unit normal of the slope. Each course is cut into runs of
+/// tiles of uneven width (the cuts are shared by all courses) and every run is laid a little
+/// differently: its butt lifted by up to 9 mm, one end of it higher than the other by up to 6 mm
+/// (a tile lying a little rolled) and the texture shifted along the course, all from a hash of the
+/// slope's corner, so the same roof is the same every time.
 fn tile_courses(m: &mut MeshBuilder, top: &[Vec3], n: Vec3, tile: f32) {
     let (l0, r0) = (top[0], top[1]);
     let (l1, r1) = if top.len() == 4 {
@@ -292,22 +301,65 @@ fn tile_courses(m: &mut MeshBuilder, top: &[Vec3], n: Vec3, tile: f32) {
         return;
     }
     let k = ((slope.length() / COURSE).round() as u32).max(1);
-    let c = slope.length() / k as f32;
-    let uv = |q: Vec3| {
+    let uv = |q: Vec3, du: f32| {
         let d = q - l0;
-        [d.dot(u_axis) / tile, -d.dot(v_axis) / tile]
+        [d.dot(u_axis) / tile + du, -d.dot(v_axis) / tile]
     };
-    let ramp_n = (n + v_axis * (COURSE_RISE / c)).normalize();
+    let seed = ((l0.x * 31.7 + l0.y * 17.3 + l0.z * 23.9) * 100.0) as i32 as u32;
+    let runs = (((r0 - l0).length() / TILE_RUN).round() as u32).max(1);
+    // The cuts along the course, as fractions of its width, moved by up to a third of a run.
+    let cut = |j: u32| {
+        if j == 0 || j == runs {
+            j as f32 / runs as f32
+        } else {
+            (j as f32 + (hash01(seed, 9000 + j) - 0.5) * 0.66) / runs as f32
+        }
+    };
+    // Where the butt of course `i` stands along the cut `t`: the pose lifts it and rolls it.
+    let pose = |i: u32, j: u32| {
+        let h = |q: u32| hash01(seed, (i * 64 + j) * 8 + q);
+        (0.009 * h(0), 0.006 * (h(1) - 0.5), 0.05 * (h(2) - 0.5))
+    };
     for i in 0..k {
         let (s0, s1) = (i as f32 / k as f32, (i + 1) as f32 / k as f32);
-        let a0 = l0 + (l1 - l0) * s0 + n * COURSE_RISE;
-        let a1 = r0 + (r1 - r0) * s0 + n * COURSE_RISE;
+        let a0 = l0 + (l1 - l0) * s0;
+        let a1 = r0 + (r1 - r0) * s0;
         let b0 = l0 + (l1 - l0) * s1;
         let b1 = r0 + (r1 - r0) * s1;
-        m.quad_uv([a0, a1, b1, b0], ramp_n, [uv(a0), uv(a1), uv(b1), uv(b0)]);
-        if i + 1 < k {
-            let (c0, c1) = (b0 + n * COURSE_RISE, b1 + n * COURSE_RISE);
-            m.quad_uv([b0, b1, c1, c0], -v_axis, [uv(b0), uv(b1), uv(c1), uv(c0)]);
+        for j in 0..runs {
+            let (t0, t1) = (cut(j), cut(j + 1));
+            let (lift, roll, du) = pose(i, j);
+            let at = |p: f32, q: f32, rise: f32| {
+                let (x, y) = (a0.lerp(a1, p), b0.lerp(b1, p));
+                x.lerp(y, q) + n * rise
+            };
+            let butt = COURSE_RISE + lift;
+            let (p0, p1) = (at(t0, 0.0, butt - roll), at(t1, 0.0, butt + roll));
+            let (q0, q1) = (at(t0, 1.0, 0.0), at(t1, 1.0, 0.0));
+            let ramp = (p1 - p0).cross(q0 - p0).normalize_or_zero();
+            let ramp = if ramp == Vec3::ZERO {
+                n
+            } else if ramp.dot(n) < 0.0 {
+                -ramp
+            } else {
+                ramp
+            };
+            m.quad_uv(
+                [p0, p1, q1, q0],
+                ramp,
+                [uv(p0, du), uv(p1, du), uv(q1, du), uv(q0, du)],
+            );
+            if i + 1 < k {
+                // The butt of the next course in this run stands on this course's end.
+                let (nl, nr, ndu) = pose(i + 1, j);
+                let nb = COURSE_RISE + nl;
+                let (c0, c1) = (at(t0, 1.0, nb - nr), at(t1, 1.0, nb + nr));
+                m.quad_uv(
+                    [q0, q1, c1, c0],
+                    -v_axis,
+                    [uv(q0, ndu), uv(q1, ndu), uv(c1, ndu), uv(c0, ndu)],
+                );
+            }
         }
     }
 }
@@ -1549,36 +1601,44 @@ fn roof(out: &mut Parts, s: &RoofSpec) {
         let stacks: &[f32] = if pair { &[-0.5, 0.5] } else { &[0.0] };
         let hw = if pair { 0.24 } else { 0.34 };
         let stack_x = |dx: &f32| (cx + dx).clamp(-s.w * 0.5 + 0.6, s.w * 0.5 - 0.6);
-        // Soot: the flue end of the stack is black, with a tongue down the front.
-        let soot = out.on(Surface::Soot);
-        for dx in stacks {
+        // Courses of masonry (v1.45); the flue end is soot, with a tongue down the front.
+        let course = if mat == Surface::Brick { 0.075 } else { 0.2 };
+        let (mut shaft, mut black) = (MeshBuilder::new(), MeshBuilder::new());
+        for (k, dx) in stacks.iter().enumerate() {
             let c = stack_x(dx);
-            soot.cuboid(
-                v(c - hw - 0.01, hi - 0.45, -hw - 0.01),
-                v(c + hw + 0.01, hi, hw + 0.01),
-                0.8,
+            structures::masonry_shaft(
+                &mut shaft,
+                &mut black,
+                v(c, 0.0, 0.0),
+                hw,
+                (s.y - 0.5, hi, hi - 0.45),
+                course,
+                s.seed.wrapping_add(k as u32 * 77),
             );
-            soot.cuboid(
+            black.cuboid(
                 v(c - 0.1, hi - 1.3, hw),
                 v(c + 0.1, hi - 0.45, hw + 0.012),
                 0.5,
             );
-        }
-        let st = out.on(mat);
-        for dx in stacks {
-            let c = (cx + dx).clamp(-s.w * 0.5 + 0.6, s.w * 0.5 - 0.6);
-            st.cuboid(v(c - hw, s.y - 0.5, -hw), v(c + hw, hi, hw), 0.8);
-            st.cuboid(
+            // A corbel under the cap and the cap itself, then the flue.
+            shaft.cuboid(
+                v(c - hw - 0.04, hi - 0.06, -hw - 0.04),
+                v(c + hw + 0.04, hi, hw + 0.04),
+                0.8,
+            );
+            shaft.cuboid(
                 v(c - hw - 0.1, hi, -hw - 0.1),
                 v(c + hw + 0.1, hi + 0.14, hw + 0.1),
                 0.8,
             );
-            st.cuboid(
+            shaft.cuboid(
                 v(c - 0.17, hi + 0.14, -0.17),
                 v(c + 0.17, hi + 0.5, 0.17),
                 0.8,
             );
         }
+        out.on(mat).append_at(&shaft, Vec3::ZERO);
+        out.on(Surface::Soot).append_at(&black, Vec3::ZERO);
     }
 }
 
@@ -3581,8 +3641,13 @@ mod tests {
         slab_with(&mut tiled, &top, 0.16, 1.6, true);
         let len = top[3].distance(top[0]);
         let k = (len / COURSE).round() as usize;
-        // Per course a ramp and (but the last) a step: 2 quads, so 4 triangles.
-        assert_eq!(tiled.triangles(), plain.triangles() - 2 + 4 * k - 2);
+        // Per run of tiles in a course a ramp and (but the last course) a step: 2 quads, so 4
+        // triangles; the width is cut into `runs` runs of about `TILE_RUN`.
+        let runs = (4.0 / TILE_RUN).round() as usize;
+        assert_eq!(
+            tiled.triangles(),
+            plain.triangles() - 2 + (4 * k - 2) * runs
+        );
         let down = (top[0] - top[3]).normalize();
         let mut steps = 0;
         for vx in tiled.vertices.chunks(4) {
@@ -3590,11 +3655,22 @@ mod tests {
             // A step faces down the slope; a ramp does not
             // (the slab's eave edge faces that way too, but is `thick` high).
             let h = (Vec3::from(vx[3].position) - Vec3::from(vx[0].position)).length();
-            if n.dot(down) > 0.99 && (h - COURSE_RISE).abs() < 1e-5 {
+            // A pose lifts a butt by up to 9 mm and rolls it by up to 6 mm.
+            if n.dot(down) > 0.99 && (h - COURSE_RISE).abs() < 0.016 {
                 steps += 1;
             }
         }
-        assert_eq!(steps, k - 1);
+        assert_eq!(steps, (k - 1) * runs);
+        // The poses differ from run to run (not a ruled pattern) and are the same every time.
+        let rises: std::collections::BTreeSet<u32> = tiled
+            .vertices
+            .iter()
+            .map(|x| (Vec3::from(x.position).y * 1.0e4).round() as i32 as u32)
+            .collect();
+        assert!(rises.len() > 3 * k, "{} distinct heights", rises.len());
+        let mut again = MeshBuilder::new();
+        slab_with(&mut again, &top, 0.16, 1.6, true);
+        assert_eq!(again, tiled);
         // Triangular hip ends close their last course at the apex without a NaN.
         let mut hip = MeshBuilder::new();
         slab_with(

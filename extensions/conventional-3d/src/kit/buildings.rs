@@ -6,7 +6,7 @@ use std::f32::consts::{FRAC_PI_2, PI};
 use engine_sdk::{Quat, Vec3};
 
 use super::builder::MeshBuilder;
-use super::{Parts, Surface, hash01};
+use super::{Parts, Surface, hash01, structures};
 
 /// Roofing of a house.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -652,12 +652,18 @@ pub fn house(spec: &HouseSpec) -> Parts {
     );
     if let Some(cx) = spec.chimney {
         let y_top = top + spec.pitch * d_top * 0.5 + 1.0;
-        let s = out.on(Surface::Stone);
-        s.cuboid(
-            v(cx - 0.42, spec.chimney_from, -0.42),
-            v(cx + 0.42, y_top, 0.42),
-            0.8,
+        let (mut shaft, mut unused) = (MeshBuilder::new(), MeshBuilder::new());
+        structures::masonry_shaft(
+            &mut shaft,
+            &mut unused,
+            v(cx, 0.0, 0.0),
+            0.42,
+            (spec.chimney_from, y_top, f32::MAX),
+            0.2,
+            spec.seed,
         );
+        let s = out.on(Surface::Stone);
+        s.append_at(&shaft, Vec3::ZERO);
         s.cuboid(
             v(cx - 0.52, y_top, -0.52),
             v(cx + 0.52, y_top + 0.14, 0.52),

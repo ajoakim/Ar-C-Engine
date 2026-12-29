@@ -601,6 +601,45 @@ pub(super) fn leaf_clump(
     }
 }
 
+/// A chimney shaft of half-width `hw` (x and z) round `c`, from `y0` to `y1`, as a recessed core
+/// under courses of masonry (v1.45, ADR-0163): each course is `course` metres high, stands proud of
+/// the core by 1 cm and more (a hash per course, so the stack is not a ruled stripe) and leaves a
+/// 7 mm joint under it. The shaft runs from `y0` to `y1`; courses from `soot_from` up (and the core there) go to `soot`, the flue end.
+pub(super) fn masonry_shaft(
+    stone: &mut MeshBuilder,
+    soot: &mut MeshBuilder,
+    c: Vec3,
+    hw: f32,
+    (y0, y1, soot_from): (f32, f32, f32),
+    course: f32,
+    seed: u32,
+) {
+    let core = hw - 0.014;
+    let split = soot_from.clamp(y0, y1);
+    for (m, lo, hi) in [(&mut *stone, y0, split), (&mut *soot, split, y1)] {
+        if hi > lo {
+            m.cuboid(
+                v(c.x - core, lo, c.z - core),
+                v(c.x + core, hi, c.z + core),
+                0.8,
+            );
+        }
+    }
+    let n = ((y1 - y0) / course).floor().max(1.0) as u32;
+    for i in 0..n {
+        let (a, b) = (y0 + i as f32 * course + 0.007, y0 + (i + 1) as f32 * course);
+        let out = hw - 0.006 + 0.008 * hash01(seed, i);
+        let m = if a >= split { &mut *soot } else { &mut *stone };
+        let from = m.vertices.len();
+        m.cuboid(v(c.x - out, a, c.z - out), v(c.x + out, b, c.z + out), 0.8);
+        // Every course starts at another place in the texture: a running bond, not a stack.
+        let shift = hash01(seed, i + 500);
+        for vtx in &mut m.vertices[from..] {
+            vtx.uv[0] += shift;
+        }
+    }
+}
+
 /// Trailing stems over an edge: `n` strings of leaf cards along `a` to `b` (the lip), each hanging
 /// down by up to `drop` metres in front (towards `out`), thinning and swaying with a hash.
 pub(super) fn trailing_leaves(
@@ -819,5 +858,31 @@ mod tests {
             .iter()
             .fold((f32::MAX, 0.0f32), |a, &z| (a.0.min(z), a.1.max(z)));
         assert!(hi - lo > 0.1 && hi < 1.4 * 0.5 * 1.35 + 1e-3, "{lo} {hi}");
+    }
+
+    #[test]
+    fn a_masonry_shaft_has_proud_courses_and_a_sooty_top() {
+        let (mut stone, mut soot) = (MeshBuilder::new(), MeshBuilder::new());
+        let (y0, y1) = (1.0, 3.0);
+        masonry_shaft(
+            &mut stone,
+            &mut soot,
+            Vec3::ZERO,
+            0.34,
+            (y0, y1, 2.5),
+            0.1,
+            7,
+        );
+        let (lo, hi) = stone.bounds();
+        // 20 courses (12 triangles each) over a core: 5 below the soot line, 15 above it.
+        assert!(stone.triangles() >= 12 * 15, "{}", stone.triangles());
+        assert!(soot.triangles() >= 12 * 4 && soot.bounds().0.y >= 2.5 - 1e-4);
+        // The courses stand proud of the core by at least a centimetre and stay inside the width.
+        let core = 0.34 - 0.014;
+        assert!(hi.x > core + 0.01 && hi.x < 0.34 + 0.003 && lo.x < -core - 0.01);
+        // Deterministic.
+        let (mut s2, mut k2) = (MeshBuilder::new(), MeshBuilder::new());
+        masonry_shaft(&mut s2, &mut k2, Vec3::ZERO, 0.34, (y0, y1, 2.5), 0.1, 7);
+        assert_eq!(s2, stone);
     }
 }
