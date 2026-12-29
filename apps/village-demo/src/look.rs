@@ -705,7 +705,7 @@ fn photo(s: Surface) -> Option<Ph> {
         }
         Surface::Paving => deep(p("cobble_a", [1.0; 3], 0.8, 1.2, dirt), 0.03),
         Surface::Iron => p("iron_rust", [0.16, 0.15, 0.14], 1.0, 1.0, None),
-        Surface::Moss => p("ground_meadow", [0.42, 0.82, 0.26], 0.6, 1.5, None),
+        Surface::Moss => p("ground_meadow", [0.5, 0.55, 0.36], 0.6, 1.5, None),
         Surface::Bark => p("bark_oak", [0.8, 0.75, 0.7], 1.0, 1.2, None),
         _ => None,
     }
