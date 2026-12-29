@@ -9,8 +9,10 @@ use crate::kit::{Parts, Surface, hash01};
 
 use super::common::{WALL_T, block, v, wood};
 
-/// How far behind the wall's inner face the back wall stands (R6: 0.9 m behind the window).
-pub const DEPTH: f32 = 0.9;
+/// How far behind the wall's inner face the back wall stands. 0.6 m: deep enough for a shelf and a
+/// beam to read as a room, shallow enough that the glowing back wall fills the whole opening from
+/// the street at up to about 30 degrees off the normal (it was 0.9 m: a thin strip from the side).
+pub const DEPTH: f32 = 0.6;
 
 /// A room for an opening `w` by `h` metres (local frame of the window: origin at the middle of the
 /// bottom edge, +Z out). The box lies behind the wall, from z = -[`WALL_T`] to z = -[`WALL_T`] -
@@ -18,7 +20,7 @@ pub const DEPTH: f32 = 0.9;
 /// rigid box around the window holds it.
 pub(crate) fn interior(w: f32, h: f32, seed: u32, curtain: bool) -> Parts {
     let mut p = Parts::new();
-    let (hw, z0) = (w * 0.5 + 0.2, -WALL_T);
+    let (hw, z0) = (w * 0.5 + 0.28, -WALL_T);
     let z1 = z0 - DEPTH;
     let (y0, y1) = (-0.3, h + 0.3);
     // Back wall, facing the window.
@@ -81,8 +83,8 @@ pub(crate) fn interior(w: f32, h: f32, seed: u32, curtain: bool) -> Parts {
         );
     }
     if curtain {
-        // A curtain tied back to the left: pleats of cloth in front of the back wall.
-        let (cx0, cx1) = (-w * 0.5 + 0.02, -w * 0.5 + 0.02 + w * 0.34);
+        // A curtain tied back to the left, a sixth of the width (a wide one hides the glow): pleats of cloth in front of the back wall.
+        let (cx0, cx1) = (-w * 0.5 + 0.02, -w * 0.5 + 0.02 + w * 0.17);
         let zc = z0 - 0.12;
         // Smooth cloth with sine folds (R30), gathered at the tie-back.
         let (rows, cols) = (8usize, 29usize);

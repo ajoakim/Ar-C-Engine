@@ -1,7 +1,7 @@
 //! Windows (R6 to R8): sill, frame in a reveal, casement leaves, lead cames, glass panes and, when
 //! lit, the room behind. Glass is opaque in this pipeline, so a lit pane is simply left open and the
-//! room shows through it; a dark pane (and about one in four lit panes, R8) is glass that
-//! mirrors the sky.
+//! room shows through the panes below the fanlight; a dark window is all glass, and one in
+//! four mirrors the sky (R8).
 //!
 //! Local frame: origin at the middle of the bottom edge of the clear opening, +Z out of the wall.
 
@@ -156,6 +156,22 @@ pub fn window_styled(spec: &WindowSpec, style: &WindowStyle) -> Parts {
     // Leaves and glazing.
     let pair = w > 0.55 && style.frame == FrameKind::Timber;
     let (cols, rows) = spec.panes;
+    // One glass for the whole window (one window in four mirrors the sky darker, R8).
+    let glass = if hash01(spec.seed, 34) < 0.25 {
+        Surface::GlassDark
+    } else {
+        Surface::Glass
+    };
+    // A lit window is open to its room below a fanlight: every pane under 70% of the height of
+    // the light it is in is open, the top row (the upper light of a stone window) is glass.
+    let open_below = |si: usize| -> f32 {
+        match (style.lit, style.frame, si) {
+            (false, _, _) => 0.0,
+            (true, FrameKind::Stone, 1) => 0.0,
+            (true, FrameKind::Stone, _) => 1.1,
+            (true, FrameKind::Timber, _) => 0.7,
+        }
+    };
     let inner_x = hw - FRAME_W;
     let (ix0, ix1, iy0, iy1) = (-inner_x, inner_x, FRAME_W, h - FRAME_W);
     let mut leaves: Vec<(f32, f32)> = Vec::new();
@@ -270,7 +286,7 @@ pub fn window_styled(spec: &WindowSpec, style: &WindowStyle) -> Parts {
                     (per_leaf, srows),
                     spec.quarries,
                     key + 20 + i as u32 * 3 + si as u32,
-                    style.lit,
+                    (glass, open_below(si)),
                 );
             } else {
                 glaze(
@@ -280,7 +296,7 @@ pub fn window_styled(spec: &WindowSpec, style: &WindowStyle) -> Parts {
                     (per_leaf, srows),
                     spec.quarries,
                     key + 20 + i as u32 * 3 + si as u32,
-                    style.lit,
+                    (glass, open_below(si)),
                 );
             }
         }
@@ -355,7 +371,7 @@ fn stone_frame(p: &mut Parts, w: f32, h: f32, r: f32, key: u32) {
 }
 
 /// Cames and panes inside the rectangle `area = (x0, y0, x1, y1)` at depth `z`: a grid of
-/// `panes` or diamond quarries. Lit panes are mostly left open, the room shows through them.
+/// `panes` or diamond quarries. The panes of a lit window below its fanlight are left open, the room shows through.
 fn glaze(
     p: &mut Parts,
     area: (f32, f32, f32, f32),
@@ -363,20 +379,12 @@ fn glaze(
     panes: (u32, u32),
     quarries: bool,
     key: u32,
-    lit: bool,
+    (glass, open_below): (Surface, f32),
 ) {
     let (x0, y0, x1, y1) = area;
-    let pane_surface = |k: u32| -> Option<Surface> {
-        let hsh = hash01(key, 100 + k);
-        if lit {
-            // One pane in four stays glass, mirroring the sky (R8).
-            (hsh < 0.25).then_some(Surface::GlassDark)
-        } else if hsh < 0.25 {
-            Some(Surface::GlassDark)
-        } else {
-            Some(Surface::Glass)
-        }
-    };
+    // `f` is the height of a pane's middle in the light, 0 to 1: the panes below `open_below` are
+    // left open (the room shows through), the others are the window's one glass.
+    let pane_surface = |f: f32| (f >= open_below).then_some(glass);
     if quarries {
         quarry_lattice(p, area, z, key, &pane_surface);
         return;
@@ -401,7 +409,7 @@ fn glaze(
     }
     for j in 0..ny {
         for i in 0..nx {
-            let Some(s) = pane_surface(j * nx + i) else {
+            let Some(s) = pane_surface((j as f32 + 0.5) / ny as f32) else {
                 continue;
             };
             let (a, b) = (x0 + dx * i as f32, y0 + dy * j as f32);
@@ -428,7 +436,7 @@ fn quarry_lattice(
     area: (f32, f32, f32, f32),
     z: f32,
     key: u32,
-    pane_surface: &dyn Fn(u32) -> Option<Surface>,
+    pane_surface: &dyn Fn(f32) -> Option<Surface>,
 ) {
     let (x0, y0, x1, y1) = area;
     let (cw, ch) = (0.12, 0.17);
@@ -442,7 +450,6 @@ fn quarry_lattice(
         [pt(s, t), pt(s + 1, t), pt(s + 1, t + 1), pt(s, t + 1)]
     };
     let range = ((x1 - x0) / cw * 2.0 + (y1 - y0) / ch * 2.0) as i32 + 4;
-    let mut k = 0;
     for s in 0..range {
         for t in -range..range {
             let poly = cell(s, t);
@@ -468,9 +475,8 @@ fn quarry_lattice(
             let mut rev = poly.map(sh);
             rev.reverse();
             let clipped = clip_rect(&rev, x0, y0, x1, y1);
-            k += 1;
             if clipped.len() >= 3
-                && let Some(surface) = pane_surface(k)
+                && let Some(surface) = pane_surface(((cy - y0) / (y1 - y0)).clamp(0.0, 1.0))
             {
                 let m = p.on(surface);
                 for f in 1..clipped.len() - 1 {

@@ -98,13 +98,67 @@ pub fn oriel(w: f32, proj: f32, seed: u32, lit: bool, plaster: Surface, timber: 
     if lit {
         p.on(Surface::Interior).quad(
             [
-                v(-w * 0.5 + 0.1, SILL, 0.03),
-                v(w * 0.5 - 0.1, SILL, 0.03),
-                v(w * 0.5 - 0.1, yh0, 0.03),
-                v(-w * 0.5 + 0.1, yh0, 0.03),
+                v(-w * 0.5 + 0.1, SILL + 0.3, 0.03),
+                v(w * 0.5 - 0.1, SILL + 0.3, 0.03),
+                v(w * 0.5 - 0.1, yh0 - 0.25, 0.03),
+                v(-w * 0.5 + 0.1, yh0 - 0.25, 0.03),
             ],
             1.0,
         );
+        // Wainscot below and a frieze above: dark panelling frames the glow.
+        for (y0, y1) in [(SILL, SILL + 0.3), (yh0 - 0.25, yh0)] {
+            block(
+                &mut p,
+                Surface::Timber,
+                v(-w * 0.5 + 0.12, y0, 0.02),
+                v(w * 0.5 - 0.12, y1, 0.05),
+                seed.wrapping_add(y0.to_bits()),
+            );
+        }
+        // The room has depth: side boards and a ceiling beam stand out of the card, a shelf with
+        // two jugs on it, so the glow reads as a room and not as a flat yellow sheet.
+        let x = w * 0.5 - 0.1;
+        for sx in [-1.0f32, 1.0] {
+            block(
+                &mut p,
+                Surface::Timber,
+                v(sx * x - 0.02 * sx - 0.02, SILL, 0.03),
+                v(sx * x - 0.02 * sx + 0.02, yh0, 0.32),
+                seed.wrapping_add(sx as i32 as u32),
+            );
+        }
+        wood(
+            &mut p,
+            Surface::Timber,
+            // Its ends lie inside the side boards (their faces never share a plane).
+            v(-x + 0.02, yh0 - 0.1, 0.3),
+            v(x - 0.02, yh0 - 0.1, 0.3),
+            0.14,
+            0.16,
+            Vec3::Y,
+            seed,
+        );
+        let (sy, sh) = (
+            SILL + 0.35 + 0.2 * hash01(seed, 7),
+            (hash01(seed, 8) - 0.5) * w * 0.3,
+        );
+        block(
+            &mut p,
+            Surface::Timber,
+            v(sh - 0.3, sy, 0.03),
+            v(sh + 0.3, sy + 0.025, 0.2),
+            seed,
+        );
+        for (k, dx) in [-0.15f32, 0.1].into_iter().enumerate() {
+            let hh = 0.12 + 0.05 * hash01(seed, 9 + k as u32);
+            block(
+                &mut p,
+                Surface::Ceramic,
+                v(sh + dx - 0.04, sy + 0.025, 0.06),
+                v(sh + dx + 0.04, sy + 0.025 + hh, 0.14),
+                seed.wrapping_add(k as u32),
+            );
+        }
     }
     // Three lights: front and two flanks. The window's reveal sits inside the band, so its frame
     // stands at the face of the bay.
@@ -159,6 +213,5 @@ pub fn oriel(w: f32, proj: f32, seed: u32, lit: bool, plaster: Surface, timber: 
     p.on(Surface::Tile)
         .loft(&[eave, apex], true, tile_of(Surface::Tile) * 0.7);
     let _ = hash01(seed, 0);
-    let _ = block;
     p
 }
