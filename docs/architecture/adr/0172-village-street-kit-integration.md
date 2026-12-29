@@ -32,10 +32,10 @@ street audit over the placed town, and an acceptance walk.
 
 - Street plan, terrain and bridge position are the v1.x ones (river at z about 75, not 95); the
   church-terrace-east and Bakers' Lane rework of the brief were not done.
-- The merchant audit subject is unroofed: five COPLANAR Timber/Quoin findings at the wall top beside
-  the roof were not located. Placed merchants are audited roofed and pass.
-- On placed lots only, a COPLANAR overlap under 5 cm2 is not counted (14 iron fixing on timber
-  patches, cause not found). Registry subjects keep the strict rule.
+- The two audit loosenings of the first integration (merchant audited unroofed, placed-lot COPLANAR
+  under 5 cm2 not counted) are gone; their causes were fixed (fix-b-details): pipe clip stem end,
+  quoin and rake boards sharing planes with timber faces, chimney courses level with the ridge cap,
+  bracket plates level with plaster patches. R36 (wall fittings clear of openings) is new.
 - Review of the 142 walk frames used 4-up contact sheets (960x540 per frame) and close renders of
   the defects, not each frame at full size. Open minor defects are in `docs/qa/street_v2/defects.csv`.
 - Planets: no planetary code changed; `cargo xtask check-deps` passes.
