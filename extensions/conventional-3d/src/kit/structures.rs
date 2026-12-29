@@ -202,12 +202,19 @@ pub fn exterior_stair(rise: f32, width: f32) -> Parts {
     out
 }
 
+/// Lowest centre height of a clump of scale `s` and `squash` whose leaf ball (0.62 s squash tall,
+/// plus the 0.09 m jitter) clears a beam top at `floor`, so no beam pokes through the foliage.
+fn clump_centre_above(floor: f32, s: f32, squash: f32) -> f32 {
+    floor + 0.62 * s * squash + 0.1
+}
+
 /// A pergola of `len` metres along x and 2.6 m wide: posts every 1.75 m, cross beams, rafters and
 /// roses climbing the posts and over the top. Deterministic for the seed.
 #[must_use]
 pub fn pergola(len: f32, seed: u32) -> Parts {
     let mut out = Parts::new();
     let (w, h) = (2.6f32, 2.6f32);
+    const RAFTER_TOP: f32 = 2.6 + 0.29;
     let n = (len / 1.75).round().max(1.0) as u32;
     let xs = |i: u32| -len * 0.5 + len * i as f32 / n as f32;
     let t = out.on(Surface::Timber);
@@ -240,14 +247,15 @@ pub fn pergola(len: f32, seed: u32) -> Parts {
     }
     // Roses: leaf clumps up each post and along the top, with pink blooms among them.
     let mut k = 0u32;
-    let mut clump = |out: &mut Parts, c: Vec3, size: f32| {
+    let mut clump = |out: &mut Parts, c: Vec3, size: f32, floor: f32| {
         let r = |j: u32| hash01(seed, k * 11 + j);
         let s = size * (0.9 + 0.7 * r(0));
-        let c = c + v(r(1) - 0.5, r(2) - 0.5, r(3) - 0.5) * 0.18;
+        let mut c = c + v(r(1) - 0.5, r(2) - 0.5, r(3) - 0.5) * 0.18;
         // A smooth, slightly squashed lump of 14 sides under a ball of atlas leaves, with
         // blooms among them opening outward (cups of petals, never a flat dome).
         let mut blob = MeshBuilder::new();
         let squash = 0.8 + 0.4 * r(4);
+        c.y = c.y.max(clump_centre_above(floor, s, squash));
         blob.revolve(
             Vec3::ZERO,
             &(0..=8)
@@ -278,17 +286,17 @@ pub fn pergola(len: f32, seed: u32) -> Parts {
         let x = xs(i);
         for z in [-w * 0.5, w * 0.5] {
             for j in 0..9 {
-                clump(&mut out, v(x, 0.15 + j as f32 * 0.26, z), 0.3);
+                clump(&mut out, v(x, 0.15 + j as f32 * 0.26, z), 0.3, f32::MIN);
             }
         }
     }
     for i in 0..=n * 3 {
         let x = -len * 0.5 + len * i as f32 / (n * 3) as f32;
         for z in [-w * 0.5, w * 0.5] {
-            clump(&mut out, v(x, h + 0.2, z), 0.32);
+            clump(&mut out, v(x, h + 0.2, z), 0.32, RAFTER_TOP);
         }
         if i % 2 == 0 {
-            clump(&mut out, v(x, h + 0.3, 0.0), 0.26);
+            clump(&mut out, v(x, h + 0.3, 0.0), 0.26, RAFTER_TOP);
         }
     }
     out
@@ -792,6 +800,14 @@ mod tests {
         assert!(j.bounds().0.y < -1.5, "piles reach the river bed");
         well_formed(&reeds(5));
         assert_ne!(reeds(5), reeds(6));
+    }
+
+    #[test]
+    fn pergola_clumps_clear_the_rafters() {
+        for (s, sq) in [(0.26, 0.8), (0.51, 1.2)] {
+            let c = clump_centre_above(2.89, s, sq);
+            assert!(c - 0.62 * s * sq - 0.09 > 2.89, "{s} {sq}");
+        }
     }
 
     #[test]

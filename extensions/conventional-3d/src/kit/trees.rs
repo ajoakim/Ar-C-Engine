@@ -130,11 +130,13 @@ impl Gen {
             };
             let p = c + off * radius;
             let out = (p - self.centre).normalize_or_zero();
-            let along = self.rvec().normalize_or_zero();
+            // Cards lie roughly tangent to the crown (shingles), not edge-on spikes.
+            let along = self.rvec();
+            let along = (along - out * along.dot(out) * 0.7).normalize_or_zero();
             let across = along
                 .cross(self.rvec().normalize_or_zero())
                 .normalize_or_zero();
-            let s = self.leaf_size * (0.6 + 0.9 * self.rnd());
+            let s = self.leaf_size * (0.7 + 0.8 * self.rnd());
             let n_plane = along.cross(across).normalize_or_zero();
             let n_plane = if n_plane.dot(out) < 0.0 {
                 -n_plane
@@ -257,11 +259,13 @@ impl Gen {
             let t = (y - height * 0.16) / (height * 0.8);
             let reach = width * (1.0 - t).powf(0.85) + 0.15;
             for b in 0..boughs {
-                let ang =
-                    TAU * (b as f32 + 0.5 * (w % 2) as f32 + 0.3 * self.rnd()) / boughs as f32;
-                let droop = 0.28 + 0.2 * (1.0 - t);
+                let ang = TAU
+                    * (b as f32 + 0.5 * (w % 2) as f32 + 0.25 * w as f32 + 0.7 * self.rnd())
+                    / boughs as f32;
+                let droop = 0.2 + 0.2 * (1.0 - t) + 0.2 * self.rnd();
                 let rr = 0.8 + 0.4 * self.rnd();
-                self.bough(y, ang, reach * rr, droop, width * 0.28 * (1.0 - t * 0.5));
+                let yy = y + 0.25 * whorl * (self.rnd() - 0.5);
+                self.bough(yy, ang, reach * rr, droop, width * 0.34 * (1.0 - t * 0.5));
             }
             y += whorl * (0.85 + 0.3 * t);
             w += 1;
