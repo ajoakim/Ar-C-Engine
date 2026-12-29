@@ -16,7 +16,7 @@ use engine_sdk::{
 };
 
 use crate::look::{self, Looks};
-use crate::world::{self, Kind, Thing, WATER_LEVEL};
+use crate::world::{self, Kind, WATER_LEVEL};
 
 /// Width of a ground cell in metres: big static meshes are uploaded as one item per cell, so the
 /// camera and every shadow layer skip the cells they cannot see (a merged village or terrain mesh
@@ -887,11 +887,17 @@ pub fn assemble_foliage(
         out.lod.push(meadow);
     }
     if part == 4 {
-        climbers(res, scene, out, wind)?;
+        if OLD_CLIMBERS {
+            climbers(res, scene, out, wind)?;
+        }
         horizon_ring(res, scene, out)?;
     }
     Ok(())
 }
+
+/// Whether the old flat-card ivy and roses (instances turned to the walls, v1.31) are drawn: off,
+/// the heroes carry `kit::plants` ivy and roses of real stems and alpha leaves (ADR-0172).
+const OLD_CLIMBERS: bool = false;
 
 /// Ivy and climbing roses on the walls (v1.31, ADR-0144): four variant meshes of ivy and of each
 /// of three roses, drawn as instances turned to the face of the wall they grow on.
@@ -1062,10 +1068,10 @@ fn mover(
 }
 
 /// Pave a polyline: resampled so the ribbon follows the ground.
-fn pave(paving: &mut MeshBuilder, points: &[[f32; 2]], width: f32) {
+fn pave(paving: &mut MeshBuilder, edges: &mut Parts, points: &[[f32; 2]], width: f32, seed: u32) {
     let mut pts = Vec::new();
     for w in points.windows(2) {
-        let n = ((w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]) / 2.0)
+        let n = ((w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]) / 1.5)
             .ceil()
             .max(1.0) as u32;
         for i in 0..n {
@@ -1077,10 +1083,58 @@ fn pave(paving: &mut MeshBuilder, points: &[[f32; 2]], width: f32) {
         }
     }
     pts.push(*points.last().expect("a street has points"));
+    // The strip ends exactly on the square's edge, and the kerbs and gutters line it (no grass
+    // strip between the facade and the setts, 01-design-brief section 2).
+    let sq = world::SQUARE;
     paving.append_at(
-        &kit::ribbon(&pts, width, 1.6, 0.04, &world::height),
+        &kit::street::paving(&pts, width, 1.6, 0.04, &world::height, Some(sq)),
         Vec3::ZERO,
     );
+    edges.place_at(
+        &kit::street::road_edge(&pts, width * 0.5 - 0.32, seed, 0.04, &world::height),
+        Vec3::ZERO,
+    );
+}
+
+/// The highest point of the chimney of a building (the highest vertex of its brick and stone).
+fn chimney_top(parts: &Parts) -> Option<Vec3> {
+    [Surface::Brick, Surface::Stone]
+        .iter()
+        .filter_map(|s| parts.0.get(s))
+        .flat_map(|m| m.vertices.iter().map(|v| Vec3::from(v.position)))
+        .max_by(|a, b| a.y.total_cmp(&b.y))
+}
+
+/// Remove every triangle that lies entirely beyond `x` in the part's own frame.
+fn strip_beyond_x(parts: &mut Parts, x: f32) {
+    for m in parts.0.values_mut() {
+        let keep: Vec<u32> = m
+            .indices
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .filter(|t| t.iter().any(|&i| m.vertices[i as usize].position[0] <= x))
+            .flatten()
+            .copied()
+            .collect();
+        m.indices = keep;
+    }
+}
+
+/// The redesigned kit puts every UV in repeats of its texture class; the village's per-surface
+/// `uv_scale` is for the old kit's metres. Dividing by it here makes the upload's multiply give
+/// the class repeat back.
+fn class_units(parts: &Parts, looks: &Looks) -> Parts {
+    let mut out = parts.clone();
+    for (s, m) in &mut out.0 {
+        let k = looks.uv_scale.get(s).copied().unwrap_or(1.0);
+        if k != 1.0 && k > 0.0 {
+            for v in &mut m.vertices {
+                v.uv = [v.uv[0] / k, v.uv[1] / k];
+            }
+        }
+    }
+    out
 }
 
 /// A kit part placed in the town, waiting to be merged into the statics.
@@ -1091,6 +1145,9 @@ pub struct Placed {
     burnt: bool,
     /// Its plaster stays plain (the tavern's shell is walked into and seen from both sides).
     plain: bool,
+    /// Built by the redesigned kit (`kit::hero`, `kit::street`): its UVs are in repeats of the
+    /// texture class and need no per-surface scale of the old kit (`class_units`).
+    new: bool,
 }
 
 /// The buildings of the town as geometry: pure CPU work (about two seconds), so a loading screen
@@ -1127,6 +1184,20 @@ pub fn houses() -> Houses {
                 at: $at,
                 burnt: $burnt,
                 plain: false,
+                new: false,
+            })
+        };
+    }
+    // The same for a part of the redesigned kit.
+    macro_rules! put_new {
+        ($parts:expr, $yaw:expr, $at:expr) => {
+            placed.push(Placed {
+                parts: $parts,
+                yaw: $yaw,
+                at: $at,
+                burnt: false,
+                plain: false,
+                new: true,
             })
         };
     }
@@ -1136,52 +1207,100 @@ pub fn houses() -> Houses {
         let place = |p: Vec3| rot * p + at;
         match &b.kind {
             Kind::House(spec) => {
-                let (parts, lamps) = kit::townhouse(spec);
-                put!(parts, b.yaw, at, false);
+                let (kind, lot) = world::hero_lot(spec);
+                let (mut parts, lamps) = kit::hero::hero(kind, &lot, spec.seed);
+                // Ivy or a climbing rose on a front corner of some houses (R24, R25): the plant
+                // grows from the ground up the wall plane, 6 cm out at the most.
+                let w = lot.width.clamp(5.5, 9.5);
+                let front = lot.depth * 0.5;
+                match (kit::hash01(spec.seed, 810) * 100.0) as u32 {
+                    0..22 => parts.place_at(
+                        &kit::plants::ivy(1.5, 3.6, spec.seed),
+                        Vec3::new(-w * 0.5 + 0.15, 0.0, front + 0.01),
+                    ),
+                    22..32 => parts.place_at(
+                        &kit::plants::rose(1.3, 3.0, spec.seed),
+                        Vec3::new(w * 0.5 - 1.45, 0.0, front + 0.01),
+                    ),
+                    _ => {}
+                }
+                if let Some(top) = chimney_top(&parts)
+                    && n % 3 == 0
+                {
+                    chimneys.push(place(top + Vec3::Y * 0.15));
+                }
+                put_new!(parts, b.yaw, at);
                 for l in lamps {
                     lights.push((place(l), [1.0, 0.6, 0.26], 8.0));
                 }
                 // The glow of the lit windows on the street in front.
                 if kit::hash01(spec.seed, 77) > 0.35 {
-                    lights.push((
-                        place(Vec3::new(0.0, 2.4, spec.depth * 0.5 + 1.6)),
-                        warm,
-                        9.0,
-                    ));
-                }
-                if let Some(cx) = spec.chimney
-                    && n % 3 == 0
-                {
-                    let ridge = spec.ridge_height() + 1.9;
-                    let local = if spec.gable_front {
-                        Vec3::new(0.0, ridge, -cx)
-                    } else {
-                        Vec3::new(cx, ridge, 0.0)
-                    };
-                    chimneys.push(place(local));
+                    lights.push((place(Vec3::new(0.0, 2.4, lot.depth * 0.5 + 1.6)), warm, 9.0));
                 }
             }
             Kind::Barn(spec) => put!(kit::house(spec), b.yaw, at, true),
-            Kind::Church => put!(kit::church(), b.yaw, at, false),
-            Kind::Gate(g) => {
-                put!(kit::clock_gate(g[0], g[1], g[2], g[3]), b.yaw, at, false);
+            Kind::Church => {
+                let lot = kit::hero::Lot {
+                    width: world::CHURCH_HALF[0] * 2.0,
+                    depth: world::CHURCH_HALF[1] * 2.0,
+                    floors: 1,
+                };
+                let (parts, lamps) = kit::hero::hero(kit::hero::HeroKind::Church, &lot, 9);
+                for l in lamps {
+                    lights.push((place(l), [1.0, 0.6, 0.26], 8.0));
+                }
+                put_new!(parts, b.yaw, at);
+            }
+            Kind::Rathaus => {
+                let lot = kit::hero::Lot {
+                    width: world::RATHAUS_HALF[0] * 2.0,
+                    depth: world::RATHAUS_HALF[1] * 2.0,
+                    floors: 2,
+                };
+                let (parts, lamps) = kit::hero::hero(kit::hero::HeroKind::Rathaus, &lot, 5);
+                for l in lamps {
+                    lights.push((place(l), [1.0, 0.6, 0.26], 8.0));
+                }
+                if let Some(top) = chimney_top(&parts) {
+                    chimneys.push(place(top + Vec3::Y * 0.15));
+                }
+                put_new!(parts, b.yaw, at);
+            }
+            Kind::Gate(g) if g[2] > 12.0 => {
+                // The town gate: the hero tower with a 5 m wing of wall on each side.
+                let lot = kit::hero::Lot {
+                    width: g[0],
+                    depth: g[1],
+                    floors: 3,
+                };
+                let (parts, lamps) = kit::hero::hero(kit::hero::HeroKind::GateTower, &lot, 3);
+                for l in lamps {
+                    lights.push((place(l), [1.0, 0.6, 0.26], 8.0));
+                }
                 lights.push((place(Vec3::new(0.0, 4.2, -g[1] * 0.5 + 0.2)), warm, 9.0));
                 lights.push((place(Vec3::new(0.0, 3.6, g[1] * 0.5 + 0.6)), warm, 8.0));
+                put_new!(parts, b.yaw, at);
             }
-            Kind::Tower(t, onion) => {
-                put!(
-                    kit::round_tower(t[0], t[1], t[2], *onion, Surface::PlasterCream),
+            Kind::Gate(g) => {
+                put_new!(
+                    kit::street::gate_tower(g[0], g[1], g[2], 3.4, n as u32),
                     b.yaw,
-                    at,
-                    false
+                    at
+                );
+                lights.push((place(Vec3::new(0.0, 3.4, g[1] * 0.5 + 0.6)), warm, 8.0));
+            }
+            Kind::Tower(t, _) => {
+                put_new!(
+                    kit::street::round_tower(t[0], t[1], t[2], Surface::Ashlar, n as u32),
+                    b.yaw,
+                    at
                 );
             }
             Kind::Wall(len, h) => {
-                put!(
-                    kit::town_wall(*len, *h),
+                put_new!(
+                    kit::street::town_wall(*len, *h, n as u32),
                     b.yaw,
-                    at - rot * Vec3::new(*len * 0.5, 0.0, 0.0),
-                    false
+                    at - rot * Vec3::new(*len * 0.5, 0.0, 0.0)
                 );
                 put!(
                     kit::wall_moss(*len, n as u32),
@@ -1219,9 +1338,23 @@ pub fn houses() -> Houses {
             }
             Kind::Reeds(seed) => put!(kit::reeds(*seed), b.yaw, at, false),
             Kind::Mill => {
-                let (parts, axle) = kit::mill_house();
-                put!(parts, b.yaw, at, false);
-                wheel_at = Some(place(axle));
+                // The hero mill with its own wheel taken out: the wheel turns (a mover), so it
+                // is built apart, on the same axle, from the old kit's water wheel.
+                let lot = kit::hero::Lot {
+                    width: 8.0,
+                    depth: 8.0,
+                    floors: 2,
+                };
+                let (mut parts, lamps) = kit::hero::hero(kit::hero::HeroKind::Mill, &lot, 8);
+                strip_beyond_x(&mut parts, lot.width * 0.5 + 0.08);
+                for l in lamps {
+                    lights.push((place(l), [1.0, 0.6, 0.26], 8.0));
+                }
+                if let Some(top) = chimney_top(&parts) {
+                    chimneys.push(place(top + Vec3::Y * 0.15));
+                }
+                wheel_at = Some(place(Vec3::new(lot.width * 0.5 + 0.75, 2.15, -0.8)));
+                put_new!(parts, b.yaw, at);
             }
             Kind::Tavern(spec) => {
                 let ts = world::tavern_town_spec();
@@ -1235,6 +1368,7 @@ pub fn houses() -> Houses {
                         at,
                         burnt: false,
                         plain: true,
+                        new: false,
                     });
                 }
                 tavern = Tavern {
@@ -1431,16 +1565,14 @@ pub fn assemble(
     }
     // Cobbles: the square and the streets.
     let mut paving = MeshBuilder::new();
+    let mut edges = Parts::new();
     let sq = world::SQUARE;
-    let rows: Vec<[f32; 2]> = (0..=10)
-        .map(|i| [0.0, sq[1] + (sq[3] - sq[1]) * i as f32 / 10.0])
-        .collect();
     paving.append_at(
-        &kit::ribbon(&rows, sq[2] - sq[0], 1.6, 0.05, &world::height),
+        &kit::street::plaza_paving(sq, 1.6, 1.6, 0.05, &world::height),
         Vec3::ZERO,
     );
-    for s in world::streets() {
-        pave(&mut paving, &s.points, s.width);
+    for (i, s) in world::streets().iter().enumerate() {
+        pave(&mut paving, &mut edges, &s.points, s.width, 11 + i as u32);
     }
     let mut statics = Statics::new(looks.walls.keys().map(|k| k.0).collect());
     statics
@@ -1448,6 +1580,14 @@ pub fn assemble(
         .entry((Surface::Paving, Variant::Plain))
         .or_default()
         .append_at(&paving, Vec3::ZERO);
+    add(
+        &mut statics,
+        &class_units(&edges, looks),
+        0.0,
+        Vec3::ZERO,
+        false,
+        snow,
+    );
     let mut out = Assembled {
         lod: Vec::new(),
         plain: Vec::new(),
@@ -1477,7 +1617,12 @@ pub fn assemble(
     let (wheel_at, sign_at) = (houses.wheel_at, houses.sign_at);
     for p in houses.placed {
         let walls = p.plain.then(|| std::mem::take(&mut statics.walls));
-        add(&mut statics, &p.parts, p.yaw, p.at, p.burnt, snow);
+        let parts = if p.new {
+            class_units(&p.parts, looks)
+        } else {
+            p.parts
+        };
+        add(&mut statics, &parts, p.yaw, p.at, p.burnt, snow);
         if let Some(w) = walls {
             statics.walls = w;
         }
@@ -1485,104 +1630,40 @@ pub fn assemble(
     out.lamps = houses.lamps;
     out.chimneys = houses.chimneys;
     out.tavern = houses.tavern;
-    // The square: a fountain, lamps, cafe tables, flower pots and barrels.
+    // The square: the fountain, the post lamps at its edge (R15, R34) and the street dressing:
+    // clusters of barrels, crates, shrubs and firewood against the facades, stalls and benches.
     let g0 = |x: f32, z: f32| Vec3::new(x, ground_at(x, z), z);
     add(
         &mut statics,
-        &kit::fountain(2.2),
+        &class_units(&kit::street::fountain(2.4), looks),
         0.0,
         g0(0.0, 0.0),
         false,
         snow,
     );
-    let (lamp_post, flame) = kit::street_lamp(3.8);
-    for [x, z] in world::LAMPS {
-        let [px, pz] = world::street_point(x, z);
-        let at = g0(px, pz);
+    let lamp_post = class_units(&kit::street::lamp_post(), looks);
+    for [x, z] in world::POST_LAMPS {
+        let at = g0(x, z);
         add(&mut statics, &lamp_post, 0.0, at, false, snow);
-        out.lamps.push((at + flame, [1.0, 0.62, 0.28], 11.0));
+        out.lamps
+            .push((at + Vec3::Y * 3.3, [1.0, 0.62, 0.28], 11.0));
     }
-    for (i, [x, z]) in world::CAFE.into_iter().enumerate() {
-        add(
-            &mut statics,
-            &kit::cafe_set(i as u32),
-            i as f32 * 0.9,
-            g0(x, z),
-            false,
-            snow,
-        );
-    }
-    let barrel = kit::barrel(0.85, 0.3);
-    let crate_ = kit::crate_box(0.55);
-    for (i, [x, z]) in world::CRATES.into_iter().enumerate() {
-        let p = if i % 2 == 0 { &barrel } else { &crate_ };
-        add(
-            &mut statics,
-            p,
-            i as f32 * 0.7,
-            {
-                let [px, pz] = world::street_point(x, z);
-                g0(px, pz)
-            },
-            false,
-            snow,
-        );
-    }
-    // Flower pots along the facades of the west street and the square.
-    for (i, [x, z]) in world::pots().into_iter().enumerate() {
-        let i = i as u32;
-        add(
-            &mut statics,
-            &kit::flower_pot(i),
-            0.0,
-            g0(x, z),
-            false,
-            snow,
-        );
-    }
-    // Street clutter (v1.24, ADR-0135): carts, stacks, sacks, firewood, hay, benches, signs, stalls
-    // and a well, seeded along the streets and across the square.
-    for c in world::clutter(dress.props, clear, dress.view) {
-        let parts = match c.thing {
-            Thing::Cart => kit::hand_cart(c.seed),
-            Thing::Crates => kit::crate_stack(c.seed),
-            Thing::Barrels => kit::barrel_stack(c.seed),
-            Thing::Sacks => kit::sack_pile(c.seed, 3 + c.seed % 3),
-            Thing::Firewood => kit::firewood_stack(1.5, 0.9, c.seed),
-            Thing::Hay => kit::hay_heap(c.seed),
-            Thing::Stall => kit::market_stall(2.8, 1.8, c.seed),
-            Thing::SignPost => kit::sign_post(c.seed),
-            Thing::Bench => kit::bench(1.6, 0.45),
-            Thing::Well => kit::well(0.9),
+    for (i, f) in world::fixtures().iter().enumerate() {
+        // A lower density keeps a subset of the dressing.
+        if kit::hash01(f.seed, 9100 + i as u32) >= dress.props
+            || world::blocks_view(f.at, clear, dress.view)
+        {
+            continue;
+        }
+        let parts = match f.what {
+            world::Fixture::Prop(kind) => kit::street::prop(kind, f.seed),
+            world::Fixture::Stall => kit::street::market_stall(2.8, 1.8, f.seed),
         };
         add(
             &mut statics,
-            &parts,
-            c.yaw,
-            g0(c.at[0], c.at[1]),
-            false,
-            snow,
-        );
-    }
-    // Washing and bunting across the streets and banners on the facades.
-    let (lines, banners) = world::lines(dress.props, clear, dress.view);
-    for l in lines {
-        let ga = |p: [f32; 3]| Vec3::new(p[0], ground_at(p[0], p[2]) + p[1], p[2]);
-        let (a, b) = (ga(l.a), ga(l.b));
-        let parts = if l.pennants {
-            kit::pennant_line(a, b, l.seed)
-        } else {
-            kit::laundry_line(a, b, l.seed)
-        };
-        add(&mut statics, &parts, 0.0, Vec3::ZERO, false, snow);
-    }
-    for b in banners {
-        let at = Vec3::new(b.at[0], ground_at(b.at[0], b.at[2]) + b.at[1], b.at[2]);
-        add(
-            &mut statics,
-            &kit::banner(0.7, 1.9, b.seed),
-            b.yaw,
-            at,
+            &class_units(&parts, looks),
+            f.yaw,
+            g0(f.at[0], f.at[1]),
             false,
             snow,
         );
@@ -1619,46 +1700,27 @@ pub fn assemble(
             add(&mut statics, &parts, 0.0, Vec3::ZERO, false, snow);
         }
     }
-    // Cables across the streets, each with a lantern hanging in the middle.
-    for (a, b) in world::cables() {
-        let mut parts = kit::Parts::new();
-        let sag = 0.35;
-        let at = |t: f32| {
-            let g = ground_at(a[0] + (b[0] - a[0]) * t, a[2] + (b[2] - a[2]) * t);
-            Vec3::new(
-                a[0] + (b[0] - a[0]) * t,
-                g + a[1] - sag * 4.0 * t * (1.0 - t),
-                a[2] + (b[2] - a[2]) * t,
-            )
-        };
-        let wire = parts.on(Surface::Iron);
-        for i in 0..10 {
-            let (p, q) = (at(i as f32 / 10.0), at((i + 1) as f32 / 10.0));
-            wire.beam(p, q, 0.014, 0.014, Vec3::X, 0.3);
-        }
-        let m = at(0.5);
-        parts.on(Surface::Iron).cuboid(
-            m - Vec3::new(0.01, 0.3, 0.01),
-            m + Vec3::new(0.01, 0.0, 0.01),
-            0.2,
+    // One string of bunting across each main street (R31), hung from the facades.
+    for (k, (a, b)) in world::bunting().into_iter().enumerate() {
+        let ga = |p: [f32; 3]| Vec3::new(p[0], ground_at(p[0], p[2]) + p[1], p[2]);
+        let parts = kit::cloth::bunting(ga(a), ga(b), 5 + k as u32);
+        add(
+            &mut statics,
+            &class_units(&parts, looks),
+            0.0,
+            Vec3::ZERO,
+            false,
+            snow,
         );
-        parts.on(Surface::Window).cuboid(
-            m - Vec3::new(0.1, 0.55, 0.1),
-            m - Vec3::new(-0.1, 0.3, -0.1),
-            0.2,
-        );
-        parts.on(Surface::Iron).cuboid(
-            m - Vec3::new(0.13, 0.6, 0.13),
-            m - Vec3::new(-0.13, 0.55, -0.13),
-            0.2,
-        );
-        add(&mut statics, &parts, 0.0, Vec3::ZERO, false, snow);
     }
     // The bridge with its parapets, at the river.
     let (spans, span) = world::BRIDGE_SPANS;
     add(
         &mut statics,
-        &kit::stone_bridge(spans, span, 6.0, world::PLATEAU + 0.12),
+        &class_units(
+            &kit::street::bridge(spans, span, 5.4, world::PLATEAU + 0.12),
+            looks,
+        ),
         FRAC_PI_2,
         Vec3::new(
             world::BRIDGE_X,
@@ -1771,7 +1833,7 @@ pub fn assemble(
     }
     // The wheel and the sign: parts that move.
     if let Some(p) = wheel_at {
-        let wheel = kit::waterwheel(2.3, 0.7, 12);
+        let wheel = kit::waterwheel(1.8, 1.9, 20);
         out.wheel = mover(
             res,
             scene,

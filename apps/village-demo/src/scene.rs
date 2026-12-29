@@ -1014,10 +1014,13 @@ mod tests {
                     e2[0] + fwd[0] * k as f32 * 0.5,
                     e2[1] + fwd[1] * k as f32 * 0.5,
                 );
+                let hit = b.iter().find(|p| p.contains(x, z, 0.0));
                 assert!(
-                    !b.iter().any(|p| p.contains(x, z, 0.0)),
-                    "{name}: a wall is {} m ahead",
-                    k as f32 * 0.5
+                    hit.is_none(),
+                    "{name}: a wall is {} m ahead ({:?} at {:?})",
+                    k as f32 * 0.5,
+                    hit.map(|p| format!("{:?}", p.kind).chars().take(20).collect::<String>()),
+                    hit.map(|p| p.at)
                 );
             }
         }

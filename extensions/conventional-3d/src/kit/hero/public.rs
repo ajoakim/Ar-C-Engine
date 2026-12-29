@@ -891,7 +891,7 @@ fn church(lot: &Lot, seed: u32, roofed: bool) -> (Parts, Vec<Vec3>) {
     (out, lamps)
 }
 
-fn mill(lot: &Lot, seed: u32, roofed: bool) -> (Parts, Vec<Vec3>) {
+fn mill(lot: &Lot, seed: u32, roofed: bool, warped: bool) -> (Parts, Vec<Vec3>) {
     let h = |k: u32| hash01(seed, k);
     let (w, d) = (lot.width.clamp(7.5, 9.0), lot.depth.clamp(8.0, 10.0));
     let (spec, style) = dr(1.0, 2.0, Head::Flat, false, seed);
@@ -935,8 +935,8 @@ fn mill(lot: &Lot, seed: u32, roofed: bool) -> (Parts, Vec<Vec3>) {
         seed,
     };
     let built = townhouse::build_with(&house, roofed);
-    // The audit variant (`roofed` false) stays unwarped: the warp moves vertices, not the declared fittings.
-    let (mut out, lamps) = if roofed {
+    // The audit variants stay unwarped: the warp moves vertices, not the declared fittings.
+    let (mut out, lamps) = if warped {
         townhouse::finish(built)
     } else {
         (built.parts, built.lamps)
@@ -1040,14 +1040,26 @@ fn mill(lot: &Lot, seed: u32, roofed: bool) -> (Parts, Vec<Vec3>) {
 }
 
 pub(super) fn hero(kind: HeroKind, lot: &Lot, seed: u32, roofed: bool) -> (Parts, Vec<Vec3>) {
+    hero_with(kind, lot, seed, roofed, roofed)
+}
+
+/// `hero` with the roof and the warp chosen apart: the audit builds roofed and unwarped, so the
+/// declared fittings stay valid.
+pub(super) fn hero_with(
+    kind: HeroKind,
+    lot: &Lot,
+    seed: u32,
+    roofed: bool,
+    warped: bool,
+) -> (Parts, Vec<Vec3>) {
     let (mut p, l) = match kind {
         HeroKind::Rathaus => rathaus(lot, seed, roofed),
         HeroKind::GateTower => gate_tower(lot, seed, roofed),
         HeroKind::Church => church(lot, seed, roofed),
-        _ => mill(lot, seed, roofed),
+        _ => mill(lot, seed, roofed, warped),
     };
     super::common::strip_ground_faces(&mut p);
-    if roofed {
+    if warped {
         p.1 = crate::kit::Meta::default();
     }
     (p, l)

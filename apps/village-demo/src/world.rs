@@ -3,6 +3,7 @@
 //! between them, the gate, walls, bridge and church. CPU data only; nothing here knows the
 //! renderer.
 
+use conventional_3d::kit::hero::HeroKind;
 use conventional_3d::kit::{self, HouseSpec, RoofKind, RoofShape, Surface, TownSpec, hash01};
 
 /// Height of the water plane (the river).
@@ -290,6 +291,11 @@ pub fn horizon_up(x: f32, z: f32, e: f32) -> f32 {
     2.0 * e / (dx * dx + dz * dz + 4.0 * e * e).sqrt()
 }
 
+/// Half sizes (x, z) of the church's footprint: nave 9 m wide, 22 m long with the tower at the +z end.
+pub const CHURCH_HALF: [f32; 2] = [4.8, 11.2];
+/// Half sizes (x, z) of the Rathaus: 14.4 m wide and 11 m deep on the square's north side.
+pub const RATHAUS_HALF: [f32; 2] = [7.2, 5.5];
+
 /// A building to place.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Kind {
@@ -299,6 +305,8 @@ pub enum Kind {
     Tavern(HouseSpec),
     /// The church with its tower.
     Church,
+    /// The Rathaus with its arcade, on the north side of the square.
+    Rathaus,
     /// The mill with the wheel on its +x side.
     Mill,
     /// A burnt-out barn: charred timber and soot (the char material state).
@@ -345,8 +353,11 @@ impl Placed {
         match &self.kind {
             Kind::House(s) => [s.width * 0.5, s.depth * 0.5 + s.jetty],
             Kind::Tavern(s) | Kind::Barn(s) => [s.width * 0.5, s.depth * 0.5 + s.jetty],
-            Kind::Church => [3.7, 12.4],
-            Kind::Mill => [5.5, 4.2],
+            Kind::Church => [CHURCH_HALF[0], CHURCH_HALF[1]],
+            Kind::Rathaus => RATHAUS_HALF,
+            Kind::Mill => [5.8, 4.1],
+            // The town gate (the tall one) is the hero tower with a 5 m wing of wall on each side.
+            Kind::Gate(g) if g[2] > 12.0 => [g[0] * 0.5 + 5.0, g[1] * 0.5],
             Kind::Gate(g) => [g[0] * 0.5, g[1] * 0.5],
             Kind::Tower(t, _) => [t[0], t[0]],
             Kind::Wall(l, _) => [*l * 0.5, 0.7],
@@ -490,9 +501,58 @@ pub fn tavern_town_spec() -> TownSpec {
     s
 }
 
+/// The hero type of a house of width `w` (01-design-brief section 4): a narrow cottage under 6.2 m,
+/// a merchant house from 7.6 m, the burgher house between. The width is already inside the type's
+/// own range (`kit::hero` clamps to it), so lot and building are the same size.
+#[must_use]
+pub fn hero_kind(w: f32) -> HeroKind {
+    if w >= 7.6 {
+        HeroKind::Merchant
+    } else if w < 6.2 {
+        HeroKind::Narrow
+    } else {
+        HeroKind::Burgher
+    }
+}
+
+/// The widest and narrowest lot of a hero type (the clamps of `kit::hero`).
+const fn width_range(kind: HeroKind) -> (f32, f32) {
+    match kind {
+        HeroKind::Merchant => (7.5, 9.5),
+        HeroKind::Narrow => (5.5, 6.5),
+        _ => (5.5, 7.5),
+    }
+}
+
+/// How deep a house of `kind` is (inside the hero's own clamp), from a hash of its seed.
+fn hero_depth(kind: HeroKind, seed: u32) -> f32 {
+    let h = hash01(seed, 3);
+    match kind {
+        HeroKind::Merchant => 9.0 + 0.6 * h,
+        HeroKind::Narrow => 6.6 + 0.6 * h,
+        _ => 7.2 + 1.2 * h,
+    }
+}
+
+/// The hero lot of a house: its kind and the width, depth and storeys the hero is built for.
+#[must_use]
+pub fn hero_lot(spec: &TownSpec) -> (HeroKind, kit::hero::Lot) {
+    let kind = hero_kind(spec.width);
+    (
+        kind,
+        kit::hero::Lot {
+            width: spec.width,
+            depth: spec.depth,
+            floors: spec.floors,
+        },
+    )
+}
+
 /// A row of houses along a street edge: `p0` is the left end of the line seen from the street,
-/// `yaw` the way the fronts face, `len` the length to fill. Widths vary and are scaled to fill
-/// the length exactly; storeys and depths follow hashes of `seed`.
+/// `yaw` the way the fronts face, `len` the length to fill. Every lot is one of the hero house
+/// types and as wide as the type is built (`hero_kind`): the lots are laid with widths about
+/// `target` metres that differ by a fifth, scaled to fill `len`; a run too short for the narrowest
+/// house stays an alley. Storeys and depths follow hashes of `seed`.
 fn row(
     out: &mut Vec<Placed>,
     p0: [f32; 2],
@@ -500,97 +560,35 @@ fn row(
     len: f32,
     seed: u32,
     floors: [u32; 2],
-    stagger: f32,
+    (target, stagger): (f32, f32),
 ) {
     let (s, c) = yaw.sin_cos();
     let (u, f) = ([c, -s], [s, c]);
-    let mut widths = Vec::new();
-    let mut sum = 0.0;
-    let mut i = 0;
-    while sum < len - 3.0 {
-        let w = 4.6 + 4.2 * hash01(seed, 100 + i);
-        widths.push(w);
-        sum += w;
-        i += 1;
+    let n = ((len / target).floor() as usize).max(1);
+    if len < 5.4 {
+        return;
     }
-    if widths.is_empty() {
-        widths.push(len);
-        sum = len;
-    }
-    let k = len / sum;
+    let weights: Vec<f32> = (0..n)
+        .map(|i| 0.85 + 0.35 * hash01(seed, 100 + i as u32))
+        .collect();
+    let total: f32 = weights.iter().sum();
     let mut x = 0.0;
-    for (i, w) in widths.iter().enumerate() {
-        let w = w * k;
+    for (i, wt) in weights.iter().enumerate() {
         let hs = seed.wrapping_mul(31).wrapping_add(i as u32 * 7 + 1);
-        let depth = 8.0 + 2.6 * hash01(hs, 3);
-        let nf = floors[0] + (hash01(hs, 4) * (floors[1] - floors[0] + 1) as f32) as u32;
-        let nf = nf.min(floors[1]);
-        let mut spec = TownSpec::from_seed(hs, (w - 0.1).max(3.0), depth, nf);
-        if (i == 0 || i + 1 == widths.len()) && hash01(hs, 9) > 0.55 && w > 5.0 {
-            spec.turret = Some(if i == 0 { -1 } else { 1 });
-        }
-        // Larger forms (v1.39): a fifth of the houses are hipped (the hip toward the street), a
-        // tenth half-hipped, and the wide upper-storey houses without a wing or a turret often
-        // carry a canted timber bay on corbels instead of an oriel.
-        let form = hash01(hs, 50);
-        if form < 0.32 {
-            spec.roof = if form < 0.21 {
-                RoofShape::Hip
-            } else {
-                RoofShape::HalfHip
-            };
-            // The ridge runs the long way, so the hips are at the ends.
-            spec.gable_front = depth >= spec.width;
-            spec.wing = None;
-            spec.skew = 0.0;
-            if spec.gable_front {
-                spec.dormers = 0;
-            }
-        }
-        if nf > 1
-            && w >= 5.8
-            && spec.wing.is_none()
-            && spec.turret.is_none()
-            && hash01(hs, 51) > 0.45
-        {
-            let room = w * 0.5 - 1.5 - 0.5;
-            spec.bay = Some(room * (2.0 * hash01(hs, 52) - 1.0));
-            spec.oriel = None;
-            spec.balcony = false;
-        }
-        // Less boxy (v1.21): steeper roofs, deeper jetties, more dormers, oriels and chimneys,
-        // and a setback that breaks the line of the street.
-        spec.pitch *= 1.0 + 0.45 * hash01(hs, 40);
-        if nf > 1 {
-            spec.jetty = if hash01(hs, 41) > 0.2 {
-                0.3 + 0.1 * hash01(hs, 42)
-            } else {
-                0.0
-            };
-        }
-        if !spec.gable_front {
-            spec.dormers = 1 + (hash01(hs, 43) * 2.9) as u32;
-        }
-        // A Zwerchhaus (v1.40): a gabled wall dormer on the eave of the wide gabled houses whose
-        // ridge runs along the street, over the bay when it has one; it takes the place of the
-        // roof dormers.
-        if nf > 1
-            && w >= 6.2
-            && !spec.gable_front
-            && spec.roof == RoofShape::Gable
-            && spec.wing.is_none()
-            && hash01(hs, 53) > 0.3
-        {
-            let room = w * 0.5 - 1.7;
-            spec.zwerch = Some(spec.bay.unwrap_or(room * (2.0 * hash01(hs, 54) - 1.0)));
-            spec.dormers = 0;
-        }
-        if nf > 1 && w > 5.5 && spec.oriel.is_none() && spec.bay.is_none() && hash01(hs, 44) > 0.6 {
-            spec.oriel = Some(w * (hash01(hs, 45) - 0.5) * 0.5);
-        }
-        if spec.chimney.is_none() && hash01(hs, 46) > 0.4 {
-            spec.chimney = Some(depth * (hash01(hs, 47) - 0.5) * 0.6);
-        }
+        let kind = hero_kind(len * wt / total);
+        let (lo, hi) = width_range(kind);
+        let w = (len * wt / total).clamp(lo, hi);
+        let depth = hero_depth(kind, hs);
+        let nf = (floors[0] + (hash01(hs, 4) * (floors[1] - floors[0] + 1) as f32) as u32)
+            .min(floors[1])
+            .min(3);
+        let mut spec = TownSpec::from_seed(hs, w, depth, nf);
+        // Facts the kit's old tests and the bounce boxes read.
+        spec.jetty = if nf > 1 && kind != HeroKind::Narrow {
+            0.4
+        } else {
+            0.0
+        };
         let back = stagger * (0.4 + 1.8 * hash01(hs, 5));
         let mid = x + w * 0.5;
         let p = [p0[0] + u[0] * mid, p0[1] + u[1] * mid];
@@ -615,14 +613,43 @@ fn compute_buildings() -> Vec<Placed> {
     use std::f32::consts::{FRAC_PI_2, PI};
     let mut b: Vec<Placed> = Vec::new();
     // The market square: rows on its four sides with the streets' mouths between them.
-    row(&mut b, [-13.0, -10.0], 0.0, 14.75, 11, [3, 4], 0.0);
-    row(&mut b, [6.25, -10.0], 0.0, 6.75, 12, [3, 4], 0.0);
-    row(&mut b, [13.0, -10.0], -FRAC_PI_2, 3.9, 13, [3, 4], 0.0);
-    row(&mut b, [13.0, 6.1], -FRAC_PI_2, 3.9, 14, [3, 4], 0.0);
-    row(&mut b, [13.0, 10.0], PI, 10.25, 15, [3, 4], 0.0);
-    row(&mut b, [-2.75, 10.0], PI, 10.25, 16, [3, 4], 0.0);
-    row(&mut b, [-13.0, 10.0], FRAC_PI_2, 7.5, 17, [3, 4], 0.0);
-    row(&mut b, [-13.0, -2.5], FRAC_PI_2, 7.5, 18, [3, 4], 0.0);
+    // The Rathaus with its arcade fills the north side of the square west of the north street.
+    b.push(Placed {
+        kind: Kind::Rathaus,
+        at: [-13.0 + RATHAUS_HALF[0], -10.0 - RATHAUS_HALF[1]],
+        yaw: 0.0,
+    });
+    row(&mut b, [6.25, -10.0], 0.0, 6.75, 12, [3, 4], (7.2, 0.0));
+    row(
+        &mut b,
+        [13.0, -10.0],
+        -FRAC_PI_2,
+        3.9,
+        13,
+        [3, 4],
+        (7.2, 0.0),
+    );
+    row(&mut b, [13.0, 6.1], -FRAC_PI_2, 3.9, 14, [3, 4], (7.2, 0.0));
+    row(&mut b, [13.0, 10.0], PI, 10.25, 15, [3, 4], (7.2, 0.0));
+    row(&mut b, [-2.75, 10.0], PI, 10.25, 16, [3, 4], (7.2, 0.0));
+    row(
+        &mut b,
+        [-13.0, 10.0],
+        FRAC_PI_2,
+        7.5,
+        17,
+        [3, 4],
+        (7.2, 0.0),
+    );
+    row(
+        &mut b,
+        [-13.0, -2.5],
+        FRAC_PI_2,
+        7.5,
+        18,
+        [3, 4],
+        (7.2, 0.0),
+    );
     b.push(Placed {
         kind: Kind::Tavern(tavern_spec()),
         at: [17.5, 0.0],
@@ -630,8 +657,8 @@ fn compute_buildings() -> Vec<Placed> {
     });
     // The west street to the gate: two long rows.
     let first = b.len();
-    row(&mut b, [-62.5, -2.7], 0.0, 38.0, 21, [2, 4], 0.7);
-    row(&mut b, [-24.5, 2.7], PI, 38.0, 22, [2, 4], 0.7);
+    row(&mut b, [-61.8, -2.7], 0.0, 37.3, 21, [2, 4], (7.2, 0.7));
+    row(&mut b, [-24.5, 2.7], PI, 37.3, 22, [2, 4], (7.2, 0.7));
     // Both rows follow the bend of the street (v1.21): shifted sideways and turned with it.
     for p in &mut b[first..] {
         p.at[1] += bend(p.at[0]);
@@ -639,13 +666,45 @@ fn compute_buildings() -> Vec<Placed> {
         p.yaw -= 0.5 * bend_angle(p.at[0]);
     }
     // The north street to the church.
-    row(&mut b, [1.75, -22.0], FRAC_PI_2, 14.0, 23, [2, 4], 0.4);
-    row(&mut b, [6.25, -36.0], -FRAC_PI_2, 14.0, 24, [2, 4], 0.4);
+    row(
+        &mut b,
+        [1.75, -22.0],
+        FRAC_PI_2,
+        14.0,
+        23,
+        [2, 4],
+        (7.2, 0.4),
+    );
+    row(
+        &mut b,
+        [6.25, -36.0],
+        -FRAC_PI_2,
+        14.0,
+        24,
+        [2, 4],
+        (7.2, 0.4),
+    );
     // The south road to the bridge; the north street and the south road follow their bends (v1.23),
     // turned by half of it.
     let bend_from = b.len() - 2;
-    row(&mut b, [-2.7, 50.0], FRAC_PI_2, 28.0, 25, [2, 3], 0.5);
-    row(&mut b, [2.7, 22.0], -FRAC_PI_2, 28.0, 26, [2, 3], 0.5);
+    row(
+        &mut b,
+        [-2.7, 50.0],
+        FRAC_PI_2,
+        21.5,
+        25,
+        [2, 3],
+        (7.2, 0.5),
+    );
+    row(
+        &mut b,
+        [2.7, 22.0],
+        -FRAC_PI_2,
+        28.0,
+        26,
+        [2, 3],
+        (7.2, 0.5),
+    );
     for p in &mut b[bend_from..] {
         p.at[0] += bend_x(p.at[1]);
         p.yaw += 0.5 * bend_x_angle(p.at[1]);
@@ -656,12 +715,12 @@ fn compute_buildings() -> Vec<Placed> {
         yaw: 0.0,
     });
     // Lanes behind the main streets: south-west, east and north-east.
-    row(&mut b, [-62.0, 33.3], 0.0, 36.0, 27, [2, 3], 0.6);
-    row(&mut b, [-26.0, 38.7], PI, 36.0, 28, [2, 3], 0.6);
-    row(&mut b, [14.0, 33.3], 0.0, 36.0, 29, [2, 3], 0.6);
-    row(&mut b, [50.0, 38.7], PI, 36.0, 30, [2, 3], 0.6);
-    row(&mut b, [18.0, -29.7], 0.0, 32.0, 31, [2, 3], 0.6);
-    row(&mut b, [50.0, -24.3], PI, 32.0, 32, [2, 3], 0.6);
+    row(&mut b, [-62.0, 33.3], 0.0, 36.0, 27, [2, 3], (6.0, 0.6));
+    row(&mut b, [-26.0, 38.7], PI, 36.0, 28, [2, 3], (6.0, 0.6));
+    row(&mut b, [14.0, 33.3], 0.0, 36.0, 29, [2, 3], (6.0, 0.6));
+    row(&mut b, [50.0, 38.7], PI, 36.0, 30, [2, 3], (6.0, 0.6));
+    row(&mut b, [20.5, -29.7], 0.0, 29.5, 31, [2, 3], (6.0, 0.6));
+    row(&mut b, [50.0, -24.3], PI, 29.5, 32, [2, 3], (6.0, 0.6));
     // The gate tower with its clock, the walls and the corner towers.
     b.push(Placed {
         kind: Kind::Gate([8.0, 7.0, 15.5, 3.8]),
@@ -670,8 +729,8 @@ fn compute_buildings() -> Vec<Placed> {
     });
     for (z, s) in [(44.0f32, 1.0f32), (-44.0, -1.0)] {
         b.push(Placed {
-            kind: Kind::Wall(36.0, 6.5),
-            at: [-66.0, s * 23.0],
+            kind: Kind::Wall(32.0, 6.5),
+            at: [-66.0, s * 25.0],
             yaw: FRAC_PI_2,
         });
         b.push(Placed {
@@ -932,6 +991,19 @@ pub fn cables() -> Vec<([f32; 3], [f32; 3])> {
     out
 }
 
+/// The bunting of the town (R31): one string across each of the three main streets, both ends
+/// (x, height above the ground, z) hung from the facades, never at the height of the lamps.
+#[must_use]
+pub fn bunting() -> Vec<([f32; 3], [f32; 3])> {
+    let (x, z1, z2) = (-44.0f32, -27.0f32, 30.0f32);
+    let (s1, s2) = (bend_x(z1), bend_x(z2));
+    vec![
+        ([x, 5.3, bend(x) - 2.85], [x, 5.1, bend(x) + 2.85]),
+        ([1.9 + s1, 5.4, z1], [6.1 + s1, 5.2, z1]),
+        ([-2.75 + s2, 5.2, z2], [2.75 + s2, 5.0, z2]),
+    ]
+}
+
 /// How far from the first camera position (x, z) no clutter stands in the way of the view.
 pub const EYE_CLEAR: f32 = 8.0;
 
@@ -951,17 +1023,100 @@ pub fn blocks_view(p: [f32; 2], eye: [f32; 2], dir: [f32; 2]) -> bool {
     dir == [0.0, 0.0] || (dx * dir[0] + dz * dir[1]) / dist > 0.9
 }
 
-/// Every prop that stands on the ground and could be in front of a lens (x, z): the fixed props
-/// and all the clutter at full density (a lower density keeps a subset of it), for a camera that
-/// starts at `eye` looking along `dir`.
+/// Post lamps (x, z), only at the square's edge (R34, R15): the streets carry wall lanterns on the
+/// facades, so nothing stands on a walking line.
+pub const POST_LAMPS: [[f32; 2]; 4] = [[-12.3, -9.3], [12.3, -9.3], [-12.3, 9.3], [12.3, 9.3]];
+
+/// What a fixture of the plan is: a prop of the street dressing, a market stall or a lamp post.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Fixture {
+    /// A prop built by `kit::street::prop`.
+    Prop(kit::street::PropKind),
+    /// A market stall with a sagging canvas.
+    Stall,
+}
+
+/// A fixture on the ground: what, where (x, z), turned how (about Y) and its builder's seed.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Fix {
+    /// What it is.
+    pub what: Fixture,
+    /// Position on the ground.
+    pub at: [f32; 2],
+    /// Rotation about Y.
+    pub yaw: f32,
+    /// Variation seed.
+    pub seed: u32,
+}
+
+/// The streets that have houses on both sides and so are dressed: the part of each inside the town
+/// (the gate, the bridge and the country beyond have none), with the width between the facades.
+fn dressed_streets() -> Vec<kit::street::StreetSpec> {
+    let keep = |p: &&[f32; 2]| p[0] > -61.0 && p[1] < 55.0;
+    streets()
+        .iter()
+        .enumerate()
+        // The lane to the mill runs through meadow, not between houses.
+        .filter(|(i, _)| *i != 4)
+        .map(|(_, s)| kit::street::StreetSpec {
+            centreline: s.points.iter().filter(keep).copied().collect(),
+            width: s.width + 0.1,
+        })
+        .filter(|s| s.centreline.len() >= 2)
+        .collect()
+}
+
+/// Every fixture of the town: clustered street dressing along the dressed streets (never in a row,
+/// never on the walking line, R34), market stalls on the west side of the square and benches
+/// against the square's south houses. Computed once.
+#[must_use]
+pub fn fixtures() -> &'static [Fix] {
+    static CELL: std::sync::OnceLock<Vec<Fix>> = std::sync::OnceLock::new();
+    CELL.get_or_init(|| {
+        let mut out = Vec::new();
+        for (i, s) in dressed_streets().iter().enumerate() {
+            for p in kit::street::dressing(s, 4000 + i as u32) {
+                out.push(Fix {
+                    what: Fixture::Prop(p.kind),
+                    at: p.at,
+                    yaw: p.yaw,
+                    seed: p.seed,
+                });
+            }
+        }
+        for (k, z) in [-5.0f32, 0.0, 5.0].into_iter().enumerate() {
+            out.push(Fix {
+                what: Fixture::Stall,
+                at: [-9.6, z],
+                yaw: std::f32::consts::FRAC_PI_2,
+                seed: 70 + k as u32,
+            });
+        }
+        for (k, x) in [-6.5f32, 5.5].into_iter().enumerate() {
+            out.push(Fix {
+                what: Fixture::Prop(kit::street::PropKind::Bench),
+                at: [x, 9.2],
+                yaw: std::f32::consts::PI,
+                seed: 90 + k as u32,
+            });
+        }
+        out
+    })
+}
+
+/// Every prop that stands on the ground and could be in front of a lens (x, z): the fixtures
+/// and the lamps and the fountain, without the fixtures that would stand in the way of a camera
+/// that starts at `eye` looking along `dir` (the build leaves those out, as the old clutter did).
 #[must_use]
 pub fn props(eye: [f32; 2], dir: [f32; 2]) -> Vec<[f32; 2]> {
-    let bent = |p: &[f32; 2]| street_point(p[0], p[1]);
-    let mut p: Vec<[f32; 2]> = LAMPS.iter().chain(&CRATES).map(bent).collect();
-    p.extend(CAFE);
-    p.extend(pots());
+    let mut p: Vec<[f32; 2]> = POST_LAMPS.to_vec();
+    p.extend(
+        fixtures()
+            .iter()
+            .map(|f| f.at)
+            .filter(|a| !blocks_view(*a, eye, dir)),
+    );
     p.push([0.0, 0.0]); // the fountain
-    p.extend(clutter(1.0, eye, dir).iter().map(|c| c.at));
     p
 }
 
@@ -1662,6 +1817,7 @@ mod tests {
     #[test]
     fn no_two_buildings_overlap_and_none_stands_in_the_street_or_square() {
         let b = buildings();
+        let mut bad = std::collections::BTreeSet::new();
         for (i, a) in b.iter().enumerate() {
             let h = a.half();
             let (s, c) = a.yaw.sin_cos();
@@ -1671,54 +1827,45 @@ mod tests {
                     let (lx, lz) = (h[0] * 0.9 * gx as f32 / 2.0, h[1] * 0.9 * gz as f32 / 2.0);
                     let (x, z) = (a.at[0] + c * lx + s * lz, a.at[1] - s * lx + c * lz);
                     for (j, o) in b.iter().enumerate() {
-                        assert!(
-                            i == j || !o.contains(x, z, 0.0),
-                            "buildings {i} {:?} and {j} {:?} overlap at {x:.1} {z:.1}",
-                            a.kind,
-                            o.kind
-                        );
+                        if i != j && o.contains(x, z, 0.0) {
+                            bad.insert(format!(
+                                "{i} {} and {j} {} overlap at {x:.1} {z:.1}",
+                                kind_name(&a.kind),
+                                kind_name(&o.kind)
+                            ));
+                        }
                     }
-                    assert!(
-                        !(x > SQUARE[0] + 0.3
-                            && x < SQUARE[2] - 0.3
-                            && z > SQUARE[1] + 0.3
-                            && z < SQUARE[3] - 0.3),
-                        "building {i} is in the square"
-                    );
+                    if x > SQUARE[0] + 0.3
+                        && x < SQUARE[2] - 0.3
+                        && z > SQUARE[1] + 0.3
+                        && z < SQUARE[3] - 0.3
+                    {
+                        bad.insert(format!("{i} {} is in the square", kind_name(&a.kind)));
+                    }
                 }
             }
         }
+        assert!(bad.is_empty(), "{bad:#?}");
     }
 
+    fn kind_name(k: &Kind) -> String {
+        format!("{k:?}").chars().take(14).collect()
+    }
+
+    /// Every house is one of the hero types at the width the type is built for, and the three
+    /// types all occur (01-design-brief section 3).
     #[test]
-    fn a_third_of_the_houses_differ_from_the_plain_gabled_box_in_silhouette() {
-        let houses: Vec<_> = buildings()
-            .iter()
-            .filter_map(|p| match &p.kind {
-                Kind::House(s) => Some(s.clone()),
-                _ => None,
-            })
-            .collect();
-        let differs = |s: &TownSpec| {
-            s.roof != RoofShape::Gable
-                || s.bay.is_some()
-                || s.wing.is_some()
-                || s.turret.is_some()
-                || s.zwerch.is_some()
-        };
-        let n = houses.iter().filter(|s| differs(s)).count();
-        let hips = houses.iter().filter(|s| s.roof != RoofShape::Gable).count();
-        let bays = houses.iter().filter(|s| s.bay.is_some()).count();
-        let zwerchs = houses.iter().filter(|s| s.zwerch.is_some()).count();
-        println!(
-            "{n} of {} houses differ ({hips} hipped, {bays} with a bay)",
-            houses.len()
-        );
-        assert!(
-            n * 3 >= houses.len() && hips >= 8 && bays >= 8 && zwerchs >= 2,
-            "{n} of {} ({hips} hipped, {bays} bays)",
-            houses.len()
-        );
+    fn every_house_is_a_hero_lot_of_its_own_width_and_the_types_mix() {
+        let mut count = std::collections::BTreeMap::<String, usize>::new();
+        for p in buildings() {
+            if let Kind::House(s) = &p.kind {
+                let (kind, _) = hero_lot(s);
+                let (lo, hi) = width_range(kind);
+                assert!((lo..=hi).contains(&s.width), "{kind:?} {}", s.width);
+                *count.entry(format!("{kind:?}")).or_default() += 1;
+            }
+        }
+        assert!(count.len() >= 3, "{count:?}");
     }
 
     #[test]

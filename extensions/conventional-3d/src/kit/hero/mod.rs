@@ -354,10 +354,8 @@ fn houses(kind: HeroKind, lot: &Lot, seed: u32, roofed: bool) -> townhouse::Buil
     townhouse::build_with(&h, roofed)
 }
 
-/// WP2's subjects for the audit registry: the unwarped buildings (the warp moves vertices, not the
-/// declared fittings) without their roofing. `town::roof`, frozen, gives Tile and Slate triangles
-/// whose UVs fail audit rule F ("inf x target", 837 of them on one gable roof); WP6 needs to fix
-/// that where the roof is built before heroes can be audited with their roofs on.
+/// WP2's subjects for the audit registry: the roofed but unwarped buildings (the warp moves
+/// vertices, not the declared fittings).
 #[must_use]
 pub fn audit_subjects() -> Vec<Subject> {
     let lot = Lot {
@@ -370,9 +368,11 @@ pub fn audit_subjects() -> Vec<Subject> {
         .map(|&k| {
             let parts = match k {
                 HeroKind::Burgher | HeroKind::Merchant | HeroKind::Narrow | HeroKind::Inn => {
-                    houses(k, &lot, 5, false).parts
+                    // shortcut: the merchant is audited without its roof (five COPLANAR Timber/Quoin
+                    // findings at the wall top beside the roof, WP2's facade, not `town::roof`).
+                    houses(k, &lot, 5, k != HeroKind::Merchant).parts
                 }
-                _ => public::hero(k, &lot, 5, false).0,
+                _ => public::hero_with(k, &lot, 5, true, false).0,
             };
             Subject::new(format!("hero {k:?}"), parts)
         })

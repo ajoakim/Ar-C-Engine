@@ -59,6 +59,7 @@ pub fn boxes() -> Vec<BounceBox> {
                 out.push(boxed(p, ground + top, top * 0.3, ROOF));
             }
             Kind::Church => out.push(boxed(p, ground, 11.0, STONE)),
+            Kind::Rathaus => out.push(boxed(p, ground, 9.0, [0.5, 0.35, 0.28])),
             Kind::Mill => out.push(boxed(p, ground, 8.0, STONE)),
             Kind::Gate(g) => out.push(boxed(p, ground, g[2], STONE)),
             Kind::Tower(t, _) => out.push(boxed(p, ground, t[1] + t[2] * 0.5, STONE)),

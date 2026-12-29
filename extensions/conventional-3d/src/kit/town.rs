@@ -354,10 +354,16 @@ fn tile_courses(m: &mut MeshBuilder, top: &[Vec3], n: Vec3, tile: f32) {
                 let (nl, nr, ndu) = pose(i + 1, j);
                 let nb = COURSE_RISE + nl;
                 let (c0, c1) = (at(t0, 1.0, nb - nr), at(t1, 1.0, nb + nr));
+                // The riser is a strip standing on the slope: its texture runs up its height, so
+                // the uv follows the rise and the strip is not collapsed to a line in uv space.
+                let up = |q: Vec3, c: Vec3| {
+                    let [u, vv] = uv(q, ndu);
+                    [u, vv - (c - q).dot(n) / tile]
+                };
                 m.quad_uv(
                     [q0, q1, c1, c0],
                     -v_axis,
-                    [uv(q0, ndu), uv(q1, ndu), uv(c1, ndu), uv(c0, ndu)],
+                    [uv(q0, ndu), uv(q1, ndu), up(q1, c1), up(q0, c0)],
                 );
             }
         }
@@ -1282,22 +1288,26 @@ pub(crate) fn roof(out: &mut Parts, s: &RoofSpec) {
                     tile,
                     courses,
                 );
+                // The far slope ends 4 mm short, so the end faces of the two slabs (which overlap
+                // under the ridge) do not share a plane.
+                let hf = hl - 0.004;
                 slab_with(
                     b,
                     &[
-                        v(hl, y_eave, -hd),
-                        v(-hl, y_eave, -hd),
-                        v(-hl, ridge, 0.0),
-                        v(hl, ridge, 0.0),
+                        v(hf, y_eave, -hd),
+                        v(-hf, y_eave, -hd),
+                        v(-hf, ridge, 0.0),
+                        v(hf, ridge, 0.0),
                     ],
                     th,
                     tile,
                     courses,
                 );
                 // Ridge cap.
+                // The ridge cap runs 3 cm past the end faces of the slopes.
                 b.beam(
-                    v(-hl, ridge + 0.04, 0.0),
-                    v(hl, ridge + 0.04, 0.0),
+                    v(-hl - 0.03, ridge + 0.04, 0.0),
+                    v(hl + 0.03, ridge + 0.04, 0.0),
                     0.32,
                     0.22,
                     Vec3::Y,
@@ -1370,9 +1380,10 @@ pub(crate) fn roof(out: &mut Parts, s: &RoofSpec) {
         for i in 0..=n {
             let x = -half + 0.2 + (2.0 * half - 0.4) * i as f32 / n as f32;
             for sz in [-1.0f32, 1.0] {
+                // 6 mm under the roof's own underside, which they would otherwise share.
                 t.beam(
-                    v(x, y_eave - th, sz * hd),
-                    v(x, y_eave - th + s.pitch * 0.5, sz * (hd - 0.5)),
+                    v(x, y_eave - th - 0.006, sz * hd),
+                    v(x, y_eave - th - 0.006 + s.pitch * 0.5, sz * (hd - 0.5)),
                     0.09,
                     0.1,
                     Vec3::X,
@@ -1397,8 +1408,9 @@ pub(crate) fn roof(out: &mut Parts, s: &RoofSpec) {
         }
         for sx in [-1.0f32, 1.0] {
             if s.shape == RoofShape::Gable {
-                for sz in [-1.0f32, 1.0] {
-                    let x = sx * (half + 0.03);
+                for (n, sz) in [-1.0f32, 1.0].into_iter().enumerate() {
+                    // The two rakes cross at the ridge: the second stands 5 mm further out.
+                    let x = sx * (half + 0.03 + 0.005 * n as f32);
                     t.beam(
                         v(x, y_eave - 0.04, sz * hd),
                         v(x, ridge - 0.04, 0.0),
@@ -1428,35 +1440,42 @@ pub(crate) fn roof(out: &mut Parts, s: &RoofSpec) {
             }
             let xf = x + sx * 0.03;
             let t = out.on(s.timber);
-            let beam = |t: &mut MeshBuilder, p: Vec3, q: Vec3, w: f32| {
-                t.beam(p, q, w, 0.1, Vec3::X, 0.8);
+            // Every member of the truss stands a little further out than the last (6 mm), so no
+            // two of them share a plane where they cross (z-fighting, audit COPLANAR).
+            let beam = |t: &mut MeshBuilder, k: u32, p: Vec3, q: Vec3, w: f32| {
+                let o = Vec3::new(sx * (0.025 + 0.006 * k as f32), 0.0, 0.0);
+                t.beam(p + o, q + o, w, 0.1, Vec3::X, 0.8);
             };
             beam(
                 t,
+                0,
                 v(xf, s.y + 0.08, s.d * 0.5),
                 v(xf, s.y + 0.08, -s.d * 0.5),
                 0.17,
             );
-            beam(t, v(xf, s.y, 0.0), v(xf, s.y + apex_h, 0.0), 0.15);
-            for k in [0.34f32, 0.68] {
+            beam(t, 1, v(xf, s.y, 0.0), v(xf, s.y + apex_h, 0.0), 0.15);
+            for (n, k) in [0.34f32, 0.68].into_iter().enumerate() {
                 let hz = s.d * 0.5 * (1.0 - k);
                 beam(
                     t,
+                    2 + n as u32,
                     v(xf, s.y + apex_h * k, hz),
                     v(xf, s.y + apex_h * k, -hz),
                     0.12,
                 );
             }
-            for sz in [-1.0f32, 1.0] {
+            for (n, sz) in [-1.0f32, 1.0].into_iter().enumerate() {
                 // Raking boards along the slopes and struts to the king post.
                 beam(
                     t,
+                    4 + n as u32,
                     v(xf, s.y, sz * s.d * 0.5),
                     v(xf, s.y + apex_h, 0.0),
                     0.16,
                 );
                 beam(
                     t,
+                    6 + n as u32,
                     v(xf, s.y + apex_h * 0.34, sz * s.d * 0.5 * 0.66),
                     v(xf, s.y + apex_h * 0.68, sz * 0.0),
                     0.1,
@@ -1492,15 +1511,21 @@ pub(crate) fn roof(out: &mut Parts, s: &RoofSpec) {
                 let t = out.on(s.timber);
                 for z in [-0.46f32, 0.4] {
                     t.cuboid(
-                        v(x, wy - 0.04, z),
+                        v(x - sx * 0.01, wy - 0.04, z),
                         v(x + sx * 0.12, wy + wh + 0.08, z + 0.06),
                         0.4,
                     );
                 }
-                t.cuboid(v(x, wy - 0.08, -0.46), v(x + sx * 0.18, wy, 0.46), 0.4);
+                // The sill and the head are wider than the posts and stand at their own depths, so
+                // no two of them share a plane.
                 t.cuboid(
-                    v(x, wy + wh, -0.46),
-                    v(x + sx * 0.12, wy + wh + 0.1, 0.46),
+                    v(x - sx * 0.02, wy - 0.08, -0.5),
+                    v(x + sx * 0.18, wy, 0.5),
+                    0.4,
+                );
+                t.cuboid(
+                    v(x - sx * 0.03, wy + wh, -0.49),
+                    v(x + sx * 0.13, wy + wh + 0.1, 0.49),
                     0.4,
                 );
             }
@@ -1515,10 +1540,11 @@ pub(crate) fn roof(out: &mut Parts, s: &RoofSpec) {
         out.on(s.plaster).cuboid(
             v(xc - 0.62, ys - 0.1, zf - 1.8),
             v(xc + 0.62, ys + 1.25, zf),
-            1.0,
+            2.0,
         );
+        // Its back end stops inside the main roof, clear of the plane of the ridge tiles.
         out.on(Surface::Timber).cuboid(
-            v(xc - 0.7, ys + 1.2, zf - 1.8),
+            v(xc - 0.7, ys + 1.2, zf - 1.62),
             v(xc + 0.7, ys + 1.32, zf + 0.12),
             0.5,
         );
@@ -1573,9 +1599,10 @@ pub(crate) fn roof(out: &mut Parts, s: &RoofSpec) {
         for x in [xc - 0.46, xc + 0.4] {
             t.cuboid(v(x, ys + 0.12, zf), v(x + 0.06, ys + 1.18, zf + 0.08), 0.4);
         }
+        // The head stands 1.5 cm proud of the posts and rises 2 cm above them: no shared planes.
         t.cuboid(
-            v(xc - 0.46, ys + 1.1, zf),
-            v(xc + 0.46, ys + 1.18, zf + 0.08),
+            v(xc - 0.48, ys + 1.1, zf),
+            v(xc + 0.48, ys + 1.2, zf + 0.095),
             0.4,
         );
         t.cuboid(
@@ -4296,6 +4323,52 @@ mod tests {
             }
         }
         houses
+    }
+
+    /// WP6: the roof (Tile, Slate, Thatch; gable, hip, half hip) passes the generic street audit
+    /// (texel density, wood isotropy, no coplanar overlaps), so the heroes can be audited roofed.
+    #[test]
+    fn every_roof_passes_the_street_audit() {
+        use crate::kit::audit::{Subject, generic_checks, run};
+        let mut subjects = Vec::new();
+        for surface in [Surface::Tile, Surface::Slate, Surface::Thatch] {
+            for shape in [RoofShape::Gable, RoofShape::Hip, RoofShape::HalfHip] {
+                for (dormers, window) in [(0, true), (2, false)] {
+                    let rs = RoofSpec {
+                        shape,
+                        w: 8.0,
+                        d: 7.0,
+                        y: 6.0,
+                        pitch: 1.3,
+                        surface,
+                        plaster: Surface::Plaster,
+                        timber: Surface::Timber,
+                        chimney: None,
+                        dormers,
+                        zwerch: None,
+                        seed: 3,
+                        gable_window: window,
+                        eave: 0.5,
+                    };
+                    let mut r = Parts::new();
+                    roof(&mut r, &rs);
+                    subjects.push(Subject::new(format!("{surface:?} {shape:?} d{dormers}"), r));
+                }
+            }
+        }
+        let found = run(&subjects, &generic_checks());
+        let text: Vec<String> = found
+            .iter()
+            .map(|(n, f)| format!("{n}: {} {}", f.rule, f.what))
+            .collect();
+        assert!(
+            text.is_empty(),
+            "{}",
+            text.join(
+                "
+"
+            )
+        );
     }
 
     /// ADR-0165: the oriel's timber posts stood flush with its plaster sides, so the two materials
