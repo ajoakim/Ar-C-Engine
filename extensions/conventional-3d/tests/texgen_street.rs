@@ -824,7 +824,7 @@ fn masonry_is_irregular_block_sizes_vary_and_faces_are_not_flat() {
 }
 
 #[test]
-fn the_wall_stains_have_hard_outlines_and_every_cell_has_a_shape() {
+fn the_wall_stains_have_feathered_outlines_and_every_cell_has_a_shape() {
     let m = street::wall_stains(512, 21);
     let n = 512usize;
     let cell = n / 2;
@@ -833,7 +833,8 @@ fn the_wall_stains_have_hard_outlines_and_every_cell_has_a_shape() {
         for y in cy * cell..(cy + 1) * cell {
             for x in cx * cell..(cx + 1) * cell {
                 match px(&m, x, y)[3] {
-                    0 => clear += 1,
+                    // Invisible (alpha <= 8 of 255) counts as clear: the feather tails off slowly.
+                    0..=8 => clear += 1,
                     255 => solid += 1,
                     _ => half += 1,
                 }
@@ -841,9 +842,12 @@ fn the_wall_stains_have_hard_outlines_and_every_cell_has_a_shape() {
         }
         let total = cell * cell;
         assert!(solid > total / 40, "cell {cx},{cy}: {solid} solid texels");
-        assert!(clear > total / 8, "cell {cx},{cy}: {clear} clear texels");
-        // Hard: the ramp between clear and solid is a few texels wide.
-        assert!(half * 10 < total, "cell {cx},{cy}: {half} soft texels");
+        // The feathered rim (about a tenth of a cell wide) takes clear area, hence 1/20 and not 1/8.
+        assert!(clear > total / 20, "cell {cx},{cy}: {clear} clear texels");
+        // Feathered (ADR-0175, drawn through the blended pass): the edge ramp is a few percent of
+        // a cell; thin streaks are mostly ramp, so soft texels stay under half the cell while the
+        // solid and clear areas asserted above still give every stain a definite shape.
+        assert!(half * 2 < total, "cell {cx},{cy}: {half} soft texels");
     }
 }
 

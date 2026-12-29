@@ -721,8 +721,9 @@ fn weathering_cards_sit_under_sills_and_at_the_foot_of_a_ground_storey_only() {
         ground.len(),
         upper.len()
     );
-    // An upper storey has streaks only, all hanging from a sill (nothing at the foot).
-    assert!(!upper.is_empty() && upper.iter().all(|p| p[1] > 0.09));
+    // ADR-0175: weathering is a ground-storey effect (grime from the street and rising damp);
+    // an upper storey carries no stain cards at all (they read as blocks high on the wall).
+    assert!(upper.is_empty(), "{} upper-storey cards", upper.len());
     // Nothing is laid across the door (x 3.6..4.6) below its head.
     for p in &ground {
         assert!(!(p[0] > 3.65 && p[0] < 4.55 && p[1] < 2.1), "{p:?}");
