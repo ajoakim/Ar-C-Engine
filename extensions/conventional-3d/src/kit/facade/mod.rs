@@ -7,6 +7,23 @@
 use super::Parts;
 use super::audit::{Check, Subject};
 
+pub(crate) mod bay;
+pub(crate) mod common;
+mod door;
+pub(crate) mod frame;
+mod interior;
+pub(crate) mod jetty;
+pub(crate) mod quoin;
+mod shutter;
+pub(crate) mod wall;
+mod window;
+
+pub use door::{DoorStyle, Head, STEP, door, door_hole, door_leaf, door_styled};
+pub use frame::Brace;
+pub use shutter::shutter;
+pub use wall::{WallSpec, accepted_patches, wall};
+pub use window::{FrameKind, WindowStyle, default_panes, window, window_styled};
+
 /// The kinds of opening a facade has, for [`opening_rect`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OpeningKind {
@@ -81,24 +98,6 @@ pub struct ShutterSpec {
     pub open: bool,
     /// Seed for variation.
     pub seed: u32,
-}
-
-/// A window: sill, frame with reveal, casements, bars, glass and interior box. Empty until WP2.
-#[must_use]
-pub fn window(_spec: &WindowSpec) -> Parts {
-    Parts::new()
-}
-
-/// A door: leaf, frame, threshold, hardware via `metal::door_hardware`. Empty until WP2.
-#[must_use]
-pub fn door(_spec: &DoorSpec) -> Parts {
-    Parts::new()
-}
-
-/// Both shutter leaves of a window. Empty until WP2.
-#[must_use]
-pub fn shutter(_spec: &ShutterSpec) -> Parts {
-    Parts::new()
 }
 
 /// WP2's checks for the audit registry (R3, R6 to R10, R14, R18).
