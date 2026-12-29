@@ -113,3 +113,65 @@ fn the_selection_is_kept_inside_a_cell_and_redone_outside_it() {
     assert!(std::sync::Arc::ptr_eq(&far[0].items, &moved[0].items));
     assert!(!std::sync::Arc::ptr_eq(&a[0].items, &far[0].items));
 }
+
+/// An instance that changes level leaves its bucket by swap-remove: the others keep their places,
+/// so the renderer rewrites a slot or two, not the bucket's tail (ADR-0174).
+#[test]
+fn an_instance_that_changes_level_leaves_the_others_where_they_were() {
+    let frames = engine_sdk::FrameRegistry::new();
+    let mut backend = engine_sdk::NullBackend::new();
+    let mut level = |error: f32| LodMeshLevel {
+        mesh: {
+            let buf = backend
+                .create_buffer(
+                    &engine_render::BufferDesc {
+                        label: "lod",
+                        usage: engine_render::BufferUsage::Vertex,
+                    },
+                    &[0u8; 32],
+                )
+                .unwrap();
+            MeshHandle::new(engine_sdk::VertexLayout::PosNormalUv, buf, 1)
+        },
+        bound_center: Vec3::ZERO,
+        bound_radius: 1.0,
+        error,
+        triangles: 10,
+    };
+    let items: Vec<InstanceTransform> = (0..100)
+        .map(|i| InstanceTransform {
+            position: engine_sdk::WorldPos::new(
+                frames.root(),
+                DVec3::new(f64::from(i) * 2.0, 0.0, 0.0),
+            )
+            .unwrap(),
+            rotation: engine_sdk::Quat::IDENTITY,
+            scale: Vec3::ONE,
+        })
+        .collect();
+    let mut b = LodBatch::new(vec![level(0.0), level(0.4)], MaterialId::DEFAULT, items).unwrap();
+    let v = LodView {
+        pixels_per_metre: 1000.0,
+        threshold_px: 6.0,
+        hysteresis: 0.0,
+    };
+    let x = |o: &InstanceTransform| o.position.local().x;
+    let before = b.select(DVec3::new(-10.0, 0.0, 0.0), &v);
+    let after = b.select(DVec3::new(-10.0 + 20.0, 0.0, 0.0), &v);
+    assert_eq!(before.len(), after.len());
+    for (a, c) in before.iter().zip(&after) {
+        let same = a
+            .items
+            .iter()
+            .zip(c.items.iter())
+            .filter(|(p, q)| x(p) == x(q))
+            .count();
+        let moved = a.items.len().abs_diff(c.items.len()).max(1);
+        // A few instances changed level; positions beyond them are unchanged except the swapped ones.
+        assert!(
+            same + 3 * moved + 12 >= a.items.len().min(c.items.len()),
+            "{same} of {}",
+            a.items.len()
+        );
+    }
+}

@@ -65,6 +65,7 @@ struct Slot {
 
 /// What the persistent model buffer holds for one bucket: the models it was written from (kept
 /// alive so the pointer identifies them), where, and the bucket's bound (anchor-relative).
+#[derive(Clone)]
 struct Held {
     models: Arc<[engine_render::Mat4]>,
     start: u32,
@@ -657,15 +658,30 @@ impl Instancer {
         offset: ModelOffset,
     ) -> Result<(), RenderError> {
         let direct = self.rebase.is_none();
-        let mut old = std::mem::take(&mut self.held).into_iter();
+        // Buckets are matched to what their region held by the region's first slot, not by
+        // position: a level bucket that appears or empties shifts every later index.
+        let old: HashMap<u32, Held> = std::mem::take(&mut self.held)
+            .into_iter()
+            .map(|h| (h.start, h))
+            .collect();
         let mut held = Vec::with_capacity(batches.len());
-        let mut dirty = Vec::with_capacity(batches.len());
+        // Per bucket: None when kept; Some(None) to write whole; Some(Some(base)) to write only
+        // the slots that differ from `base`, what this region held (a level bucket that gained
+        // or lost a few tufts, ADR-0174).
+        let mut dirty: Vec<Option<Option<Arc<[engine_render::Mat4]>>>> =
+            Vec::with_capacity(batches.len());
         for (b, &start) in batches.iter().zip(starts) {
             let local = (b.bound_center.to_array(), b.bound_radius);
-            let kept = old.next().filter(|h| {
-                Arc::ptr_eq(&h.models, &b.models) && h.start == start && h.local == local
-            });
-            dirty.push(kept.is_none());
+            let prev = old.get(&start);
+            let kept = prev
+                .filter(|h| {
+                    Arc::ptr_eq(&h.models, &b.models) && h.start == start && h.local == local
+                })
+                .cloned();
+            dirty.push(
+                kept.is_none()
+                    .then(|| prev.filter(|h| h.start == start).map(|h| h.models.clone())),
+            );
             held.push(kept.unwrap_or_else(|| {
                 let (bound, max_scale) = bucket_bound(b);
                 Held {
@@ -700,15 +716,38 @@ impl Instancer {
                 crate::frame_counters::upload(bytes);
             }
         } else {
-            for ((b, &start), _) in batches.iter().zip(starts).zip(&dirty).filter(|(_, d)| **d) {
-                let bytes = b.models.len() as u64 * MODEL_BYTES;
-                if let Some(size) = wgpu::BufferSize::new(bytes) {
-                    let mut view = queue
-                        .write_buffer_with(&self.anchored, u64::from(start) * MODEL_BYTES, size)
-                        .ok_or_else(staging)?;
-                    fill(&mut view, 0, b);
-                    drop(view);
-                    crate::frame_counters::upload(bytes);
+            for ((b, &start), d) in batches.iter().zip(starts).zip(&dirty) {
+                let Some(base) = d else { continue };
+                // Runs of slots to write: all of them, or those that differ from the base
+                // (runs closer than `GAP` slots join, one write each is dearer than the bytes).
+                const GAP: usize = 16;
+                let n = b.models.len();
+                let mut runs: Vec<(usize, usize)> = Vec::new();
+                match base {
+                    None => runs.push((0, n)),
+                    Some(base) => {
+                        for k in (0..n).filter(|&k| base.get(k) != Some(&b.models[k])) {
+                            match runs.last_mut() {
+                                Some(r) if k < r.1 + GAP => r.1 = k + 1,
+                                _ => runs.push((k, k + 1)),
+                            }
+                        }
+                    }
+                }
+                for (a, e) in runs {
+                    let bytes = (e - a) as u64 * MODEL_BYTES;
+                    if let Some(size) = wgpu::BufferSize::new(bytes) {
+                        let at = (u64::from(start) + a as u64) * MODEL_BYTES;
+                        let mut view = queue
+                            .write_buffer_with(&self.anchored, at, size)
+                            .ok_or_else(staging)?;
+                        for (j, m) in b.models[a..e].iter().enumerate() {
+                            view.slice(j * 64..j * 64 + 64)
+                                .copy_from_slice(bytemuck::bytes_of(&m.to_cols_array()));
+                        }
+                        drop(view);
+                        crate::frame_counters::upload(bytes);
+                    }
                 }
             }
         }
