@@ -38,5 +38,9 @@ raytracing = ["engine-render-wgpu/raytracing"]
 [dev-dependencies]
 png.workspace = true
 
+[[test]]
+name = "window_close"
+harness = false
+
 [lints]
 workspace = true
