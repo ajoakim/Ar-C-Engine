@@ -843,15 +843,15 @@ impl App for Village {
         }
         self.frame_no += 1;
         if self.opts.timer && (self.opts.live_window || self.opts.timer_shot) {
-            // The timer drawn by the engine's screen label path: `m:ss.t  frame N`, so a report can say
-            // "at 1:23 I saw X". Live it is wall time; a `--shot --timer` still shows the simulation time.
-            let s = if self.opts.live_window {
-                self.live_clock.elapsed().as_secs_f64()
-            } else {
-                f64::from(self.time_s)
-            };
+            // The timer drawn by the engine's screen label path: `tour m:ss.t  wall m:ss.t  frame N`.
+            // `tour` is the simulation clock the camera follows (also the trace `tour_t`), so a report
+            // can say "at tour 0:54 I saw X"; `wall` is real time since start and is live-only.
+            let wall = self
+                .opts
+                .live_window
+                .then(|| self.live_clock.elapsed().as_secs_f64());
             let mut l = engine_sdk::Label::screen(
-                format!("{}  frame {}", crate::trace::timer_text(s), self.frame_no),
+                crate::trace::timer_line(f64::from(self.time_s), wall, self.frame_no),
                 8.0,
                 14.0,
             );
@@ -863,9 +863,12 @@ impl App for Village {
             // shortcut: the timer is in the window title (10 Hz), not drawn over the picture;
             // upgrade when the overlay can draw free text.
             scene.window_title = Some(format!(
-                "village  {}  frame {}",
-                crate::trace::timer_text(self.live_clock.elapsed().as_secs_f64()),
-                self.frame_no
+                "village  {}",
+                crate::trace::timer_line(
+                    f64::from(self.time_s),
+                    Some(self.live_clock.elapsed().as_secs_f64()),
+                    self.frame_no
+                )
             ));
         }
         self.time_s += dt as f32;

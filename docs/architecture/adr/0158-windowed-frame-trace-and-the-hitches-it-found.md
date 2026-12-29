@@ -33,7 +33,9 @@ Limits of this comparison: the rig's desktop session was locked, so the composit
 
 ## Timer overlay
 
-`m:ss.t  frame N` is drawn by the engine's screen text labels (top left) in `--live` (default on, `.` toggles, `--no-timer` off) and in stills with `--shot --timer` (simulation time); the title bar keeps it too.
+`tour m:ss.t  wall m:ss.t  frame N` is drawn by the engine's screen text labels (top left) in `--live` (default on, `.` toggles, `--no-timer` off) and in stills with `--shot --timer` (`tour` only); the title bar keeps it too.
+
+Addendum (timer fix): the first version showed wall time since the Village was created, which includes startup and runs ahead of the camera (the tour clock adds the engine `dt`, clamped to 250 ms per frame), so a reported time could not be matched to a tour second. `tour` is now the simulation clock the camera and the trace `tour_t` column use (`--time` offset included, free-fly too); wall time is a second, labelled field and equals the trace `t_s` column. Tested with an injected wall value in `trace::tests`; no sleeps.
 
 ## Honest limits
 

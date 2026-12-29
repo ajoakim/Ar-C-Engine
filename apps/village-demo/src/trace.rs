@@ -16,6 +16,15 @@ pub fn timer_text(s: f64) -> String {
     format!("{}:{:02}.{}", t / 600, (t / 10) % 60, t % 10)
 }
 
+/// The on-screen / title timer: `tour m:ss.t  [wall m:ss.t  ]frame N`. `tour_s` is the simulation
+/// clock the camera follows (the trace `tour_t` column, `--time` offset included); `wall_s` is the
+/// clearly labelled real time since start, shown only in the live window.
+#[must_use]
+pub fn timer_line(tour_s: f64, wall_s: Option<f64>, frame: u64) -> String {
+    let wall = wall_s.map_or(String::new(), |w| format!("  wall {}", timer_text(w)));
+    format!("tour {}{wall}  frame {frame}", timer_text(tour_s))
+}
+
 /// The trace file and its clocks.
 pub struct Trace {
     file: std::io::BufWriter<std::fs::File>,
@@ -184,5 +193,31 @@ impl Trace {
     /// Flush the file.
     pub fn flush(&mut self) {
         let _ = self.file.flush();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn timer_text_formats_minutes_seconds_tenths() {
+        assert_eq!(timer_text(0.0), "0:00.0");
+        assert_eq!(timer_text(54.79), "0:54.7");
+        assert_eq!(timer_text(62.3), "1:02.3");
+    }
+
+    /// The `tour` field is the simulation clock; a larger (injected) wall clock must not leak into it.
+    #[test]
+    fn timer_line_tracks_sim_clock_not_wall_clock() {
+        assert_eq!(
+            timer_line(54.7, Some(62.3), 2430),
+            "tour 0:54.7  wall 1:02.3  frame 2430"
+        );
+        assert_eq!(timer_line(54.7, None, 7), "tour 0:54.7  frame 7");
+        // Same sim time, different wall times: the tour field is identical.
+        let a = timer_line(10.0, Some(10.0), 1);
+        let b = timer_line(10.0, Some(99.0), 1);
+        assert!(a.starts_with("tour 0:10.0") && b.starts_with("tour 0:10.0"));
     }
 }
