@@ -200,6 +200,10 @@ fn split_walls(m: &MeshBuilder, yaw: f32, at: Vec3) -> ([MeshBuilder; 2], MeshBu
     let off = b(1) * span;
     let mut walls = [MeshBuilder::new(), MeshBuilder::new()];
     let mut rest = MeshBuilder::new();
+    // The height fold below is per vertex, so a long triangle that straddles it (the ear-clipped
+    // face of a masonry wall) would smear the texture between its two sides: cut it there first.
+    let cut = cut_at_height(m, texgen::WALL_PERIOD_M);
+    let m = &cut;
     for t in m.indices.as_chunks::<3>().0 {
         let n = rot * Vec3::from_array(m.vertices[t[0] as usize].normal);
         let (dst, wall) = if n.y.abs() > 0.5 {
@@ -241,6 +245,63 @@ fn split_walls(m: &MeshBuilder, yaw: f32, at: Vec3) -> ([MeshBuilder; 2], MeshBu
         dst.indices.extend_from_slice(&[base, base + 1, base + 2]);
     }
     (walls, rest)
+}
+
+/// `m` with every steep triangle that crosses the plane y = `y` cut along it (positions, normals and
+/// UVs interpolated), so a per-vertex function of height that folds at `y` is exact on both sides.
+fn cut_at_height(m: &MeshBuilder, y: f32) -> MeshBuilder {
+    let mut out = MeshBuilder::new();
+    out.vertices = m.vertices.clone();
+    let lerp = |a: VertexPosNormalUv, b: VertexPosNormalUv, t: f32| {
+        let l =
+            |p: &[f32], q: &[f32]| std::array::from_fn::<f32, 3, _>(|i| p[i] + (q[i] - p[i]) * t);
+        VertexPosNormalUv {
+            position: l(&a.position, &b.position),
+            normal: l(&a.normal, &b.normal),
+            uv: [
+                a.uv[0] + (b.uv[0] - a.uv[0]) * t,
+                a.uv[1] + (b.uv[1] - a.uv[1]) * t,
+            ],
+        }
+    };
+    for t in m.indices.as_chunks::<3>().0 {
+        let v = t.map(|i| m.vertices[i as usize]);
+        let (lo, hi) = v.iter().fold((f32::MAX, f32::MIN), |(a, b), q| {
+            (a.min(q.position[1]), b.max(q.position[1]))
+        });
+        if lo > y - 1e-4 || hi < y + 1e-4 || v[0].normal[1].abs() > 0.5 {
+            out.indices.extend_from_slice(t);
+            continue;
+        }
+        // Clip the triangle to each side of the plane and fan the polygons.
+        for keep_below in [true, false] {
+            let mut poly: Vec<VertexPosNormalUv> = Vec::new();
+            for k in 0..3 {
+                let (a, b) = (v[k], v[(k + 1) % 3]);
+                let (ia, ib) = (
+                    (a.position[1] < y) == keep_below,
+                    (b.position[1] < y) == keep_below,
+                );
+                if ia {
+                    poly.push(a);
+                }
+                if ia != ib {
+                    poly.push(lerp(
+                        a,
+                        b,
+                        (y - a.position[1]) / (b.position[1] - a.position[1]),
+                    ));
+                }
+            }
+            let base = out.vertices.len() as u32;
+            out.vertices.extend_from_slice(&poly);
+            for k in 1..poly.len().saturating_sub(1) {
+                out.indices
+                    .extend_from_slice(&[base, base + k as u32, base + k as u32 + 1]);
+            }
+        }
+    }
+    out
 }
 
 /// Phase of the texture for the instance at `at`: houses with the same material do not repeat
@@ -1944,6 +2005,41 @@ mod tests {
         // Another building gets another offset into the bake.
         let (other, _) = split_walls(&m, 0.0, Vec3::new(-23.0, 0.0, 7.0));
         assert_ne!(other[0].vertices[0].uv[0], walls[0].vertices[0].uv[0]);
+    }
+
+    /// A tall masonry face is ear-clipped into long triangles; the height fold of the wall UVs is
+    /// per vertex, so a triangle straddling it smeared the texture (the gate tower looked draped).
+    /// Every point of the face must take the UV of its own height.
+    #[test]
+    fn a_long_triangle_across_the_height_fold_keeps_the_texture_exact() {
+        let p = texgen::WALL_PERIOD_M;
+        let mut m = MeshBuilder::new();
+        let h = 3.0 * p;
+        m.quad(
+            [
+                Vec3::new(0.0, 0.0, 1.0),
+                Vec3::new(4.0, 0.0, 1.0),
+                Vec3::new(4.0, h, 1.0),
+                Vec3::new(0.0, h, 1.0),
+            ],
+            1.0,
+        );
+        let (walls, _) = split_walls(&m, 0.0, Vec3::new(10.0, 0.0, 4.0));
+        let expect = |y: f32| if y > p { (y - 2.0 * p) / p } else { -y / p };
+        for w in &walls {
+            for t in w.indices.as_chunks::<3>().0 {
+                for &i in t {
+                    let v = &w.vertices[i as usize];
+                    assert!((v.uv[1] - expect(v.position[1])).abs() < 1e-4);
+                }
+                // No triangle straddles the fold.
+                let ys = t.map(|i| w.vertices[i as usize].position[1]);
+                let (lo, hi) = ys
+                    .iter()
+                    .fold((f32::MAX, f32::MIN), |(a, b), &y| (a.min(y), b.max(y)));
+                assert!(!(lo < p - 1e-4 && hi > p + 1e-4), "{lo} {hi}");
+            }
+        }
     }
 
     /// A bulged wall has a slightly different normal on each facet; the texture must still run on
