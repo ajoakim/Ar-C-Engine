@@ -1044,7 +1044,7 @@ pub fn bunting() -> Vec<([f32; 3], [f32; 3])> {
         .into_iter()
         .filter_map(|(c, d, ya, yb)| {
             let hit = |sign: f32| {
-                let p = facade(&b, c[0], c[1], d[0] * sign, d[1] * sign, 0.5)?;
+                let p = facade(b, c[0], c[1], d[0] * sign, d[1] * sign, 0.5)?;
                 Some([p[0] - d[0] * sign * 0.06, p[1] - d[1] * sign * 0.06])
             };
             let (lo, hi) = (hit(-1.0)?, hit(1.0)?);
