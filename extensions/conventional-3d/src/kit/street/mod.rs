@@ -1,46 +1,39 @@
 //! Street structures and props (village redesign, WP5). Owner: WP5 (`kit/street/*`,
 //! `kit/structures.rs`, `kit/props.rs`, `kit/clutter.rs`, `kit/terrain.rs`, `kit/buildings.rs`).
-//! Step 0 gives these today's geometry behind the new names so callers can switch now; WP5 replaces
-//! the bodies (new files in this directory) without changing the signatures.
+//!
+//! Everything here is new geometry with proper joinery (see ADR-0171): the old builders in
+//! `kit::{props, clutter, structures, town}` stay untouched until the world switches over (WP6).
+//! Texture rule (R16): UVs are metres over the texture class tile on both axes, and on wood `u`
+//! runs along the grain.
 
-use super::audit::{Check, Subject};
-use super::{Parts, props, structures, town};
+use super::audit::{Check, SizeBand, Subject};
 
-/// A stone bridge of `spans` arches of `span` metres, `width` wide, deck at `deck` (R16, R32).
+mod bridge;
+mod checks;
+mod dressing;
+mod fountain;
+mod kerb;
+mod stairs;
+mod stall;
+mod tower;
+mod util;
+pub mod wood;
+
+use super::{Parts, metal, plants};
+
+pub use bridge::{arch, bridge};
+pub use dressing::{MIN_APART, dressing};
+pub use fountain::fountain;
+pub use kerb::{paving, plaza_paving, road_edge};
+pub use stairs::{stairs, steps_for};
+pub use stall::{cart, market_stall, sack};
+pub use tower::{gate_tower, round_tower, town_wall};
+pub use wood::{barrel, bench, crate_box, firewood, hay_bale};
+
+/// A street lamp for the square edge and the bridges: WP3's fluted post lamp (no bowling pins).
 #[must_use]
-pub fn bridge(spans: u32, span: f32, width: f32, deck: f32) -> Parts {
-    town::stone_bridge(spans, span, width, deck)
-}
-
-/// A fountain of radius `r`, 48/32/48 segments (ADR-0167).
-#[must_use]
-pub fn fountain(r: f32) -> Parts {
-    town::fountain(r)
-}
-
-/// A flight of stone stairs climbing `rise` metres, `width` wide (rise 0.14 to 0.18, tread 0.28 to
-/// 0.34).
-#[must_use]
-pub fn stairs(rise: f32, width: f32) -> Parts {
-    structures::exterior_stair(rise, width)
-}
-
-/// A lane arch spanning `span` metres through a block `depth` deep.
-#[must_use]
-pub fn arch(span: f32, depth: f32) -> Parts {
-    structures::lane_arch(span, depth)
-}
-
-/// A barrel, 24 or more segments around (R32). `seed` is reserved for variation.
-#[must_use]
-pub fn barrel(_seed: u32) -> Parts {
-    props::barrel(0.95, 0.38)
-}
-
-/// A crate with slat gaps and corner battens (R33). `seed` is reserved for variation.
-#[must_use]
-pub fn crate_box(_seed: u32) -> Parts {
-    props::crate_box(0.7)
+pub fn lamp_post() -> Parts {
+    metal::lantern(metal::LanternKind::Post)
 }
 
 /// What kind of prop a placement is.
@@ -82,24 +75,106 @@ pub struct StreetSpec {
     pub width: f32,
 }
 
-/// Clustered street dressing (R34): 1 to 3 props per cluster, 3 to 9 m between clusters, against
-/// walls and doorsteps, never on the centreline of a street under 7 m wide. WP5 implements it;
-/// WP6 consumes it. No dressing yet.
+/// The geometry of a placed prop of `kind`, built from its `seed` (a handcart, bench, barrel, ...).
 #[must_use]
-pub fn dressing(_street: &StreetSpec, _seed: u32) -> Vec<Placed> {
-    Vec::new()
+pub fn prop(kind: PropKind, seed: u32) -> Parts {
+    match kind {
+        PropKind::Barrel => barrel(seed),
+        PropKind::Crate => crate_box(seed),
+        PropKind::Bench => bench(seed),
+        PropKind::Firewood => firewood(seed),
+        PropKind::Shrub => plants::shrub(seed, 0.32),
+        PropKind::Cart => cart(seed),
+    }
 }
 
-/// WP5's checks for the audit registry (R16, R32, stairs, watertight bridge).
+/// WP5's checks for the audit registry (stairs, watertight bridge).
 #[must_use]
 pub fn checks() -> Vec<Check> {
-    Vec::new()
+    checks::checks()
 }
+
+/// The name prefixes of the subjects `audit_subjects` registers (the test checks them).
+pub const SUBJECT_NAMES: [&str; 17] = [
+    "barrel",
+    "crate",
+    "firewood",
+    "bench",
+    "hay bale",
+    "fountain",
+    "bridge",
+    "arch",
+    "stairs",
+    "stall",
+    "cart",
+    "sack",
+    "tower",
+    "gate",
+    "wall",
+    "road edge",
+    "paving",
+];
 
 /// WP5's subjects for the audit registry.
 #[must_use]
 pub fn audit_subjects() -> Vec<Subject> {
-    Vec::new()
+    let mut v = Vec::new();
+    for seed in [1, 2] {
+        v.push(Subject {
+            size: Some(SizeBand::BARREL),
+            ..Subject::new(format!("barrel s{seed}"), barrel(seed))
+        });
+        v.push(Subject::new(format!("crate s{seed}"), crate_box(seed)));
+        v.push(Subject::new(format!("firewood s{seed}"), firewood(seed)));
+        v.push(Subject::new(format!("bench s{seed}"), bench(seed)));
+        v.push(Subject::new(format!("hay bale s{seed}"), hay_bale(seed)));
+        v.push(Subject::new(format!("cart s{seed}"), cart(seed)));
+        v.push(Subject::new(format!("sack s{seed}"), sack(0.55, seed)));
+    }
+    for seed in [0, 1, 2] {
+        v.push(Subject::new(
+            format!("stall s{seed}"),
+            market_stall(2.8, 1.8, seed),
+        ));
+    }
+    v.push(Subject::new("bridge 3x6", bridge(3, 6.0, 6.0, 3.12)));
+    v.push(Subject::new("bridge 1x8", bridge(1, 8.0, 4.0, 3.0)));
+    v.push(Subject::new("arch 3.8", arch(3.8, 5.0)));
+    for rise in [0.9, 1.5, 3.9] {
+        v.push(Subject::new(format!("stairs {rise}"), stairs(rise, 1.6)));
+    }
+    v.push(Subject::new("fountain r2.0", fountain(2.0)));
+    v.push(Subject::new("fountain r2.8", fountain(2.8)));
+    v.push(Subject::new(
+        "tower r2.6",
+        round_tower(2.6, 9.0, 4.5, super::Surface::Ashlar, 3),
+    ));
+    v.push(Subject::new("gate 7x6", gate_tower(7.0, 6.0, 9.0, 3.2, 5)));
+    v.push(Subject::new("wall 18", town_wall(18.0, 5.0, 4)));
+    let curve: Vec<[f32; 2]> = (0..=12)
+        .map(|i| {
+            let t = i as f32 * 1.5;
+            [t, 2.0 * (t * 0.25).sin()]
+        })
+        .collect();
+    let rolling = |x: f32, z: f32| 0.03 * (x * 0.3).sin() + 0.02 * z;
+    v.push(Subject::new(
+        "road edge s-bend",
+        road_edge(&curve, 2.0, 3, 0.04, &rolling),
+    ));
+    let plaza = [14.0, -6.0, 26.0, 6.0];
+    let into = [[0.0, 1.0], [8.0, 0.5], [16.0, 0.0]];
+    let mut join = Parts::new();
+    join.on(super::Surface::Paving).append_at(
+        &paving(&into, 3.0, 2.56, 0.04, &rolling, Some(plaza)),
+        engine_sdk::Vec3::ZERO,
+    );
+    join.on(super::Surface::Paving).append_at(
+        &plaza_paving(plaza, 1.5, 2.56, 0.04, &rolling),
+        engine_sdk::Vec3::ZERO,
+    );
+    v.push(Subject::new("paving join", join));
+    v
 }
 
 #[cfg(test)]
@@ -107,11 +182,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_reexports_build_what_they_built_before() {
-        assert_eq!(barrel(1), props::barrel(0.95, 0.38));
-        assert!(bridge(3, 6.0, 4.0, 2.0).triangles() > 0);
-        assert!(stairs(1.5, 1.2).triangles() > 0);
-        assert!(arch(3.0, 4.0).triangles() > 0);
-        assert!(fountain(2.0).triangles() > 0 && crate_box(3).triangles() > 0);
+    fn the_builders_make_more_than_the_old_primitives() {
+        assert!(barrel(1).triangles() > 500);
+        assert!(bridge(3, 6.0, 4.0, 2.0).triangles() > 1000);
+        assert!(stairs(1.5, 1.2).triangles() > 100);
+        assert!(arch(3.0, 4.0).triangles() > 500);
+        assert!(fountain(2.0).triangles() > 3000);
+        assert!(crate_box(3).triangles() > 200 && firewood(1).triangles() > 500);
     }
 }
