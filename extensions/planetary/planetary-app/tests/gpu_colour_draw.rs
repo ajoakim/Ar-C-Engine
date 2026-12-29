@@ -63,14 +63,12 @@ fn check(b: &mut WgpuBackend, label: &str) {
             &[3],
         )
         .expect("submit");
-    let mut state = FenceState::Pending;
-    // Polled without waiting (no wall clock in the planetary crates): yield between polls.
-    for _ in 0..200_000 {
-        state = host.fence(fence);
-        if state != FenceState::Pending {
-            break;
-        }
+    // Polled without waiting (no wall clock in the planetary crates) until it leaves Pending, with
+    // no poll count to run out (ADR-0164).
+    let mut state = host.fence(fence);
+    while state == FenceState::Pending {
         std::thread::yield_now();
+        state = host.fence(fence);
     }
     assert_eq!(state, FenceState::Ready, "colour fence");
 

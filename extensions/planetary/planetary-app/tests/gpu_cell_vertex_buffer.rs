@@ -40,13 +40,13 @@ const SENTINEL: u32 = 0xA5A5_A5A5;
 
 fn poll(b: &mut WgpuBackend, fence: engine_render::FenceId) {
     let host = b.compute_host().expect("host");
-    let mut state = FenceState::Pending;
-    for _ in 0..200_000 {
-        state = host.fence(fence);
-        if state != FenceState::Pending {
-            break;
-        }
+    // Polled until the fence leaves Pending, with no poll count to run out: a slow first lavapipe
+    // dispatch outlasted the old 200 000 polls (ADR-0164). A lost device ends the loop as Lost; a
+    // real hang is caught by the job timeout, never by a wall clock here.
+    let mut state = host.fence(fence);
+    while state == FenceState::Pending {
         std::thread::yield_now();
+        state = host.fence(fence);
     }
     assert_eq!(state, FenceState::Ready, "fence");
 }
