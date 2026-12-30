@@ -88,7 +88,20 @@ pub fn crater_height(seed: u64, radius_m: f64, d: DVec3) -> f64 {
 /// Like [`crater_height`] with only the `bins` largest size classes (few-crater worlds).
 #[must_use]
 pub fn crater_height_bins(seed: u64, radius_m: f64, d: DVec3, bins: usize) -> f64 {
+    crater_eval(seed, radius_m, d, bins, false).0
+}
+
+/// Weathered craters (desert): power-law sizes down to a quarter of the bin's smallest, per-crater
+/// rim width and height, and a per-crater tone. Returns `(height in metres, tone in -1..=1)`.
+/// The shape stays inside the slope bound of [`residual_bound_m`] (rims are only lower and wider).
+#[must_use]
+pub fn crater_weathered(seed: u64, radius_m: f64, d: DVec3, bins: usize) -> (f64, f64) {
+    crater_eval(seed, radius_m, d, bins, true)
+}
+
+fn crater_eval(seed: u64, radius_m: f64, d: DVec3, bins: usize, weathered: bool) -> (f64, f64) {
     let mut sum = 0.0;
+    let mut tone = 0.0;
     for (b, bin) in CRATER_BINS.iter().enumerate().take(bins) {
         let k = 1.0 / bin.cell;
         let base = [(d.x * k).floor(), (d.y * k).floor(), (d.z * k).floor()];
@@ -108,7 +121,13 @@ pub fn crater_height_bins(seed: u64, radius_m: f64, d: DVec3, bins: usize) -> f6
                     let cy = (cell[1] + unit_f64(splitmix64(h ^ 3))) * bin.cell;
                     let cz = (cell[2] + unit_f64(splitmix64(h ^ 4))) * bin.cell;
                     let (rl, rh) = bin.radius_frac;
-                    let r = (rl + (rh - rl) * unit_f64(splitmix64(h ^ 5))) * bin.cell;
+                    let ur = unit_f64(splitmix64(h ^ 5));
+                    // Weathered: u^3 piles sizes towards the small end (power law), reaching 0.25 rl.
+                    let r = if weathered {
+                        (0.25 * rl + (rh - 0.25 * rl) * ur * ur * ur) * bin.cell
+                    } else {
+                        (rl + (rh - rl) * ur) * bin.cell
+                    };
                     let depth =
                         bin.depth_ratio * (0.5 + 0.5 * unit_f64(splitmix64(h ^ 6))) * r * radius_m;
                     let (ex, ey, ez) = (d.x - cx, d.y - cy, d.z - cz);
@@ -119,16 +138,35 @@ pub fn crater_height_bins(seed: u64, radius_m: f64, d: DVec3, bins: usize) -> f6
                     if t2 < 1.0 {
                         sum -= depth * (1.0 - t2);
                     }
-                    let u = (t2.sqrt() - 1.1) / 0.4;
+                    // Rim: weathered craters get a lower rim (0.3..0.75 of its height) of width
+                    // 0.3..0.4 (it must end by 1.5 radii), so the slope stays below the fresh
+                    // rim's bound: 0.75 / 0.3 = 2.5 = 1 / 0.4.
+                    let (rim_k, rim_w) = if weathered {
+                        (
+                            0.3 + 0.45 * unit_f64(splitmix64(h ^ 7)),
+                            0.3 + 0.1 * unit_f64(splitmix64(h ^ 8)),
+                        )
+                    } else {
+                        (1.0, 0.4)
+                    };
+                    let u = (t2.sqrt() - 1.1) / rim_w;
                     if u.abs() < 1.0 {
                         let w = 1.0 - u * u;
-                        sum += RIM_RATIO * r * radius_m * w * w;
+                        sum += rim_k * RIM_RATIO * r * radius_m * w * w;
+                    }
+                    if weathered {
+                        // Dust mantle: each crater carries its own tint over bowl and rim.
+                        let f = 1.0 - t2 / 2.25;
+                        tone += (2.0 * unit_f64(splitmix64(h ^ 9)) - 1.0) * f * f;
                     }
                 }
             }
         }
     }
-    sum.clamp(-crater_depth_max_m(radius_m), crater_rim_max_m(radius_m))
+    (
+        sum.clamp(-crater_depth_max_m(radius_m), crater_rim_max_m(radius_m)),
+        tone.clamp(-1.0, 1.0),
+    )
 }
 
 /// Bound (metres) of the height change the crater layer can cause across a sample spacing of

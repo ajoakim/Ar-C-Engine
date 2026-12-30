@@ -1770,21 +1770,23 @@ fn desert_atmosphere(g: &PlanetProfile, radius_m: f64) -> engine_sdk::Atmosphere
     let floor = TerrainParams::desert(radius_m).sea_level;
     let c = g.atmosphere_colour;
     let peak = c.iter().copied().fold(f64::MIN_POSITIVE, f64::max);
-    let k = 16.0e-6 * (0.5 + g.atmosphere_thickness.clamp(0.0, 1.0));
+    let k = 10.0e-6 * (0.5 + g.atmosphere_thickness.clamp(0.0, 1.0));
     engine_sdk::AtmosphereSettings {
         planet_radius_m: (radius_m + floor) as f32,
-        atmosphere_height_m: (60_000.0 - floor) as f32,
+        atmosphere_height_m: (85_000.0 - floor) as f32,
         rayleigh_scattering: [0, 1, 2].map(|i| (c[i] / peak * k) as f32),
-        rayleigh_scale_height_m: 11_000.0,
+        rayleigh_scale_height_m: 16_000.0,
         // Blue is absorbed low down (dust), so the sky and limb read warm instead of grey.
         ozone_absorption: [0.0, 2.0e-6, 8.0e-6],
         ozone_center_m: (3_000.0 - floor) as f32,
         ozone_half_width_m: 8_000.0,
-        mie_scattering: 14.0e-6,
-        mie_absorption: 3.0e-6,
-        mie_scale_height_m: 6_000.0,
+        mie_scattering: 4.0e-6,
+        mie_absorption: 1.5e-6,
+        mie_scale_height_m: 9_000.0,
         mie_g: 0.7,
         ground_albedo: [0.30, 0.16, 0.09],
+        // Mars gets 0.43 of Earth's sunlight; this keeps the optically thick limb below the tonemap shoulder.
+        sun_irradiance: std::f32::consts::PI * 0.6,
         ..engine_sdk::AtmosphereSettings::earth_like()
     }
 }
