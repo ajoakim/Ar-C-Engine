@@ -2176,7 +2176,9 @@ impl WgpuBackend {
             state.write(&self.queue, a);
         }
         // Transparent draws take the uniform slots after the packet's own draws; only pipelines
-        // with an `fs_oit` variant qualify and the table size bounds the count.
+        // with an `fs_oit` variant qualify. They have a budget of their own (the table holds
+        // two budgets): the packet's draws must not shrink it, or the same view would lose
+        // transparent draws when the opaque list grows (the uncovered village vs the culled one).
         let scene_total: usize = packet.passes.iter().map(|p| p.draws.len()).sum();
         let transparent: Vec<DrawCommand> = match self.transparent_in.take() {
             Some((draws, _)) if hdr && !packet.passes.is_empty() => draws
@@ -2186,7 +2188,7 @@ impl WgpuBackend {
                         .get(&d.pipeline)
                         .is_some_and(|e| crate::pipeline::oit_supported(&e.desc))
                 })
-                .take(MAX_DRAWS_PER_FRAME.saturating_sub(scene_total))
+                .take(MAX_DRAWS_PER_FRAME)
                 .collect(),
             _ => Vec::new(),
         };
