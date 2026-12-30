@@ -69,3 +69,13 @@ Engine core stays free of planetary and system specifics; scope discipline; Rust
 4. Surface mode
 5. Solar-system extension
 6. Simulation + UI layer and the strategy reference app
+
+## Update 2026-12-30 (user)
+
+Compared the intended mode change to a well-known space game that switches its rendering regime between surface,
+orbit and deep space, with a load time in between. The user likes the illusion of seamless travel from that
+approach but does NOT want the load time. Design consequence: regimes (system impostors, orbital sphere, surface
+terrain) switch on camera distance with hysteresis; the destination's coarse terrain must be prefetched before the
+swap so the handoff never waits; acceptance test = an orbit-to-ground flight with zero blocking waits (no_wait_guard)
+and no visible pop beyond what haze hides. Route named by the user: lift off from Earth, travel to the Moon, Mars,
+Jupiter, Saturn (gas giants and rings are not built yet). Orbit scale (real vs compressed) is still an open decision.
