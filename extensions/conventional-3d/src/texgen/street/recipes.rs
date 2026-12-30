@@ -711,7 +711,7 @@ fn wall_texel(w: &Wall, c: &Cell, u: f32, v: f32, x: i32, y: i32) -> Tx {
     // Hue per patch: dark green, olive, or a yellow-grey lichen, all muted.
     let hue = fbm(u, v, 5, 5, 2, seed ^ 0xB7);
     let mut mcol = mix(
-        [0.20, 0.28, 0.15],
+        [0.27, 0.34, 0.19],
         [0.38, 0.41, 0.22],
         smooth(((hue - 0.4) / 0.2).clamp(0.0, 1.0)),
     );
@@ -1835,8 +1835,8 @@ pub fn wall_stains(size: u32, seed: u32) -> MaterialMaps {
                     let mut tone = 0.0;
                     for (i, (c0, w0, l0)) in [
                         (0.5f32, 0.26f32, 0.95f32),
-                        (0.14, 0.05, 0.6),
-                        (0.86, 0.06, 0.72),
+                        (0.14, 0.09, 0.6),
+                        (0.86, 0.1, 0.72),
                     ]
                     .into_iter()
                     .enumerate()
@@ -1850,7 +1850,7 @@ pub fn wall_stains(size: u32, seed: u32) -> MaterialMaps {
                         let top = smooth((ly / 0.12).clamp(0.0, 1.0));
                         let fade = (1.0 - ly / len).clamp(0.0, 1.0).powf(0.9);
                         // Water leaves vertical rills in the grime.
-                        let rill = 0.9 + 0.5 * (lnoise(lx * 40.0, ly * 3.0, sd ^ 11) - 0.5);
+                        let rill = 0.9 + 0.3 * (lnoise(lx * 40.0, ly * 3.0, sd ^ 11) - 0.5);
                         let s = across * top * fade * rill;
                         if s > strength {
                             strength = s;
