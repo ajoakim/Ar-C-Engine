@@ -197,8 +197,10 @@ pub(crate) fn draw_uniform_offset(index: usize) -> u64 {
     index as u64 * DRAW_UNIFORM_STRIDE
 }
 
+/// Slots for the packet's draws (at most `MAX_DRAWS_PER_FRAME`, validated) and, after them, the
+/// transparent draws (at most `MAX_DRAWS_PER_FRAME` as well).
 pub(crate) fn uniform_buffer_size() -> u64 {
-    MAX_DRAWS_PER_FRAME as u64 * DRAW_UNIFORM_STRIDE
+    2 * MAX_DRAWS_PER_FRAME as u64 * DRAW_UNIFORM_STRIDE
 }
 
 pub(crate) struct BindGroupLayouts {
@@ -808,7 +810,7 @@ mod tests {
         assert_eq!(draw_uniform_offset(0), 0);
         assert_eq!(draw_uniform_offset(1), 256);
         assert_eq!(draw_uniform_offset(1023), 261_888);
-        assert_eq!(uniform_buffer_size(), MAX_DRAWS_PER_FRAME as u64 * 256);
+        assert_eq!(uniform_buffer_size(), 2 * MAX_DRAWS_PER_FRAME as u64 * 256);
     }
 
     #[test]
