@@ -11,7 +11,7 @@ use engine_sdk::{Quat, Vec3};
 
 use crate::kit::{Parts, Surface, hash01};
 
-use super::common::{block, tile_of, v, wood};
+use super::common::{block, shift_uv, tile_of, v, wood};
 use super::window::{FrameKind, WindowStyle, default_panes, window_styled};
 use super::{Rect, WindowSpec};
 
@@ -53,6 +53,16 @@ fn ring(pts: &[[f32; 2]; 4], y: f32, grow: f32) -> Vec<Vec3> {
         .collect()
 }
 
+/// A quad whose UVs are true metres in its own plane (orthonormal axes), so a skewed or tapered
+/// facet keeps isotropic texels (R16) where `quad`'s sheared projection would stretch them.
+fn iso_quad(m: &mut crate::kit::MeshBuilder, p: [Vec3; 4], tile: f32) {
+    let n = (p[1] - p[0]).cross(p[3] - p[0]).normalize_or_zero();
+    let u = (p[1] - p[0]).normalize_or_zero();
+    let w = n.cross(u);
+    let uv = p.map(|q| [(q - p[0]).dot(u) / tile, -(q - p[0]).dot(w) / tile]);
+    m.quad_uv(p, n, uv);
+}
+
 /// An oriel `w` wide (2.0 to 2.4) that projects `proj` (0.5 to 0.6) from the wall.
 #[must_use]
 pub fn oriel(w: f32, proj: f32, seed: u32, lit: bool, plaster: Surface, timber: Surface) -> Parts {
@@ -63,14 +73,36 @@ pub fn oriel(w: f32, proj: f32, seed: u32, lit: bool, plaster: Surface, timber: 
         let pt = plan(w, proj * (t as f32 + 1.0) / 4.0);
         let y1 = -0.14 - 0.12 * (3 - t) as f32 + 0.0;
         let y0 = y1 - 0.12;
-        // Each slab is chamfered under its nose (2 cm in, 9 cm up) so the underside catches light
-        // as a sloped face, not a flat dark box.
-        let rings = [
-            ring(&pt, y0, -0.02),
-            ring(&pt, y0 + 0.09, 0.0),
-            ring(&pt, y1, 0.0),
-        ];
-        p.on(timber).loft(&rings, true, tile_of(timber));
+        // Each slab falls away under its nose in a rounded cove (six facets, 8 cm deep over the
+        // 12 cm) so the underside turns through every angle and catches light, not a flat dark box.
+        let rings: Vec<Vec<Vec3>> = (0..=6)
+            .map(|i| {
+                let t = i as f32 / 6.0;
+                let inset = -0.08 * (1.0 - (t * std::f32::consts::FRAC_PI_2).sin());
+                ring(&pt, y0 + 0.12 * t, inset)
+            })
+            .collect();
+        let from = p.on(timber).vertices.len();
+        let m = p.on(timber);
+        let tile = tile_of(timber);
+        for pair in rings.windows(2) {
+            for k in 0..4 {
+                let j = (k + 1) % 4;
+                iso_quad(m, [pair[0][k], pair[0][j], pair[1][j], pair[1][k]], tile);
+            }
+        }
+        let (first, last) = (&rings[0], &rings[6]);
+        for k in 1..3 {
+            m.tri([last[0], last[k], last[k + 1]], tile);
+            m.tri([first[0], first[k + 1], first[k]], tile);
+        }
+        // A different stretch of grain on every tier (R17).
+        shift_uv(
+            m,
+            from,
+            hash01(seed, 70 + t) * 7.0,
+            hash01(seed, 80 + t) * 7.0,
+        );
     }
     // Floor slab, apron, head panel.
     let (slab0, slab1) = (ring(&pts, -0.14, 0.04), ring(&pts, 0.0, 0.04));
