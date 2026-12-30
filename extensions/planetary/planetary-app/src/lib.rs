@@ -215,6 +215,11 @@ pub const DEFAULT_SUBSOLAR_LON_DEG: f64 = -5.0;
 pub const DEFAULT_DAY_MINUTES: f64 = 24.0;
 /// Mean albedo of the moon surface (the real moon reflects about 12 percent).
 const MOON_ALBEDO: f32 = 0.12;
+/// Ambient floor of an airless world with the sun up (scene units, sun on a white surface reads 1):
+/// shadowed crater walls keep a dim grey instead of pure black (ground bounce, not sky light).
+pub const AIRLESS_BOUNCE: f32 = 0.05;
+/// Sun elevation (degrees) over which [`AIRLESS_BOUNCE`] fades in from zero.
+pub const AIRLESS_BOUNCE_RAMP_DEG: f64 = 12.0;
 /// Moonlight added to the night-side ambient of lit surfaces at full moon (scene units, where the
 /// sun on a white surface reads 1 and the night floor is about 0.005).
 const MOONLIGHT_FULL: f64 = 0.02;
@@ -1652,6 +1657,15 @@ impl PlanetaryApp {
         })
     }
 
+    /// Ground-bounce light of an airless world: the share of sunlight that sunlit terrain around a
+    /// shadowed wall sends into it. Fades in over the first [`AIRLESS_BOUNCE_RAMP_DEG`] of sun
+    /// elevation and is zero with the sun below the horizon, so the night side stays black.
+    fn airless_bounce(&self) -> f32 {
+        let e = elevation_deg(self.camera.position(), self.light.direction);
+        let t = (e / AIRLESS_BOUNCE_RAMP_DEG).clamp(0.0, 1.0) as f32;
+        AIRLESS_BOUNCE * t * t * (3.0 - 2.0 * t)
+    }
+
     fn apply_camera(&self, scene: &mut SceneState) {
         let alt = self.camera.altitude(&|d| self.terrain.surface_radius_at(d));
         if let Err(e) = self
@@ -1667,7 +1681,7 @@ impl PlanetaryApp {
         }
         if self.generated_airless {
             // No atmosphere, no sky light: the unlit side stays black (sharp terminator).
-            scene.light.ambient = [0.0; 3];
+            scene.light.ambient = [self.airless_bounce(); 3];
             scene.clear_color = [0.0, 0.0, 0.0, 1.0];
         }
         if self.shadows {
@@ -1685,7 +1699,7 @@ impl PlanetaryApp {
             // Scene-referred light for the HDR chain: a white surface facing the sun reads 1.
             scene.light.intensity = 1.0;
             scene.light.ambient = if self.generated_airless {
-                [0.0; 3]
+                [self.airless_bounce(); 3]
             } else {
                 [0.02; 3]
             };

@@ -2,7 +2,7 @@
 //!
 //! Craters sit on a jittered 3D lattice per size bin: the cell holding the sample direction and its
 //! 26 neighbours are checked, so a crater crossing a cell border stays continuous. The profile is a
-//! parabolic bowl plus a polynomial rim and only uses `+ - * /` and `sqrt` (correctly rounded), so
+//! squared-parabola bowl plus a polynomial rim and only uses `+ - * /` and `sqrt` (correctly rounded), so
 //! results are bit-identical on every platform. Heights scale with the planet radius.
 
 use engine_sdk::DVec3;
@@ -136,7 +136,10 @@ fn crater_eval(seed: u64, radius_m: f64, d: DVec3, bins: usize, weathered: bool)
                         continue;
                     }
                     if t2 < 1.0 {
-                        sum -= depth * (1.0 - t2);
+                        // Squared, so the wall meets the rim with zero slope: the plain parabola
+                        // left a slope step at the bowl edge that lit as a hard tone line.
+                        let q = 1.0 - t2;
+                        sum -= depth * q * q;
                     }
                     // Rim: weathered craters get a lower rim (0.3..0.75 of its height) of width
                     // 0.3..0.4 (it must end by 1.5 radii), so the slope stays below the fresh
