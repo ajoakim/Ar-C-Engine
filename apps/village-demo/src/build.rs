@@ -173,13 +173,16 @@ enum Variant {
 struct Statics {
     /// The plaster surfaces whose walls take the weathered wall materials (those with a bake).
     walls: BTreeSet<Surface>,
+    /// The looks' per-surface UV scale, which the upload multiplies back in.
+    uv_scale: BTreeMap<Surface, f32>,
     map: BTreeMap<(Surface, Variant), MeshBuilder>,
 }
 
 impl Statics {
-    fn new(walls: BTreeSet<Surface>) -> Self {
+    fn new(walls: BTreeSet<Surface>, uv_scale: BTreeMap<Surface, f32>) -> Self {
         Self {
             walls,
+            uv_scale,
             map: BTreeMap::new(),
         }
     }
@@ -327,8 +330,30 @@ fn add(statics: &mut Statics, parts: &Parts, yaw: f32, at: Vec3, burnt: bool, sn
             dst.append(m, rot, at);
             if shift {
                 let o = tex_offset(at);
+                // Dressed stone is laid in world space instead: v from the world height and, on a
+                // flat face, u along the wall, both over the class tile, so two buildings (or a
+                // plinth, a tower and a gate wall) of the same stone share one coursing and one
+                // texel density across their seams. The upload multiplies by the surface's
+                // `uv_scale`, so divide it out here.
+                let tile = texgen::street::class_of(*s)
+                    .filter(|c| *c == texgen::street::TexClass::Ashlar)
+                    .map(|c| c.spec().tile_m);
+                let k = statics.uv_scale.get(s).copied().unwrap_or(1.0);
+                // u only where every upright face of the mesh is flat and square to the building:
+                // a round tower's facets each have their own normal and would shear at the joins.
+                let boxy = m.vertices.iter().all(|v| {
+                    v.normal[1].abs() >= 0.5 || v.normal[0].abs().max(v.normal[2].abs()) > 0.999
+                });
                 for v in &mut dst.vertices[from..] {
                     v.uv = [v.uv[0] + o[0], v.uv[1] + o[1]];
+                    let Some(t) = tile.filter(|_| v.normal[1].abs() < 0.5) else {
+                        continue;
+                    };
+                    v.uv[1] = -v.position[1] / t / k;
+                    if boxy {
+                        let n = Vec3::from_array(v.normal);
+                        v.uv[0] = (v.position[0] * n[2] - v.position[2] * n[0]) / t / k;
+                    }
                 }
             }
         };
@@ -1717,7 +1742,10 @@ pub fn assemble(
             &covered,
         );
     }
-    let mut statics = Statics::new(looks.walls.keys().map(|k| k.0).collect());
+    let mut statics = Statics::new(
+        looks.walls.keys().map(|k| k.0).collect(),
+        looks.uv_scale.clone(),
+    );
     statics
         .map
         .entry((Surface::Paving, Variant::Plain))
