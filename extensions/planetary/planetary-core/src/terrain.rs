@@ -1208,6 +1208,12 @@ impl PlanetTerrain {
         s
     }
 
+    /// Seeded strength of the airless maria-versus-highland albedo contrast (0.8..1.2 of the base).
+    pub(crate) fn airless_maria_k(&self) -> f64 {
+        use engine_sdk::procedural::{splitmix64, unit_f64};
+        0.8 + 0.4 * unit_f64(splitmix64(self.seeds.mask ^ 0x3A21_A5E1))
+    }
+
     /// Weathered desert craters at `d`: `(scaled height in metres before the floor cap, tone in
     /// -1..=1)`.
     pub(crate) fn desert_craters(&self, d: DVec3) -> (f64, f64) {
@@ -1241,9 +1247,11 @@ impl PlanetTerrain {
             let cap = crate::basins::crater_floor_cap_m(self.params.radius);
             return basins + if h < 0.0 { h * cap / (cap - h) } else { h };
         }
-        let craters =
+        let craters = if self.params.surface == Surface::Airless {
+            crate::craters::crater_airless(self.seeds.craters, self.params.radius, d)
+        } else {
             crate::craters::crater_height_bins(self.seeds.craters, self.params.radius, d, bins)
-                * self.params.crater_scale;
+        } * self.params.crater_scale;
         if self.params.surface == Surface::Ice {
             let lines = crate::lineae::lineae_height(self.seeds.lineae, self.params.radius, d);
             lines + craters.max(-crate::lineae::crater_floor_cap_m(self.params.radius))

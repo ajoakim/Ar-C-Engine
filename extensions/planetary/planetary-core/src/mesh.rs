@@ -431,7 +431,8 @@ pub(crate) fn uv_v2(uv: [f32; 2], normal: DVec3, dir: DVec3, terrain: &PlanetTer
         // Rocky airless: palette column is the normalised height (low ground dark, rims and
         // highlands bright) shifted by the seeded mask (maria versus highland albedo); every
         // quantity is continuous, so no terraces at palette row boundaries.
-        let t = (f64::from(uv[0]) + AIRLESS_MARIA * (mask.clamp(0.0, 1.0) - 0.5)).clamp(0.0, 1.0);
+        let maria = AIRLESS_MARIA * terrain.airless_maria_k();
+        let t = (f64::from(uv[0]) + maria * (mask.clamp(0.0, 1.0) - 0.5)).clamp(0.0, 1.0);
         let col = AIRLESS_COL0 + AIRLESS_COL_SPAN * t;
         return [col as f32, ramp_row(0.5) as f32];
     }

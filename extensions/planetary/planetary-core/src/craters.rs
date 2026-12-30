@@ -88,7 +88,23 @@ pub fn crater_height(seed: u64, radius_m: f64, d: DVec3) -> f64 {
 /// Like [`crater_height`] with only the `bins` largest size classes (few-crater worlds).
 #[must_use]
 pub fn crater_height_bins(seed: u64, radius_m: f64, d: DVec3, bins: usize) -> f64 {
-    crater_eval(seed, radius_m, d, bins, false).0
+    crater_eval(seed, radius_m, d, bins, Mode::Fresh).0
+}
+
+/// Rocky airless craters: sizes follow a power law (cumulative count ~ r^-1) that runs on from one
+/// bin into the next, so no size repeats in pairs or rows; large craters are shallower (a
+/// depth-to-radius ratio that falls with size, as on real basins) which keeps the limb smooth;
+/// and the seed scales the crater density (0.7..1.3). Returns the height in metres.
+#[must_use]
+pub fn crater_airless(seed: u64, radius_m: f64, d: DVec3) -> f64 {
+    crater_eval(seed, radius_m, d, CRATER_BINS.len(), Mode::Airless).0
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    Fresh,
+    Weathered,
+    Airless,
 }
 
 /// Weathered craters (desert): power-law sizes down to a quarter of the bin's smallest, per-crater
@@ -96,10 +112,16 @@ pub fn crater_height_bins(seed: u64, radius_m: f64, d: DVec3, bins: usize) -> f6
 /// The shape stays inside the slope bound of [`residual_bound_m`] (rims are only lower and wider).
 #[must_use]
 pub fn crater_weathered(seed: u64, radius_m: f64, d: DVec3, bins: usize) -> (f64, f64) {
-    crater_eval(seed, radius_m, d, bins, true)
+    crater_eval(seed, radius_m, d, bins, Mode::Weathered)
 }
 
-fn crater_eval(seed: u64, radius_m: f64, d: DVec3, bins: usize, weathered: bool) -> (f64, f64) {
+fn crater_eval(seed: u64, radius_m: f64, d: DVec3, bins: usize, mode: Mode) -> (f64, f64) {
+    let weathered = mode == Mode::Weathered;
+    let density = if mode == Mode::Airless {
+        0.7 + 0.6 * unit_f64(splitmix64(seed ^ 0xD3E5_17A9))
+    } else {
+        1.0
+    };
     let mut sum = 0.0;
     let mut tone = 0.0;
     for (b, bin) in CRATER_BINS.iter().enumerate().take(bins) {
@@ -114,7 +136,7 @@ fn crater_eval(seed: u64, radius_m: f64, d: DVec3, bins: usize, weathered: bool)
                         base[2] + f64::from(dz),
                     ];
                     let h = cell_hash(seed, b as u64, cell);
-                    if unit_f64(splitmix64(h ^ 1)) >= bin.presence {
+                    if unit_f64(splitmix64(h ^ 1)) >= bin.presence * density {
                         continue;
                     }
                     let cx = (cell[0] + unit_f64(splitmix64(h ^ 2))) * bin.cell;
@@ -123,13 +145,26 @@ fn crater_eval(seed: u64, radius_m: f64, d: DVec3, bins: usize, weathered: bool)
                     let (rl, rh) = bin.radius_frac;
                     let ur = unit_f64(splitmix64(h ^ 5));
                     // Weathered: u^3 piles sizes towards the small end (power law), reaching 0.25 rl.
-                    let r = if weathered {
+                    let r = if mode == Mode::Airless {
+                        // Pareto (alpha 1) from 0.15 to 0.6 of the cell by inverse CDF; reaching
+                        // down to 0.15 covers the gap to the next bin's largest craters.
+                        0.15 * bin.cell / (1.0 - ur * (1.0 - 0.15 / rh))
+                    } else if weathered {
                         (0.25 * rl + (rh - 0.25 * rl) * ur * ur * ur) * bin.cell
                     } else {
                         (rl + (rh - rl) * ur) * bin.cell
                     };
-                    let depth =
-                        bin.depth_ratio * (0.5 + 0.5 * unit_f64(splitmix64(h ^ 6))) * r * radius_m;
+                    // Airless: big craters are shallower (1 at r=0, 0.53 at r=0.18 radii).
+                    let att = if mode == Mode::Airless {
+                        1.0 / (1.0 + r / 0.2)
+                    } else {
+                        1.0
+                    };
+                    let depth = att
+                        * bin.depth_ratio
+                        * (0.5 + 0.5 * unit_f64(splitmix64(h ^ 6)))
+                        * r
+                        * radius_m;
                     let (ex, ey, ez) = (d.x - cx, d.y - cy, d.z - cz);
                     let t2 = (ex * ex + ey * ey + ez * ez) / (r * r);
                     if t2 >= 2.25 {
@@ -155,7 +190,7 @@ fn crater_eval(seed: u64, radius_m: f64, d: DVec3, bins: usize, weathered: bool)
                     let u = (t2.sqrt() - 1.1) / rim_w;
                     if u.abs() < 1.0 {
                         let w = 1.0 - u * u;
-                        sum += rim_k * RIM_RATIO * r * radius_m * w * w;
+                        sum += att * rim_k * RIM_RATIO * r * radius_m * w * w;
                     }
                     if weathered {
                         // Dust mantle: each crater carries its own tint over bowl and rim.
