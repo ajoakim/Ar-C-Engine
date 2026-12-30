@@ -25,6 +25,7 @@
 - ✅ **v1.15 Debt paydown and in-scene text** — Phases 77-82 (shipped 2026-12-13, tech debt accepted) — [archive](milestones/v1.15-ROADMAP.md)
 - ✅ **v1.16 Demonstration foundations** — Phases 83-89 (shipped 2026-12-14, tech debt accepted) — [archive](milestones/v1.16-ROADMAP.md)
 - ✅ **v1.17 German village demonstration** — Phases 90-96 (shipped 2026-12-14, tech debt accepted) — [archive](milestones/v1.17-ROADMAP.md)
+- 📋 **v1.46 Solar system and seamless scale change** — planned 2026-12-30, after the village (v1.45) and generated-planet fixes; scope below
 - ⭐ **Phase 14 Real Earth: dataset-backed planet** — user-prioritised next (decided 2026-11-28); see below
 - ⭐ **Phase 15 Atmosphere, lighting and post (photographic orbit look)** - user-prioritised (decided 2026-11-28, after the user could not see a credible orbit view); see below
 - ⭐ **Phase 16 GPU offload (profile, compute framework, GPU-driven draw, GPU tile generation spike)** - user-prioritised (decided 2026-11-29: "focus on offloading work to the GPU from the CPU"); see below
@@ -629,13 +630,25 @@ Candidates live in `.planning/todos/pending/`; the post-Phase-8 visual feedback 
 
 Promoted to milestone v1.2 Planet Generator (Phases 18-21, 2026-12-05); gas giants, rings, lava, ocean worlds, RON profile file, menu picker and star systems remain future work. Detail: `.planning/todos/pending/2026-11-27-planet-generator-from-seed.md`
 
-### Phase 999.2: Multi-scale universe and strategy-game versatility (BACKLOG)
+### Phase 999.2: Multi-scale universe and strategy-game versatility (milestone A PROMOTED to v1.46 on 2026-12-30; milestone B BACKLOG)
 
 **Goal:** Render several scales seamlessly (solar system with parallax, planet, first-person surface) and show that the core is versatile enough for a strategy map game on the hex planet grid; candidate milestones A (multi-scale), B (strategy versatility) and C (real Earth).
 **Requirements:** TBD
 **Plans:** 0 plans
 Milestone C (real Earth, dataset-backed planet) has been promoted out of this backlog item to Phase 14, user-prioritised next (2026-11-28). Milestones A and B remain here; the on-disk tile cache built in Phase 14 is a shared prerequisite for them.
 Detail: `.planning/todos/pending/2026-11-28-multi-scale-universe-and-strategy-versatility.md`
+
+### Milestone v1.46: Solar system and seamless scale change (PLANNED)
+
+**Goal:** lift off from Earth and fly to the Moon, Mars, Jupiter and Saturn with no load time. The renderer changes regime by distance (deep-space impostors, orbital sphere, surface terrain) and hides the swaps with haze; nothing blocks and nothing teleports. Origin: user, 2026-12-28 and 2026-12-30; detail in `.planning/todos/pending/2026-11-28-multi-scale-universe-and-strategy-versatility.md` and `docs/planetary-catalog.md` (section Stars and a flyable solar system).
+**Planned phases (numbers assigned when the milestone starts):**
+1. `StarSystem` data (Sol as authored data first, seeded systems after), Kepler orbit solver, system clock with time scale, golden tests.
+2. System map view with orbit lines and body list; impostor planets (lit discs with phase, sun colour); flight speed scaled by distance to the nearest body; fast-travel to a body.
+3. Regime handoff: impostor to orbital sphere to terrain, with hysteresis and terrain prefetch; origin rebasing across scales; stable depth range from metres to AU.
+4. Earth liftoff to Moon and Mars flights end to end (atmosphere to space handoff, surface terrain for both).
+5. Gas giants (banded atmosphere, virtual surface) and Saturn rings for the Jupiter and Saturn legs.
+**Success criteria:** an orbit-to-ground flight at each destination records zero blocking waits (`no_wait_guard`) and no pop visible beyond what haze hides; the non-system planet paths stay byte-identical; `check-deps` keeps all planetary and system types out of generic crates.
+**Open decisions for the user:** real or compressed orbit distances (compressed plus fast-travel suggested); gas giants visitable to the virtual surface or viewed from orbit only in the first cut.
 
 - [x] 14-05-PLAN.md - Credible close-up surface: GEBCO level 6 (sparse in the open ocean), bicubic sampling, data-driven fine detail on by default, 500 m Blue Marble colour via a streaming bake, colour morph, fragment albedo and bump detail; reviewed on hex and cube from 100 km to 100 m (flat water, rounded peaks and the 43 minute colour bake remain)
 - [x] 14-05b-PLAN.md - Water class sidecar and detail by distance (user review of 14-05): `planetary-bake bake-water` classifies every finest node as ocean (below-sea-level region connected to the global ocean, exact 4-connected labelling joined across the cube edges), inland water (found by colour, opened, levelled at its shallowest nodes) or land; land below sea level that the sea does not reach keeps its real negative heights (the Qattara depression, Death Valley), lakes are flat at their own level (Victoria, the Great Lakes, the Caspian, the Dead Sea), LOD bounds re-proved for negative land and both topologies, depth tint read one level coarser; fragment and geometry detail fade with distance and follow relief and cover (no pebble texture at 100 km), warped, drifting octave weights; a pack without the sidecar loads as before
