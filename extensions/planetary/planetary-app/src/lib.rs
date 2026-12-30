@@ -1773,7 +1773,7 @@ fn desert_atmosphere(g: &PlanetProfile, radius_m: f64) -> engine_sdk::Atmosphere
     let k = 10.0e-6 * (0.5 + g.atmosphere_thickness.clamp(0.0, 1.0));
     engine_sdk::AtmosphereSettings {
         planet_radius_m: (radius_m + floor) as f32,
-        atmosphere_height_m: (110_000.0 - floor) as f32,
+        atmosphere_height_m: (85_000.0 - floor) as f32,
         rayleigh_scattering: [0, 1, 2].map(|i| (c[i] / peak * k) as f32),
         rayleigh_scale_height_m: 16_000.0,
         // Blue is absorbed low down (dust), so the sky and limb read warm instead of grey.
