@@ -323,23 +323,38 @@ const AIRLESS_MARIA: f64 = 0.5;
 const DESERT_H_SPAN_M: f64 = 22_000.0;
 const DESERT_MASK: f64 = 0.3;
 const DESERT_BASIN_K: f64 = 0.35;
+/// Largest column shift a crater rim or floor causes through height (rims were saturated bright
+/// tan before), and the shift of the per-crater tint at +-1.
+const DESERT_H_SAT: f64 = 0.07;
+const DESERT_TONE_K: f64 = 0.05;
 
 /// Desert column parameter `t` of a height in metres and a mask value, and its inverse.
 fn desert_basin(terrain: &PlanetTerrain, dir: DVec3) -> f64 {
     let p = terrain.params();
+    // The per-crater tint (dust mantle) rides on the same smooth, resolution-independent term.
     DESERT_BASIN_K * crate::basins::basin_height(terrain.seeds().basins, p.radius, dir)
         / crate::basins::basin_depth_max_m(p.radius)
+        + DESERT_TONE_K * terrain.desert_craters(dir).1
+}
+
+/// Height term of the desert column: linear for small heights, saturating at `+-DESERT_H_SAT`, so a
+/// crater rim or floor tints only mildly and the relief shading carries the shape.
+fn desert_h_term(h_m: f64, radius: f64) -> f64 {
+    let s = h_m / (DESERT_H_SPAN_M * radius / 6_371_000.0);
+    DESERT_H_SAT * s / (DESERT_H_SAT + s.abs())
 }
 
 fn desert_t(h_m: f64, mask: f64, basin: f64, radius: f64) -> f64 {
-    let span = DESERT_H_SPAN_M * radius / 6_371_000.0;
-    (0.5 + h_m / span + DESERT_MASK * (mask.clamp(0.0, 1.0) - 0.5) + basin).clamp(0.0, 1.0)
+    (0.5 + desert_h_term(h_m, radius) + DESERT_MASK * (mask.clamp(0.0, 1.0) - 0.5) + basin)
+        .clamp(0.0, 1.0)
 }
 
 fn desert_height_norm(col: f64, mask: f64, basin: f64, p: &crate::terrain::TerrainParams) -> f64 {
-    let span = DESERT_H_SPAN_M * p.radius / 6_371_000.0;
     let t = (col - AIRLESS_COL0) / AIRLESS_COL_SPAN;
-    let h_m = (t - 0.5 - DESERT_MASK * (mask - 0.5) - basin) * span;
+    let g = (t - 0.5 - DESERT_MASK * (mask - 0.5) - basin)
+        .clamp(-0.99 * DESERT_H_SAT, 0.99 * DESERT_H_SAT);
+    let h_m =
+        g * DESERT_H_SAT / (DESERT_H_SAT - g.abs()) * (DESERT_H_SPAN_M * p.radius / 6_371_000.0);
     ((h_m - p.sea_level) / (p.max_relief() - p.sea_level)).clamp(0.0, 1.0)
 }
 

@@ -256,10 +256,23 @@ pub fn palette_rgba8_airless(seed: u64) -> Vec<u8> {
 #[must_use]
 pub fn palette_rgba8_desert(seed: u64) -> Vec<u8> {
     use engine_sdk::procedural::{splitmix64, unit_f64};
-    const BASALT: [f64; 3] = [36.0, 30.0, 28.0];
-    const IRON: [f64; 3] = [138.0, 74.0, 54.0];
-    const TAN: [f64; 3] = [190.0, 128.0, 92.0];
+    const BASALT0: [f64; 3] = [27.0, 25.0, 24.0];
+    const IRON0: [f64; 3] = [138.0, 74.0, 54.0];
+    const TAN0: [f64; 3] = [190.0, 128.0, 92.0];
     const KNEE: f64 = 0.5;
+    // Seeded hue and value shift of the whole palette (rustier, more ochre, darker or paler
+    // worlds); the red-green-blue order is kept (tested).
+    let jit = |i: u64, w: f64| {
+        1.0 + w * (2.0 * unit_f64(splitmix64(seed ^ splitmix64(0x5EED_C0DE + i))) - 1.0)
+    };
+    let tint = [jit(0, 0.05), jit(1, 0.09), jit(2, 0.09)];
+    let value = jit(3, 0.10);
+    let shift = |c: [f64; 3]| [0, 1, 2].map(|k| c[k] * tint[k] * value);
+    let (basalt, iron, tan) = (
+        [BASALT0[0] * value, BASALT0[1] * value, BASALT0[2] * value],
+        shift(IRON0),
+        shift(TAN0),
+    );
     let knot = |i: u64| 0.12 * unit_f64(splitmix64(seed ^ splitmix64(0x00DE_5E47 + i))) - 0.06;
     let offs: Vec<f64> = (0..PALETTE_H_V2)
         .map(|r| {
@@ -274,9 +287,9 @@ pub fn palette_rgba8_desert(seed: u64) -> Vec<u8> {
         for x in 0..PALETTE_W {
             let t = f64::from(x) / f64::from(PALETTE_W - 1);
             let (a, b, u) = if t < KNEE {
-                (BASALT, IRON, smooth(t / KNEE))
+                (basalt, iron, smooth(t / KNEE).powi(2))
             } else {
-                (IRON, TAN, smooth((t - KNEE) / (1.0 - KNEE)))
+                (iron, tan, smooth((t - KNEE) / (1.0 - KNEE)))
             };
             let mut c = [0.0; 3];
             for k in 0..3 {
