@@ -217,8 +217,9 @@ pub fn palette_rgba8_v3() -> Vec<u8> {
 
 /// Rocky airless RGBA8 palette, `PALETTE_W * PALETTE_H_V2 * 4` bytes (D-airless-palette). Columns
 /// go from dark low ground to bright high ground and crater rims (luminance 0.07..0.55); each row
-/// gets a small seeded albedo offset (+-6 per cent, a gentle tint). The main maria-versus-highland
-/// variation is the seeded mask shifting the column (`uv_v2` in planetary-core). Neutral grey with a faint warm bias; integer-free
+/// gets a small seeded albedo offset (+-6 per cent) and the whole palette a seeded brightness
+/// (0.85..1.15). The main maria-versus-highland variation is the seeded mask shifting the column
+/// (`uv_v2` in planetary-core). Exactly neutral grey (red = green = blue); integer-free
 /// maths only on the offsets, so one seed always gives the same bytes.
 #[must_use]
 pub fn palette_rgba8_airless(seed: u64) -> Vec<u8> {
@@ -226,6 +227,7 @@ pub fn palette_rgba8_airless(seed: u64) -> Vec<u8> {
     // Three seeded knots joined linearly: neighbouring rows differ by at most about 11 per cent,
     // so row boundaries never show as terraces.
     let knot = |i: u64| 0.12 * unit_f64(splitmix64(seed ^ splitmix64(0x00A1_B3D0 + i))) - 0.06;
+    let bright = 0.85 + 0.3 * unit_f64(splitmix64(seed ^ 0x00B1_6471));
     let offs: Vec<f64> = (0..PALETTE_H_V2)
         .map(|r| {
             let x = f64::from(r) / 3.5;
@@ -237,12 +239,9 @@ pub fn palette_rgba8_airless(seed: u64) -> Vec<u8> {
     for off in &offs {
         for x in 0..PALETTE_W {
             let t = f64::from(x) / f64::from(PALETTE_W - 1);
-            let lum = ((0.14 + 0.36 * t) * (1.0 + off)).clamp(0.07, 0.55);
-            let v = lum * 255.0;
-            out.push((v + 0.5) as u8);
-            out.push((v * 0.99 + 0.5) as u8);
-            out.push((v * 0.97 + 0.5) as u8);
-            out.push(255);
+            let lum = ((0.14 + 0.36 * t) * (1.0 + off) * bright).clamp(0.07, 0.55);
+            let b = (lum * 255.0 + 0.5) as u8;
+            out.extend_from_slice(&[b, b, b, 255]);
         }
     }
     out
