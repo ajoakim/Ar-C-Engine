@@ -4,9 +4,9 @@ desert_near_surface f594eb08cd1adef6
 ice_orbit bbe141b61efaf0e0
 ice_limb ea9b3a52f793e0cc
 ice_near_surface 110763a559492bf2
-rocky-airless_orbit 78d0a49ffe762408
-rocky-airless_limb 7cde41012c5bd8e2
-rocky-airless_near_surface 0f2f6838f34c28d0
+rocky-airless_orbit d254d265d37e9b1c
+rocky-airless_limb 7df0909e0cc284e3
+rocky-airless_near_surface 8b37fab6b7cafcef
 desert_gpucull_orbit 8ac06ad8bfff0c06
 desert_gpucull_limb 72e821e64c21ed07
 desert_gpucull_near_surface f594eb08cd1adef6
