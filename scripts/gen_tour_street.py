@@ -93,7 +93,7 @@ for i, (x, z, h) in enumerate(route):
         s = 1.0 if (i // 3) % 2 == 0 else -1.0
         t += 0.02
         eh, reach, dy = hgt, 3.0, 0.1
-        if (round(x, 1), round(z, 1)) == (-14.4, 17.2):
+        if (round(x, 1), round(z, 1)) == (-14.4, 17.2) and bz * s > 0:  # the glance west
             # At the mill lane's meadow the glance sat in the grass with nothing to look at
             # (fixlist3 item 7): stand taller and look across it at the houses beyond.
             eh, reach, dy = 2.7, 12.0, 0.4
