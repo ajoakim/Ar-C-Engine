@@ -1860,6 +1860,27 @@ pub fn built(x: f32, z: f32, margin: f32) -> bool {
     })
 }
 
+/// Whether (x, z) lies on the verge: the strip of meadow between a street's kerb and the house
+/// fronts, 0.3 to 3 m from the paving and clear of every building and footpath. `built` counts it
+/// as street (its margin is the street's width and more), so the tufts that follow `built` left
+/// the verge a bare carpet with a straight edge along the kerb (fixlist4 item 8).
+#[must_use]
+pub fn verge(x: f32, z: f32) -> bool {
+    let d = paving_distance(x, z);
+    if !(0.3..3.0).contains(&d) || buildings().iter().any(|b| b.contains(x, z, 0.5)) {
+        return false;
+    }
+    !footpaths().iter().any(|s| {
+        s.points.windows(2).any(|w| {
+            let (a, ab) = (w[0], [w[1][0] - w[0][0], w[1][1] - w[0][1]]);
+            let t = (((x - a[0]) * ab[0] + (z - a[1]) * ab[1])
+                / (ab[0] * ab[0] + ab[1] * ab[1]).max(1e-6))
+            .clamp(0.0, 1.0);
+            (x - a[0] - ab[0] * t).hypot(z - a[1] - ab[1] * t) < s.width * 0.5 + 0.5
+        })
+    })
+}
+
 /// Whether (x, z) is within `margin` of a stone wall's footprint: the strip along its foot that the
 /// meadow leaves bare, so the moss at the foot shows (v1.35).
 #[must_use]
@@ -1993,6 +2014,16 @@ pub fn vine_rows() -> Vec<(f32, f32, f32, u32)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_verge_is_a_strip_of_meadow_beside_the_kerbs() {
+        let on: usize = (0..200)
+            .flat_map(|i| (0..30).map(move |j| (-60.0 + 0.2 * i as f32, 38.0 + 0.1 * j as f32)))
+            .filter(|&(x, z)| verge(x, z))
+            .count();
+        assert!(on > 100, "{on} of 6000 samples beside the lane are verge");
+        assert!(!verge(0.0, 0.0), "the square is paving");
+    }
 
     #[test]
     fn the_town_stands_on_the_dry_terrace_and_the_river_is_deep_and_wide() {

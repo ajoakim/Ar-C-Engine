@@ -803,7 +803,7 @@ pub fn assemble_foliage(
     // (dark and lush, plain, dry and yellow), and wildflowers in clumps of four colours.
     let open_ground = move |x: f64, z: f64| {
         (wooded(x, z, clear)
-            || (!world::built(x as f32, z as f32, 0.4)
+            || ((!world::built(x as f32, z as f32, 0.4) || world::verge(x as f32, z as f32))
                 && !world::at_wall_foot(x as f32, z as f32, 1.1)
                 && !world::in_water(x as f32, z as f32, 0.3)))
         .then(|| f64::from(ground_at(x as f32, z as f32)))

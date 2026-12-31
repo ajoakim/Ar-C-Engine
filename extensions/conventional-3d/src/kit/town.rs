@@ -2083,7 +2083,8 @@ pub(crate) fn warp(out: &mut Parts, spec: &TownSpec, rigid: &[Rigid]) {
         } else {
             dp.z += s * spec.skew;
         }
-        dp.z += lean_z * p.y + bow * (PI * (p.x / w + 0.5).clamp(0.0, 1.0)).sin() * up;
+        dp.z += lean_z * p.y
+            + bow * (PI * (p.x / w + 0.5).clamp(0.0, 1.0)).sin() * up * above_masonry(p.y, spec);
         let u = if spec.gable_front {
             p.z / (d * 0.5 + 0.35)
         } else {
@@ -2226,6 +2227,30 @@ pub(crate) fn subdivide(m: &mut MeshBuilder, max_edge: f32, skip: &dyn Fn(Vec3, 
     }
 }
 
+/// Height up to which the walls are stone: `masonry_to`, or the ground storey of a house with a
+/// stone ground storey (0 for none).
+fn masonry_height(spec: &TownSpec) -> f32 {
+    if spec.masonry_to > 0.0 {
+        spec.masonry_to
+    } else if spec.stone_ground {
+        spec.ground
+    } else {
+        0.0
+    }
+}
+
+/// 0 in the masonry storey, 1 from 0.8 m above it: stone does not pillow or bow, so the bulge and
+/// the bow fade in above it (the courses of a stone storey stay level and straight in 3D).
+fn above_masonry(y: f32, spec: &TownSpec) -> f32 {
+    let m = masonry_height(spec);
+    if m > 0.0 {
+        let t = ((y - m) / 0.8).clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    } else {
+        1.0
+    }
+}
+
 /// Displacement of the walls at `p` (house coordinates): the front and back walls move along z,
 /// the side walls along x, by a smooth field of two sine families (about 6 m, 3.7 m and 3 m long) that
 /// is zero at the foot and under the eaves.
@@ -2244,14 +2269,7 @@ fn bulge_at(p: Vec3, spec: &TownSpec, top: f32) -> Vec3 {
             + 0.38 * (y * 1.7 + u * 0.35 + h(k + 2)).sin()
             + 0.25 * (u * 2.2 + y * 1.9 + h(k + 3)).sin()
     };
-    // Stone does not pillow: the bulge fades in above the masonry storey.
-    let stone = if spec.masonry_to > 0.0 {
-        let t = ((p.y - spec.masonry_to) / 0.8).clamp(0.0, 1.0);
-        t * t * (3.0 - 2.0 * t)
-    } else {
-        1.0
-    };
-    let k = spec.bulge * band(p.y) * stone;
+    let k = spec.bulge * band(p.y) * above_masonry(p.y, spec);
     Vec3::new(
         k * field(p.z, p.y, 4) * (p.x / w).clamp(-1.0, 1.0),
         0.0,

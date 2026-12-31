@@ -483,8 +483,10 @@ fn ashlar_layout(seed: u32) -> Layout {
 const ASHLAR_STYLE: Style = Style {
     inset: 0.004,
     radius: 0.008,
-    wander: 0.025,
-    tilt: 0.04,
+    // Dressed courses are laid level: a wander of 2.5 cm and a skew of 4 per cent per stone read
+    // as waves and kinks along every course (fixlist4 item 2).
+    wander: 0.006,
+    tilt: 0.012,
     chip_p: 0.30,
     chip_m: 0.05,
     rough: 0.003,
@@ -624,7 +626,7 @@ struct Wall {
 /// One texel of a weathered stone wall: per-stone tone and shape, a slow drift of tone over the
 /// wall, repaired patches of another stone (whole stones, so their edges are stone edges), uneven
 /// eroded mortar, chipped corners, cracks, pits, soot and rain streaks, damp stains, moss in the
-/// joints, lichen discs, efflorescence. Every mask is a hard threshold, none a soft blob.
+/// joints, lichen discs, efflorescence. Moss and lichen are hard-edged; damp and salt are soft.
 fn wall_texel(w: &Wall, c: &Cell, u: f32, v: f32, x: i32, y: i32) -> Tx {
     let (tile, texel, seed) = (w.tile, w.texel, w.seed);
     let e0 = edge(c.d0, texel);
@@ -658,23 +660,21 @@ fn wall_texel(w: &Wall, c: &Cell, u: f32, v: f32, x: i32, y: i32) -> Tx {
     let cr = crack(c, seed, texel);
     col = scale(col, 1.0 - 0.65 * cr);
     h_face -= 0.003 * cr;
-    // Damp: a hard-edged darker stain.
+    // Damp: a soft-edged darker stain (a hard mask read as a polygon inside one stone).
     let ragged = fbm(u, v, 40, 40, 2, seed ^ 0xD2) - 0.5;
-    let damp = if fbm(u, v, 3, 3, 3, seed ^ 0xD1) + 0.10 * ragged > 0.63 {
-        1.0
-    } else {
-        0.0
-    };
+    let damp =
+        smooth(((fbm(u, v, 3, 3, 3, seed ^ 0xD1) + 0.10 * ragged - 0.58) / 0.12).clamp(0.0, 1.0));
     col = scale(col, 1.0 - 0.08 * damp);
     rough -= 0.12 * damp;
-    // Efflorescence: white salt crust near the joints.
-    let eff = if c.d0 > 0.0 && c.d0 < 0.05 && fbm(u, v, 10, 10, 3, seed ^ 0xEF) > 0.66 && rep < 0.5
-    {
-        1.0
+    // Efflorescence: a faint salt bloom that fades out from the joints in a slow noise (a hard
+    // band along the stone's edges read as pale L-shaped blotches).
+    let eff = if c.d0 > 0.0 && rep < 0.5 {
+        smooth(((fbm(u, v, 10, 10, 3, seed ^ 0xEF) - 0.58) / 0.16).clamp(0.0, 1.0))
+            * (1.0 - smooth((c.d0 / 0.06).clamp(0.0, 1.0)))
     } else {
         0.0
     };
-    col = mix(col, [0.78, 0.76, 0.70], 0.30 * eff);
+    col = mix(col, [0.78, 0.76, 0.70], 0.14 * eff);
     rough += 0.06 * eff;
     h_face += 0.0005 * eff;
     // Lichen: small hard discs on some stones.

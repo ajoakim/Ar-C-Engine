@@ -185,6 +185,9 @@ pub enum Surface {
     Kerb,
     /// The paved gutter channel beside the kerb (R35).
     Gutter,
+    /// The vault and floor of a loggia or arcade: the ashlar courses in the shade, darker than the
+    /// piers and the walls they stand between (fixlist4 item 7).
+    Vault,
 }
 
 impl Surface {
