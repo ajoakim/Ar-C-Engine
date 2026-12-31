@@ -177,6 +177,14 @@ pub fn haze_gain(elevation_deg: f32) -> f32 {
     1.0 / (1.0 + ((elevation_deg - 6.0) / 14.0).clamp(0.0, 1.0))
 }
 
+/// Single-scattering albedo of the street haze: the horizon sky's hue (so distance fades to the
+/// colour of the sky behind it) held 60 per cent of the way from the old warm off-white.
+#[must_use]
+pub fn haze_albedo(horizon: Vec3) -> [f32; 3] {
+    let h = horizon / horizon.max_element().max(1e-3);
+    h.lerp(Vec3::new(0.9, 0.8, 0.75), 0.4).to_array()
+}
+
 /// How dark it is: 0 by day, 1 at night (scales the lit windows and the lanterns).
 #[must_use]
 pub fn night(elevation_deg: f32) -> f32 {
@@ -304,8 +312,11 @@ pub fn setup(
         contrast: day_grade(elevation_deg).1,
         atmosphere: Some(a),
         fog: Some(FogSettings {
-            density: pal.fog,
-            albedo: [0.9, 0.8, 0.75],
+            density: pal.fog * (1.0 + night(elevation_deg)),
+            albedo: haze_albedo(pal.horizon),
+            // The medium's ambient scatter is the dim dusk ambient; boosted in the dark so far
+            // masses sit in a horizon-coloured haze and not as black cut-outs (aerial perspective).
+            ambient: 1.0 + 5.0 * night(elevation_deg),
             anisotropy: 0.55,
             max_distance_m: 160.0,
             ..FogSettings::uniform(pal.fog)

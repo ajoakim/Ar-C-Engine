@@ -397,7 +397,7 @@ impl Village {
         let mut out = Vec::new();
         for (i, (p, c, range)) in b.lamps.iter().enumerate() {
             let k = sky::flicker(self.time_s, i as f32 * 1.7);
-            if let Some(l) = sky::point(scene, *p, *c, 3.4 * k, *range) {
+            if let Some(l) = sky::point(scene, *p, *c, 1.1 * k, *range) {
                 out.push(l);
             }
         }

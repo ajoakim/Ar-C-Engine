@@ -894,18 +894,19 @@ fn rock_maps() -> &'static MaterialMaps {
 
 /// Colour factors of the cobbles (v1.31): about two stones in five orange or rust, the rest grey
 /// and warm grey, so a street reads as a mix of fired and quarried stone. A tone listed twice is
-/// twice as likely.
+/// twice as likely. Each factor is 0.6 of the way from neutral to the first version's: hue jitter
+/// that wide read as confetti in the sunlit frames of the street walk.
 const COBBLE_TONES: [[f32; 3]; 10] = [
-    [1.55, 0.92, 0.6],
-    [0.9, 0.92, 0.98],
-    [1.4, 0.78, 0.58],
-    [1.35, 1.05, 0.72],
-    [0.9, 0.92, 0.98],
-    [0.9, 0.92, 0.98],
-    [0.82, 0.86, 0.95],
-    [1.1, 1.0, 0.9],
-    [1.1, 1.0, 0.9],
-    [0.7, 0.72, 0.76],
+    [1.33, 0.95, 0.76],
+    [0.94, 0.95, 0.99],
+    [1.24, 0.87, 0.75],
+    [1.21, 1.03, 0.83],
+    [0.94, 0.95, 0.99],
+    [0.94, 0.95, 0.99],
+    [0.89, 0.92, 0.97],
+    [1.06, 1.00, 0.94],
+    [1.06, 1.00, 0.94],
+    [0.82, 0.83, 0.86],
 ];
 
 /// How many tone variants of the meadow ground there are, from lush to dry.
@@ -916,11 +917,11 @@ pub const GROUND_TONES: usize = 8;
 /// (a hue swing from green to yellow read as neon in the low sun).
 fn ground_tone(j: usize) -> [f32; 3] {
     let t = j as f32 / (GROUND_TONES - 1) as f32;
-    [0.78 + 0.32 * t, 0.78 + 0.24 * t, 0.9 + 0.0 * t]
+    [0.8 + 0.22 * t, 0.8 + 0.2 * t, 0.92]
 }
 
 /// Colour factor of bare soil: the ground texture turned to dry brown earth.
-const SOIL_TINT: [f32; 3] = [1.3, 0.95, 0.75];
+const SOIL_TINT: [f32; 3] = [1.18, 0.96, 0.82];
 
 /// How many hue and value variants of each wall material there are; a building takes one.
 pub const WALL_TONES: u8 = 6;
