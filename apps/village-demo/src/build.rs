@@ -367,12 +367,7 @@ fn add(statics: &mut Statics, parts: &Parts, yaw: f32, at: Vec3, burnt: bool, sn
                 while std::mem::take(&mut changed) {
                     for t in m.indices.as_chunks::<3>().0 {
                         let a = along[t[0] as usize];
-                        if a.is_some() && t.iter().any(|&i| along[i as usize] != a) {
-                            for &i in t {
-                                along[i as usize] = None;
-                            }
-                            changed = true;
-                        } else if a.is_none() && t.iter().any(|&i| along[i as usize].is_some()) {
+                        if t.iter().any(|&i| along[i as usize] != a) {
                             for &i in t {
                                 along[i as usize] = None;
                             }
