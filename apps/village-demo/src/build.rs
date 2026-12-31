@@ -339,20 +339,55 @@ fn add(statics: &mut Statics, parts: &Parts, yaw: f32, at: Vec3, burnt: bool, sn
                     .filter(|c| *c == texgen::street::TexClass::Ashlar)
                     .map(|c| c.spec().tile_m);
                 let k = statics.uv_scale.get(s).copied().unwrap_or(1.0);
-                // u only where every upright face of the mesh is flat and square to the building:
-                // a round tower's facets each have their own normal and would shear at the joins.
-                let boxy = m.vertices.iter().all(|v| {
-                    v.normal[1].abs() >= 0.5 || v.normal[0].abs().max(v.normal[2].abs()) > 0.999
-                });
-                for v in &mut dst.vertices[from..] {
+                // u on every upright triangle that faces within 30 degrees of a side of the
+                // building (as `split_walls` does for plaster): along that side in world space, so
+                // any yaw gives a world direction, a leaning face (a batter, a corbel) gets one,
+                // and a wall end or reveal of an arched mesh no longer keeps its extrusion `u`,
+                // which runs with height like `v` and smeared one line of the tile into streaks.
+                // The facets of a round tower keep their own `u`: each has its own normal and
+                // would shear at the joins.
+                let side = |n: [f32; 3]| {
+                    let h = n[0].hypot(n[2]);
+                    (n[1].abs() < 0.5 && h > 1e-6 && n[0].abs().max(n[2].abs()) / h > 0.866).then(
+                        || {
+                            let f = if n[2].abs() >= n[0].abs() {
+                                Vec3::new(0.0, 0.0, n[2].signum())
+                            } else {
+                                Vec3::new(n[0].signum(), 0.0, 0.0)
+                            };
+                            rot * f
+                        },
+                    )
+                };
+                let mut along: Vec<Option<Vec3>> =
+                    m.vertices.iter().map(|v| side(v.normal)).collect();
+                // A triangle takes it only if all three corners do, with one direction; a corner
+                // given up spoils its other triangles too, so repeat until nothing changes.
+                let mut changed = true;
+                while std::mem::take(&mut changed) {
+                    for t in m.indices.as_chunks::<3>().0 {
+                        let a = along[t[0] as usize];
+                        if a.is_some() && t.iter().any(|&i| along[i as usize] != a) {
+                            for &i in t {
+                                along[i as usize] = None;
+                            }
+                            changed = true;
+                        } else if a.is_none() && t.iter().any(|&i| along[i as usize].is_some()) {
+                            for &i in t {
+                                along[i as usize] = None;
+                            }
+                            changed = true;
+                        }
+                    }
+                }
+                for (v, along) in dst.vertices[from..].iter_mut().zip(along) {
                     v.uv = [v.uv[0] + o[0], v.uv[1] + o[1]];
                     let Some(t) = tile.filter(|_| v.normal[1].abs() < 0.5) else {
                         continue;
                     };
                     v.uv[1] = -v.position[1] / t / k;
-                    if boxy {
-                        let n = Vec3::from_array(v.normal);
-                        v.uv[0] = (v.position[0] * n[2] - v.position[2] * n[0]) / t / k;
+                    if let Some(n) = along {
+                        v.uv[0] = (v.position[0] * n.z - v.position[2] * n.x) / t / k;
                     }
                 }
             }
@@ -2050,6 +2085,56 @@ mod tests {
             assert!(error > last_error && error < 0.2 * 1.2, "error {error}");
             (last, last_error) = (tris(&coarse), error);
         }
+    }
+
+    /// Every stone triangle of the town has the texel density of its class and a real UV area: a
+    /// face whose `u` and `v` both ran with height (a wall end, a reveal) sampled one line of the
+    /// stone tile and smeared it into streaks, and a face on the wrong tile showed as speckle.
+    #[test]
+    fn stone_faces_keep_their_class_texel_density() {
+        use texgen::street::{TexClass, class_of};
+        let mut statics = Statics::new(BTreeSet::new(), BTreeMap::new());
+        for p in houses().placed {
+            if p.new {
+                add(&mut statics, &p.parts, p.yaw, p.at, p.burnt, false);
+            }
+        }
+        let mut bad = Vec::new();
+        for ((s, _), m) in &statics.map {
+            let Some(c) = class_of(*s)
+                .filter(|c| matches!(c, TexClass::Ashlar | TexClass::Quoin))
+                // Chimney stacks (`Stone`) and the irregular rubble keep their own fine tile.
+                .filter(|_| !matches!(*s, Surface::Stone | Surface::RubbleFill))
+            else {
+                continue;
+            };
+            let tile = c.spec().tile_m;
+            for t in m.indices.as_chunks::<3>().0 {
+                let v = t.map(|i| m.vertices[i as usize]);
+                let p = v.map(|q| Vec3::from_array(q.position));
+                let area = (p[1] - p[0]).cross(p[2] - p[0]).length() * 0.5;
+                let (a, b) = (
+                    [v[1].uv[0] - v[0].uv[0], v[1].uv[1] - v[0].uv[1]],
+                    [v[2].uv[0] - v[0].uv[0], v[2].uv[1] - v[0].uv[1]],
+                );
+                let ua = (a[0] * b[1] - a[1] * b[0]).abs() * 0.5;
+                // The upright faces, which `add` lays in world space (a sill top keeps the kit's).
+                if area < 2e-3 || v[0].normal[1].abs() >= 0.5 {
+                    continue;
+                }
+                // Texels per metre against the class's: 1 is exact.
+                let density = (ua / area).sqrt() * tile;
+                if !(0.6..=1.7).contains(&density) {
+                    bad.push((*s, density, p[0]));
+                }
+            }
+        }
+        assert!(
+            bad.is_empty(),
+            "{} faces off density, first {:?}",
+            bad.len(),
+            bad.first()
+        );
     }
 
     #[test]
