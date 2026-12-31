@@ -1209,6 +1209,11 @@ fn mover(
     Ok(Mover { items, pivot, rest })
 }
 
+/// How far the paving of the streets and of the square lies above the ground. One value for both:
+/// the strip ends on the square's edge, and a centimetre between them opened a dark line across the
+/// cobbles (the square's edge stood proud of the strip).
+const PAVING_LIFT: f32 = 0.04;
+
 /// Pave a polyline: resampled so the ribbon follows the ground.
 fn pave(
     paving: &mut MeshBuilder,
@@ -1236,7 +1241,14 @@ fn pave(
     // strip between the facade and the setts, 01-design-brief section 2).
     let sq = world::SQUARE;
     paving.append_at(
-        &kit::street::paving(&pts, width, 1.6, 0.04, &world::paved_ground, Some(sq)),
+        &kit::street::paving(
+            &pts,
+            width,
+            1.6,
+            PAVING_LIFT,
+            &world::paved_ground,
+            Some(sq),
+        ),
         Vec3::ZERO,
     );
     edges.place_at(
@@ -1244,7 +1256,7 @@ fn pave(
             &pts,
             width * 0.5 - 0.32,
             seed,
-            0.04,
+            PAVING_LIFT,
             &world::paved_ground,
             covered,
         ),
@@ -1762,7 +1774,7 @@ pub fn assemble(
     let mut edges = Parts::new();
     let sq = world::SQUARE;
     paving.append_at(
-        &kit::street::plaza_paving(sq, 1.6, 1.6, 0.05, &world::paved_ground),
+        &kit::street::plaza_paving(sq, 1.6, 1.6, PAVING_LIFT, &world::paved_ground),
         Vec3::ZERO,
     );
     for (i, s) in world::streets().iter().enumerate() {
