@@ -1058,7 +1058,7 @@ fn main_lit(i: VsOut) -> vec4<f32> {
     // camera-relative position, so the view vector is its negation.
     let v = -normalize(i.rel);
     let h = normalize(v - frame.light_dir.xyz);
-    color = vec4<f32>(color.rgb + frame.light_color.xyz * (frame.ambient.w * pow(max(dot(n, h), 0.0), 40.0)), color.a);
+    color = vec4<f32>(color.rgb + frame.light_color.xyz * (frame.ambient.w * pow(max(dot(n, h), 0.0), 400.0)), color.a);
   }
   if (frame.fog.w > 0.0) {
     let d2 = dot(i.rel, i.rel);

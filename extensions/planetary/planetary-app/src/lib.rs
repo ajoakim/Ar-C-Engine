@@ -1689,6 +1689,12 @@ impl PlanetaryApp {
                 shadow_settings_for_altitude(alt, self.shadow_altitude_m).unwrap_or_default();
         }
         scene.post = self.post.clone();
+        if self.generated_ice
+            && let Some(post) = &mut scene.post
+        {
+            post.exposure_ev +=
+                ice_low_sun_ev(elevation_deg(self.camera.position(), self.light.direction));
+        }
         let physical_sky = self.post.is_some() && self.atmosphere;
         if let Some(post) = &mut scene.post
             && self.atmosphere
@@ -1752,6 +1758,15 @@ pub fn shadow_settings_for_altitude(
 
 /// Specular strength of an ice surface (Blinn-Phong, see `DirectionalLight::specular`).
 const ICE_SPECULAR: f32 = 0.9;
+/// Extra exposure (EV) for a low sun on ice: a flat plain lit at a grazing angle receives
+/// `sin(elevation)` of the light, and a camera would open up to keep a white surface white. Zero at
+/// 30 degrees and above, full below 20 degrees (smooth, so flying does not pop).
+fn ice_low_sun_ev(elevation_deg: f64) -> f32 {
+    let lo = 20.0_f64.to_radians().sin();
+    let e = elevation_deg.to_radians().sin().max(lo);
+    ((30.0_f64.to_radians().sin() / e).log2().max(0.0)) as f32
+}
+
 /// Exposure added on ice worlds (EV).
 const ICE_EXPOSURE_EV: f32 = 0.9;
 
