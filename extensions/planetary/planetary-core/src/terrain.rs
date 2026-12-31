@@ -56,7 +56,7 @@ impl Surface {
     }
 }
 
-/// Crater size classes kept on ice worlds.
+/// Crater size classes kept on ice worlds (few craters).
 const ICE_CRATER_BINS: usize = 2;
 
 /// Terrain configuration (meters). See [`TerrainParams::validate`] for the accepted ranges.
@@ -1220,6 +1220,17 @@ impl PlanetTerrain {
         (h * self.params.crater_scale, tone)
     }
 
+    /// Weathered ice craters at `d`: `(scaled height in metres before the floor cap, tone in -1..=1)`.
+    pub(crate) fn ice_craters(&self, d: DVec3) -> (f64, f64) {
+        let (h, tone) = crate::craters::crater_weathered(
+            self.seeds.craters,
+            self.params.radius,
+            d,
+            ICE_CRATER_BINS,
+        );
+        (h * self.params.crater_scale, tone)
+    }
+
     /// Height added on top of the generator by the surface family (basins, then craters); the one
     /// helper behind both `sample` and `patch_samples`.
     fn surface_offset(&self, d: DVec3) -> f64 {
@@ -1228,12 +1239,6 @@ impl PlanetTerrain {
         } else {
             0.0
         };
-        // Ice worlds keep only the two largest crater size classes (few craters).
-        let bins = if self.params.surface == Surface::Ice {
-            ICE_CRATER_BINS
-        } else {
-            crate::craters::CRATER_BINS.len()
-        };
         if self.params.surface == Surface::Desert {
             // Weathered craters. The bowl saturates smoothly towards the cap (sediment-filled
             // floors that still slope a little, so relief shading reads on them).
@@ -1241,15 +1246,21 @@ impl PlanetTerrain {
             let cap = crate::basins::crater_floor_cap_m(self.params.radius);
             return basins + if h < 0.0 { h * cap / (cap - h) } else { h };
         }
-        let craters =
-            crate::craters::crater_height_bins(self.seeds.craters, self.params.radius, d, bins)
-                * self.params.crater_scale;
         if self.params.surface == Surface::Ice {
             let lines = crate::lineae::lineae_height(self.seeds.lineae, self.params.radius, d);
-            lines + craters.max(-crate::lineae::crater_floor_cap_m(self.params.radius))
-        } else {
-            basins + craters
+            // Weathered ice craters: sizes follow a power law, so each seed has its own mix of one
+            // or two large basins and many small pits; the floor saturates smoothly at the cap.
+            let h = self.ice_craters(d).0;
+            let cap = crate::lineae::crater_floor_cap_m(self.params.radius);
+            return lines + if h < 0.0 { h * cap / (cap - h) } else { h };
         }
+        let craters = crate::craters::crater_height_bins(
+            self.seeds.craters,
+            self.params.radius,
+            d,
+            crate::craters::CRATER_BINS.len(),
+        ) * self.params.crater_scale;
+        basins + craters
     }
 
     fn sample_base(&self, d: DVec3) -> TerrainSample {

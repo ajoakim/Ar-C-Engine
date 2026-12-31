@@ -9,17 +9,21 @@
 use engine_sdk::DVec3;
 use engine_sdk::procedural::{splitmix64, unit_f64};
 
-const LINES: u64 = 10;
+const LINES: u64 = 9;
 /// Crest height on an Earth-sized planet (metres); scales with the radius.
 const CREST_EARTH_M: f64 = 3500.0;
 /// Trough depth as a fraction of the crest height.
 const TROUGH_FRAC: f64 = 0.35;
 /// Half-width range of a line (unit-sphere chord, about radians).
-const WIDTH: (f64, f64) = (0.010, 0.024);
-/// Cosine of the angular half-length of a line (0.92 is about 0.4 rad, 0.5 about 1.05 rad).
-const COS_LEN: (f64, f64) = (0.5, 0.92);
-/// Width (in cosine units) of the fade at each end.
-const FADE: f64 = 0.25;
+const WIDTH: (f64, f64) = (0.015, 0.032);
+/// Width at the tip of a line as a fraction of its width at the centre (the line tapers along its length).
+const TIP_WIDTH: f64 = 0.4;
+/// Meander: two wave components of the offset, `(amplitude, cycles per radian)`. The slope of the
+/// sum is at most 0.24 + 0.14, inside the stretch allowance of `residual_bound_m`.
+const WOBBLE: [(f64, f64); 2] = [(0.24, 1.0), (0.06, 2.3)];
+/// Cosine of the angular half-length of a line (0.94 is about 0.35 rad, 0.78 about 0.67 rad).
+/// Intensity and width taper from the centre to both tips.
+const COS_LEN: (f64, f64) = (0.78, 0.94);
 /// Largest bend coefficient (offset per squared along-line coordinate).
 const BEND: f64 = 0.15;
 /// Colour stain half-width in units of the line width.
@@ -46,6 +50,12 @@ pub fn crater_floor_cap_m(radius_m: f64) -> f64 {
 fn smooth(x: f64) -> f64 {
     let t = x.clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
+}
+
+/// Periodic smooth wave: period 1, peak 0.125, slope within `[-1, 1]` (`+ - * /` and `floor` only).
+fn wave(x: f64) -> f64 {
+    let p = x - (x + 0.5).floor();
+    p - 2.0 * p * p.abs()
 }
 
 fn bump(x: f64) -> f64 {
@@ -84,19 +94,28 @@ fn eval(seed: u64, radius_m: f64, d: DVec3) -> (f64, f64) {
         let n = unit_or(DVec3::new(r(1), r(2), r(3)), DVec3::Z);
         let u = DVec3::new(r(4), r(5), r(6));
         let c = unit_or(u - n * dot(u, n), DVec3::X);
-        // Fade along the line: 1 near the centre direction, 0 beyond the half-length.
+        // Taper along the line: 1 at the centre direction, 0 at the tips.
         let cos_len = COS_LEN.0 + (COS_LEN.1 - COS_LEN.0) * unit_f64(splitmix64(h ^ 7));
-        let fade = smooth((dot(d, c) - cos_len) / FADE);
+        let tip = ((dot(d, c) - cos_len) / (1.0 - cos_len)).clamp(0.0, 1.0);
+        let fade = smooth(tip);
         if fade <= 0.0 {
             continue;
         }
         let t = cross(n, c);
         let a = dot(d, t);
         let bend = BEND * r(8);
-        let s = dot(d, n) + bend * a * a;
-        let w = WIDTH.0 + (WIDTH.1 - WIDTH.0) * unit_f64(splitmix64(h ^ 9));
+        let mut s = dot(d, n) + bend * a * a;
+        for (k, (amp, freq)) in WOBBLE.iter().enumerate() {
+            s += amp
+                * wave(a * freq + unit_f64(splitmix64(h ^ (20 + k as u64))))
+                * (0.5 + 0.5 * r(30 + k as u64).abs());
+        }
+        // Crossings: a line fades out where an earlier one already lies, so they end at each other.
+        let cut = 1.0 - smooth(stain / 0.8);
+        let w = (WIDTH.0 + (WIDTH.1 - WIDTH.0) * unit_f64(splitmix64(h ^ 9)))
+            * (TIP_WIDTH + (1.0 - TIP_WIDTH) * tip);
         let x = s.abs() / w;
-        let strength = 0.5 + 0.5 * unit_f64(splitmix64(h ^ 10));
+        let strength = (0.5 + 0.5 * unit_f64(splitmix64(h ^ 10))) * cut;
         let p = bump((x - 0.5) / 0.35) - TROUGH_FRAC * bump(x / 0.3);
         height += crest * strength * fade * p;
         let st = (1.0 - smooth(x / STAIN_WIDTH)) * fade * strength;
@@ -120,9 +139,9 @@ pub fn lineae_stain(seed: u64, d: DVec3) -> f64 {
 /// Bound (metres) of the height change the layer can cause across a sample spacing of `angle`
 /// radians (LOD residual): the profile slope is at most 6.3 crest heights per width, the
 /// narrowest line is `WIDTH.0`, up to two lines overlap and the bend stretches the offset by at
-/// most 1.5; never more than the full crest-to-trough range.
+/// most 2.0 (bend 1.3 plus the meander 0.4); the width tapers to `TIP_WIDTH`; never more than the full crest-to-trough range.
 #[must_use]
 pub fn residual_bound_m(radius_m: f64, angle: f64) -> f64 {
-    let slope = 2.0 * 1.5 * 6.3 / WIDTH.0;
+    let slope = 2.0 * 2.0 * 6.3 / (WIDTH.0 * TIP_WIDTH);
     (slope * crest_max_m(radius_m) * angle).min(crest_max_m(radius_m) + trough_max_m(radius_m))
 }

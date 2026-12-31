@@ -306,17 +306,17 @@ pub fn palette_rgba8_desert(seed: u64) -> Vec<u8> {
 }
 
 /// Ice (Europa-like) RGBA8 palette, `PALETTE_W * PALETTE_H_V2 * 4` bytes. The first third is
-/// bright white-blue ice (the plains), then it warms through a pink-tan to the brown-red of the
-/// ridge-line stains at the last columns (the stain drives the column, see `ICE_STAIN_K` in
+/// bright white-blue ice (the plains), then it warms through a faint pink-tan to a muted brown of the
+/// ridge-line stains (reddish only faintly, as on Europa) at the last columns (the stain drives the column, see `ICE_STAIN_K` in
 /// planetary-core). Each row gets a small seeded albedo offset (+-4 per cent, linear knots, no
 /// terraces).
 #[must_use]
 pub fn palette_rgba8_ice(seed: u64) -> Vec<u8> {
     use engine_sdk::procedural::{splitmix64, unit_f64};
-    const BLUE: [f64; 3] = [214.0, 232.0, 252.0];
+    const BLUE: [f64; 3] = [204.0, 222.0, 246.0];
     const WHITE: [f64; 3] = [246.0, 249.0, 252.0];
-    const TAN: [f64; 3] = [206.0, 164.0, 140.0];
-    const BROWN: [f64; 3] = [142.0, 82.0, 58.0];
+    const TAN: [f64; 3] = [226.0, 202.0, 188.0];
+    const BROWN: [f64; 3] = [178.0, 136.0, 112.0];
     let knot = |i: u64| 0.08 * unit_f64(splitmix64(seed ^ splitmix64(0x0001_CE00 + i))) - 0.04;
     let offs: Vec<f64> = (0..PALETTE_H_V2)
         .map(|r| {

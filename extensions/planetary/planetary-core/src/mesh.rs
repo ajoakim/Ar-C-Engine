@@ -363,11 +363,14 @@ fn desert_height_norm(col: f64, mask: f64, basin: f64, p: &crate::terrain::Terra
 /// gentle height term. Like the desert column it never follows height steeply.
 const ICE_BASE: f64 = 0.18;
 const ICE_STAIN_K: f64 = 0.62;
+/// Per-crater albedo shift (fresh pits brighter or older ones greyer) in palette columns.
+const ICE_TONE_K: f64 = 0.14;
 const ICE_MASK: f64 = 0.16;
 const ICE_H_SPAN_M: f64 = 40_000.0;
 
 fn ice_stain(terrain: &PlanetTerrain, dir: DVec3) -> f64 {
     ICE_STAIN_K * crate::lineae::lineae_stain(terrain.seeds().lineae, dir)
+        + ICE_TONE_K * terrain.ice_craters(dir).1
 }
 
 fn ice_t(h_m: f64, mask: f64, stain: f64, radius: f64) -> f64 {
