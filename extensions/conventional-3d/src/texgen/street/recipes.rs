@@ -1124,13 +1124,6 @@ pub fn plaster_wall(size: u32, seed: u32) -> MaterialMaps {
                 tone *= 1.0 - 0.07 * (1.0 - t) * smooth(across);
             }
         }
-        // Grime at the foot (splash and damp): the wall's ground is the bottom of the tile (`v`
-        // near 1). The top edge is ragged, 45 cm to 1 m up, and the lowest 20 cm are darkest.
-        let above = (1.0 - v) * PLASTER_TILE_M;
-        let reach = 0.45 + 0.55 * fbm(u, 0.37, 9, 9, 3, seed ^ 0x90);
-        let grime = (1.0 - smooth((above / reach).clamp(0.0, 1.0)))
-            * (0.75 + 0.5 * lnoise(u * 400.0, v * 400.0, seed ^ 0x91));
-        tone *= 1.0 - 0.26 * grime;
         let mut t = Tx::new(scale([base; 3], tone));
         t.h = h;
         t.r = 0.9 + 0.06 * sand;
