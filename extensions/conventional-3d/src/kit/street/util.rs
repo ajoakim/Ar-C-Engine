@@ -81,16 +81,129 @@ pub(super) fn wood_box(m: &mut MeshBuilder, min: Vec3, max: Vec3, tile: f32, pha
 /// A prism of the convex counter-clockwise polygon `poly` (x, y) from `z0` to `z1`, with planar
 /// UVs in metres over `tile` on every face (the polygon faces and the sides alike).
 pub(super) fn prism(m: &mut MeshBuilder, poly: &[[f32; 2]], z0: f32, z1: f32, tile: f32) {
-    prism_with(m, poly, z0, z1, tile, false);
+    prism_with(m, poly, z0, z1, tile, false, None);
 }
 
 /// Like [`prism`], but the side faces run their texture `u` along the extrusion (z): courses of
 /// stone or tile that follow the length of a wall, a coping or a roof.
 pub(super) fn prism_along(m: &mut MeshBuilder, poly: &[[f32; 2]], z0: f32, z1: f32, tile: f32) {
-    prism_with(m, poly, z0, z1, tile, true);
+    prism_with(m, poly, z0, z1, tile, true, None);
 }
 
-fn prism_with(m: &mut MeshBuilder, poly: &[[f32; 2]], z0: f32, z1: f32, tile: f32, along: bool) {
+/// Added to the `u` of a face whose texture window jumps from panel to panel (a whole number of
+/// tiles, so it changes nothing where the mesh is drawn as it is): an application that lays the
+/// stone in world space itself recovers the jump with `panel_phase` and keeps it.
+const UV_PHASED: f32 = 64.0;
+
+/// The texture-window jump (0.05 to 0.95 of a tile) carried by the `u` of a vertex of a face made
+/// by [`prism_along_varied`] at local `x` along a wall of `tile` metres per texture, or 0 for any
+/// other vertex.
+#[must_use]
+pub fn panel_phase(u: f32, x: f32, tile: f32) -> f32 {
+    if u < UV_PHASED * 0.5 {
+        0.0
+    } else {
+        (u - UV_PHASED - x / tile).rem_euclid(1.0)
+    }
+}
+
+/// Like [`prism_along`] (a wall along local `z`), but the tall side faces do not repeat the
+/// texture: each is cut into bands one tile high at the whole tiles of world height `y0 + y` (where
+/// a course of stone ends when the application lays the tile from the world height) and, within a
+/// band, into panels of 1.8 to 3 m (never longer than the tile) whose `u` starts at a hashed
+/// offset of `seed`. Courses stay level and every UV stays metres over the tile; only the stagger
+/// of the stones changes from panel to panel, so no tile and no column of identical stones shows.
+pub(super) fn prism_along_varied(
+    m: &mut MeshBuilder,
+    poly: &[[f32; 2]],
+    z0: f32,
+    z1: f32,
+    tile: f32,
+    seed: u32,
+    y0: f32,
+) {
+    prism_with(m, poly, z0, z1, tile, true, Some((seed, y0)));
+}
+
+/// One tall side `q` (a at `z0` and `z1`, then b; `e` metres from a to b) as a grid of quads whose
+/// texture window jumps at the seams of the bands and panels of [`prism_along_varied`]. The
+/// geometry is one grid for all bands, so the seams leave no crack.
+fn varied_side(m: &mut MeshBuilder, q: [Vec3; 4], n: Vec3, e: f32, tile: f32, vary: (u32, f32)) {
+    let (seed, y0) = vary;
+    let (z0, z1) = (q[0].z, q[3].z);
+    let (ya, yb) = (q[0].y, q[1].y);
+    let band_of = |y: f32| ((y + y0) / tile).floor();
+    // The panels of the band `b`: where each starts along z and its window offset.
+    let panels = |b: f32| {
+        let h = |i: u32| hash01(seed ^ (b as i32 as u32).wrapping_mul(0x9E37_79B1), i);
+        let mut out = vec![(z0, 0.05 + 0.9 * h(0))];
+        let mut z = z0 + 0.6 + 1.2 * h(1);
+        let mut i = 2;
+        while z < z1 - 0.9 {
+            out.push((z, 0.05 + 0.9 * h(i)));
+            z += 1.8 + 1.2 * h(i + 1);
+            i += 2;
+        }
+        out
+    };
+    // Breaks along the edge (0 at a, 1 at b): every whole tile of world height in between.
+    let (lo, hi) = (ya.min(yb), ya.max(yb));
+    let mut ts = vec![0.0, 1.0];
+    let mut y = (band_of(lo) + 1.0) * tile - y0;
+    while y < hi - 1e-3 {
+        ts.push((y - ya) / (yb - ya));
+        y += tile;
+    }
+    ts.sort_by(f32::total_cmp);
+    let bands: Vec<(f32, Vec<(f32, f32)>)> = ts
+        .windows(2)
+        .map(|w| {
+            let b = band_of(ya + (yb - ya) * 0.5 * (w[0] + w[1]));
+            (b, panels(b))
+        })
+        .collect();
+    let mut zs: Vec<f32> = bands.iter().flat_map(|b| b.1.iter().map(|p| p.0)).collect();
+    zs.push(z1);
+    zs.sort_by(f32::total_cmp);
+    zs.dedup_by(|a, b| (*a - *b).abs() < 1e-4);
+    let at = |z: f32, t: f32| q[0].lerp(q[1], t) + (q[3] - q[0]) * ((z - z0) / (z1 - z0));
+    for (w, (_, panels)) in ts.windows(2).zip(&bands) {
+        for c in zs.windows(2) {
+            let mid = 0.5 * (c[0] + c[1]);
+            let off = panels
+                .iter()
+                .rev()
+                .find(|p| p.0 <= mid)
+                .map_or(0.0, |p| p.1);
+            let uv = |z: f32, t: f32| [UV_PHASED + z / tile + off, t * e / tile];
+            m.quad_uv(
+                [
+                    at(c[0], w[0]),
+                    at(c[0], w[1]),
+                    at(c[1], w[1]),
+                    at(c[1], w[0]),
+                ],
+                n,
+                [
+                    uv(c[0], w[0]),
+                    uv(c[0], w[1]),
+                    uv(c[1], w[1]),
+                    uv(c[1], w[0]),
+                ],
+            );
+        }
+    }
+}
+
+fn prism_with(
+    m: &mut MeshBuilder,
+    poly: &[[f32; 2]],
+    z0: f32,
+    z1: f32,
+    tile: f32,
+    along: bool,
+    vary: Option<(u32, f32)>,
+) {
     let n = poly.len();
     // Both caps share one planar frame (x, -y), so a stone's face has one continuous texture.
     let cap = |m: &mut MeshBuilder, k: [usize; 3], z: f32, normal: f32| {
@@ -120,6 +233,12 @@ fn prism_with(m: &mut MeshBuilder, poly: &[[f32; 2]], z0: f32, z1: f32, tile: f3
             // u along the extrusion, v along the polygon edge, both in metres.
             let e = (b[0] - a[0]).hypot(b[1] - a[1]);
             let n = (q[1] - q[0]).cross(q[3] - q[0]).normalize_or_zero();
+            if let Some((seed, y0)) = vary
+                && (b[1] - a[1]).abs() > 0.5
+            {
+                varied_side(m, q, n, e, tile, (seed.wrapping_add(k as u32), y0));
+                continue;
+            }
             m.quad_uv(
                 q,
                 n,

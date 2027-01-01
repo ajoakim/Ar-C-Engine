@@ -32,7 +32,8 @@ pub use fountain::fountain;
 pub use kerb::{paving, plaza_paving, road_edge, road_edge_clear};
 pub use stairs::{stairs, steps_for};
 pub use stall::{cart, market_stall, sack};
-pub use tower::{gate_tower, round_tower, town_wall};
+pub use tower::{gate_tower, round_tower, town_wall, town_wall_at};
+pub use util::panel_phase;
 pub use wood::{barrel, bench, crate_box, firewood, hay_bale};
 
 /// A street lamp for the square edge and the bridges: WP3's fluted post lamp (no bowling pins).

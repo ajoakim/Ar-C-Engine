@@ -375,14 +375,19 @@ fn add(statics: &mut Statics, parts: &Parts, yaw: f32, at: Vec3, burnt: bool, sn
                         }
                     }
                 }
-                for (v, along) in dst.vertices[from..].iter_mut().zip(along) {
+                for ((v, along), src) in dst.vertices[from..].iter_mut().zip(along).zip(&m.vertices)
+                {
                     v.uv = [v.uv[0] + o[0], v.uv[1] + o[1]];
                     let Some(t) = tile.filter(|_| v.normal[1].abs() < 0.5) else {
                         continue;
                     };
                     v.uv[1] = -v.position[1] / t / k;
                     if let Some(n) = along {
-                        v.uv[0] = (v.position[0] * n.z - v.position[2] * n.x) / t / k;
+                        // A face of a varied stone wall keeps its panel's window (the kit's jump
+                        // of `u`, recovered from the mesh's own vertex), so the tile does not
+                        // repeat along the wall.
+                        let phase = kit::street::panel_phase(src.uv[0] * k, src.position[0], t);
+                        v.uv[0] = (v.position[0] * n.z - v.position[2] * n.x) / t / k + phase / k;
                     }
                 }
             }
@@ -1466,7 +1471,7 @@ pub fn houses() -> Houses {
             }
             Kind::Wall(len, h) => {
                 put_new!(
-                    kit::street::town_wall(*len, *h, n as u32),
+                    kit::street::town_wall_at(*len, *h, n as u32, at.y),
                     b.yaw,
                     at - rot * Vec3::new(*len * 0.5, 0.0, 0.0)
                 );
