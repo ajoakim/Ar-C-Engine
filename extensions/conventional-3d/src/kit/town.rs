@@ -4099,6 +4099,9 @@ mod tests {
     #[test]
     fn a_masonry_storey_does_not_bulge() {
         let mut spec = TownSpec::from_seed(7, 6.0, 8.0, 3);
+        // Seed 7 has a stone ground storey, which never bulges (`masonry_height`); this test
+        // compares a plaster wall with one given a masonry height.
+        spec.stone_ground = false;
         spec.bulge = 0.2;
         let top = spec.wall_top();
         let probe = |spec: &TownSpec, y: f32| {

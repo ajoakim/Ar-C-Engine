@@ -81,7 +81,6 @@ pub fn wall(spec: &WallSpec) -> (Parts, Vec<Patch>) {
         m.extrude_with_holes(&outline, &spec.holes, WALL_T, tile_of(spec.outer));
         p.on(spec.outer).append_at(&m, v(0.0, 0.0, -WALL_T));
         weather(&mut p, spec, &kept);
-        masonry_runs(&mut p, spec);
         return (p, kept);
     }
     // Core: openings only; its front face is hidden behind the plaster.
@@ -227,28 +226,6 @@ fn dress_patch(p: &mut Parts, patch: &Patch, key: u32) {
     }
 }
 
-/// Broad soft runs of grime hanging from the top of a long masonry wall, at random places, widths
-/// and lengths: stone is laid in a tile that repeats every few metres, and the runs break the
-/// repeat of a long wall (fixlist4 item 3). None across an opening.
-fn masonry_runs(p: &mut Parts, spec: &WallSpec) {
-    let hash = |i: u32| hash01(spec.seed.wrapping_add(0x6161), i);
-    let holes: Vec<_> = spec.holes.iter().map(|h| bbox(h)).collect();
-    let n = (spec.len / 3.0) as u32;
-    for i in 0..n {
-        let w = 0.5 + 1.6 * hash(i * 5);
-        let x0 = 0.3 + (spec.len - w - 0.6).max(0.0) * hash(i * 5 + 1);
-        let len = (0.25 + 0.5 * hash(i * 5 + 2)) * spec.h;
-        let r = [x0, spec.h - len, x0 + w, spec.h - 0.02];
-        let free = holes
-            .iter()
-            .all(|o| r[2] < o.0 || r[0] > o.2 || r[3] < o.1 || r[1] > o.3);
-        if free && x0 + w < spec.len {
-            let win = WINDOWS[(hash(i * 5 + 3) * 3.0) as usize % 3];
-            stain_window(p, Stain::Streak, r, hash(i * 5 + 4) < 0.5, win);
-        }
-    }
-}
-
 /// One weathering card on the outer face: `[x0, y0, x1, y1]` of the wall, the atlas cell of `kind`
 /// (`flip` mirrors it along the wall). A hair proud of the plaster, so it is no hole and no step.
 fn stain(p: &mut Parts, kind: Stain, r: [f32; 4], flip: bool) {
@@ -376,13 +353,13 @@ fn weather(p: &mut Parts, spec: &WallSpec, kept: &[Patch]) {
         let ww = b.2 - b.0;
         for (j, cx) in [b.0 + 0.1, b.2 - 0.1].into_iter().enumerate() {
             let key = 220 + 2 * i as u32 + j as u32;
-            let drop = 0.35 + 1.3 * hash(key);
+            let drop = 0.3 + 1.1 * hash(key);
             // Each drip has its own width, window of the streak cell and presence: some sills
             // run, some do not, so a facade is not a row of identical stains.
             if hash(key + 400) < 0.25 {
                 continue;
             }
-            let half = 0.08 + 0.2 * hash(key + 500);
+            let half = 0.07 + 0.07 * hash(key + 500);
             let win = WINDOWS[(hash(key + 600) * WINDOWS.len() as f32) as usize % WINDOWS.len()];
             let r = [cx - half, (b.1 - drop).max(0.1), cx + half, b.1 + 0.02];
             let blocked = holes.iter().any(|o| {

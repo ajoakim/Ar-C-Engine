@@ -61,7 +61,7 @@ fn masonry_wall(len: f32, h: f32, holes: Vec<Vec<[f32; 2]>>, outer: Surface, see
         bands: Vec::new(),
         seed,
         margin: 0.5,
-        foot: true,
+        foot: false,
     })
     .0
 }

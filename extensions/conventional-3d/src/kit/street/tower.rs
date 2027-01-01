@@ -323,6 +323,7 @@ fn wall_cards(p: &mut Parts, len: f32, h: f32, seed: u32) {
                 [0.0, 1.0],
             );
         }
+        let mut taken: Vec<(f32, f32)> = Vec::new();
         for i in 0..(len / 2.5) as u32 {
             let w = 0.8 + 1.6 * hash01(k + 3, i);
             let x0 = 0.9 + (len - w - 1.8).max(0.0) * hash01(k + 4, i);
@@ -332,7 +333,9 @@ fn wall_cards(p: &mut Parts, len: f32, h: f32, seed: u32) {
                 .map(|j| 6.0 * j as f32)
                 .take_while(|&sx| sx < len - 2.0)
                 .any(|sx| x0 < sx + 0.5 && x0 + w > sx - 0.5);
-            if x0 + w < len - 0.9 && !hit {
+            let clear = taken.iter().all(|&(a, b)| x0 + w < a || x0 > b);
+            if x0 + w < len - 0.9 && !hit && clear {
+                taken.push((x0, x0 + w));
                 let win = WINDOWS[(hash01(k + 6, i) * 3.0) as usize % 3];
                 card(
                     p,
