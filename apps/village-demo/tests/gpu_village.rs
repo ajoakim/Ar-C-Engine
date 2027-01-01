@@ -27,7 +27,7 @@ fn software() -> bool {
 }
 
 /// A software rasteriser needs half a minute for the first frame of a device and seconds for a
-/// big picture, so it gets a small picture, one frame and small photographic maps (the properties
+/// big picture, so it gets a small picture and one frame (the properties
 /// asserted here are ratios and means, not detail); hardware draws more.
 fn size() -> (u32, u32) {
     if software() { (320, 180) } else { (480, 270) }
@@ -96,7 +96,6 @@ impl Spec {
             start_s: self.start_ms as f32 / 1000.0,
             bump: self.bump,
             sun_deg: self.sun_tenth_deg as f32 / 10.0,
-            photo_max_px: software().then_some(256),
             ..Options::default()
         }
     }
@@ -811,7 +810,6 @@ fn the_closeup_set_draws_and_the_plaster_is_not_banded() {
     let pics = village_demo::headless::render_poses(
         Options {
             size: size(),
-            photo_max_px: software().then_some(256),
             ..Options::default()
         },
         &poses,
@@ -914,7 +912,6 @@ fn a_staged_setup_draws_the_same_picture_as_the_plain_one() {
     }
     let opts = Options {
         size: size(),
-        photo_max_px: software().then_some(256),
         ..Options::default()
     };
     let (_, plain) = render(opts.clone(), frames(), 1.0 / 60.0).expect("plain");

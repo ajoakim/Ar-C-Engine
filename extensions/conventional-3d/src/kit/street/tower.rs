@@ -10,7 +10,7 @@ use engine_sdk::{Quat, Vec3};
 
 use super::super::{MeshBuilder, Parts, RoundKind, Surface, hash01};
 use super::bridge::{Arch, arched_wall};
-use super::util::{lathe, prism_along, shift_uv, tile, v};
+use super::util::{lathe, prism_along, prism_along_varied, shift_uv, tile, v};
 
 /// Segments of the tower cone (R32).
 pub const CONE_SEGMENTS: u32 = 32;
@@ -357,12 +357,20 @@ fn wall_cards(p: &mut Parts, len: f32, h: f32, seed: u32) {
 /// inner kerb, buttresses every 6 m and, at both ends, a capped pier with quoins from the ground.
 #[must_use]
 pub fn town_wall(len: f32, h: f32, seed: u32) -> Parts {
+    town_wall_at(len, h, seed, 0.0)
+}
+
+/// [`town_wall`] standing with its local y = 0 at world height `y0`: the bands of its varied
+/// stone (`prism_along_varied`) end at the whole tiles of world height, where an application that
+/// lays the tile from the world height has a course boundary.
+#[must_use]
+pub fn town_wall_at(len: f32, h: f32, seed: u32, y0: f32) -> Parts {
     let mut p = Parts::new();
     let ta = tile(Surface::Ashlar);
     // Body: profile across the wall (z) and up, extruded along the length.
     let prof = [[-0.78, -0.8], [0.78, -0.8], [0.62, h], [-0.62, h]];
     let mut body = MeshBuilder::new();
-    prism_along(&mut body, &prof, 0.0, len, ta);
+    prism_along_varied(&mut body, &prof, 0.0, len, ta, seed ^ 0x57A1, y0);
     // Local z is the length: turn it onto +x (local x goes to -z).
     let turn = Quat::from_rotation_y(FRAC_PI_2);
     p.on(Surface::Ashlar).append(&body, turn, Vec3::ZERO);
@@ -450,6 +458,46 @@ pub fn town_wall(len: f32, h: f32, seed: u32) -> Parts {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_varied_stone_of_a_wall_keeps_one_window_per_cell_and_jumps_between_cells() {
+        let (len, h, y0) = (32.0, 6.5, 0.37);
+        let p = town_wall_at(len, h, 3, y0);
+        let m = &p.0[&Surface::Ashlar];
+        let t = tile(Surface::Ashlar);
+        let mut phases = std::collections::BTreeSet::new();
+        let mut cells = 0;
+        for quad in m.vertices.chunks(4).filter(|q| q[0].uv[0] >= 32.0) {
+            let ph: Vec<f32> = quad
+                .iter()
+                .map(|q| super::super::util::panel_phase(q.uv[0], q.position[0], t))
+                .collect();
+            assert!(ph.iter().all(|x| (x - ph[0]).abs() < 1e-3), "{ph:?}");
+            assert!((0.04..0.96).contains(&ph[0]), "{ph:?}");
+            phases.insert((ph[0] * 1000.0) as i32);
+            // No cell is a tile or more wide, so no texture repeats inside a cell.
+            let w = quad
+                .iter()
+                .map(|q| q.position[0])
+                .fold((9e9f32, -9e9f32), |a, x| (a.0.min(x), a.1.max(x)));
+            assert!(w.1 - w.0 <= t + 1e-3);
+            // A cell lies inside one band: the seams are at whole tiles of world height.
+            let y = quad
+                .iter()
+                .map(|q| q.position[1] + y0)
+                .fold((9e9f32, -9e9f32), |a, y| (a.0.min(y), a.1.max(y)));
+            assert!(
+                ((y.0 + 1e-3) / t).floor() == ((y.1 - 1e-3) / t).floor(),
+                "{y:?}"
+            );
+            cells += 1;
+        }
+        assert!(
+            cells > 30 && phases.len() > 20,
+            "{cells} cells, {} windows",
+            phases.len()
+        );
+    }
 
     #[test]
     fn a_town_wall_has_grime_cards_on_both_faces_lying_on_the_batter() {

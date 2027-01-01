@@ -3,11 +3,9 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock};
 
 use conventional_3d::kit::{Surface, hash01};
 use conventional_3d::material_pbr::pack_maps;
-use conventional_3d::photo_pack::{PhotoSet, blend_crevices, load_photo_set, tint_stones};
 use conventional_3d::procedural::{noise_texture, straw_textures};
 use conventional_3d::texgen::{self, MaterialMaps, street};
 use conventional_3d::{ImportedTexture, load_material_named};
@@ -103,11 +101,6 @@ enum MapKind {
     Brick,
     Stains,
 }
-
-/// Whether the photographic sets are used at all. They are switched off (the village is drawn from
-/// its own procedural materials, docs/village-redesign/03); the code stays until the owner decides
-/// whether the photo path is deleted.
-const USE_PHOTOS: bool = false;
 
 /// Edge in texels of the generated maps (the cobbles are larger).
 const MAP_SIZE: u32 = 256;
@@ -578,237 +571,6 @@ pub fn materials_dir() -> PathBuf {
     )
 }
 
-/// Where the photographic sets are: `assets/photo` at the repository root, or `ARC_PHOTO_ASSETS`.
-#[must_use]
-pub fn photo_dir() -> PathBuf {
-    std::env::var_os("ARC_PHOTO_ASSETS").map_or_else(
-        || Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/photo"),
-        PathBuf::from,
-    )
-}
-
-/// Decoded sets of this process: a test or a tour builds many villages and JPEG decoding is the
-/// slow part of a build. With `max_px` the maps are averaged down until neither side is longer
-/// (a software adapter draws a small picture and uploads faster, Phase 112).
-fn cached_set(root: &Path, name: &str, max_px: Option<u32>) -> Option<Arc<PhotoSet>> {
-    type Cell = Arc<OnceLock<Option<Arc<PhotoSet>>>>;
-    type Cache = BTreeMap<(PathBuf, String, Option<u32>), Cell>;
-    static CACHE: Mutex<Cache> = Mutex::new(BTreeMap::new());
-    // The lock is held only to find the set's cell, so sets decode on several threads at once.
-    let cell = CACHE
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .entry((root.to_path_buf(), name.to_owned(), max_px))
-        .or_default()
-        .clone();
-    cell.get_or_init(|| {
-        let mut set = load_photo_set(root, name).ok()?;
-        if let Some(max) = max_px {
-            for t in [&mut set.albedo, &mut set.normal, &mut set.orm]
-                .into_iter()
-                .chain(set.height.as_mut())
-            {
-                *t = shrink(t, max);
-            }
-        }
-        Some(Arc::new(set))
-    })
-    .clone()
-}
-
-/// `t` averaged in whole blocks until neither side is longer than `max` pixels.
-fn shrink(t: &ImportedTexture, max: u32) -> ImportedTexture {
-    let k = t.width.max(t.height).div_ceil(max.max(1)).max(1);
-    if k == 1 {
-        return t.clone();
-    }
-    let (w, h) = ((t.width / k).max(1), (t.height / k).max(1));
-    let mut rgba8 = Vec::with_capacity((w * h * 4) as usize);
-    for y in 0..h {
-        for x in 0..w {
-            let mut acc = [0u32; 4];
-            for (dy, dx) in (0..k).flat_map(|dy| (0..k).map(move |dx| (dy, dx))) {
-                let (sx, sy) = (
-                    (x * k + dx).min(t.width - 1),
-                    (y * k + dy).min(t.height - 1),
-                );
-                let i = ((sy * t.width + sx) * 4) as usize;
-                for (a, v) in acc.iter_mut().zip(&t.rgba8[i..i + 4]) {
-                    *a += u32::from(*v);
-                }
-            }
-            rgba8.extend(acc.map(|a| ((a + k * k / 2) / (k * k)) as u8));
-        }
-    }
-    ImportedTexture {
-        width: w,
-        height: h,
-        rgba8,
-    }
-}
-
-/// A square `t` resampled to `side` pixels a side: averaged when shrinking, bilinear when
-/// growing, both wrapping (the maps are tiles).
-fn resize_square(t: &ImportedTexture, side: u32) -> ImportedTexture {
-    if t.width == side {
-        return t.clone();
-    }
-    let (n, m) = (t.width as usize, side as usize);
-    let at = |x: usize, y: usize, c: usize| f32::from(t.rgba8[((y % n) * n + x % n) * 4 + c]);
-    let mut rgba8 = Vec::with_capacity(m * m * 4);
-    for y in 0..m {
-        for x in 0..m {
-            // The span of the target texel in source texels, sampled 2 x 2 or more.
-            let k = (n as f32 / m as f32).ceil().max(2.0) as usize;
-            for c in 0..4 {
-                let mut acc = 0.0;
-                for dy in 0..k {
-                    for dx in 0..k {
-                        let sx =
-                            (x as f32 + (dx as f32 + 0.5) / k as f32) * n as f32 / m as f32 - 0.5;
-                        let sy =
-                            (y as f32 + (dy as f32 + 0.5) / k as f32) * n as f32 / m as f32 - 0.5;
-                        let (x0, y0) = (sx.floor(), sy.floor());
-                        let (fx, fy) = (sx - x0, sy - y0);
-                        let (x0, y0) = (
-                            x0.rem_euclid(n as f32) as usize,
-                            y0.rem_euclid(n as f32) as usize,
-                        );
-                        let top = at(x0, y0, c) * (1.0 - fx) + at(x0 + 1, y0, c) * fx;
-                        let bot = at(x0, y0 + 1, c) * (1.0 - fx) + at(x0 + 1, y0 + 1, c) * fx;
-                        acc += top * (1.0 - fy) + bot * fy;
-                    }
-                }
-                rgba8.push((acc / (k * k) as f32).round().clamp(0.0, 255.0) as u8);
-            }
-        }
-    }
-    ImportedTexture {
-        width: side,
-        height: side,
-        rgba8,
-    }
-}
-
-/// How a kit surface is drawn from a photographic set (v1.19, ADR-0114).
-struct Ph {
-    /// Set folder under [`photo_dir`].
-    set: &'static str,
-    /// Colour factor over the albedo.
-    tint: [f32; 3],
-    /// Photo repeats per kit UV unit (the kit's UVs are metres over its tile size).
-    uv: f32,
-    /// Normal-map strength.
-    normal: f32,
-    /// Dirt or moss in the crevices: colour (sRGB bytes) and amount.
-    grime: Option<([u8; 3], f32)>,
-    /// Depth of the relief in photo uv units for parallax occlusion mapping (0: none). A cobble
-    /// set repeats every 2 m, so 0.025 is a 5 cm deep joint.
-    relief: f32,
-}
-
-fn photo(s: Surface) -> Option<Ph> {
-    let p = |set, tint, uv, normal, grime| {
-        Some(Ph {
-            set,
-            tint,
-            uv,
-            normal,
-            grime,
-            relief: 0.0,
-        })
-    };
-    let deep = |ph: Option<Ph>, relief| ph.map(|ph| Ph { relief, ..ph });
-    let dirt = Some(([38, 32, 24], 0.7));
-    let moss = Some(([52, 66, 30], 0.55));
-    match s {
-        Surface::Plaster => p("plaster_grey", [1.35, 1.3, 1.2], 0.35, 1.6, None),
-        Surface::PlasterOchre => p("plaster_ochre", [1.75, 1.2, 0.45], 0.35, 1.6, None),
-        Surface::PlasterPeach => p("plaster_rose", [1.85, 1.1, 0.55], 0.35, 1.6, None),
-        Surface::PlasterBlue => p("plaster_grey", [0.5, 0.95, 1.6], 0.35, 1.6, None),
-        Surface::PlasterGreen => p("plaster_grey", [0.8, 1.28, 0.8], 0.35, 1.6, None),
-        Surface::PlasterCream => p("plaster_beige", [1.55, 1.38, 0.95], 0.35, 1.6, None),
-        Surface::PlasterRose => p("plaster_rose", [1.6, 0.66, 0.58], 0.35, 1.6, None),
-        Surface::Timber => p("timber_rough", [0.8, 0.62, 0.5], 0.5, 1.0, None),
-        Surface::TimberRed => p("timber_rough", [1.1, 0.55, 0.4], 0.5, 1.0, None),
-        Surface::Plank => p("timber_planks", [1.5, 1.2, 0.9], 0.5, 1.0, None),
-        Surface::ShutterGreen => p("timber_planks", [0.5, 1.0, 0.7], 0.5, 1.0, None),
-        Surface::ShutterBlue => p("timber_planks", [0.45, 0.65, 1.4], 0.5, 1.0, None),
-        Surface::PlasterDamp => p("plaster_grey", [0.62, 0.58, 0.5], 0.35, 1.6, None),
-        Surface::Thatch => p("roof_thatch", [1.7, 1.4, 1.0], 0.5, 1.0, None),
-        Surface::Tile => p("roof_clay", [1.0; 3], 0.5, 1.2, None),
-        Surface::Slate => p("roof_slate", [1.0; 3], 0.5, 1.2, None),
-        Surface::Stone => deep(p("stone_old", [0.8; 3], 1.0, 1.0, moss), 0.02),
-        Surface::CastleStone => deep(p("stone_old", [0.62, 0.6, 0.58], 1.0, 1.0, moss), 0.02),
-        Surface::Ashlar | Surface::Course => {
-            deep(p("stone_ashlar", [0.85, 0.8, 0.74], 1.5, 1.0, None), 0.015)
-        }
-        Surface::Paving => deep(p("cobble_a", [1.0; 3], 0.8, 1.2, dirt), 0.03),
-        Surface::Iron => p("iron_rust", [0.16, 0.15, 0.14], 1.0, 1.0, None),
-        Surface::Moss => p("ground_meadow", [0.5, 0.55, 0.36], 0.6, 1.5, None),
-        Surface::Bark => p("bark_oak", [0.8, 0.75, 0.7], 1.0, 1.2, None),
-        _ => None,
-    }
-}
-
-/// Periodic value noise in [0, 1): `cx` by `cy` lattice cells over the unit square, wrapping, so a
-/// texture aged with it still tiles.
-fn vnoise(u: f32, v: f32, cx: u32, cy: u32, seed: u32) -> f32 {
-    let (x, y) = (u * cx as f32, v * cy as f32);
-    let (i, j) = (x.floor(), y.floor());
-    let (fx, fy) = (x - i, y - j);
-    let (fx, fy) = (fx * fx * (3.0 - 2.0 * fx), fy * fy * (3.0 - 2.0 * fy));
-    let at = |a: f32, b: f32| {
-        let (a, b) = (
-            (a as i64).rem_euclid(i64::from(cx)),
-            (b as i64).rem_euclid(i64::from(cy)),
-        );
-        hash01(
-            seed,
-            (a as u32).wrapping_mul(0x9E37_79B1) ^ (b as u32).wrapping_mul(0x85EB_CA6B),
-        )
-    };
-    let top = at(i, j) + (at(i + 1.0, j) - at(i, j)) * fx;
-    let bottom = at(i, j + 1.0) + (at(i + 1.0, j + 1.0) - at(i, j + 1.0)) * fx;
-    top + (bottom - top) * fy
-}
-
-fn smooth01(a: f32, b: f32, x: f32) -> f32 {
-    let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
-}
-
-/// Age a plaster photograph (v1.20, ADR-0117): the saturation drops, damp blotches and long rain
-/// streaks darken it and push it towards grey-brown and green. Every layer is periodic over the
-/// tile, so the texture still repeats without a seam.
-fn age_plaster(t: &mut ImportedTexture, seed: u32) {
-    let (w, h) = (t.width as usize, t.height as usize);
-    for y in 0..h {
-        let v = y as f32 / h as f32;
-        for x in 0..w {
-            let u = x as f32 / w as f32;
-            let blotch = 0.55 * vnoise(u, v, 3, 3, seed)
-                + 0.3 * vnoise(u, v, 7, 7, seed + 1)
-                + 0.15 * vnoise(u, v, 19, 19, seed + 2);
-            let damp = smooth01(0.5, 0.78, blotch);
-            // Narrow columns, long in v: water that ran down the wall, strongest where it started.
-            let run = smooth01(0.62, 0.92, vnoise(u, v, 40, 2, seed + 3))
-                * (0.35 + 0.65 * vnoise(u, v, 1, 5, seed + 4));
-            let px = &mut t.rgba8[(y * w + x) * 4..(y * w + x) * 4 + 3];
-            let c = [f32::from(px[0]), f32::from(px[1]), f32::from(px[2])];
-            let luma = 0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2];
-            let dirt = [0.55, 0.5, 0.4];
-            let k = (0.18 * damp + 0.4 * run).min(0.5);
-            for i in 0..3 {
-                let grey = luma + (c[i] - luma) * 1.0;
-                let aged =
-                    grey * (1.0 - 0.1 * damp - 0.25 * run) * (1.0 - k) + luma * dirt[i] * k * 1.4;
-                px[i] = aged.clamp(0.0, 255.0) as u8;
-            }
-        }
-    }
-}
-
 /// How strongly a village surface is anti-tiled (v1.37, ADR-0150): the roofs and the moss, whose
 /// maps repeat every couple of metres over large areas. The stone, plaster and wood maps are
 /// larger than a wall's reach and their stones are hard-edged: the hexagonal blend would soften
@@ -908,23 +670,6 @@ fn rock_maps() -> &'static MaterialMaps {
     ROCK.get_or_init(|| texgen::rock(512, ROCK_PERIOD_M, 0x0C46))
 }
 
-/// Colour factors of the cobbles (v1.31): about two stones in five orange or rust, the rest grey
-/// and warm grey, so a street reads as a mix of fired and quarried stone. A tone listed twice is
-/// twice as likely. Each factor is 0.6 of the way from neutral to the first version's: hue jitter
-/// that wide read as confetti in the sunlit frames of the street walk.
-const COBBLE_TONES: [[f32; 3]; 10] = [
-    [1.33, 0.95, 0.76],
-    [0.94, 0.95, 0.99],
-    [1.24, 0.87, 0.75],
-    [1.21, 1.03, 0.83],
-    [0.94, 0.95, 0.99],
-    [0.94, 0.95, 0.99],
-    [0.89, 0.92, 0.97],
-    [1.06, 1.00, 0.94],
-    [1.06, 1.00, 0.94],
-    [0.82, 0.83, 0.86],
-];
-
 /// How many tone variants of the meadow ground there are, from lush to dry.
 pub const GROUND_TONES: usize = 8;
 
@@ -950,103 +695,6 @@ fn wall_tone(j: u8) -> [f32; 3] {
     [value * (1.0 + hue), value, value * (1.0 - hue)]
 }
 
-/// The three maps of a baked wall: the albedo is the wall's own, the normal and the occlusion-
-/// roughness-metal maps are shared by every paint over the same set (v1.32).
-struct Baked {
-    albedo: ImportedTexture,
-    normal: Arc<ImportedTexture>,
-    orm: Arc<ImportedTexture>,
-}
-
-/// The weathered wall maps of a plaster photograph, shaded (a north wall) or not, painted `paint`:
-/// the photograph at most 384 px, slightly desaturated, baked by `texgen::WallWear`. The wear is
-/// cached per photograph and the maps per paint, as the bake is the slow part and a test builds
-/// many villages. `None` when the set's maps differ in size.
-fn wall_bake(
-    root: &Path,
-    name: &str,
-    maps: [&ImportedTexture; 3],
-    shade: bool,
-    stone: bool,
-    paint: texgen::WallPaint,
-) -> Option<Arc<Baked>> {
-    type Part = (
-        Arc<texgen::WallWear>,
-        Arc<ImportedTexture>,
-        Arc<ImportedTexture>,
-    );
-    type Cache = BTreeMap<(PathBuf, String, bool, u32, bool, [u32; 4]), Arc<Baked>>;
-    static CACHE: Mutex<Cache> = Mutex::new(BTreeMap::new());
-    type PartKey = (PathBuf, String, bool, u32, bool);
-    static PARTS: Mutex<BTreeMap<PartKey, Part>> = Mutex::new(BTreeMap::new());
-    // The albedo and the orm of a set are often twice the normal's size: bring the three to the
-    // smallest square side (v1.31; a size mismatch used to skip the bake, so no wall was weathered).
-    let src = maps.map(|t| shrink(t, 384));
-    if src.iter().any(|t| t.width != t.height) {
-        return None;
-    }
-    let side = src.iter().map(|t| t.width).min()?;
-    let src = src.map(|t| resize_square(&t, side));
-    let (kind, c) = match paint {
-        texgen::WallPaint::Photo(c) => (0, c),
-        texgen::WallPaint::Paint(c) => (1, c),
-    };
-    let key = (
-        root.to_path_buf(),
-        name.to_owned(),
-        shade,
-        side,
-        stone,
-        [kind, c[0].to_bits(), c[1].to_bits(), c[2].to_bits()],
-    );
-    let mut cache = CACHE
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    Some(
-        cache
-            .entry(key)
-            .or_insert_with(|| {
-                let [mut albedo, normal, orm] = src;
-                for px in albedo.rgba8.as_chunks_mut::<4>().0.iter_mut() {
-                    let c = [f32::from(px[0]), f32::from(px[1]), f32::from(px[2])];
-                    let luma = 0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2];
-                    for i in 0..3 {
-                        px[i] = (luma + (c[i] - luma) * 1.15).clamp(0.0, 255.0) as u8;
-                    }
-                }
-                let seed = name.len() as u32 * 131 + u32::from(name.as_bytes()[name.len() - 1]);
-                let set = MaterialMaps {
-                    albedo,
-                    normal,
-                    orm,
-                };
-                let mut parts = PARTS
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                let (wear, normal, orm) = parts
-                    .entry((root.to_path_buf(), name.to_owned(), shade, side, stone))
-                    .or_insert_with(|| {
-                        let wear = texgen::WallWear::new(
-                            side as usize,
-                            texgen::WALL_PERIOD_M,
-                            f32::from(u8::from(shade)),
-                            seed,
-                            stone,
-                        );
-                        let (n, o) = wear.normal_orm(&set);
-                        (Arc::new(wear), Arc::new(n), Arc::new(o))
-                    })
-                    .clone();
-                Arc::new(Baked {
-                    albedo: wear.albedo(&set, paint),
-                    normal,
-                    orm,
-                })
-            })
-            .clone(),
-    )
-}
-
 /// Procedural maps baked ahead on a worker thread (the loading screen, ADR-0157): `build` takes
 /// the ones it needs and bakes the rest itself, so an empty set is always right.
 #[derive(Default)]
@@ -1054,39 +702,24 @@ pub struct Prebaked {
     maps: BTreeMap<(MapKind, bool), MaterialMaps>,
 }
 
-/// Bake what `build` will ask for that needs no GPU: the procedural maps (one thread each), the
-/// photographic sets and the rock. `progress` gets one stage per item and is checked for the
+/// Bake what `build` will ask for that needs no GPU: the procedural maps (one thread each) and the
+/// rock. `progress` gets one stage per item and is checked for the
 /// cancel of a closed window between them.
 ///
 /// # Errors
 /// The cancel of the window.
 pub fn prebake(
-    photos: Option<Photos<'_>>,
     weather: Weather,
     progress: &engine_sdk::LoadProgress,
 ) -> Result<Prebaked, SdkError> {
-    let photos = photos.filter(|_| USE_PHOTOS);
-    let max_px = photos.and_then(|p| p.max_px);
-    let root = photos.map(|p| p.dir);
     let mut kinds = std::collections::BTreeSet::new();
-    let mut sets = std::collections::BTreeSet::new();
     for s in ALL {
-        match (root, photo(s)) {
-            (Some(_), Some(p)) => {
-                sets.insert(p.set);
-            }
-            _ => {
-                if let Src::Maps(k) = def(s).src {
-                    kinds.insert(k);
-                }
-            }
+        if let Src::Maps(k) = def(s).src {
+            kinds.insert(k);
         }
     }
-    if root.is_some() {
-        sets.insert("ground_meadow");
-    }
     // The caller's one more stage is the town: it counts it too.
-    progress.begin((kinds.len() + sets.len() + 2) as u32);
+    progress.begin((kinds.len() + 2) as u32);
     let out = std::sync::Mutex::new(Prebaked::default());
     std::thread::scope(|sc| {
         let out = &out;
@@ -1095,15 +728,6 @@ pub fn prebake(
             rock_maps();
             progress.finish_one();
         });
-        if let Some(root) = root {
-            for name in sets {
-                sc.spawn(move || {
-                    progress.start("Decoding photographs");
-                    cached_set(root, name, max_px);
-                    progress.finish_one();
-                });
-            }
-        }
         for k in kinds {
             sc.spawn(move || {
                 if progress.cancelled() {
@@ -1328,39 +952,9 @@ fn flat_normal(t: &ImportedTexture) -> ImportedTexture {
     }
 }
 
-/// `orm` with `height` (the red channel of a height map of the same size) in its alpha, where the
-/// parallax march reads it; `None` for maps of different sizes.
-fn with_height(orm: &ImportedTexture, height: &ImportedTexture) -> Option<ImportedTexture> {
-    if (orm.width, orm.height) != (height.width, height.height) {
-        return None;
-    }
-    let mut out = orm.clone();
-    for (o, h) in out
-        .rgba8
-        .as_chunks_mut::<4>()
-        .0
-        .iter_mut()
-        .zip(height.rgba8.as_chunks::<4>().0)
-    {
-        o[3] = h[0];
-    }
-    Some(out)
-}
-
-/// The photographic sets to use: their directory and the longest side of a map in pixels (`None`
-/// keeps them whole).
-#[derive(Debug, Clone, Copy)]
-pub struct Photos<'a> {
-    /// Directory of the sets.
-    pub dir: &'a Path,
-    /// Longest side of a map; larger maps are averaged down.
-    pub max_px: Option<u32>,
-}
-
 /// Build the materials. `weather` sets the wetness of every surface and the colour of the ground;
 /// `glow` (0 by day, 1 at night) scales the lit windows; with `bump` false the normal maps are
-/// flat; `pom` scales the parallax relief of paving and stone (0 off, 1 as authored). With `photos` (a directory of photographic sets) the surfaces that have one use it and
-/// the others, and every surface whose set is missing, keep the procedural maps.
+/// flat; `pom` scales the parallax relief of paving and stone (0 off, 1 as authored).
 ///
 /// # Errors
 /// A pack that does not load, or an upload the backend refuses.
@@ -1369,7 +963,6 @@ pub fn build(
     res: &mut Resources<'_>,
     scene: &mut SceneState,
     dir: &Path,
-    photos: Option<Photos<'_>>,
     weather: Weather,
     glow: f32,
     bump: bool,
@@ -1378,9 +971,6 @@ pub fn build(
     detail: f32,
     mut pre: Prebaked,
 ) -> Result<Looks, SdkError> {
-    let photos = photos.filter(|_| USE_PHOTOS);
-    let photo_max_px = photos.and_then(|p| p.max_px);
-    let photos = photos.map(|p| p.dir);
     let lib = village_library();
     let wet = SurfaceState {
         wetness: if weather == Weather::Wet { 1.0 } else { 0.0 },
@@ -1391,7 +981,6 @@ pub fn build(
         wetness: wet.wetness,
         ..SurfaceState::default()
     };
-    let mut sets: BTreeMap<&str, Option<Arc<PhotoSet>>> = BTreeMap::new();
     let mut uv_scale = BTreeMap::new();
     let mut maps: BTreeMap<MapKind, MaterialMaps> = BTreeMap::new();
     let (straw_base, straw_normal) = straw_textures(128, [200, 165, 95]);
@@ -1399,48 +988,18 @@ pub fn build(
     let mut burnt_map = BTreeMap::new();
     let mut walls = BTreeMap::new();
     let mut tints: BTreeMap<Surface, Vec<MaterialId>> = BTreeMap::new();
-    let mut wall_tex = BTreeMap::new();
     let mut pbr_cache = BTreeMap::new();
     let flat_base = ImportedTexture {
         width: 1,
         height: 1,
         rgba8: [255u8; 4].to_vec(),
     };
-    // Decode every photograph set first, one thread each (the loop below finds them cached).
-    if let Some(root) = photos {
-        let names: std::collections::BTreeSet<&str> = ALL
-            .iter()
-            .filter_map(|s| photo(*s).map(|p| p.set))
-            .chain(["ground_meadow"])
-            .collect();
-        std::thread::scope(|sc| {
-            for name in names {
-                sc.spawn(move || cached_set(root, name, photo_max_px));
-            }
-        });
-    }
     for s in ALL {
-        let mut d = def(s);
+        let d = def(s);
         if d.uv != 1.0 {
             uv_scale.insert(s, d.uv);
         }
-        let ph = photos.and_then(|root| {
-            let ph = photo(s)?;
-            let set = sets
-                .entry(ph.set)
-                .or_insert_with(|| cached_set(root, ph.set, photo_max_px));
-            set.as_ref()?;
-            Some(ph)
-        });
-        if let Some(ph) = &ph {
-            d.tint = ph.tint;
-            d.rough = 1.0;
-            d.normal_strength = ph.normal;
-            d.metal = if s == Surface::Iron { 1.0 } else { 0.0 };
-            uv_scale.insert(s, ph.uv);
-        }
-        // A photographic surface needs no procedural maps.
-        match if ph.is_some() { Src::Flat } else { d.src } {
+        match d.src {
             Src::Maps(k) if !maps.contains_key(&k) => {
                 let puddles = weather == Weather::Wet && k == MapKind::Cobbles;
                 let m = match pre.maps.remove(&(k, puddles)) {
@@ -1476,42 +1035,17 @@ pub fn build(
                 tint = [2.4, 2.5, 2.8];
                 rough_k = 1.0;
             }
-            let photo_maps = ph.as_ref().and_then(|ph| {
-                let set = sets[ph.set].as_ref()?;
-                let mut albedo = set.albedo.clone();
-                if ph.set.starts_with("plaster") {
-                    age_plaster(
-                        &mut albedo,
-                        ph.set.len() as u32 * 131 + u32::from(ph.set.as_bytes()[8]),
-                    );
-                }
-                // Every cobble its own colour, orange and rust among the greys (v1.31, ADR-0144).
-                if s == Surface::Paving
-                    && weather != Weather::Snow
-                    && let Some(height) = &set.height
-                {
-                    tint_stones(&mut albedo, height, &COBBLE_TONES, 0xC0B1);
-                }
-                if let Some((grime, k)) = ph.grime {
-                    blend_crevices(&mut albedo, &set.orm, set.height.as_ref(), grime, k);
-                }
-                Some((albedo, set))
-            });
             let (base, normal, orm): (
                 &ImportedTexture,
                 Option<ImportedTexture>,
                 Option<&ImportedTexture>,
-            ) = if let Some((albedo, set)) = &photo_maps {
-                (albedo, Some(set.normal.clone()), Some(&set.orm))
-            } else {
-                match d.src {
-                    Src::Maps(k) => {
-                        let m = &maps[&k];
-                        (&m.albedo, Some(m.normal.clone()), Some(&m.orm))
-                    }
-                    Src::Straw => (&straw_base, Some(straw_normal.clone()), None),
-                    Src::Flat => (&flat_base, None, None),
+            ) = match d.src {
+                Src::Maps(k) => {
+                    let m = &maps[&k];
+                    (&m.albedo, Some(m.normal.clone()), Some(&m.orm))
                 }
+                Src::Straw => (&straw_base, Some(straw_normal.clone()), None),
+                Src::Flat => (&flat_base, None, None),
             };
             let normal = normal.map(|n| if bump { n } else { flat_normal(&n) });
             // Wet paving holds a film of water: its roughness drops to a gloss that mirrors the
@@ -1521,24 +1055,11 @@ pub fn build(
             .then(|| orm.map(wet_gloss))
             .flatten();
             let orm = wet_orm.as_ref().or(orm);
-            // Parallax occlusion mapping reads the height from the orm alpha.
-            let relief = ph.as_ref().map_or(0.0, |ph| ph.relief) * pom;
-            // The procedural maps carry their height in the orm alpha already.
+            // The procedural maps carry their height in the orm alpha (parallax occlusion mapping).
             let map_depth = match d.src {
-                Src::Maps(k) if ph.is_none() => map_relief(k) * pom,
+                Src::Maps(k) => map_relief(k) * pom,
                 _ => 0.0,
             };
-            let heightened = (relief > 0.0)
-                .then(|| {
-                    let h = ph
-                        .as_ref()
-                        .and_then(|ph| sets[ph.set].as_ref())?
-                        .height
-                        .as_ref()?;
-                    with_height(orm?, h)
-                })
-                .flatten();
-            let orm = heightened.as_ref().or(orm);
             let glow_k = if matches!(
                 s,
                 Surface::Window | Surface::Interior | Surface::InteriorDim
@@ -1557,18 +1078,14 @@ pub fn build(
                 } else {
                     0.0
                 },
-                parallax: if heightened.is_some() {
-                    relief
-                } else {
-                    map_depth
-                },
+                parallax: map_depth,
                 sway: sway_of(s) * wind,
                 anti_tile: anti_tile_of(s),
                 // Plaster walls from the generic material (the tavern, the town's plain walls): fine
                 // relief and mottling near the eye, laid out in metres of one UV unit.
                 detail: if is_wall_plaster(s) { detail } else { 0.0 },
                 detail_metres: {
-                    let m = ph.as_ref().map_or(d.uv.recip(), |ph| ph.uv.recip());
+                    let m = d.uv.recip();
                     [m, m]
                 },
                 // Details a few centimetres proud cast no shadow worth its triangles.
@@ -1599,8 +1116,8 @@ pub fn build(
             // Surfaces over one procedural map share one upload when everything else of the
             // material is equal (the plasters, the stones, the cobbles and the gutter): a texture
             // is megabytes, a tint is on the material.
-            let id = match (ph.is_some(), d.src) {
-                (false, Src::Maps(k)) => {
+            let id = match d.src {
+                Src::Maps(k) => {
                     let key = pbr_key(k, &desc, wet_orm.is_some());
                     match pbr_cache.get(&key) {
                         Some(id) => *id,
@@ -1656,24 +1173,10 @@ pub fn build(
                     tints.entry(s).or_default().push(v);
                 }
             }
-            // Walls: the weathered bakes, one upload per photograph and shade, a material per
-            // building tone over it.
-            // The photograph's maps, or the procedural plaster's without photographs.
-            let wall_src = if std::ptr::eq(state, &wet) && is_wall_plaster(s) {
-                match (&ph, &d.src) {
-                    (Some(ph), _) => sets[ph.set]
-                        .as_ref()
-                        .map(|set| (ph.set, [&set.albedo, &set.normal, &set.orm])),
-                    _ => None,
-                }
-            } else {
-                None
-            };
             // The procedural walls: the neutral plaster (or the rubble of the castle) shared by every
             // paint, the paint and the tone of the building are the material's colour, the north
             // side a little darker and cooler.
-            if ph.is_none()
-                && std::ptr::eq(state, &wet)
+            if std::ptr::eq(state, &wet)
                 && is_wall_plaster(s)
                 && let Src::Maps(k) = d.src
             {
@@ -1739,111 +1242,16 @@ pub fn build(
                     }
                 }
             }
-            if let Some((wall_name, wall_maps)) = wall_src {
-                for shade in [false, true] {
-                    let Some(baked) = wall_bake(
-                        photos.unwrap_or(Path::new("")),
-                        wall_name,
-                        wall_maps,
-                        shade,
-                        s == Surface::CastleStone,
-                        match wall_paint(s) {
-                            Some(c) => texgen::WallPaint::Paint([
-                                c[0] * tint[0],
-                                c[1] * tint[1],
-                                c[2] * tint[2],
-                            ]),
-                            None => texgen::WallPaint::Photo([
-                                d.tint[0] * tint[0],
-                                d.tint[1] * tint[1],
-                                d.tint[2] * tint[2],
-                            ]),
-                        },
-                    ) else {
-                        break;
-                    };
-                    let rough = (d.rough * rough_k).clamp(0.02, 1.0);
-                    let key = (
-                        wall_name,
-                        s,
-                        shade,
-                        rough.to_bits(),
-                        d.normal_strength.to_bits(),
-                    );
-                    let tex = match wall_tex.get(&key) {
-                        Some(t) => *t,
-                        None => {
-                            let t = res.create_pbr_material(&PbrMaterialDesc {
-                                alpha_cutoff: 0.0,
-                                parallax: 0.0,
-                                sway: 0.0,
-                                anti_tile: 0.0,
-                                // Fine relief and mottling within a few metres of the eye (ADR-0157): the
-                                // bake is 768 texels over 9 m, one texel is a hand at half a metre.
-                                detail,
-                                detail_metres: [
-                                    texgen::WALL_PERIOD_M * texgen::WALL_SPAN as f32,
-                                    texgen::WALL_PERIOD_M,
-                                ],
-                                casts_shadow: true,
-                                label: "village wall",
-                                base: map(&baked.albedo),
-                                normal: Some(map(&if bump {
-                                    (*baked.normal).clone()
-                                } else {
-                                    flat_normal(&baked.normal)
-                                })),
-                                orm: Some(map(&baked.orm)),
-                                roughness: rough,
-                                metallic: 0.0,
-                                clearcoat: 0.0,
-                                clearcoat_roughness: 0.1,
-                                reflectance: 0.5,
-                                normal_strength: d.normal_strength,
-                                occlusion_strength: 1.0,
-                                emissive: [0.0; 3],
-                            })?;
-                            wall_tex.insert(key, t);
-                            t
-                        }
-                    };
-                    for j in 0..WALL_TONES {
-                        let k = wall_tone(j);
-                        let m = scene.add_material(Material {
-                            // The paint is in the bake; only the tone of the building is here.
-                            base_color: [k[0], k[1], k[2], 1.0],
-                            base_color_texture: Some(tex),
-                            roughness: d.rough,
-                            metallic: 0.0,
-                            ..Material::default()
-                        })?;
-                        walls.insert((s, j, shade), m);
-                    }
-                }
-            }
         }
     }
     // The ground: mossy earth, white under snow, darker when wet.
-    let photo_set = |name: &str| photos.and_then(|root| cached_set(root, name, photo_max_px));
-    let ground_photo = photo_set("ground_meadow");
-    let g = match &ground_photo {
-        Some(p) => Maps {
-            base: p.albedo.clone(),
-            normal: Some(p.normal.clone()),
-            orm: Some(p.orm.clone()),
-        },
-        None => load_maps(dir, "ground037", true)?,
-    };
+    let g = load_maps(dir, "ground037", true)?;
     let (gt, gr) = state_factors(&lib, "ground", &wet);
     let snow = weather == Weather::Snow;
     let ground_tint = if snow {
         [2.6, 2.7, 3.0]
     } else {
-        let k = if ground_photo.is_some() {
-            [0.36, 0.5, 0.3]
-        } else {
-            [0.42, 0.52, 0.32]
-        };
+        let k = [0.42, 0.52, 0.32];
         [k[0] * gt[0], k[1] * gt[1], k[2] * gt[2]]
     };
     let gid = res.create_pbr_material(&PbrMaterialDesc {
@@ -1947,15 +1355,6 @@ pub fn build(
             })
         })
         .collect::<Result<Vec<_>, _>>()?;
-    // The footpaths are sand (v1.35): the dirt photograph keeps its grain and its relief, and its
-    // colour is replaced by a sand tone at the same mean brightness (a map without a sand
-    // photograph in the library).
-    let mud_photo = photo_set("ground_dirt");
-    let mud_sand = mud_photo.as_ref().map(|p| {
-        let mut t = p.albedo.clone();
-        sandify(&mut t.rgba8, [200, 160, 104]);
-        t
-    });
     let mud_tex = noise_texture(64, [70, 52, 36], 20);
     let mid = res.create_pbr_material(&PbrMaterialDesc {
         alpha_cutoff: 0.0,
@@ -1966,9 +1365,9 @@ pub fn build(
         detail_metres: [1.0, 1.0],
         casts_shadow: true,
         label: "mud",
-        base: map(mud_sand.as_ref().unwrap_or(&mud_tex)),
-        normal: mud_photo.as_ref().map(|p| map(&p.normal)),
-        orm: mud_photo.as_ref().map(|p| map(&p.orm)),
+        base: map(&mud_tex),
+        normal: None,
+        orm: None,
         roughness: 0.9 * gr,
         metallic: 0.0,
         clearcoat: 0.0,
@@ -2021,7 +1420,7 @@ pub fn build(
     })?;
     Ok(Looks {
         uv_scale,
-        ground_uv: if ground_photo.is_some() { 3.0 } else { 1.0 },
+        ground_uv: 1.0,
         surface,
         burnt: burnt_map,
         walls,
@@ -2036,8 +1435,6 @@ pub fn build(
     })
 }
 
-/// Recolour sRGB `rgba8` pixels to `sand` keeping the relative brightness: each pixel's luminance
-/// over the mean luminance scales the sand colour.
 /// The footpath's map: grainy sand with pebbles, `u` across the path. Alpha is 1 over the middle
 /// and falls smoothly to 0 at both edges, so the dirt fades into the meadow.
 fn path_texture() -> ImportedTexture {
@@ -2068,31 +1465,9 @@ fn path_texture() -> ImportedTexture {
     }
 }
 
-fn sandify(rgba8: &mut [u8], sand: [u8; 3]) {
-    let lum = |p: &[u8; 4]| 0.3 * f32::from(p[0]) + 0.59 * f32::from(p[1]) + 0.11 * f32::from(p[2]);
-    let px = rgba8.as_chunks_mut::<4>().0;
-    let n = px.len().max(1) as f32;
-    let mean = (px.iter().map(lum).sum::<f32>() / n).max(1.0);
-    for p in px {
-        let k = (lum(p) / mean).clamp(0.3, 1.6);
-        for c in 0..3 {
-            p[c] = (f32::from(sand[c]) * k).min(255.0) as u8;
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn sandify_keeps_the_mean_brightness_ratio_and_the_hue() {
-        let mut px = [60u8, 50, 40, 255, 120, 100, 80, 255];
-        sandify(&mut px, [200, 180, 140]);
-        // The brighter pixel stays brighter and both are warm (red over green over blue).
-        assert!(px[4] > px[0] && px[0] > px[1] && px[1] > px[2], "{px:?}");
-        assert_eq!((px[3], px[7]), (255, 255));
-    }
 
     #[test]
     fn the_vine_leaf_map_cuts_the_gaps_and_keeps_the_leaves() {
@@ -2155,20 +1530,6 @@ mod tests {
     }
 
     #[test]
-    fn shrinking_averages_whole_blocks_and_keeps_small_maps() {
-        let t = ImportedTexture {
-            width: 4,
-            height: 2,
-            rgba8: (0..8u8).flat_map(|i| [i * 10, 0, 0, 255]).collect(),
-        };
-        assert_eq!(shrink(&t, 8).rgba8, t.rgba8, "already small enough");
-        let s = shrink(&t, 2);
-        assert_eq!((s.width, s.height), (2, 1));
-        // The left block is pixels 0, 1, 4, 5 (red 0, 10, 40, 50), the right 2, 3, 6, 7.
-        assert_eq!(s.rgba8, vec![25, 0, 0, 255, 45, 0, 0, 255]);
-    }
-
-    #[test]
     fn the_library_has_every_surface_the_look_needs() {
         let lib = village_library();
         for s in ALL {
@@ -2199,7 +1560,7 @@ mod tests {
     }
 
     #[test]
-    fn wall_tones_differ_in_value_and_hue_and_every_wall_plaster_has_a_plaster_photograph() {
+    fn wall_tones_differ_in_value_and_hue() {
         let tones: Vec<[f32; 3]> = (0..WALL_TONES).map(wall_tone).collect();
         for t in &tones {
             assert!(t.iter().all(|c| (0.75..=1.2).contains(c)), "{t:?}");
@@ -2209,15 +1570,6 @@ mod tests {
             .fold((9.0f32, 0.0f32), |(lo, hi), t| (lo.min(t[1]), hi.max(t[1])));
         assert!(hi - lo > 0.12, "values {lo}..{hi}");
         assert!(tones.iter().any(|t| t[0] > t[2]) && tones.iter().any(|t| t[0] < t[2]));
-        for s in ALL {
-            assert_eq!(
-                is_wall_plaster(s),
-                (photo(s).is_some_and(|p| p.set.starts_with("plaster"))
-                    && s != Surface::PlasterDamp)
-                    || s == Surface::CastleStone,
-                "{s:?}"
-            );
-        }
     }
 
     #[test]
@@ -2234,22 +1586,6 @@ mod tests {
             ..orm
         };
         assert_eq!(wet_gloss(&smooth).rgba8[1], 15);
-    }
-
-    #[test]
-    fn every_photographic_set_the_village_names_loads() {
-        let mut n = 0;
-        for s in ALL {
-            if let Some(ph) = photo(s) {
-                load_photo_set(&photo_dir(), ph.set).unwrap_or_else(|e| panic!("{s:?}: {e}"));
-                assert!(ph.uv > 0.0 && ph.normal > 0.0);
-                n += 1;
-            }
-        }
-        for set in ["ground_meadow", "ground_dirt"] {
-            load_photo_set(&photo_dir(), set).unwrap();
-        }
-        assert!(n >= 15, "{n}");
     }
 
     #[test]
@@ -2298,7 +1634,6 @@ mod tests {
 
     #[test]
     fn the_procedural_maps_are_the_default_and_stay_inside_their_albedo_and_memory_budget() {
-        const { assert!(!USE_PHOTOS, "the photographic sets stay off") };
         let mut kinds = std::collections::BTreeSet::new();
         for s in ALL {
             if let Src::Maps(k) = def(s).src {
