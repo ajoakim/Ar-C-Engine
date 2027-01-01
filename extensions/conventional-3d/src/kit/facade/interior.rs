@@ -1,7 +1,8 @@
 //! The room behind a lit window (R6, R8): a back wall that glows, dark side walls, floor and ceiling
 //! so the glow has depth, a ceiling beam, a shelf with two jugs and, for some windows, a curtain.
-//! The material of [`Surface::Interior`] is emissive, so only the back wall uses it; the rest is
-//! dark wood that reads as depth against it.
+//! The materials of [`Surface::Interior`] (the bright pool on the back wall) and
+//! [`Surface::InteriorDim`] (its falloff on the walls) are emissive; the beam, shelf and jugs are dark
+//! wood that read as silhouettes against them.
 
 use engine_sdk::Vec3;
 
@@ -23,13 +24,24 @@ pub(crate) fn interior(w: f32, h: f32, seed: u32, curtain: bool) -> Parts {
     let (hw, z0) = (w * 0.5 + 0.28, -WALL_T);
     let z1 = z0 - DEPTH;
     let (y0, y1) = (-0.3, h + 0.3);
-    // Back wall, facing the window.
-    p.on(Surface::Interior).quad(
+    // Back wall, facing the window: a dim warm ground with the lamp's bright pool set 4 mm in
+    // front of it, inset from the edges so the light falls off towards the corners.
+    p.on(Surface::InteriorDim).quad(
         [v(-hw, y0, z1), v(hw, y0, z1), v(hw, y1, z1), v(-hw, y1, z1)],
         1.0,
     );
-    // Side walls, floor and ceiling (dark boards).
-    let t = p.on(Surface::Timber);
+    let (px, py0, py1, zp) = (hw - 0.3, y0 + 0.3, y1 - 0.25, z1 + 0.004);
+    p.on(Surface::Interior).quad(
+        [
+            v(-px, py0, zp),
+            v(px, py0, zp),
+            v(px, py1, zp),
+            v(-px, py1, zp),
+        ],
+        1.0,
+    );
+    // Side walls, floor and ceiling take the glow's falloff, so the room has warm depth.
+    let t = p.on(Surface::InteriorDim);
     t.quad(
         [
             v(-hw, y0, z0),
@@ -47,7 +59,7 @@ pub(crate) fn interior(w: f32, h: f32, seed: u32, curtain: bool) -> Parts {
         [v(-hw, y1, z1), v(hw, y1, z1), v(hw, y1, z0), v(-hw, y1, z0)],
         1.0,
     );
-    p.on(Surface::Plank).quad(
+    t.quad(
         [v(-hw, y0, z0), v(hw, y0, z0), v(hw, y0, z1), v(-hw, y0, z1)],
         1.0,
     );

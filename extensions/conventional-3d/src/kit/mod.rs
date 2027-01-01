@@ -179,6 +179,13 @@ pub enum Surface {
     LeafHedge,
     /// The room behind a window: floor, ceiling beam, back wall, glow patch (R6).
     Interior,
+    /// The dimmer warm glow of the room's walls, floor and ceiling round the back wall, so the
+    /// light falls off towards the corners and the opening reads as a room, not a flat card.
+    InteriorDim,
+    /// Still water in a basin: a dark, slightly rough mirror, not the near-perfect mirror of glass.
+    Water,
+    /// A falling jet: pale, wet water with a little foam, round in section.
+    Spray,
     /// One quoin or dressing stone with its own texture (R9).
     Quoin,
     /// Kerbstones at the foot of a facade (R35).
