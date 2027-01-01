@@ -419,7 +419,21 @@ fn def(s: Surface) -> Def {
             [0.08, 0.05, 0.03],
             1.0,
             0.0,
-            [0.42, 0.2, 0.07],
+            [0.40, 0.24, 0.11],
+        ),
+        // Basin water: dark green-grey body (it sees the stone floor through a little depth) with
+        // the sky's reflection softened by a roughness of 0.2, so a grazing view is not a white mirror.
+        Surface::Water => d("glass", Src::Flat, [0.015, 0.03, 0.035], 0.2, 0.0, [0.0; 3]),
+        // A jet: pale blue-white, wet (roughness 0.25), so it catches the sky and the lamps.
+        Surface::Spray => d("glass", Src::Flat, [0.55, 0.65, 0.7], 0.25, 0.0, [0.0; 3]),
+        // The falloff of that glow onto the room's own walls, floor and ceiling (about a third).
+        Surface::InteriorDim => d(
+            "plaster",
+            Src::Flat,
+            [0.05, 0.03, 0.02],
+            1.0,
+            0.0,
+            [0.13, 0.07, 0.03],
         ),
         Surface::Daub => Def {
             uv: 1.0 / street::DAUB_TILE_M,
@@ -1206,7 +1220,7 @@ fn wet_gloss(orm: &ImportedTexture) -> ImportedTexture {
 }
 
 /// Every surface the town draws.
-pub const ALL: [Surface; 62] = [
+pub const ALL: [Surface; 65] = [
     Surface::Plaster,
     Surface::PlasterOchre,
     Surface::PlasterPeach,
@@ -1267,6 +1281,9 @@ pub const ALL: [Surface; 62] = [
     Surface::Gutter,
     Surface::Vault,
     Surface::Interior,
+    Surface::InteriorDim,
+    Surface::Water,
+    Surface::Spray,
     Surface::LeafIvy,
     Surface::LeafRose,
     Surface::LeafHedge,
@@ -1522,7 +1539,10 @@ pub fn build(
                 })
                 .flatten();
             let orm = heightened.as_ref().or(orm);
-            let glow_k = if matches!(s, Surface::Window | Surface::Interior) {
+            let glow_k = if matches!(
+                s,
+                Surface::Window | Surface::Interior | Surface::InteriorDim
+            ) {
                 glow
             } else {
                 1.0

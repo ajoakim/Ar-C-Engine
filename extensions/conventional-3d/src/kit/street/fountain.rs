@@ -7,7 +7,8 @@ use std::f32::consts::TAU;
 use engine_sdk::Vec3;
 
 use super::super::{MeshBuilder, Parts, RoundKind, Surface};
-use super::util::{lathe, noise1, tile, v};
+use super::util::{lathe, tile, v};
+use crate::texgen::street::{Stain, stain_uv};
 
 /// Segments round the basin and the column (R32: 48).
 pub const SEGMENTS: u32 = 48;
@@ -128,36 +129,40 @@ pub fn fountain(r: f32) -> Parts {
             );
         }
     }
-    // The mossy foot: a ragged band on the outer wall, up to 25 cm, 1.2 cm proud.
+    // The mossy foot: cards of the soft moss cell of the stain atlas round the outer wall (its
+    // density is a noise mask feathered to clear alpha, thickest low and thinning upwards), 1.2 cm
+    // proud. Four segments show one mirrored copy of the cell, so the mask is continuous.
     {
-        let m = p.on(Surface::Moss);
-        let tm = tile(Surface::Moss);
-        let n = 96u32;
-        for k in 0..n {
-            let (a0, a1) = (TAU * k as f32 / n as f32, TAU * (k + 1) as f32 / n as f32);
-            let top = |a: f32| 0.28 + 0.04 + 0.24 * noise1(11, a * 5.0).powf(2.2);
-            // Patches, not a ribbon: skip the stretches where a slow noise is low.
-            if noise1(23, (a0 + a1) * 1.5) < 0.42 {
-                continue;
-            }
-            let (t0, t1) = (top(a0), top(a1));
-            let rr = r + 0.052;
-            let q = |a: f32, y: f32| v(rr * a.cos(), y, rr * a.sin());
-            m.quad_uv(
-                [q(a1, 0.28), q(a0, 0.28), q(a0, t0), q(a1, t1)],
-                Vec3::new(((a0 + a1) * 0.5).cos(), 0.0, ((a0 + a1) * 0.5).sin()),
-                [
-                    [a1 * rr / tm, -0.28 / tm],
-                    [a0 * rr / tm, -0.28 / tm],
-                    [a0 * rr / tm, -t0 / tm],
-                    [a1 * rr / tm, -t1 / tm],
-                ],
+        let [u0, v0, u1, v1] = stain_uv(Stain::Moss);
+        let rr = r + 0.052;
+        let (y0, y1) = (0.28, 0.74);
+        let per = 4u32;
+        let q = |a: f32, y: f32| v(rr * a.cos(), y, rr * a.sin());
+        for k in 0..SEGMENTS {
+            let (a0, a1) = (
+                TAU * k as f32 / SEGMENTS as f32,
+                TAU * (k + 1) as f32 / SEGMENTS as f32,
+            );
+            // Window of the cell for this segment, mirrored on every other copy.
+            let (i, c) = (k % per, k / per);
+            let (w0, w1) = (i as f32 / per as f32, (i + 1) as f32 / per as f32);
+            let (w0, w1) = if c % 2 == 0 {
+                (w0, w1)
+            } else {
+                (1.0 - w0, 1.0 - w1)
+            };
+            // Corners from outside: bottom left is the larger angle (see the wall's cards).
+            let (ul, ur) = (u0 + (u1 - u0) * w1, u0 + (u1 - u0) * w0);
+            p.on(Surface::Stain).quad_uv(
+                [q(a1, y0), q(a0, y0), q(a0, y1), q(a1, y1)],
+                v(((a0 + a1) * 0.5).cos(), 0.0, ((a0 + a1) * 0.5).sin()),
+                [[ul, v1], [ur, v1], [ur, v0], [ul, v0]],
             );
         }
     }
     // Water: the basin and the bowl, rippled (3 mm), rings of 48.
     {
-        let m = p.on(Surface::Glass);
+        let m = p.on(Surface::Water);
         let ripple = |x: f32, z: f32| {
             let d = (x * x + z * z).sqrt();
             let mut h = 0.003 * (d * 22.0).sin() * (-d * 0.5).exp();
@@ -171,9 +176,9 @@ pub fn fountain(r: f32) -> Parts {
             }
             h
         };
-        water(m, 0.6, r - c - 0.01, WATER_Y, &ripple, tile(Surface::Glass));
+        water(m, 0.6, r - c - 0.01, WATER_Y, &ripple, tile(Surface::Water));
         let ripple_bowl = |x: f32, z: f32| 0.002 * ((x * x + z * z).sqrt() * 30.0).sin();
-        water(m, 0.1, 0.7, 2.6, &ripple_bowl, tile(Surface::Glass));
+        water(m, 0.1, 0.7, 2.6, &ripple_bowl, tile(Surface::Water));
         // Falling water from each spout to the basin: a thin tube along a parabola.
         let l = (r - 0.55).max(1.0);
         for k in 0..4 {
@@ -188,40 +193,9 @@ pub fn fountain(r: f32) -> Parts {
                     dir * rr + v(0.0, y, 0.0)
                 })
                 .collect();
-            // A ribbon, not a wire: a flat sheet 5 cm wide that follows the arc, seen from both
-            // sides, widening a little as it falls.
-            let side = v(-a.sin(), 0.0, a.cos());
-            let tl = tile(Surface::PlasterBlue);
-            let arc: Vec<f32> = path
-                .iter()
-                .scan((Vec3::ZERO, 0.0f32), |st, p| {
-                    let d = if st.1 == 0.0 && st.0 == Vec3::ZERO {
-                        0.0
-                    } else {
-                        (*p - st.0).length()
-                    };
-                    st.1 += d;
-                    st.0 = *p;
-                    Some(st.1)
-                })
-                .collect();
-            for (i, w) in path.windows(2).enumerate() {
-                let (h0, h1) = (0.02 + 0.008 * i as f32, 0.02 + 0.008 * (i + 1) as f32);
-                let q = [
-                    w[0] - side * h0,
-                    w[0] + side * h0,
-                    w[1] + side * h1,
-                    w[1] - side * h1,
-                ];
-                let n = (q[1] - q[0]).cross(q[3] - q[0]).normalize_or_zero();
-                // Metres along the arc and across it, so the texels are square.
-                let (s0, s1) = (arc[i] / tl, arc[i + 1] / tl);
-                let (wd0, wd1) = (h0 / tl, h1 / tl);
-                let uv = [[-wd0, s0], [wd0, s0], [wd1, s1], [-wd1, s1]];
-                let jet = p.on(Surface::PlasterBlue);
-                jet.quad_uv(q, n, uv);
-                jet.quad_uv([q[0], q[3], q[2], q[1]], -n, [uv[0], uv[3], uv[2], uv[1]]);
-            }
+            // A round jet of 2 cm radius (a tube, so it reads as water from every side).
+            p.on(Surface::Spray)
+                .tube(&path, 0.02, 8, tile(Surface::Spray));
         }
     }
     p.round(RoundKind::Fountain, SEGMENTS);
