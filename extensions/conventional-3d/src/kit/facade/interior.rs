@@ -24,13 +24,13 @@ pub(crate) fn interior(w: f32, h: f32, seed: u32, curtain: bool) -> Parts {
     let (hw, z0) = (w * 0.5 + 0.28, -WALL_T);
     let z1 = z0 - DEPTH;
     let (y0, y1) = (-0.3, h + 0.3);
-    // Back wall, facing the window: a dim warm ground with the lamp's bright pool set 2 mm in
+    // Back wall, facing the window: a dim warm ground with the lamp's bright pool set 4 mm in
     // front of it, inset from the edges so the light falls off towards the corners.
     p.on(Surface::InteriorDim).quad(
         [v(-hw, y0, z1), v(hw, y0, z1), v(hw, y1, z1), v(-hw, y1, z1)],
         1.0,
     );
-    let (px, py0, py1, zp) = (hw - 0.3, y0 + 0.3, y1 - 0.25, z1 + 0.002);
+    let (px, py0, py1, zp) = (hw - 0.3, y0 + 0.3, y1 - 0.25, z1 + 0.004);
     p.on(Surface::Interior).quad(
         [
             v(-px, py0, zp),
