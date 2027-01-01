@@ -272,7 +272,7 @@ fn rathaus(lot: &Lot, seed: u32, roofed: bool) -> (Parts, Vec<Vec3>) {
     let depth = 3.4;
     block(
         &mut out,
-        Surface::Stone,
+        Surface::Vault,
         v(-hw + 0.01, 0.0, hd - depth),
         v(hw - 0.01, 0.1, hd - 0.01),
         seed + 9,
@@ -283,7 +283,7 @@ fn rathaus(lot: &Lot, seed: u32, roofed: bool) -> (Parts, Vec<Vec3>) {
         let z = |k: u32| hd - WALL_T - (depth - WALL_T) * k as f32 / n as f32;
         let y = |k: u32| spring + 0.14 * (PI * k as f32 / n as f32).sin();
         let (z0, z1, y0, y1) = (z(k + 1), z(k), y(k + 1), y(k));
-        out.on(Surface::Ashlar).quad(
+        out.on(Surface::Vault).quad(
             [
                 v(-hw + 0.01, y0, z0),
                 v(hw - 0.01, y0, z0),
@@ -295,7 +295,7 @@ fn rathaus(lot: &Lot, seed: u32, roofed: bool) -> (Parts, Vec<Vec3>) {
     }
     // The shell's front end, seen through the arches above the vault's springing.
     let zc = hd - WALL_T - 0.01;
-    out.on(Surface::Ashlar).quad(
+    out.on(Surface::Vault).quad(
         [
             v(-hw + 0.01, spring, zc),
             v(hw - 0.01, spring, zc),

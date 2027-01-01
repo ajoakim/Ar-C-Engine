@@ -80,6 +80,7 @@ pub fn wall(spec: &WallSpec) -> (Parts, Vec<Patch>) {
         let mut m = MeshBuilder::new();
         m.extrude_with_holes(&outline, &spec.holes, WALL_T, tile_of(spec.outer));
         p.on(spec.outer).append_at(&m, v(0.0, 0.0, -WALL_T));
+        weather(&mut p, spec, &kept);
         return (p, kept);
     }
     // Core: openings only; its front face is hidden behind the plaster.
@@ -227,22 +228,55 @@ fn dress_patch(p: &mut Parts, patch: &Patch, key: u32) {
 
 /// One weathering card on the outer face: `[x0, y0, x1, y1]` of the wall, the atlas cell of `kind`
 /// (`flip` mirrors it along the wall). A hair proud of the plaster, so it is no hole and no step.
-fn stain(p: &mut Parts, kind: Stain, [x0, y0, x1, y1]: [f32; 4], flip: bool) {
-    let [u0, v0, u1, v1] = stain_uv(kind);
-    let (ul, ur) = if flip { (u1, u0) } else { (u0, u1) };
-    // Each kind on its own plane (more than the 2 mm of the coplanar audit apart), so the moss
-    // over the damp and a streak over either never fight for the depth buffer.
-    let z = match kind {
+fn stain(p: &mut Parts, kind: Stain, r: [f32; 4], flip: bool) {
+    stain_window(p, kind, r, flip, [0.0, 1.0]);
+}
+
+/// [`stain`] showing only the part `win` (fractions of the cell's width) of the cell: a streak
+/// cell holds one broad run and two thin ones, so the windows give different drips.
+fn stain_window(p: &mut Parts, kind: Stain, [x0, y0, x1, y1]: [f32; 4], flip: bool, win: [f32; 2]) {
+    let z = stain_plane(kind);
+    stain_card(
+        p,
+        kind,
+        [v(x0, y0, z), v(x1, y0, z), v(x1, y1, z), v(x0, y1, z)],
+        Vec3::Z,
+        flip,
+        win,
+    );
+}
+
+/// How far in front of the wall a card of `kind` lies. Each kind has its own plane (more than the
+/// 2 mm of the coplanar audit apart), so the moss over the damp and a streak over either never
+/// fight for the depth buffer.
+pub(crate) fn stain_plane(kind: Stain) -> f32 {
+    match kind {
         Stain::Damp => 0.005,
         Stain::Streak => 0.013,
         Stain::Repair | Stain::Moss => 0.020,
-    };
-    p.on(Surface::Stain).quad_uv(
-        [v(x0, y0, z), v(x1, y0, z), v(x1, y1, z), v(x0, y1, z)],
-        Vec3::Z,
-        [[ul, v1], [ur, v1], [ur, v0], [ul, v0]],
-    );
+    }
 }
+
+/// A card of `kind` on any plane: corners bottom left, bottom right, top right, top left as seen
+/// from outside, the outward `normal`, showing the part `win` of the cell.
+pub(crate) fn stain_card(
+    p: &mut Parts,
+    kind: Stain,
+    corners: [Vec3; 4],
+    normal: Vec3,
+    flip: bool,
+    win: [f32; 2],
+) {
+    let [c0, v0, c1, v1] = stain_uv(kind);
+    let (u0, u1) = (c0 + (c1 - c0) * win[0], c0 + (c1 - c0) * win[1]);
+    let (ul, ur) = if flip { (u1, u0) } else { (u0, u1) };
+    p.on(Surface::Stain)
+        .quad_uv(corners, normal, [[ul, v1], [ur, v1], [ur, v0], [ul, v0]]);
+}
+
+/// Windows of the streak cell, cut where no run reaches: the broad run, the thin left run, the
+/// thin right run, the whole cell.
+pub(crate) const WINDOWS: [[f32; 2]; 4] = [[0.22, 0.78], [0.0, 0.24], [0.76, 1.0], [0.0, 1.0]];
 
 /// Weathering that depends on where on the wall it is (a tiling texture cannot): a damp foot with
 /// a tide line and some moss (ground storey only) and rain and soot streaks from the sills. Nothing is laid across an opening, a lost patch or another card.
@@ -318,8 +352,16 @@ fn weather(p: &mut Parts, spec: &WallSpec, kept: &[Patch]) {
         }
         let ww = b.2 - b.0;
         for (j, cx) in [b.0 + 0.1, b.2 - 0.1].into_iter().enumerate() {
-            let drop = 0.5 + 0.9 * hash(220 + 2 * i as u32 + j as u32);
-            let r = [cx - 0.14, (b.1 - drop).max(0.1), cx + 0.14, b.1 + 0.02];
+            let key = 220 + 2 * i as u32 + j as u32;
+            let drop = 0.3 + 1.1 * hash(key);
+            // Each drip has its own width, window of the streak cell and presence: some sills
+            // run, some do not, so a facade is not a row of identical stains.
+            if hash(key + 400) < 0.25 {
+                continue;
+            }
+            let half = 0.07 + 0.07 * hash(key + 500);
+            let win = WINDOWS[(hash(key + 600) * WINDOWS.len() as f32) as usize % WINDOWS.len()];
+            let r = [cx - half, (b.1 - drop).max(0.1), cx + half, b.1 + 0.02];
             let blocked = holes.iter().any(|o| {
                 (o[0] != b.0 || o[1] != b.1)
                     && r[2] > o[0]
@@ -328,7 +370,7 @@ fn weather(p: &mut Parts, spec: &WallSpec, kept: &[Patch]) {
                     && r[1] < o[3]
             });
             if ww > 0.3 && !blocked {
-                stain(p, Stain::Streak, r, j == 1);
+                stain_window(p, Stain::Streak, r, hash(key + 700) < 0.5, win);
             }
         }
     }

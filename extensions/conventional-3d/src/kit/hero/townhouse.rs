@@ -759,6 +759,7 @@ pub(crate) fn build_with(h: &House, roofed: bool) -> Built {
         gable_front: h.gable_front,
         wing: None,
         bulge: (0.08 + 0.12 * hash01(h.seed, 30)) * crate::kit::town::CROOKED,
+        stone_ground: h.stone_ground,
         masonry_to: if h.stone_ground { h.storeys[0] } else { 0.0 },
         skew: 0.0,
         seed: h.seed,

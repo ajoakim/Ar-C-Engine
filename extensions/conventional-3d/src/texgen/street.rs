@@ -86,7 +86,9 @@ pub fn class_of(s: Surface) -> Option<TexClass> {
     use crate::kit::Surface as S;
     Some(match s {
         S::Paving => TexClass::Cobbles,
-        S::Ashlar | S::CastleStone | S::Stone | S::RubbleFill | S::Kerb => TexClass::Ashlar,
+        S::Ashlar | S::CastleStone | S::Stone | S::RubbleFill | S::Kerb | S::Vault => {
+            TexClass::Ashlar
+        }
         S::Gutter => TexClass::Cobbles,
         S::Course | S::Quoin => TexClass::Quoin,
         S::Plaster

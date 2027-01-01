@@ -328,6 +328,8 @@ fn def(s: Surface) -> Def {
         Surface::Ashlar => stone(MapKind::Ashlar, 1.4 / 3.0, [1.0; 3]),
         Surface::Stone => stone(MapKind::Ashlar, 1.4 / 3.0, [0.7, 0.88, 1.15]),
         Surface::Kerb => stone(MapKind::Ashlar, 1.4 / 3.0, [0.5, 0.7, 1.05]),
+        // The same warm courses as the piers, in the shade: the underside of an arcade gets no sky.
+        Surface::Vault => stone(MapKind::Ashlar, 1.4 / 3.0, [0.52, 0.47, 0.43]),
         Surface::Course | Surface::Quoin => stone(MapKind::Quoin, 1.0, [1.0; 3]),
         Surface::CastleStone | Surface::RubbleFill => stone(MapKind::Rubble, 0.2, [0.92; 3]),
         Surface::Paving => Def {
@@ -1204,7 +1206,7 @@ fn wet_gloss(orm: &ImportedTexture) -> ImportedTexture {
 }
 
 /// Every surface the town draws.
-pub const ALL: [Surface; 61] = [
+pub const ALL: [Surface; 62] = [
     Surface::Plaster,
     Surface::PlasterOchre,
     Surface::PlasterPeach,
@@ -1263,6 +1265,7 @@ pub const ALL: [Surface; 61] = [
     Surface::Quoin,
     Surface::Kerb,
     Surface::Gutter,
+    Surface::Vault,
     Surface::Interior,
     Surface::LeafIvy,
     Surface::LeafRose,
@@ -1609,7 +1612,7 @@ pub fn build(
             };
             let mat = if s == Surface::Stain {
                 Material {
-                    base_color: [mat.base_color[0], mat.base_color[1], mat.base_color[2], 0.4],
+                    base_color: [mat.base_color[0], mat.base_color[1], mat.base_color[2], 0.8],
                     ..mat
                 }
             } else {
@@ -2251,6 +2254,7 @@ mod tests {
             Surface::Quoin,
             Surface::Kerb,
             Surface::Gutter,
+            Surface::Vault,
             Surface::Interior,
             Surface::LeafIvy,
             Surface::LeafRose,

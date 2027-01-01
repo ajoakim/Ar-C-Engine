@@ -283,6 +283,75 @@ pub fn gate_tower(w: f32, d: f32, h: f32, pass_w: f32, seed: u32) -> Parts {
 /// How far above the crown of the passage arch the slits sit.
 const RING_UP: f32 = 0.9;
 
+/// Grime on both faces of a town wall (fixlist4 item 3): a dirty foot, and broad runs hanging from
+/// the wall walk at random places, widths and lengths. The ashlar tile repeats every few metres;
+/// the cards break the repeat and tie the wall to the ground. The faces are battered, so the cards
+/// lie on the slope.
+fn wall_cards(p: &mut Parts, len: f32, h: f32, seed: u32) {
+    use super::super::facade::wall::{WINDOWS, stain_card, stain_plane};
+    use crate::texgen::street::Stain;
+    let slope = 0.16 / (h + 0.8);
+    for (side, s) in [1.0f32, -1.0].into_iter().enumerate() {
+        let k = seed.wrapping_mul(31).wrapping_add(side as u32 * 977);
+        let n = Vec3::new(0.0, slope, s).normalize();
+        // A point of the face at (x, y), lifted `off` along the normal.
+        let at = |x: f32, y: f32, off: f32| v(x, y, s * (0.78 - slope * (y + 0.8))) + n * off;
+        // Corners as seen from outside: x runs right on the +z face and left on the -z face.
+        let card = |p: &mut Parts, kind, xa: f32, xb: f32, y0: f32, y1: f32, flip, win| {
+            let (l, r) = if s > 0.0 { (xa, xb) } else { (xb, xa) };
+            let off = stain_plane(kind);
+            let c = [
+                at(l, y0, off),
+                at(r, y0, off),
+                at(r, y1, off),
+                at(l, y1, off),
+            ];
+            stain_card(p, kind, c, n, flip, win);
+        };
+        let spans = (len / 1.8).ceil().max(1.0) as u32;
+        for i in 0..spans {
+            let w = len / spans as f32;
+            let top = 0.8 + 1.0 * hash01(k + 1, i);
+            card(
+                p,
+                Stain::Damp,
+                w * i as f32,
+                w * (i + 1) as f32,
+                0.0,
+                top,
+                hash01(k + 2, i) < 0.5,
+                [0.0, 1.0],
+            );
+        }
+        let mut taken: Vec<(f32, f32)> = Vec::new();
+        for i in 0..(len / 2.5) as u32 {
+            let w = 0.8 + 1.6 * hash01(k + 3, i);
+            let x0 = 0.9 + (len - w - 1.8).max(0.0) * hash01(k + 4, i);
+            let drop = (0.4 + 0.45 * hash01(k + 5, i)) * h;
+            // Not across an arrow slit (every 6 m from 6, 0.4 m each side).
+            let hit = (1..)
+                .map(|j| 6.0 * j as f32)
+                .take_while(|&sx| sx < len - 2.0)
+                .any(|sx| x0 < sx + 0.5 && x0 + w > sx - 0.5);
+            let clear = taken.iter().all(|&(a, b)| x0 + w < a || x0 > b);
+            if x0 + w < len - 0.9 && !hit && clear {
+                taken.push((x0, x0 + w));
+                let win = WINDOWS[(hash01(k + 6, i) * 3.0) as usize % 3];
+                card(
+                    p,
+                    Stain::Streak,
+                    x0,
+                    x0 + w,
+                    h - drop,
+                    h - 0.02,
+                    hash01(k + 7, i) < 0.5,
+                    win,
+                );
+            }
+        }
+    }
+}
+
 /// A stretch of town wall of `len` along x and height `h` above the ground: a battered body
 /// 1.2 m thick at the top, a wall walk with an outer parapet of merlons (separate, capped) and an
 /// inner kerb, buttresses every 6 m and, at both ends, a capped pier with quoins from the ground.
@@ -339,6 +408,7 @@ pub fn town_wall(len: f32, h: f32, seed: u32) -> Parts {
         p.place(&slit(), Quat::from_rotation_y(-FRAC_PI_2), v(sx, y, zs));
         sx += 6.0;
     }
+    wall_cards(&mut p, len, h, seed);
     p.on(Surface::Paving).quad(
         [
             v(0.0, h + 0.01, -0.32),
@@ -376,4 +446,28 @@ pub fn town_wall(len: f32, h: f32, seed: u32) -> Parts {
         }
     }
     p
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_town_wall_has_grime_cards_on_both_faces_lying_on_the_batter() {
+        let (len, h) = (32.0, 6.5);
+        let p = town_wall(len, h, 3);
+        let stain = &p.0[&Surface::Stain];
+        let (lo, hi) = stain.bounds();
+        assert!(lo.z < -0.5 && hi.z > 0.5, "both faces: {lo:?} {hi:?}");
+        assert!(lo.y >= -0.01 && hi.y <= h, "on the body: {lo:?} {hi:?}");
+        let slope = 0.16 / (h + 0.8);
+        for q in &stain.vertices {
+            let on = 0.78 - slope * (q.position[1] + 0.8);
+            let off = q.position[2].abs() - on;
+            assert!(
+                (0.0..0.03).contains(&off),
+                "{off} off the face at {:?}",
+                q.position
+            );
+        }
+    }
 }
