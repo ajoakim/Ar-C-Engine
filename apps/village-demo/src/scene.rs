@@ -32,11 +32,6 @@ pub struct Options {
     pub script: PathBuf,
     /// A camera tour (RON keyframes) that replaces the shot's camera.
     pub tour: Option<PathBuf>,
-    /// Directory of the photographic texture sets; `None` draws the procedural maps.
-    pub photo: Option<PathBuf>,
-    /// Longest side of a photographic map in pixels (larger maps are averaged down); `None` keeps
-    /// them whole. The tests give a software adapter small maps.
-    pub photo_max_px: Option<u32>,
     /// Tone-mapping curve (`aces`, `filmic`, `neutral`, `reinhard`).
     pub tonemap: Tonemap,
     /// Film grain amplitude (0 off, at most 0.5).
@@ -115,8 +110,6 @@ impl Default for Options {
             size: (1280, 720),
             script: crate::physics::default_script(),
             tour: None,
-            photo: Some(look::photo_dir()),
-            photo_max_px: None,
             tonemap: Tonemap::Aces,
             grain: 0.01,
             aberration: 0.0004,
@@ -425,10 +418,6 @@ impl Village {
             res,
             scene,
             &self.opts.assets,
-            self.opts.photo.as_deref().map(|dir| look::Photos {
-                dir,
-                max_px: self.opts.photo_max_px,
-            }),
             self.opts.weather,
             night,
             self.opts.bump,
@@ -704,10 +693,8 @@ impl App for Village {
     }
 
     fn load_cpu(&mut self) -> Option<engine_sdk::LoadJob> {
-        let photo = self.opts.photo.clone();
-        let (max_px, weather) = (self.opts.photo_max_px, self.opts.weather);
+        let weather = self.opts.weather;
         Some(Box::new(move |progress| {
-            let photos = photo.as_deref().map(|dir| look::Photos { dir, max_px });
             // The materials' maps and the town's buildings are independent: two threads.
             let (looks, houses) = std::thread::scope(|sc| {
                 let h = sc.spawn(|| {
@@ -716,7 +703,7 @@ impl App for Village {
                     progress.finish_one();
                     h
                 });
-                (look::prebake(photos, weather, progress), h.join())
+                (look::prebake(weather, progress), h.join())
             });
             let houses = houses.map_err(|_| SdkError::App("the town builder panicked".into()))?;
             progress.check()?;

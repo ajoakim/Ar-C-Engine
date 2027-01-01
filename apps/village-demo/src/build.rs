@@ -192,7 +192,7 @@ impl Statics {
 /// Vertical faces get wall-space UVs: `u` is the distance along the wall plus a per-building
 /// offset over the wall bake's span (two periods, v1.26), `v` the height above the building's
 /// ground over its period, so the
-/// weathering of `texgen::weathered_wall` lies where it belongs (damp at the foot, streaks
+/// weathering of the wall texture lies where it belongs (damp at the foot, streaks
 /// higher up) and differs from building to building. Faces looking north (-z) take the shaded
 /// bake. The returned meshes are in the building's own frame, like the input: the walls by
 /// shade, then everything else with its UVs untouched.

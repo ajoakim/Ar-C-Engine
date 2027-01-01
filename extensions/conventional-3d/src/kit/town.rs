@@ -782,7 +782,7 @@ fn wall_face(
         m.cuboid(v(xa, yb - 0.05, 0.04), v(xb, yb, 0.062), 0.5);
     };
     // One house in three stands on a dressed stone footing; the damp foot of the others is drawn
-    // in the wall texture (`texgen::weathered_wall`, v1.25), not as geometry.
+    // in the wall texture (`texgen::street`), not as geometry.
     if ground && !look.stone_ground && hash01(look.seed, 150) > 0.66 {
         let d = out.on(Surface::Ashlar);
         let n = ((len / 0.6) as u32).max(1);
