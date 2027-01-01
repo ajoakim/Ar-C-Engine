@@ -35,7 +35,10 @@ for z in range(57, 10, -4):
 for p in [(0, 8), (-4, 5), (-7, 1), (-6, -4), (-3, -7), (2, -7), (6, -4), (7, 2), (4, 6)]:
     route.append((p[0], p[1], None))
 # North street to the church and back.
-north = [(4.0 + bend_x(float(z)), float(z)) for z in range(-12, -37, -4)]
+# Where the street swings east the east row's corners come within 1 m of the centre line (frame
+# 035 grazed a blank side wall): walk the west side of the swing.
+north = [(4.0 + bend_x(float(z)) - 0.9 * max(0.0, math.sin(PI * (z + 37.0) / 25.0)), float(z))
+         for z in range(-12, -37, -4)]
 route += [(x, z, None) for x, z in north]
 route += [(x, z, None) for x, z in reversed(north[:-1])]
 # West street to the gate and back.

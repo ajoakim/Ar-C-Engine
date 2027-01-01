@@ -10,7 +10,9 @@ use crate::world::{self, Kind, PLATEAU, Placed};
 /// Probe spacing in metres: a 5.4 m street holds two probes across it.
 pub const SPACING: f32 = 3.0;
 /// Probes along x, y, z.
-pub const DIMS: [u32; 3] = [42, 4, 40];
+// 50 along x reaches the barn at x = 72, which stood outside the grid and was lit by the sky alone
+// (its undersides black); 50 * 4 * 40 is under the volume cap.
+pub const DIMS: [u32; 3] = [50, 4, 40];
 /// Where probe (0, 0, 0) is: the town's south-west corner, 1.5 m over the cobbles.
 pub const ORIGIN: [f64; 3] = [-69.0, PLATEAU as f64 + 1.5, -54.0];
 /// Metres over which the volume fades out beyond its edge.

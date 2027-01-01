@@ -1095,20 +1095,42 @@ pub fn plaster_wall(size: u32, seed: u32) -> MaterialMaps {
         let und = fbm(u, v, 10, 10, 3, seed ^ 0x16) - 0.5;
         let h = 0.0012 * sand + 0.0025 * trowel + 0.0010 * sweep + 0.0006 * grain + 0.008 * und;
         // Rain streaks: columns 12.5 cm wide, some active, hard side edges, fading downwards.
+        // Each streak has its own width (2 to 9 cm), length (0.3 to 2.4 m) and strength.
         let col = (u * 32.0).floor() as i32;
-        if hash(col, 1, seed ^ 0x70) < 0.22 {
+        if hash(col, 1, seed ^ 0x70) < 0.3 {
             let xc = (col as f32 + 0.3 + 0.4 * hash(col, 2, seed ^ 0x70)) / 32.0;
-            let w = 0.03 + 0.05 * hash(col, 3, seed ^ 0x70);
+            let w = 0.02 + 0.07 * hash(col, 3, seed ^ 0x70);
             let across = (w * 0.5 - ((u - xc) * PLASTER_TILE_M).abs()).max(-1.0);
             let start = hash(col, 4, seed ^ 0x70);
-            let len = (0.4 + 1.1 * hash(col, 5, seed ^ 0x70)) / PLASTER_TILE_M;
+            let len = (0.3 + 2.1 * hash(col, 5, seed ^ 0x70).powi(2)) / PLASTER_TILE_M;
+            let power = 0.5 + 1.1 * hash(col, 6, seed ^ 0x70);
             let t = (v - start).rem_euclid(1.0) / len;
             if t < 1.0 {
                 let head =
                     smooth(((v - start).rem_euclid(1.0) * PLASTER_TILE_M / 0.15).clamp(0.0, 1.0));
-                tone *= 1.0 - (0.10 - 0.07 * t) * head * edge(across, texel);
+                tone *= 1.0 - (0.10 - 0.07 * t) * power * head * edge(across, texel);
             }
         }
+        // Broad soft weather stains, 25 to 40 cm wide, feathered (runoff from a sill or a gutter).
+        let wcol = (u * 12.0).floor() as i32;
+        if hash(wcol, 1, seed ^ 0x71) < 0.2 {
+            let xc = (wcol as f32 + 0.5) / 12.0;
+            let w = 0.25 + 0.15 * hash(wcol, 3, seed ^ 0x71);
+            let across = 1.0 - (((u - xc) * PLASTER_TILE_M).abs() / (w * 0.5)).min(1.0);
+            let start = hash(wcol, 4, seed ^ 0x71);
+            let len = (0.8 + 1.7 * hash(wcol, 5, seed ^ 0x71)) / PLASTER_TILE_M;
+            let t = (v - start).rem_euclid(1.0) / len;
+            if t < 1.0 {
+                tone *= 1.0 - 0.07 * (1.0 - t) * smooth(across);
+            }
+        }
+        // Grime at the foot (splash and damp): the wall's ground is the bottom of the tile (`v`
+        // near 1). The top edge is ragged, 45 cm to 1 m up, and the lowest 20 cm are darkest.
+        let above = (1.0 - v) * PLASTER_TILE_M;
+        let reach = 0.45 + 0.55 * fbm(u, 0.37, 9, 9, 3, seed ^ 0x90);
+        let grime = (1.0 - smooth((above / reach).clamp(0.0, 1.0)))
+            * (0.75 + 0.5 * lnoise(u * 400.0, v * 400.0, seed ^ 0x91));
+        tone *= 1.0 - 0.26 * grime;
         let mut t = Tx::new(scale([base; 3], tone));
         t.h = h;
         t.r = 0.9 + 0.06 * sand;

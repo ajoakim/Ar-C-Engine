@@ -354,7 +354,7 @@ fn def(s: Surface) -> Def {
         Surface::PaintedIron => d(
             "steel",
             Src::Flat,
-            lin8(34.0, 40.0, 38.0),
+            lin8(68.0, 78.0, 72.0),
             0.34,
             0.0,
             [0.0; 3],
@@ -778,6 +778,9 @@ pub struct Looks {
     pub mud: MaterialId,
     /// The footpaths: sand with an alpha ramp to the edges (blended pass).
     pub path: MaterialId,
+    /// The worn earth along the kerbs: the footpath's sand, darker and browner, so it reads as soil
+    /// under the grass and not as a sand strip.
+    pub verge: MaterialId,
     /// Wind strength the village was built with (v1.31): the sway of the ground cover is fixed
     /// in its materials, like that of the trees.
     pub wind: f32,
@@ -1028,7 +1031,7 @@ pub fn build(
             if std::ptr::eq(state, &burnt) {
                 // Soot over the char: charcoal, not black, so the maps' relief still catches the
                 // light (the surface library has darkened the albedo already).
-                tint = tint.map(|t| t * 0.95);
+                tint = tint.map(|t| t * 1.6);
             }
             if weather == Weather::Snow && s == Surface::Paving {
                 // A dusting of snow on the cobbles: lighter, matt.
@@ -1386,28 +1389,31 @@ pub fn build(
         base_color_texture: Some(mid),
         ..Material::default()
     })?;
-    let path_tex = path_texture();
-    let pid = res.create_pbr_material(&PbrMaterialDesc {
-        alpha_cutoff: 0.0,
-        parallax: 0.0,
-        sway: 0.0,
-        anti_tile: 0.0,
-        detail: 0.0,
-        detail_metres: [1.0, 1.0],
-        casts_shadow: false,
-        label: "footpath",
-        base: map(&path_tex),
-        normal: None,
-        orm: None,
-        roughness: 0.92 * gr,
-        metallic: 0.0,
-        clearcoat: 0.0,
-        clearcoat_roughness: 0.1,
-        reflectance: 0.5,
-        normal_strength: 1.0,
-        occlusion_strength: 1.0,
-        emissive: [0.0; 3],
-    })?;
+    let blended = |res: &mut Resources<'_>, tex: &ImportedTexture, label| {
+        res.create_pbr_material(&PbrMaterialDesc {
+            alpha_cutoff: 0.0,
+            parallax: 0.0,
+            sway: 0.0,
+            anti_tile: 0.0,
+            detail: 0.0,
+            detail_metres: [1.0, 1.0],
+            casts_shadow: false,
+            label,
+            base: map(tex),
+            normal: None,
+            orm: None,
+            roughness: 0.92 * gr,
+            metallic: 0.0,
+            clearcoat: 0.0,
+            clearcoat_roughness: 0.1,
+            reflectance: 0.5,
+            normal_strength: 1.0,
+            occlusion_strength: 1.0,
+            emissive: [0.0; 3],
+        })
+    };
+    let pid = blended(res, &path_texture(false), "footpath")?;
+    let vid = blended(res, &path_texture(true), "verge")?;
     let path = scene.add_material(Material {
         base_color: if snow {
             [0.8, 0.82, 0.88, 1.0]
@@ -1415,6 +1421,16 @@ pub fn build(
             [gt[0] * 1.15, gt[1] * 1.15, gt[2] * 1.15, 1.0]
         },
         base_color_texture: Some(pid),
+        alpha_blend: true,
+        ..Material::default()
+    })?;
+    let verge = scene.add_material(Material {
+        base_color: if snow {
+            [0.8, 0.82, 0.88, 1.0]
+        } else {
+            [gt[0] * 0.62, gt[1] * 0.6, gt[2] * 0.5, 1.0]
+        },
+        base_color_texture: Some(vid),
         alpha_blend: true,
         ..Material::default()
     })?;
@@ -1431,13 +1447,15 @@ pub fn build(
         ground,
         mud,
         path,
+        verge,
         wind,
     })
 }
 
 /// The footpath's map: grainy sand with pebbles, `u` across the path. Alpha is 1 over the middle
-/// and falls smoothly to 0 at both edges, so the dirt fades into the meadow.
-fn path_texture() -> ImportedTexture {
+/// and falls smoothly to 0 at both edges, so the dirt fades into the meadow. `verge` breaks the
+/// cover into patches for the worn strip beside a kerb.
+fn path_texture(verge: bool) -> ImportedTexture {
     const N: u32 = 64;
     let mut rgba8 = Vec::with_capacity((N * N * 4) as usize);
     for y in 0..N {
@@ -1451,7 +1469,13 @@ fn path_texture() -> ImportedTexture {
             let k = (0.8 + 0.4 * g) * peb;
             let s = (2.0 * (x as f32 + 0.5) / N as f32 - 1.0).abs();
             let t = ((1.0 - s) / 0.45).clamp(0.0, 1.0);
-            let a = t * t * (3.0 - 2.0 * t);
+            let mut a = t * t * (3.0 - 2.0 * t);
+            if verge {
+                // Broken cover: earth showing through the grass in patches of about 10 cm, at most
+                // two thirds opaque, so the grass and its tufts still read between them.
+                let patch = hash01(0x7E, (y / 3) * N + x / 3);
+                a *= 0.66 * (0.25 + 1.1 * patch).min(1.0);
+            }
             for c in [176.0, 142.0, 98.0] {
                 rgba8.push((c * k).min(255.0) as u8);
             }

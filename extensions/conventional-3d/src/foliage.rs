@@ -183,10 +183,10 @@ impl Builder {
                     .collect()
             };
             let pos = |(x, y): (f32, f32), back: f32| {
-                // Tips hang back by 0.15 r, the notches by 0.05 r: the cup.
+                // Tips hang back by 0.26 r, the notches by 0.11 r: a real cup, not a star laid flat.
                 let rho = x.hypot(y) / r;
                 let dip = if ring {
-                    -0.15 * r * (rho - 0.2).max(0.0)
+                    -0.32 * r * (rho - 0.2).max(0.0)
                 } else {
                     0.0
                 };

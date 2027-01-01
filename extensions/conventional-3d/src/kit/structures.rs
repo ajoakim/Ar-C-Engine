@@ -247,7 +247,7 @@ pub fn pergola(len: f32, seed: u32) -> Parts {
     }
     // Roses: leaf clumps up each post and along the top, with pink blooms among them.
     let mut k = 0u32;
-    let mut clump = |out: &mut Parts, c: Vec3, size: f32, floor: f32| {
+    let mut clump = |out: &mut Parts, c: Vec3, size: f32, floor: f32, ceil: f32| {
         let r = |j: u32| hash01(seed, k * 11 + j);
         let s = size * (0.9 + 0.7 * r(0));
         let mut c = c + v(r(1) - 0.5, r(2) - 0.5, r(3) - 0.5) * 0.18;
@@ -255,7 +255,10 @@ pub fn pergola(len: f32, seed: u32) -> Parts {
         // blooms among them opening outward (cups of petals, never a flat dome).
         let mut blob = MeshBuilder::new();
         let squash = 0.8 + 0.4 * r(4);
-        c.y = c.y.max(clump_centre_above(floor, s, squash));
+        // Above `floor` (the rafters) and under `ceil` (the cross beams a post column stops below).
+        c.y =
+            c.y.max(clump_centre_above(floor, s, squash))
+                .min(ceil - 0.62 * s * squash);
         blob.revolve(
             Vec3::ZERO,
             &(0..=8)
@@ -286,17 +289,23 @@ pub fn pergola(len: f32, seed: u32) -> Parts {
         let x = xs(i);
         for z in [-w * 0.5, w * 0.5] {
             for j in 0..9 {
-                clump(&mut out, v(x, 0.15 + j as f32 * 0.26, z), 0.3, f32::MIN);
+                clump(
+                    &mut out,
+                    v(x, 0.15 + j as f32 * 0.26, z),
+                    0.3,
+                    f32::MIN,
+                    h - 0.03,
+                );
             }
         }
     }
     for i in 0..=n * 3 {
         let x = -len * 0.5 + len * i as f32 / (n * 3) as f32;
         for z in [-w * 0.5, w * 0.5] {
-            clump(&mut out, v(x, h + 0.2, z), 0.32, RAFTER_TOP);
+            clump(&mut out, v(x, h + 0.2, z), 0.32, RAFTER_TOP, f32::MAX);
         }
         if i % 2 == 0 {
-            clump(&mut out, v(x, h + 0.3, 0.0), 0.26, RAFTER_TOP);
+            clump(&mut out, v(x, h + 0.3, 0.0), 0.26, RAFTER_TOP, f32::MAX);
         }
     }
     out

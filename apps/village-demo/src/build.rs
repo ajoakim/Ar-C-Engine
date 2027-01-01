@@ -1703,6 +1703,54 @@ pub fn assemble(
             RenderItem::new(mesh, WorldPos::new(root, DVec3::ZERO)?).with_material(looks.path),
         );
     }
+    // The verge: a band of worn earth along each kerb, 1.3 m wide with wandering edges that fade
+    // into the meadow (the same blended pass as the footpaths), so the grass does not stop at the
+    // kerb in a ruled line. It runs only where the strip beside the kerb is meadow (`verge`): not
+    // across a junction, a doorstep or a footpath.
+    {
+        let mut m = MeshBuilder::new();
+        let mut seed = 101u32;
+        for st in world::streets() {
+            for side in [-1.0f32, 1.0] {
+                let mut run: Vec<[f32; 2]> = Vec::new();
+                let mut flush = |run: &mut Vec<[f32; 2]>, seed: &mut u32| {
+                    if run.len() >= 5 {
+                        *seed += 2;
+                        m.append_at(
+                            &kit::worn_path(run, 1.3, *seed, 3.0, 0.07, &world::paved_ground),
+                            Vec3::ZERO,
+                        );
+                    }
+                    run.clear();
+                };
+                for w in st.points.windows(2) {
+                    let d = [w[1][0] - w[0][0], w[1][1] - w[0][1]];
+                    let l = d[0].hypot(d[1]).max(1e-4);
+                    let n = [-d[1] / l * side, d[0] / l * side];
+                    for k in 0..l.ceil() as u32 {
+                        let t = k as f32 / l;
+                        let off = st.width * 0.5 + 0.65;
+                        let p = [
+                            w[0][0] + d[0] * t + n[0] * off,
+                            w[0][1] + d[1] * t + n[1] * off,
+                        ];
+                        if world::verge(p[0], p[1]) && !world::at_wall_foot(p[0], p[1], 1.1) {
+                            run.push(p);
+                        } else {
+                            flush(&mut run, &mut seed);
+                        }
+                    }
+                }
+                flush(&mut run, &mut seed);
+            }
+        }
+        if !m.indices.is_empty() {
+            let mesh = res.create_lit_mesh("verge", &m.vertices, &m.indices)?;
+            scene.items.push(
+                RenderItem::new(mesh, WorldPos::new(root, DVec3::ZERO)?).with_material(looks.verge),
+            );
+        }
+    }
     // The bank: a strip of wet earth along the waterline, so the water meets the ground in a
     // shore and not at a straight pale edge (fixlist 091, 094, 132).
     {
