@@ -11,6 +11,7 @@ pub mod flight_path;
 pub mod free_flight;
 pub mod lookahead;
 pub mod overlay_snapshot;
+mod rocks;
 mod settings_menu;
 pub mod stream_bench;
 pub mod telemetry;
@@ -882,6 +883,8 @@ pub struct PlanetaryApp {
     generated_ice: bool,
     /// The generated planet is a desert: clouds forced off, thin profile-coloured atmosphere on.
     generated_desert: Option<PlanetProfile>,
+    /// Boulders near the ground (rocky airless worlds only).
+    rocks: Option<rocks::Rocks>,
     /// Post-processing settings sent to the scene every frame (`None`: render straight).
     post: Option<engine_sdk::PostSettings>,
     /// Cloud layer template (time is filled per frame); `None` is a clear sky.
@@ -1038,6 +1041,11 @@ impl PlanetaryApp {
             // Desert has no clouds; the atmosphere and haze stay on (thin butterscotch sky).
             settings.clouds = false;
         }
+        let rocks = settings
+            .generated
+            .filter(|g| g.archetype == Archetype::RockyAirless)
+            .map(|_| rocks::Rocks::new(&settings.terrain))
+            .transpose()?;
         let mut terrain_cfg = settings.terrain.clone();
         terrain_cfg.adaptive |= settings.adaptive_streaming;
         terrain_cfg.diagnostics |= settings.diagnostics;
@@ -1113,6 +1121,7 @@ impl PlanetaryApp {
             generated_airless,
             generated_ice,
             generated_desert,
+            rocks,
             post: settings.post.then(|| post_cfg.clone()),
             clouds: settings.clouds.then(|| clouds_cfg.clone()),
             post_cfg,
@@ -1827,6 +1836,9 @@ impl App for PlanetaryApp {
         scene: &mut SceneState,
     ) -> Result<(), SdkError> {
         self.terrain.setup(resources, scene)?;
+        if let Some(rocks) = &mut self.rocks {
+            rocks.setup(resources, scene)?;
+        }
         if let Some(p) = &scene.startup.present {
             self.startup_lines.push(("present mode", p.active.clone()));
         }
@@ -1973,6 +1985,12 @@ impl App for PlanetaryApp {
             _ => None,
         };
         self.apply_camera(scene);
+        if self.rocks.is_some() {
+            let alt = self.camera.altitude(&|d| self.terrain.surface_radius_at(d));
+            if let Some(rocks) = &mut self.rocks {
+                rocks.update(self.camera.position(), alt, scene);
+            }
+        }
         self.update_title(dt, scene);
         if let Some(view) = View::new(self.camera.position(), self.viewport_h, TAN_HALF_FOV_Y) {
             // Conservative aspect: never narrower than 16:9 so culling cannot clip visible edges.

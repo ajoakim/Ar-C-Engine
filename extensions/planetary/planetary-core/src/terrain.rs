@@ -1208,6 +1208,11 @@ impl PlanetTerrain {
         s
     }
 
+    /// Seed of the crater layer; the boulder scatter (ADR-0179) is hashed off it.
+    pub(crate) fn crater_seed(&self) -> u64 {
+        self.seeds.craters
+    }
+
     /// Seeded strength of the airless maria-versus-highland albedo contrast (0.8..1.2 of the base).
     pub(crate) fn airless_maria_k(&self) -> f64 {
         use engine_sdk::procedural::{splitmix64, unit_f64};
