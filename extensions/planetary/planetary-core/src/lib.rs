@@ -17,6 +17,7 @@ pub use mapping::{
     patch_corner_dirs, vertex_dir,
 };
 pub mod basins;
+pub mod boulders;
 pub mod cell_payload;
 pub mod craters;
 pub mod gpu_cell;

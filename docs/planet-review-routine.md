@@ -43,6 +43,7 @@ three seeds and fix mismatches before closing a phase.
 - Black sky with stars; no haze, clouds, blue limb or glow.
 - Sharp terminator; the unlit side is black.
 - No cracks or seams at the limb; no per-cell tone steps.
+- Boulders near the ground (`ARC_GEN_ALT_M` 3, 20 and 200 with the `near_surface` and `terminator` poses): lit faces at low sun, sitting on the ground, none glowing on shadowed slopes (ADR-0179).
 
 ## Checklist: desert
 
