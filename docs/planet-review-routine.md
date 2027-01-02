@@ -61,4 +61,4 @@ three seeds and fix mismatches before closing a phase.
 - Few, shallow, flat-floored craters (only the two large size classes); a wide smooth plain between features.
 - A visible specular highlight on the lit disc from orbit. Check it by A/B: set `ICE_SPECULAR` to 0 in `planetary-app/src/lib.rs`, render the orbit pose and compare; white Lambert shading alone is easy to mistake for it.
 - No atmosphere: black sky with stars at every pose, no haze, glow or blue limb; sharp terminator with a black night side.
-- The near-surface pose is a plain unless a line passes under it; use `ARC_GEN_ALT_M=40000` on seed 4 to see a ridge band at the horizon.
+- The near-surface pose is a white-blue plain crossed by cracks and double ridges at several scales (ADR-0178), with no visible grid or repetition; large lineae appear only if a line passes under it; use `ARC_GEN_ALT_M=40000` on seed 4 to see a ridge band at the horizon.
