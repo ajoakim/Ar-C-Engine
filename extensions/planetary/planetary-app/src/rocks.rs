@@ -20,9 +20,6 @@ use planetary_terrain::{PALETTE_W, TerrainConfig, palette_rgba8_airless};
 const VARIANTS: usize = 3;
 /// Rock height over width.
 const SQUASH: f32 = 0.7;
-/// Albedo of a rock on ground facing away from the sun, over its lit albedo: the engine has no
-/// terrain cast shadows on rocks, and a lit rock on a black slope reads as floating.
-const SHADED_ALBEDO: f32 = 0.06;
 /// Rocks are sorted into lit and shaded again when the sun has turned this far (cosine, 0.5 deg).
 const SUN_STEP_COS: f64 = 0.999_962;
 
@@ -50,8 +47,7 @@ pub(crate) struct Rocks {
     seed: u64,
     settle: bool,
     shapes: Vec<Shape>,
-    /// Lit and shaded rock.
-    materials: Option<[MaterialId; 2]>,
+    material: Option<MaterialId>,
     tiers: [Tier; BOULDER_TIERS.len()],
 }
 
@@ -64,7 +60,7 @@ impl Rocks {
             seed: cfg.world_seed,
             settle: cfg.settle_each_frame,
             shapes: Vec::new(),
-            materials: None,
+            material: None,
             tiers: Default::default(),
         })
     }
@@ -81,15 +77,20 @@ impl Rocks {
         let mid = palette.len() / row / 2;
         let texel = palette[mid * row + 4 * (PALETTE_W as usize * 2 / 3)];
         let g = ((f32::from(texel) / 255.0 + 0.055) / 1.055).powf(2.4);
-        let mut rock = |g: f32| {
-            scene.add_material(Material {
-                base_color: [g, g, g, 1.0],
-                ..Material::default()
-            })
-        };
-        self.materials = Some([rock(g)?, rock(g * SHADED_ALBEDO)?]);
-        for v in 0..VARIANTS {
-            let vertices = rock_mesh(v as u64);
+        self.material = Some(scene.add_material(Material {
+            base_color: [g, g, g, 1.0],
+            ..Material::default()
+        })?);
+        // The second set is for rocks on ground facing away from the sun: every normal is the
+        // ground's, so like that ground they get no direct light, only the bounce (the engine has
+        // no terrain cast shadows on instances, and a lit rock on a black slope reads as floating).
+        for bucket in 0..2 * VARIANTS {
+            let mut vertices = rock_mesh((bucket % VARIANTS) as u64);
+            if bucket >= VARIANTS {
+                for v in &mut vertices {
+                    v.normal = [0.0, 1.0, 0.0];
+                }
+            }
             let indices: Vec<u32> = (0..vertices.len() as u32).collect();
             let mesh = resources.create_lit_mesh("boulder", &vertices, &indices)?;
             let (centre, radius) = engine_sdk::bounding_sphere(vertices.iter().map(|v| v.position));
@@ -105,7 +106,7 @@ impl Rocks {
     /// Starts and collects placement jobs for the eye at `position`, `altitude_m` above the
     /// ground, and puts the current rocks into the scene.
     pub(crate) fn update(&mut self, position: DVec3, altitude_m: f64, scene: &mut SceneState) {
-        let Some(materials) = self.materials else {
+        let Some(material) = self.material else {
             return;
         };
         let radius = self.terrain.params().radius;
@@ -118,7 +119,10 @@ impl Rocks {
                 let step = tier.range_m / 12.0;
                 (d - dir).length() * radius > step || (a - altitude_m).abs() > step
             });
-            if moved && t.job.is_none() {
+            if altitude_m >= tier.range_m {
+                // Too high for this tier: drop its rocks, no worker.
+                *t = Tier::default();
+            } else if moved && t.job.is_none() {
                 t.at = Some((dir, altitude_m));
                 let terrain = Arc::clone(&self.terrain);
                 t.job = Some(std::thread::spawn(move || {
@@ -158,10 +162,10 @@ impl Rocks {
                     .collect();
             }
             for (bucket, items) in &t.items {
-                let s = self.shapes[bucket % VARIANTS];
+                let s = self.shapes[*bucket];
                 scene.instances.push(InstanceBatch {
                     mesh: s.mesh,
-                    material: materials[bucket / VARIANTS],
+                    material,
                     bound_center: s.centre,
                     bound_radius: s.radius,
                     items: Arc::clone(items),
@@ -172,9 +176,9 @@ impl Rocks {
     }
 }
 
-/// Upright on the ground, turned by the rock's own heading.
+/// Square to the ground, turned by the rock's own heading.
 fn transform(r: &Boulder, position: WorldPos) -> InstanceTransform {
-    let up = r.position.normalize().as_vec3();
+    let up = r.ground_normal.as_vec3();
     let yaw = (unit_f64(splitmix64(r.bits)) * std::f64::consts::TAU) as f32;
     InstanceTransform {
         position,
