@@ -550,6 +550,10 @@ pub trait RenderBackend {
     /// to the target exactly as before). Backends without post support ignore it.
     fn set_post(&mut self, _post: Option<&PostSettings>) {}
 
+    /// Set the world-fixed surface detail of following submits (`None`, the default, draws none).
+    /// Backends without a lit shader ignore it.
+    fn set_surface_cracks(&mut self, _cracks: Option<&crate::SurfaceCracks>) {}
+
     /// Stage the text drawn over the next submitted frame (ADR-0096). Backends without a text pass
     /// ignore it.
     fn set_text(&mut self, _text: &crate::TextBatch) {}

@@ -359,6 +359,7 @@ pub struct WgpuBackend {
     draw_cull_vp: Option<engine_render::Mat4>,
     pipelines: HashMap<PipelineId, PipelineEntry>,
     post: Option<PostSettings>,
+    surface_cracks: Option<engine_render::SurfaceCracks>,
     post_chain: Option<PostChain>,
     /// Grade, TAA and upscale passes after the composite (Phase 27), built on first use.
     finish: Option<crate::finish::FinishChain>,
@@ -891,6 +892,7 @@ impl WgpuBackend {
             draw_cull_vp: None,
             pipelines: HashMap::new(),
             post: None,
+            surface_cracks: None,
             post_chain: None,
             finish: None,
             oit: None,
@@ -2207,6 +2209,11 @@ impl WgpuBackend {
                 u.light_color[3] = engine_render::WindSettings::uniform_value(
                     self.post.as_ref().and_then(|p| p.wind.as_ref()),
                 );
+                if let Some(c) = &self.surface_cracks {
+                    let ([x, y, z], [r, g, b]) = (c.anchor, c.tint);
+                    u.cracks = [x, y, z, c.strength];
+                    u.crack_tint = [r, g, b, 0.0];
+                }
                 u
             }),
         );
@@ -3604,6 +3611,10 @@ impl RenderBackend for WgpuBackend {
 
     fn size(&self) -> (u32, u32) {
         self.size
+    }
+
+    fn set_surface_cracks(&mut self, cracks: Option<&engine_render::SurfaceCracks>) {
+        self.surface_cracks = cracks.copied();
     }
 
     fn set_post(&mut self, post: Option<&PostSettings>) {

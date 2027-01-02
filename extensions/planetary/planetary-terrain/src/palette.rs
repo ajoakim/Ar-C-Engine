@@ -314,8 +314,8 @@ pub fn palette_rgba8_ice(seed: u64) -> Vec<u8> {
     use engine_sdk::procedural::{splitmix64, unit_f64};
     const BLUE: [f64; 3] = [204.0, 222.0, 246.0];
     const WHITE: [f64; 3] = [246.0, 249.0, 252.0];
-    const TAN: [f64; 3] = [226.0, 202.0, 188.0];
-    const BROWN: [f64; 3] = [178.0, 136.0, 112.0];
+    const TAN: [f64; 3] = [214.0, 200.0, 206.0];
+    const BROWN: [f64; 3] = [158.0, 118.0, 122.0];
     let knot = |i: u64| 0.08 * unit_f64(splitmix64(seed ^ splitmix64(0x0001_CE00 + i))) - 0.04;
     let offs: Vec<f64> = (0..PALETTE_H_V2)
         .map(|r| {

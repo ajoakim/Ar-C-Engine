@@ -158,6 +158,25 @@ impl Default for MaterialTable {
     }
 }
 
+/// World-fixed cracked-surface detail of the lit textured (non-PBR) draws (ADR-0178): grooves with
+/// raised lips at several scales, each fading out once it is under a few pixels, evaluated per
+/// fragment from the world position modulo [`SurfaceCracks::PERIOD_M`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SurfaceCracks {
+    /// Camera world position modulo [`SurfaceCracks::PERIOD_M`] per axis, refreshed every frame
+    /// (added to the camera-relative position it gives a world-fixed coordinate).
+    pub anchor: [f32; 3],
+    /// Depth of the grooves and relief (`0..=1`; 0 draws nothing).
+    pub strength: f32,
+    /// Linear RGB factor on the albedo near the camera (all scales visible), fading with distance.
+    pub tint: [f32; 3],
+}
+
+impl SurfaceCracks {
+    /// Repeat length of the pattern in metres.
+    pub const PERIOD_M: f64 = 131_072.0;
+}
+
 /// Directional light. `direction` is the unit vector the light travels (light -> scene).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DirectionalLight {

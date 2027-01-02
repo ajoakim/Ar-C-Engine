@@ -1,4 +1,4 @@
-struct Frame { light_dir: vec4<f32>, light_color: vec4<f32>, ambient: vec4<f32>, fog: vec4<f32> };
+struct Frame { light_dir: vec4<f32>, light_color: vec4<f32>, ambient: vec4<f32>, fog: vec4<f32>, cracks: vec4<f32>, crack_tint: vec4<f32> };
 struct Draw { mvp: mat4x4<f32>, model: mat4x4<f32>, normal: mat3x3<f32>, base_color: vec4<f32>, params: vec4<f32> };
 @group(0) @binding(0) var<uniform> frame: Frame;
 // Extra lights and cascaded sun shadows (Phase 25, ADR-0037). `lights.count.x` is 0 and
@@ -1030,13 +1030,75 @@ fn main_pbr(i: VsOut) -> vec4<f32> {
   return color;
 }
 
+// World-fixed cracked surface (ADR-0178, `engine_render::SurfaceCracks`): crossing families of
+// long double ridges. A family is the planes where `dot(anch, k) / PERIOD` (integer `k`, so the
+// period holds) bent by a periodic noise is a whole number. `x` is the signed distance from such a
+// plane along the surface in ridge half-widths, the height is `lip(x) - groove(x)` and its slope
+// tilts the normal. A family fades out when its half-width falls under a few pixels, so nothing
+// aliases and far views are unchanged, and where its plane lies flat along the surface.
+struct Cracked { alb: vec3<f32>, n: vec3<f32> };
+fn cracked(rel: vec3<f32>, n0: vec3<f32>, alb0: vec3<f32>) -> Cracked {
+  let px = max(length(dpdx(rel)), length(dpdy(rel)));
+  let anch = rel + frame.cracks.xyz;
+  var waves = array<vec3<f32>, 6>(
+    vec3<f32>(29.0, -17.0, 31.0), vec3<f32>(-23.0, -37.0, 19.0), vec3<f32>(61.0, 83.0, -47.0),
+    vec3<f32>(-52.0, 97.0, 41.0), vec3<f32>(211.0, 150.0, -206.0), vec3<f32>(-520.0, 310.0, 620.0));
+  // Noise cells of the bend and of the patches (powers of two).
+  var cells = array<i32, 6>(64, 64, 128, 128, 512, 1024);
+  var alb = alb0;
+  var tilt = vec3<f32>(0.0);
+  for (var i = 0; i < 6; i = i + 1) {
+    let k = waves[i] / PERIOD;
+    let c = cells[i];
+    let per_m = f32(c) / PERIOD;
+    let half_w = 0.035 / length(k);
+    let t = k - n0 * dot(k, n0);
+    var w = smoothstep(0.7 * px, 2.5 * px, half_w) * frame.cracks.w * smoothstep(0.25, 0.6, length(t) / length(k));
+    if (w <= 0.002) {
+      continue;
+    }
+    // Broken up: each ridge comes and goes along its length.
+    w = w * smoothstep(0.35, 0.65, vnoise(anch * (0.5 * per_m), c / 2, 431u + u32(i)).x);
+    let bend = vnoise(anch * per_m, c, 401u + u32(i));
+    let jag = vnoise(anch * (4.0 * per_m), c * 4, 411u + u32(i));
+    let phase = dot(anch, k) + 0.9 * bend.x + 0.12 * jag.x;
+    var g = k + (0.9 * bend.yzw + 0.48 * jag.yzw) * per_m;
+    g = g - n0 * dot(g, n0);
+    let gl = max(length(g), 0.5 * length(k));
+    let x = (fract(phase + 0.5) - 0.5) / (gl * half_w);
+    let q = (abs(x) - 1.0) / 0.7;
+    let lip = max(1.0 - q * q, 0.0);
+    let groove = max(1.0 - 4.0 * x * x, 0.0);
+    let slope = -4.0 * q * lip / 0.7 * sign(x) + 16.0 * x * groove;
+    tilt = tilt + (g / gl) * (slope * w * 0.12);
+    // Deep blue in the groove, brighter fresh ice on the lips.
+    alb = alb * mix(vec3<f32>(1.0), vec3<f32>(0.5, 0.68, 0.9), w * groove * groove);
+    alb = alb * (1.0 + 0.08 * w * lip * lip);
+  }
+  let near = 1.0 - smoothstep(20.0, 400.0, px);
+  alb = alb * mix(vec3<f32>(1.0), frame.crack_tint.rgb, near);
+  let tl = length(tilt);
+  if (tl > 0.8) {
+    tilt = tilt * (0.8 / tl);
+  }
+  var out: Cracked;
+  out.alb = alb;
+  out.n = normalize(n0 - tilt);
+  return out;
+}
+
 fn main_lit(i: VsOut) -> vec4<f32> {
   if (pbr.b.w > 0.5) {
     return main_pbr(i);
   }
-  let n = normalize(i.nrm) * g_side;
+  var n = normalize(i.nrm) * g_side;
+  var albedo = textureSample(base_tex, base_smp, i.uv) * draw.base_color;
+  if (frame.cracks.w > 0.0) {
+    let c = cracked(i.rel, n, albedo.rgb);
+    n = c.n;
+    albedo = vec4<f32>(c.alb, albedo.a);
+  }
   let ndl = max(dot(n, -frame.light_dir.xyz), 0.0);
-  let albedo = textureSample(base_tex, base_smp, i.uv) * draw.base_color;
   var direct = frame.light_color.xyz * ndl;
   if (shadow.params.x > 0.5 && ndl > 0.0) {
     direct = direct * sun_scale(sun_visibility(i.rel, n, ndl));

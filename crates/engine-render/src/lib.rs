@@ -160,6 +160,7 @@ pub use promotion::{
 pub use residency::{Granted, SlotConfig, SlotDenied, SlotId, SlotTable};
 pub use resources::{BufferInfo, ResourceTable, TextureInfo, validate_texture_data};
 pub use scene::{DrawItem, RenderItem, RenderScene, extract};
+pub use material::SurfaceCracks;
 pub use shadow::{
     CameraFrustum, Cascade, CascadeAnchor, ContactShadowSettings, MAX_CASCADES, ShadowCache,
     ShadowFrame, ShadowSettings, anchor_cascade, build_shadow_frame, build_shadow_frame_cached,

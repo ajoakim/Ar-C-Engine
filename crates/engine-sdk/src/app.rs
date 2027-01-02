@@ -74,6 +74,8 @@ pub struct SceneState {
     pub materials: MaterialTable,
     /// The directional light.
     pub light: DirectionalLight,
+    /// World-fixed cracked-surface detail of the lit draws (`None`, the default, draws none).
+    pub surface_cracks: Option<engine_render::SurfaceCracks>,
     /// Extra lights (directional, point, spot; at most `MAX_POOL_LIGHTS`) in addition to `light`, the
     /// primary sun that casts shadows. Empty by default.
     pub lights: Vec<engine_render::Light>,
@@ -179,6 +181,7 @@ impl SceneState {
             clear_color: [0.02, 0.02, 0.05, 1.0],
             materials: MaterialTable::new(),
             light: DirectionalLight::default(),
+            surface_cracks: None,
             lights: Vec::new(),
             clusters: engine_render::ClusterSettings::default(),
             local_shadows: engine_render::LocalShadowSettings::default(),
