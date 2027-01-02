@@ -33,9 +33,9 @@ fn kepler_residual_is_zero() {
 }
 
 /// JPL Horizons vectors (ecliptic J2000, km) at J2000 and 2025-01-01, retrieved 2027-01-01:
-/// planets (and the Earth-Moon barycentre) from the Sun, the Moon from the Earth. Neptune is from
-/// the solar system barycentre: the Sun moves about 1e6 km around it, and only that reference
-/// matches Table 1's 10 arcsec for Neptune (from the Sun the model is 1.1e6 km off).
+/// planets (and the Earth-Moon barycentre) from the Sun, the Moon from the Earth. Uranus and
+/// Neptune are from the solar system barycentre: the Sun moves about 1e6 km around it, and Table 1
+/// reaches its stated accuracy for them only from there (from the Sun both are about 1.1e6 km off).
 #[rustfmt::skip]
 const HORIZONS: [(&str, [f64; 3], [f64; 3]); 9] = [
     ("Mercury", [-1.946172635585372e7, -6.691_327_526_352_4e7, -3.679854343749542e6],
@@ -50,15 +50,15 @@ const HORIZONS: [(&str, [f64; 3], [f64; 3]); 9] = [
                 [1.579_803_698_060_46e8, 7.437186577256843e8, -6.623904060887098e6]),
     ("Saturn",  [9.583853589157217e8, 9.828_562_829_593_28e8, -5.521297969875515e7],
                 [1.415355518365981e9, -2.639826048440139e8, -5.174237302775937e7]),
-    ("Uranus",  [2.158974819682819e9, -2.054625536492441e9, -3.562550141265011e7],
-                [1.661079227916914e9, 2.407700523310953e9, -1.259589135921335e7]),
+    ("Uranus",  [2.157907112723417e9, -2.055043811740037e9, -3.559463949961483e7],
+                [1.660221941282016e9, 2.406965914394302e9, -1.256903703858864e7]),
     ("Neptune", [2.513978816984908e9, -3.739_132_842_893_97e9, 1.906307876980734e7],
                 [4.469116493544512e9, -9.560795004941645e7, -1.010264792780728e8]),
     ("Moon",    [-2.916083841877129e5, -2.749797416731504e5, 3.627119662699287e4],
                 [1.520523605713538e5, -3.488036665045074e5, -3.066409317095052e4]),
 ];
 
-/// JPL's approximate (not maximum) errors of Table 1 for 1800-2050: longitude, latitude (arcsec), distance
+/// JPL's nominal errors of Table 1 for 1800-2050: longitude, latitude (arcsec), distance
 /// (1000 km), in the order of `HORIZONS`.
 #[rustfmt::skip]
 const JPL_ERRORS: [[f64; 3]; 8] = [
@@ -67,7 +67,7 @@ const JPL_ERRORS: [[f64; 3]; 8] = [
 ];
 
 #[test]
-fn sol_matches_horizons_within_the_published_accuracy() {
+fn sol_matches_horizons_at_nominal_accuracy() {
     let sol = StarSystem::sol();
     for (row, (name, at_j2000, at_2025)) in HORIZONS.iter().enumerate() {
         let i = sol.index_of(name).unwrap();
@@ -77,8 +77,9 @@ fn sol_matches_horizons_within_the_published_accuracy() {
             let bound = match JPL_ERRORS.get(row) {
                 Some([lon, lat, rho_thousand_km]) => {
                     let arc = (lon.hypot(*lat) / 3600.0).to_radians() * truth.length();
-                    // Twice the published figure, which is typical rather than a maximum.
-                    2.0 * arc.hypot(rho_thousand_km * 1e6)
+                    // 1 percent for the rounding of the nominal figures: Venus in 2025 is
+                    // 0.08 percent over.
+                    1.01 * arc.hypot(rho_thousand_km * 1e6)
                 }
                 // Mean lunar elements: no periodic terms, about 2.5 degrees at worst.
                 None => {

@@ -5,13 +5,14 @@
 //! Frame: heliocentric, J2000 mean ecliptic and equinox (x to the equinox, z to the ecliptic
 //! north pole), metres. Time: seconds since J2000.0 (2000-01-01 12:00 TDB).
 //!
-//! Sources, retrieved 2027-01-01:
+//! Sources:
 //! - Planets: E. M. Standish, JPL Solar System Dynamics, "Approximate Positions of the Planets",
-//!   Table 1 (valid 1800-2050), <https://ssd.jpl.nasa.gov/planets/approx_pos.html>. "Earth" is
-//!   the Earth-Moon barycentre.
+//!   Table 1 (valid 1800-2050), <https://ssd.jpl.nasa.gov/planets/approx_pos.html>, retrieved
+//!   2027-01-01. "Earth" is the Earth-Moon barycentre.
 //! - Moon: mean elements from J. Meeus, "Astronomical Algorithms", 2nd ed., chapter 47, with
 //!   1.397 degrees per century of precession removed from the longitudes (equinox of date to
-//!   J2000). No periodic terms: errors reach about 2 degrees.
+//!   J2000). No periodic terms: errors reach about 2 degrees. Checked against JPL Horizons in
+//!   the tests.
 
 use engine_sdk::DVec3;
 

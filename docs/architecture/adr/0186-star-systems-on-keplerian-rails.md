@@ -26,6 +26,6 @@ Consequences and limits:
   Sun would otherwise look ten times too large.
 - Elements are fit for 1800-2050. Far outside it positions stay finite and plausible but are not accurate.
 - "Earth" is the Earth-Moon barycentre (about 4700 km from Earth's centre). The Moon has no periodic terms (about
-  2 degrees). Neptune matches the published accuracy relative to the solar system barycentre; from the Sun it is
-  about 1.1e6 km (0.025 percent) off.
+  2 degrees). Uranus and Neptune reach the published accuracy relative to the solar system barycentre; from the
+  Sun they are about 1.1e6 km (under 0.05 percent) off.
 - No rotation, axial tilt, or moons other than Earth's.
