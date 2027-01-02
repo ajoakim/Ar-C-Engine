@@ -15,7 +15,7 @@ pub const DRAW_UNIFORM_STRIDE: u64 = 256;
 pub(crate) const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 
 /// Size of the per-frame uniform (light, ambient, fog).
-pub(crate) const FRAME_UNIFORM_BYTES: u64 = 96;
+pub(crate) const FRAME_UNIFORM_BYTES: u64 = 112;
 /// Size of the lights uniform (count vector plus 16 lights of 64 bytes).
 pub(crate) const LIGHTS_UNIFORM_BYTES: u64 = 16 + 16 * 64;
 /// Size of the shadow uniform (four cascade matrices and six vectors).
@@ -36,6 +36,8 @@ pub(crate) struct FrameUniform {
     pub cracks: [f32; 4],
     /// `SurfaceCracks::tint` in rgb.
     pub crack_tint: [f32; 4],
+    /// `SurfaceCracks::groove` in rgb, `lip` in w.
+    pub crack_groove: [f32; 4],
 }
 
 impl FrameUniform {
@@ -55,6 +57,7 @@ impl FrameUniform {
             fog: [fog.color[0], fog.color[1], fog.color[2], fog.density],
             cracks: [0.0; 4],
             crack_tint: [1.0; 4],
+            crack_groove: [1.0, 1.0, 1.0, 0.0],
         }
     }
 }
@@ -838,7 +841,7 @@ mod tests {
     fn uniform_sizes_and_offsets() {
         use std::mem::{offset_of, size_of};
         // The structs grew (fog, params), so the byte counts changed from 48 and 192.
-        assert_eq!(FRAME_UNIFORM_BYTES, 96);
+        assert_eq!(FRAME_UNIFORM_BYTES, 112);
         assert_eq!(DRAW_UNIFORM_BYTES, 208);
         assert_eq!(size_of::<FrameUniform>() as u64, FRAME_UNIFORM_BYTES);
         assert_eq!(size_of::<DrawUniform>() as u64, DRAW_UNIFORM_BYTES);

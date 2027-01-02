@@ -1,4 +1,4 @@
-struct Frame { light_dir: vec4<f32>, light_color: vec4<f32>, ambient: vec4<f32>, fog: vec4<f32>, cracks: vec4<f32>, crack_tint: vec4<f32> };
+struct Frame { light_dir: vec4<f32>, light_color: vec4<f32>, ambient: vec4<f32>, fog: vec4<f32>, cracks: vec4<f32>, crack_tint: vec4<f32>, crack_groove: vec4<f32> };
 struct Draw { mvp: mat4x4<f32>, model: mat4x4<f32>, normal: mat3x3<f32>, base_color: vec4<f32>, params: vec4<f32> };
 @group(0) @binding(0) var<uniform> frame: Frame;
 // Extra lights and cascaded sun shadows (Phase 25, ADR-0037). `lights.count.x` is 0 and
@@ -1071,9 +1071,8 @@ fn cracked(rel: vec3<f32>, n0: vec3<f32>, alb0: vec3<f32>) -> Cracked {
     let groove = max(1.0 - 4.0 * x * x, 0.0);
     let slope = -4.0 * q * lip / 0.7 * sign(x) + 16.0 * x * groove;
     tilt = tilt + (g / gl) * (slope * w * 0.12);
-    // Deep blue in the groove, brighter fresh ice on the lips.
-    alb = alb * mix(vec3<f32>(1.0), vec3<f32>(0.5, 0.68, 0.9), w * groove * groove);
-    alb = alb * (1.0 + 0.08 * w * lip * lip);
+    alb = alb * mix(vec3<f32>(1.0), frame.crack_groove.rgb, w * groove * groove);
+    alb = alb * (1.0 + frame.crack_groove.w * w * lip * lip);
   }
   let near = 1.0 - smoothstep(20.0, 400.0, px);
   alb = alb * mix(vec3<f32>(1.0), frame.crack_tint.rgb, near);

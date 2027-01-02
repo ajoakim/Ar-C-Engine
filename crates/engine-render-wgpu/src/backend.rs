@@ -2213,6 +2213,8 @@ impl WgpuBackend {
                     let ([x, y, z], [r, g, b]) = (c.anchor, c.tint);
                     u.cracks = [x, y, z, c.strength];
                     u.crack_tint = [r, g, b, 0.0];
+                    let [r, g, b] = c.groove;
+                    u.crack_groove = [r, g, b, c.lip];
                 }
                 u
             }),

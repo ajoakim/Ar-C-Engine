@@ -1686,6 +1686,9 @@ impl PlanetaryApp {
                 anchor: [wrap(p.x), wrap(p.y), wrap(p.z)],
                 strength: 1.0,
                 tint: ICE_NEAR_TINT,
+                // Deep blue in the groove, brighter fresh ice on the lips.
+                groove: [0.5, 0.68, 0.9],
+                lip: 0.08,
             }
         });
         if self.generated_airless {
@@ -2622,6 +2625,15 @@ mod caster_reach_tests {
 
 #[cfg(test)]
 mod shadow_range_tests {
+    #[test]
+    fn ice_ground_exposure_fades_out_with_altitude() {
+        assert_eq!(super::ice_ground_ev(0.0), 0.7);
+        assert_eq!(super::ice_ground_ev(20_000.0), 0.7);
+        assert_eq!(super::ice_ground_ev(100_000.0), 0.0);
+        assert_eq!(super::ice_ground_ev(1.0e6), 0.0);
+        assert!((super::ice_ground_ev(60_000.0) - 0.35).abs() < 1.0e-6);
+    }
+
     use super::shadow_settings_for_altitude as f;
 
     #[test]

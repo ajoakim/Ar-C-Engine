@@ -170,6 +170,10 @@ pub struct SurfaceCracks {
     pub strength: f32,
     /// Linear RGB factor on the albedo near the camera (all scales visible), fading with distance.
     pub tint: [f32; 3],
+    /// Linear RGB factor on the albedo in the bottom of a groove.
+    pub groove: [f32; 3],
+    /// Albedo gain on the raised lips (0 leaves them unchanged).
+    pub lip: f32,
 }
 
 impl SurfaceCracks {
