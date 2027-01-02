@@ -330,6 +330,8 @@ impl<B: RenderBackend> Runtime<B> {
         drop(packet_span);
         let packet_ms = ms(t);
         self.backend.set_post(post.as_ref());
+        self.backend
+            .set_surface_cracks(self.scene.surface_cracks.as_ref());
         let mut labels = std::mem::take(&mut self.scene.labels);
         labels.extend(self.scene.console.labels());
         let text = engine_render::layout_labels(

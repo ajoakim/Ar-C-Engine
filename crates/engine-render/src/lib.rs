@@ -128,6 +128,7 @@ pub use local_shadow::{
     MAX_LOCAL_SHADOWED, MAX_LOCAL_TILES, build_local_shadow_frame, build_local_shadow_frame_cached,
     importance, point_face, select_shadowed_lights, tile_matrix,
 };
+pub use material::SurfaceCracks;
 pub use material::{
     DirectionalLight, DistanceFog, MAX_MATERIALS, MAX_TEXTURE_DIMENSION, Material, MaterialId,
     MaterialTable, TextureDesc, fog_factor,

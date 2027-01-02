@@ -1679,6 +1679,18 @@ impl PlanetaryApp {
             scene.light.specular = ICE_SPECULAR;
             scene.light.color = [1.0; 3];
         }
+        scene.surface_cracks = self.generated_ice.then(|| {
+            let p = self.camera.position();
+            let wrap = |v: f64| v.rem_euclid(engine_sdk::SurfaceCracks::PERIOD_M) as f32;
+            engine_sdk::SurfaceCracks {
+                anchor: [wrap(p.x), wrap(p.y), wrap(p.z)],
+                strength: 1.0,
+                tint: ICE_NEAR_TINT,
+                // Deep blue in the groove, brighter fresh ice on the lips.
+                groove: [0.5, 0.68, 0.9],
+                lip: 0.08,
+            }
+        });
         if self.generated_airless {
             // No atmosphere, no sky light: the unlit side stays black (sharp terminator).
             scene.light.ambient = [self.airless_bounce(); 3];
@@ -1693,7 +1705,8 @@ impl PlanetaryApp {
             && let Some(post) = &mut scene.post
         {
             post.exposure_ev +=
-                ice_low_sun_ev(elevation_deg(self.camera.position(), self.light.direction));
+                ice_low_sun_ev(elevation_deg(self.camera.position(), self.light.direction))
+                    + ice_ground_ev(alt);
         }
         let physical_sky = self.post.is_some() && self.atmosphere;
         if let Some(post) = &mut scene.post
@@ -1769,6 +1782,16 @@ fn ice_low_sun_ev(elevation_deg: f64) -> f32 {
 
 /// Exposure added on ice worlds (EV).
 const ICE_EXPOSURE_EV: f32 = 0.9;
+
+/// Extra exposure (EV) near the ground of an ice world, so that a plain under a low sun reads as
+/// bright as the disc does from orbit: full below 20 km, none above 100 km (smooth).
+fn ice_ground_ev(altitude_m: f64) -> f32 {
+    let t = (((100_000.0 - altitude_m) / 80_000.0).clamp(0.0, 1.0)) as f32;
+    0.7 * t * t * (3.0 - 2.0 * t)
+}
+
+/// Albedo factor of nearby ice (cool white-blue, see `SurfaceCracks::tint`).
+const ICE_NEAR_TINT: [f32; 3] = [0.86, 0.95, 1.08];
 
 /// The atmosphere parameters of a world, supplied by the planetary extension through the generic
 /// `AtmosphereSettings` (ADR-0042): the desert archetype is thin and warm, airless worlds (the
@@ -2602,6 +2625,15 @@ mod caster_reach_tests {
 
 #[cfg(test)]
 mod shadow_range_tests {
+    #[test]
+    fn ice_ground_exposure_fades_out_with_altitude() {
+        assert_eq!(super::ice_ground_ev(0.0), 0.7);
+        assert_eq!(super::ice_ground_ev(20_000.0), 0.7);
+        assert_eq!(super::ice_ground_ev(100_000.0), 0.0);
+        assert_eq!(super::ice_ground_ev(1.0e6), 0.0);
+        assert!((super::ice_ground_ev(60_000.0) - 0.35).abs() < 1.0e-6);
+    }
+
     use super::shadow_settings_for_altitude as f;
 
     #[test]
