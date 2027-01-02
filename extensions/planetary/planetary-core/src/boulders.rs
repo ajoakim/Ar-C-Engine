@@ -164,8 +164,14 @@ mod tests {
                 .collect()
         };
         assert_eq!(near(&a), near(&b));
-        assert!(a.iter().all(|r| r.radius_m > 0.0 && r.radius_m <= tier.radius_m.1));
+        assert!(
+            a.iter()
+                .all(|r| r.radius_m > 0.0 && r.radius_m <= tier.radius_m.1)
+        );
         // Ground normals point out of the planet.
-        assert!(a.iter().all(|r| r.ground_normal.dot(r.position.normalize()) > 0.3));
+        assert!(
+            a.iter()
+                .all(|r| r.ground_normal.dot(r.position.normalize()) > 0.3)
+        );
     }
 }

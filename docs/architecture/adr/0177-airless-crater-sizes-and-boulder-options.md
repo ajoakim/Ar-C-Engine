@@ -1,6 +1,6 @@
 # ADR-0177: airless crater size law, neutral grey palette, seeded variety; boulder options
 
-Status: accepted (boulders: deferred, options below)
+Status: accepted (boulders: implemented later, see ADR-0179)
 
 Symptoms from a review of generated rocky airless worlds: beige palette, seeds that look alike, mid-size craters
 in equal-diameter pairs and rows, a lumpy orbit silhouette, dark faceted blobs and no boulders near the

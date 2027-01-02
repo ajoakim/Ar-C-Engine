@@ -2,6 +2,8 @@
 //! `planetary_core::boulders`. Placement runs on a worker thread, so a frame never waits for it
 //! (except with `settle_each_frame`, for deterministic renders).
 
+#![allow(clippy::result_large_err)] // SdkError is the SDK-wide error type.
+
 use std::sync::Arc;
 use std::thread::JoinHandle;
 
@@ -90,8 +92,7 @@ impl Rocks {
             let vertices = rock_mesh(v as u64);
             let indices: Vec<u32> = (0..vertices.len() as u32).collect();
             let mesh = resources.create_lit_mesh("boulder", &vertices, &indices)?;
-            let (centre, radius) =
-                engine_sdk::bounding_sphere(vertices.iter().map(|v| v.position));
+            let (centre, radius) = engine_sdk::bounding_sphere(vertices.iter().map(|v| v.position));
             self.shapes.push(Shape {
                 mesh,
                 centre,
@@ -185,12 +186,12 @@ fn transform(r: &Boulder, position: WorldPos) -> InstanceTransform {
 /// A unit-size jagged rock: an icosahedron split once, each corner pushed in or out by a hash,
 /// squashed, with one flat normal per face.
 fn rock_mesh(variant: u64) -> Vec<VertexPosNormalUv> {
-    const T: f32 = 1.618_034;
+    let t = (1.0 + 5.0f32.sqrt()) * 0.5;
     #[rustfmt::skip]
-    const CORNERS: [[f32; 3]; 12] = [
-        [-1.0, T, 0.0], [1.0, T, 0.0], [-1.0, -T, 0.0], [1.0, -T, 0.0],
-        [0.0, -1.0, T], [0.0, 1.0, T], [0.0, -1.0, -T], [0.0, 1.0, -T],
-        [T, 0.0, -1.0], [T, 0.0, 1.0], [-T, 0.0, -1.0], [-T, 0.0, 1.0],
+    let corners: [[f32; 3]; 12] = [
+        [-1.0, t, 0.0], [1.0, t, 0.0], [-1.0, -t, 0.0], [1.0, -t, 0.0],
+        [0.0, -1.0, t], [0.0, 1.0, t], [0.0, -1.0, -t], [0.0, 1.0, -t],
+        [t, 0.0, -1.0], [t, 0.0, 1.0], [-t, 0.0, -1.0], [-t, 0.0, 1.0],
     ];
     #[rustfmt::skip]
     const FACES: [[usize; 3]; 20] = [
@@ -202,17 +203,14 @@ fn rock_mesh(variant: u64) -> Vec<VertexPosNormalUv> {
     // The push depends on the direction only, so faces sharing a corner stay closed.
     let corner = |p: Vec3| -> Vec3 {
         let d = p.normalize();
-        let key = d
-            .to_array()
-            .iter()
-            .fold(splitmix64(variant + 1), |h, v| {
-                splitmix64(h ^ u64::from(((v * 1000.0).round() as i32).cast_unsigned()))
-            });
+        let key = d.to_array().iter().fold(splitmix64(variant + 1), |h, v| {
+            splitmix64(h ^ u64::from(((v * 1000.0).round() as i32).cast_unsigned()))
+        });
         d * (0.65 + 0.6 * unit_f64(key) as f32) * Vec3::new(1.0, SQUASH, 1.0)
     };
     let mut out = Vec::with_capacity(FACES.len() * 4 * 3);
     for f in FACES {
-        let [a, b, c] = f.map(|i| Vec3::from(CORNERS[i]).normalize());
+        let [a, b, c] = f.map(|i| Vec3::from(corners[i]).normalize());
         let (ab, bc, ca) = (a + b, b + c, c + a);
         for tri in [[a, ab, ca], [ab, b, bc], [ca, bc, c], [ab, bc, ca]] {
             let mut p = tri.map(corner);
