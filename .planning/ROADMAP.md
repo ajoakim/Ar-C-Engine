@@ -25,7 +25,7 @@
 - ✅ **v1.15 Debt paydown and in-scene text** — Phases 77-82 (shipped 2026-12-13, tech debt accepted) — [archive](milestones/v1.15-ROADMAP.md)
 - ✅ **v1.16 Demonstration foundations** — Phases 83-89 (shipped 2026-12-14, tech debt accepted) — [archive](milestones/v1.16-ROADMAP.md)
 - ✅ **v1.17 German village demonstration** — Phases 90-96 (shipped 2026-12-14, tech debt accepted) — [archive](milestones/v1.17-ROADMAP.md)
-- 📋 **v1.46 Solar system and seamless scale change** — planned 2026-12-30, after the village (v1.45) and generated-planet fixes; scope below
+- 🚧 **v1.46 Solar system and seamless scale change** — in progress (Phase 208 done), planned 2026-12-30; scope below
 - ⭐ **Phase 14 Real Earth: dataset-backed planet** — user-prioritised next (decided 2026-11-28); see below
 - ⭐ **Phase 15 Atmosphere, lighting and post (photographic orbit look)** - user-prioritised (decided 2026-11-28, after the user could not see a credible orbit view); see below
 - ⭐ **Phase 16 GPU offload (profile, compute framework, GPU-driven draw, GPU tile generation spike)** - user-prioritised (decided 2026-11-29: "focus on offloading work to the GPU from the CPU"); see below
@@ -638,11 +638,11 @@ Promoted to milestone v1.2 Planet Generator (Phases 18-21, 2026-12-05); gas gian
 Milestone C (real Earth, dataset-backed planet) has been promoted out of this backlog item to Phase 14, user-prioritised next (2026-11-28). Milestones A and B remain here; the on-disk tile cache built in Phase 14 is a shared prerequisite for them.
 Detail: `.planning/todos/pending/2026-11-28-multi-scale-universe-and-strategy-versatility.md`
 
-### Milestone v1.46: Solar system and seamless scale change (PLANNED)
+### Milestone v1.46: Solar system and seamless scale change (IN PROGRESS)
 
 **Goal:** lift off from Earth and fly to the Moon, Mars, Jupiter and Saturn with no load time. The renderer changes regime by distance (deep-space impostors, orbital sphere, surface terrain) and hides the swaps with haze; nothing blocks and nothing teleports. Origin: user, 2026-12-28 and 2026-12-30; detail in `.planning/todos/pending/2026-11-28-multi-scale-universe-and-strategy-versatility.md` and `docs/planetary-catalog.md` (section Stars and a flyable solar system).
-**Planned phases (numbers assigned when the milestone starts):**
-1. `StarSystem` data (Sol as authored data first, seeded systems after), Kepler orbit solver, system clock with time scale, golden tests.
+**Phases (numbers assigned as each one starts):**
+1. [x] Phase 208: `StarSystem` data (Sol as authored data; seeded systems later), Kepler orbit solver, system clock with time scale, golden tests (SYS-01 to SYS-04, ADR-0186).
 2. System map view with orbit lines and body list; impostor planets (lit discs with phase, sun colour); flight speed scaled by distance to the nearest body; fast-travel to a body.
 3. Regime handoff: impostor to orbital sphere to terrain, with hysteresis and terrain prefetch; origin rebasing across scales; stable depth range from metres to AU.
 4. Earth liftoff to Moon and Mars flights end to end (atmosphere to space handoff, surface terrain for both).

@@ -207,7 +207,7 @@ impl StarSystem {
     #[rustfmt::skip]
     #[must_use]
     pub fn sol() -> Self {
-        use BodyKind::{Giant, Rocky};
+        use self::BodyKind::{Giant, Rocky};
         let sun = Body {
             name: "Sun",
             kind: BodyKind::Star { temperature_k: 5772 },

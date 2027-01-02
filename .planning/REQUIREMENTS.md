@@ -26,3 +26,27 @@ Scope rule: no workarounds, every cause is found (a skipped test or a loosened t
 ### GAT: Milestone gate (Phase 96)
 - [x] **GAT-14**: README, `docs/limitations.md`, `docs/sdk-usage.md`, wiki, ADR indexes and CI updated; the gates pass
 - [x] **GAT-15**: Milestone audit, archive, MILESTONES and RETROSPECTIVE entries, annotated tag `v1.17` (nothing pushed)
+
+## v1.46 Requirements (Solar system and seamless scale change)
+
+Decisions: compressed orbit distances with fast-travel; gas giants orbit-only first. Types stay in the planetary
+extension; existing planet paths stay byte-identical.
+
+### SYS: Star system (Phase 208)
+- [x] **SYS-01**: `StarSystem` data with Sol authored (Sun, eight planets, Moon); seeded systems can produce the same types later (ADR-0186)
+- [x] **SYS-02**: A libm-free Kepler solver with bit goldens, checked against JPL Horizons
+- [x] **SYS-03**: A system clock with a time scale up to years per second; pause and single-step from the engine timeline
+- [x] **SYS-04**: Orbits around the star can be compressed by one factor; moons keep real distances
+
+### MAP: Map view and flight
+- [ ] **MAP-01**: System map view with orbit lines and a body list
+- [ ] **MAP-02**: Impostor planets: lit discs with phase and sun colour
+- [ ] **MAP-03**: Flight speed scales with distance to the nearest body; fast-travel to a body
+
+### HND: Regime handoff
+- [ ] **HND-01**: Impostor to orbital sphere to terrain with hysteresis and terrain prefetch, no blocking wait
+- [ ] **HND-02**: Origin rebasing across scales and a stable depth range from metres to AU
+
+### FLT: Flights
+- [ ] **FLT-01**: Earth liftoff to the Moon and Mars end to end
+- [ ] **FLT-02**: Jupiter and Saturn legs with banded gas giants and Saturn's rings

@@ -164,5 +164,6 @@ To add an ADR, copy `0000-template.md` to the next free number (4-digit zero-pad
 | [0163](0163-chimney-courses-roof-tile-poses-walk-bounds-window-close-and-occlusion-data.md) | Chimney courses, roof-tile poses, measured walk bounds, a real window-close test, occlusion data, and a plants experiment that did not pay | accepted |
 | [0165](0165-oriel-coplanar-side-faces-and-a-coincident-face-audit.md) | The oriel's timber posts shared a plane with its plaster sides and fought them (hatching on AMD); the posts stand 3 cm proud, a coincident-face audit test and an oriel flicker pass (0.2749 before, 0.0109 after on the rig) | accepted |
 | [0166](0166-colour-discipline-village-grade.md) | Colour discipline of the village: muted plaster, a village-only grade, amber windows, calmer sky and night, sharper street focus | accepted |
+| [0186](0186-star-systems-on-keplerian-rails.md) | Star systems on Keplerian rails: Sol as data, a libm-free solver, uniformly compressed orbits, a system clock | accepted |
 
 The LOD transition technique (WS-05) is the combination of [ADR-0010](0010-terrain-lod-skirts-and-shared-border-sampling.md) (skirts, shared-border sampling) and [ADR-0014](0014-vertex-morph-attribute-geomorphing.md) (geomorphing), extended by [ADR-0031](0031-appearance-morph.md) (appearance morph).
